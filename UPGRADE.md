@@ -150,6 +150,15 @@ Ctrl-C at the install prompt exits 130, where v1.1.1 exited 1. It is the code Ct
 
 A script that treats every non-zero code as a failure needs no change. One that tests for 1 to catch any of these must test for 2, or 130 for Ctrl-C. One that lets 1 through as "findings" now stops on them. A scan where no tool worked on a target exits 1, and so does one with nothing installed and no `--allow-missing-tools`, or one that raised an error. See [Exit Codes](docs/CLI_REFERENCE.md#exit-codes).
 
+### `jmo policy test` and `list` do not ignore a policy they cannot read
+
+A policy in `~/.jmo/policies` replaces the built-in policy of the same name. Two exit codes change when JMo cannot read yours:
+
+- **`jmo policy test` exits 2**, the code for a policy with no verdict. v1.1.1 exited 1, the code of a policy that failed, if it found your policy file but could not read it. If it could not read the folder, it ran the built-in policy instead, so it exited 0 when that one passed. If `policies/` can be opened but not listed (mode `0100`), JMo now finds your policy by its name and uses it.
+- **`jmo policy list` exits 1** when it cannot list `~/.jmo/policies`. v1.1.1 listed only the built-in policies and exited 0.
+
+A missing `~/.jmo/policies` is still normal: the built-in policies are used. [Overriding a Built-in Policy](docs/POLICY_AS_CODE.md#overriding-a-built-in-policy) also covers `jmo report` and `jmo ci`.
+
 ### Every tool gets a row: `scan-timings.json` v4
 
 Each target's `scan-timings.json` is at `schema_version` 4. It has one row for **every requested tool**, including the ones that did not run. Each row is `ran`, `skipped:<reason>` or `failed:<reason>`, so a tool that was not installed, had nothing to read, or read zero files says so. v2 listed only the tools that ran, and those tools' fields changed:

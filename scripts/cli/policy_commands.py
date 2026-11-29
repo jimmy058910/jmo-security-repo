@@ -18,14 +18,19 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import shutil
 import sys
 from pathlib import Path
 from typing import Any, cast
 
-from scripts.core.exceptions import OPANotFoundException
+from scripts.core.exceptions import (
+    OPANotFoundException,
+    PolicyUnreadableException,
+)
 from scripts.core.policy_engine import (
     PolicyEngine,
+    UserPolicies,
     builtin_policies_dir,
     user_policies_dir,
 )
@@ -87,6 +92,9 @@ def get_user_policies_dir() -> Path:
 def discover_policies() -> dict[str, Path]:
     """Discover all available policies (builtin + user).
 
+    For the names on offer. Which file a name means is `_find_policy`'s to
+    say: this leaves out a user directory that cannot be listed.
+
     Returns:
         Dict mapping policy name to policy path
     """
@@ -99,12 +107,30 @@ def discover_policies() -> dict[str, Path]:
             policies[policy_file.stem] = policy_file
 
     # User policies (override builtin with same name)
-    user_dir = get_user_policies_dir()
-    if user_dir.exists():
-        for policy_file in user_dir.glob("*.rego"):
-            policies[policy_file.stem] = policy_file
+    policies.update(UserPolicies(get_user_policies_dir()).files)
 
     return policies
+
+
+def _find_policy(policy_name: str) -> Path | int:
+    """The file this policy name means, or the exit code to return without one.
+
+    That code is **2** for a user policy that cannot be read, as for an unknown
+    name: nothing was checked (decided 2026-11-18). The built-in policy of the
+    same name does not stand in for it.
+    """
+    try:
+        user_policy = UserPolicies(get_user_policies_dir()).find(policy_name)
+    except PolicyUnreadableException as e:
+        logger.error(f"Policy '{policy_name}' could not be used: {e}")
+        return 2
+    if user_policy is not None:
+        return user_policy
+
+    policies = discover_policies()
+    if policy_name not in policies:
+        return _report_policy_not_found(policy_name, sorted(policies))
+    return policies[policy_name]
 
 
 def cmd_policy_list(args: argparse.Namespace) -> int:
@@ -118,6 +144,16 @@ def cmd_policy_list(args: argparse.Namespace) -> int:
     """
     builtin_dir = get_builtin_policies_dir()
     user_dir = get_user_policies_dir()
+
+    # Before OPA is looked for: it may be in the same unreadable ~/.jmo, and
+    # its error then stands for this one.
+    found = UserPolicies(user_dir)
+    exit_code = 0
+    if found.unlisted:
+        # What follows is then not the whole answer: any built-in policy it
+        # lists may be overridden.
+        logger.error(f"User policies could not be listed: {found.unlisted}")
+        exit_code = 1
 
     engine = PolicyEngine()
 
@@ -137,24 +173,23 @@ def cmd_policy_list(args: argparse.Namespace) -> int:
 
     # Discover user policies
     user_policies = []
-    if user_dir.exists():
-        for policy_file in sorted(user_dir.glob("*.rego")):
-            metadata = engine.get_metadata(policy_file)
-            user_policies.append(
-                {
-                    "name": policy_file.stem,
-                    "path": policy_file,
-                    "metadata": metadata,
-                    "source": "user",
-                }
-            )
+    for policy_file in sorted(found.files.values()):
+        metadata = engine.get_metadata(policy_file)
+        user_policies.append(
+            {
+                "name": policy_file.stem,
+                "path": policy_file,
+                "metadata": metadata,
+                "source": "user",
+            }
+        )
 
     # Display results
     if not builtin_policies and not user_policies:
         print("No policies found.")
         print(f"\nBuiltin directory: {builtin_dir}")
         print(f"User directory: {user_dir}")
-        return 0
+        return exit_code
 
     # Builtin policies
     if builtin_policies:
@@ -194,7 +229,7 @@ def cmd_policy_list(args: argparse.Namespace) -> int:
     if shadowed:
         total += f" ({len(shadowed)} builtin overridden: {', '.join(shadowed)})"
     print(total)
-    return 0
+    return exit_code
 
 
 def cmd_policy_validate(args: argparse.Namespace) -> int:
@@ -209,11 +244,9 @@ def cmd_policy_validate(args: argparse.Namespace) -> int:
     policy_name = args.policy
 
     # Find policy
-    policies = discover_policies()
-    if policy_name not in policies:
-        return _report_policy_not_found(policy_name, sorted(policies))
-
-    policy_path = policies[policy_name]
+    policy_path = _find_policy(policy_name)
+    if isinstance(policy_path, int):
+        return policy_path
 
     # Validate
     engine = PolicyEngine()
@@ -238,7 +271,8 @@ def cmd_policy_test(args: argparse.Namespace) -> int:
 
     Returns:
         Exit code (0 = passed, 1 = policy failed or runtime error,
-        2 = usage error). See "Exit Codes" in docs/CLI_REFERENCE.md.
+        2 = usage error, or a user policy that cannot be read). See "Exit
+        Codes" in docs/CLI_REFERENCE.md.
     """
     policy_name = args.policy
     findings_file = Path(args.findings_file)
@@ -250,11 +284,9 @@ def cmd_policy_test(args: argparse.Namespace) -> int:
         return 2
 
     # Find policy
-    policies = discover_policies()
-    if policy_name not in policies:
-        return _report_policy_not_found(policy_name, sorted(policies))
-
-    policy_path = policies[policy_name]
+    policy_path = _find_policy(policy_name)
+    if isinstance(policy_path, int):
+        return policy_path
 
     # Test policy
     engine = PolicyEngine()
@@ -314,11 +346,9 @@ def cmd_policy_show(args: argparse.Namespace) -> int:
     policy_name = args.policy
 
     # Find policy
-    policies = discover_policies()
-    if policy_name not in policies:
-        return _report_policy_not_found(policy_name, sorted(policies))
-
-    policy_path = policies[policy_name]
+    policy_path = _find_policy(policy_name)
+    if isinstance(policy_path, int):
+        return policy_path
 
     # Get metadata
     engine = PolicyEngine()
@@ -389,7 +419,9 @@ def cmd_policy_install(args: argparse.Namespace) -> int:
 
     # Check if already installed
     user_policy_path = user_dir / f"{policy_name}.rego"
-    if user_policy_path.exists():
+    # `lexists`: `exists()` is False for a link to nowhere, and the copy below
+    # then wrote the built-in policy through it without --force.
+    if os.path.lexists(user_policy_path):
         if not args.force:
             logger.warning(
                 f"Policy '{policy_name}' already installed at: {user_policy_path}"

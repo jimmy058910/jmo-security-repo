@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -54,6 +55,7 @@ from scripts.core.reporters.policy_reporter import (
     write_policy_report,
 )
 from scripts.core.tool_utils import find_tool
+from tests.conftest import needs_permissions, path_mode
 
 BUILTIN_DIR = Path(__file__).parent.parent.parent / "policies" / "builtin"
 USER_DIR = Path.home() / ".jmo" / "policies"
@@ -766,3 +768,104 @@ def test_a_consensus_is_flagged_whenever_a_member_alone_would_be():
             policy,
             len(led_by_another),
         )
+
+
+# --- A user's policy that overrides a built-in one ---------------------------
+#
+# Every state a user's policy can be in is in tests/unit/test_user_policies.py,
+# with a stand-in for OPA. These run the real one, which alone shows whose
+# rules decided, and they are in this file because it is one of the two that
+# CI's policy-gate job runs.
+
+
+@pytest.fixture
+def user_policy(tmp_path, monkeypatch) -> Path:
+    """Where the user's zero-secrets goes, in a home of its own, and a results
+    folder the built-in zero-secrets passes."""
+    opa_dir = str(Path(find_tool("opa") or "").parent)
+    monkeypatch.setenv("PATH", os.pathsep.join([opa_dir, os.environ["PATH"]]))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "results" / "individual-repos" / "proj"
+    target.mkdir(parents=True)
+    (tmp_path / "findings.json").write_text('{"findings": []}', encoding="utf-8")
+
+    path = tmp_path / "home" / ".jmo" / "policies" / "zero-secrets.rego"
+    path.parent.mkdir(parents=True)
+    return path
+
+
+ALWAYS_FAILS = """package jmo.policy.secrets
+
+default allow := false
+
+violations := []
+
+message := "the user's own rules"
+"""
+
+
+def _gates(tmp_path: Path, enforce: bool) -> tuple[int, int, str | None]:
+    """`jmo report`'s exit code, `jmo policy test`'s, and the words of the
+    policy that decided the report, if one did."""
+    (tmp_path / "jmo.yml").write_text(
+        f"policy:\n  fail_on_violation: {str(enforce).lower()}\noutputs:\n  - json\n",
+        encoding="utf-8",
+    )
+    argv = ["jmo", "report", "results", "--policy", "zero-secrets"]
+    with patch.object(sys, "argv", argv):
+        report = jmo.cmd_report(jmo.parse_args())
+    argv = ["jmo", "policy", "test", "zero-secrets", "--findings-file"]
+    with patch.object(sys, "argv", [*argv, "findings.json"]):
+        test = jmo.cmd_policy(jmo.parse_args())
+
+    written = tmp_path / "results" / "summaries" / "policy_results.json"
+    if not written.exists():
+        return report, test, None
+    (result,) = json.loads(written.read_text(encoding="utf-8"))["policies"]
+    return report, test, result["message"]
+
+
+@pytest.mark.parametrize(("enforce", "failed"), [(True, 1), (False, 0)])
+def test_a_readable_user_policy_decides(tmp_path, user_policy, enforce, failed):
+    """The controls: the built-in policy passes these findings, the user's
+    fails them, so the exit code says which of the two decided."""
+    report, test, message = _gates(tmp_path, enforce)
+    assert (report, test) == (0, 0)
+    assert message is not None and "No verified secrets" in message
+
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+    assert _gates(tmp_path, enforce) == (failed, 1, "the user's own rules")
+
+
+@needs_permissions
+@pytest.mark.parametrize(("enforce", "code"), [(True, 2), (False, 0)])
+@pytest.mark.parametrize(
+    ("locked", "mode"),
+    [
+        (".jmo", 0o000),
+        ("policies", 0o000),
+        ("policies", 0o400),
+        ("zero-secrets.rego", 0o000),
+    ],
+)
+def test_an_unreadable_user_policy_is_not_replaced_by_the_builtin(
+    tmp_path, user_policy, locked, mode, enforce, code
+):
+    """With `policies` at 0o000 both gates exited 0 on the built-in policy.
+    At the other two `jmo policy test` exited 1, the code of a policy that
+    failed, for one that was not evaluated (decided 2026-11-18)."""
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+    path = next(p for p in (user_policy, *user_policy.parents) if p.name == locked)
+
+    with path_mode(path, mode):
+        assert _gates(tmp_path, enforce) == (code, 2, None)
+
+
+@needs_permissions
+def test_a_user_policy_found_by_name_alone_decides(tmp_path, user_policy):
+    """A directory that can be searched and not listed, which read as empty."""
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+
+    with path_mode(user_policy.parent, 0o100):
+        assert _gates(tmp_path, enforce=True) == (1, 1, "the user's own rules")

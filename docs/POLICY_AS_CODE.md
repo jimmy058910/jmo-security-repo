@@ -71,8 +71,8 @@ jmo ci --repo . --policy zero-secrets --fail-on-policy-violation
 #   0 = All policies passed
 #   1 = Policy violations found (when --fail-on-policy-violation set)
 #   2 = Errors occurred, including a requested policy that could not be
-#       evaluated (OPA missing, unknown name, evaluation error) when
-#       --fail-on-policy-violation is set
+#       evaluated (OPA missing, unknown name, a user policy that cannot be
+#       read, evaluation error) when --fail-on-policy-violation is set
 ```
 
 ## Built-in Policies
@@ -422,6 +422,52 @@ jmo scan --repo .
 jmo report results/ --policy my-policy
 ```
 
+### Overriding a Built-in Policy
+
+A policy in `~/.jmo/policies/` with the name of a built-in one is used instead
+of it. `jmo policy install zero-secrets` copies the built-in policy there for
+you to edit. `jmo report`, `jmo ci`, `jmo policy` and the wizard all use yours.
+
+With no `~/.jmo`, no `~/.jmo/policies`, or no policy of that name there, the
+built-in policy is used. **If JMo cannot read your policy, or cannot tell
+whether you have one, it does not use the built-in policy instead.** The policy
+you asked for then has no verdict, and the error names the path and the cause:
+
+```text
+Policy 'zero-secrets' could not be evaluated: cannot tell whether there is a
+user policy of this name: Permission denied: /home/jmo/.jmo/policies
+```
+
+| What is there | What happens |
+|---|---|
+| Your policy cannot be read, is not a regular file, or is a link that does not lead to a file | That policy has no verdict. Other policies are evaluated as usual |
+| `policies/` can be listed, but its files cannot be opened (mode `0400`) | A policy whose name is listed has no verdict. For any other, the built-in policy is used |
+| `policies/` cannot be listed, but its files can be opened by name (mode `0100`) | JMo looks for each policy by name. Yours is used if it is there, and otherwise the built-in policy |
+| `policies/` cannot be listed or searched, or `~/.jmo` cannot be searched | No policy has a verdict |
+| `policies` or `~/.jmo` is a file, or a link that does not lead to a directory (an unmounted share, for example). Or your home directory is such a link | No policy has a verdict |
+
+An empty `policies/` means you have no policy of your own. If a share should be
+mounted on that folder and is not, the folder is simply empty. JMo cannot tell
+the difference, so the built-in policy is used.
+
+| Command | With no verdict |
+|---|---|
+| `jmo report`, `jmo ci` | With `fail_on_violation: true` or `--fail-on-policy-violation`, exit 2, even if another policy failed (its violations are still reported). Otherwise, an error line and no change to the exit code |
+| `jmo policy test`, `validate`, `show` | Exit 2 |
+| `jmo policy list` | If `policies/` cannot be listed, an error, then only the built-in policies, and exit 1 |
+| `jmo wizard` | An `ERROR` line for that policy |
+
+**Some commands stop earlier when `~/.jmo` cannot be searched**, because JMo
+looks there for more than policies. No gate passes, and no policy has a verdict:
+
+- On Python 3.12 and 3.13, `jmo ci` ends with a `PermissionError` traceback and
+  exit 1. So does `jmo report`, when the results hold a tool's output.
+- On Python 3.12 and 3.13, `jmo policy list` ends that way too, after its error.
+  The wizard shows one error for the whole policy step.
+- On Python 3.14, if OPA is installed only in `~/.jmo/bin`, `jmo policy list`
+  and the wizard say that OPA is not installed. `jmo policy list` gives its own
+  error first, and exits 1.
+
 ## CI/CD Integration
 
 ### GitHub Actions
@@ -584,6 +630,36 @@ which opa
 # OR set OPA_PATH environment variable
 export OPA_PATH=/custom/path/to/opa
 ```
+
+### Your Policy Cannot Be Read
+
+**Error:** `Policy 'zero-secrets' could not be evaluated: ...` (from
+`jmo policy`, `could not be used: ...`), followed by one of:
+
+- `the user policy cannot be read: ...`
+- `the user policy is not a file: ...`
+- `cannot tell whether there is a user policy of this name: ...`
+
+The built-in policy was not used instead: see
+[Overriding a Built-in Policy](#overriding-a-built-in-policy). The end of the
+message names the path and the cause.
+
+**Solution:**
+
+```bash
+# Who owns the folder and the policies in it, and what may be read?
+ls -ld ~/.jmo ~/.jmo/policies
+ls -l ~/.jmo/policies
+
+# Make them readable again
+chmod u+rwx ~/.jmo ~/.jmo/policies
+chmod u+r ~/.jmo/policies/*.rego
+```
+
+- In a container, the usual cause is a mounted `~/.jmo` that belongs to another
+  uid.
+- For `(a link to ...)`, put back what the link points to, or delete the link.
+- To use the built-in policy, move yours out of `~/.jmo/policies`.
 
 ### Policy Syntax Errors
 

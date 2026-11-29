@@ -12,15 +12,21 @@ Provides:
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
+import os
 import re
+import stat
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
-from scripts.core.exceptions import OPANotFoundException
+from scripts.core.exceptions import (
+    OPANotFoundException,
+    PolicyUnreadableException,
+)
 from scripts.core.secure_temp import secure_temp_file
 from scripts.core.tool_utils import find_tool
 
@@ -64,6 +70,122 @@ def builtin_policies_dir() -> Path:
 def user_policies_dir() -> Path:
     """The user's own policies, which override a built-in one of the same name."""
     return Path.home() / ".jmo" / "policies"
+
+
+def _list_policies(directory: Path) -> dict[str, Path]:
+    """Policy name -> file for each `*.rego` entry; none if nothing is there.
+
+    Raises:
+        OSError: what the directory holds is unknown. `glob()` yields nothing
+            then, on every Python.
+    """
+    try:
+        entries = os.listdir(directory)
+    except OSError as e:
+        if e.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            raise
+        # Missing, or something in its place? A link to nowhere, such as one
+        # to a share that is not mounted, gives these errors too, and they
+        # name this directory whatever is in the way. The nearest path that
+        # does exist tells.
+        nearest = next(
+            (p for p in (directory, *directory.parents) if os.path.lexists(p)),
+            None,
+        )
+        if nearest is None or (nearest == directory and os.path.isdir(nearest)):
+            # Not even a root (a Windows drive that cannot be reached), or a
+            # directory that is there after all.
+            raise
+        if os.path.isdir(nearest):
+            return {}
+        if nearest not in (directory, directory.parent) and os.path.exists(nearest):
+            return {}  # a home that is not a directory, like /dev/null
+        raise NotADirectoryError(
+            errno.ENOTDIR, os.strerror(errno.ENOTDIR), str(nearest)
+        ) from None
+    files = (directory / entry for entry in entries)
+    return {file.stem: file for file in files if file.match("*.rego")}
+
+
+def _linked(path: Path | str) -> str:
+    """The path, and where it leads if it is a link."""
+    try:
+        return f"{path} (a link to {os.readlink(path)})"
+    except (OSError, ValueError):  # not a link: ValueError on Windows
+        return str(path)
+
+
+def _cause(error: OSError, path: Path) -> str:
+    """What went wrong, and where: an OSError leaves its path out of a failed
+    read, and calls a link to nowhere a missing file."""
+    return f"{error.strerror or error}: {_linked(error.filename or path)}"
+
+
+class UserPolicies:
+    """The user's own policies, each overriding the built-in one of its name.
+
+    Every lookup goes through here, so a policy that cannot be read is never
+    taken for one that does not exist. `exists()` and `glob()` do take it for
+    that, and an enforced gate passed on the built-in policy while the user's
+    would have failed it.
+    """
+
+    def __init__(self, directory: Path):
+        self.directory = directory
+        # Every policy by name. None if the directory could not be listed, and
+        # then why: the cause and the path.
+        self.files: dict[str, Path] = {}
+        self.unlisted = ""
+        # One that can be searched and not listed (mode 0o100) still answers
+        # for one name.
+        self._answers_for_a_name = False
+        try:
+            self.files = _list_policies(directory)
+        except OSError as e:
+            self.unlisted = _cause(e, directory)
+            self._answers_for_a_name = isinstance(e, PermissionError)
+
+    def find(self, name: str) -> Path | None:
+        """The user's policy of this name, checked readable, or None.
+
+        Raises:
+            PolicyUnreadableException: there is one and it cannot be read, or
+                whether there is one cannot be told.
+        """
+        path = self._entry(name)
+        if path is None:
+            return None
+        try:
+            if not stat.S_ISREG(path.stat().st_mode):
+                raise PolicyUnreadableException(
+                    f"the user policy is not a file: {_linked(path)}"
+                )
+            with path.open("rb") as file:
+                file.read(1)
+        except OSError as e:
+            raise PolicyUnreadableException(
+                f"the user policy cannot be read: {_cause(e, path)}"
+            ) from e
+        return path
+
+    def _entry(self, name: str) -> Path | None:
+        """The directory's entry for this name, whatever it leads to, or None."""
+        if not self.unlisted:
+            return self.files.get(name)
+        path = self.directory / f"{name}.rego"
+        if path.stem != name:
+            return None  # "../x": not the name of any file in this directory
+        if self._answers_for_a_name:
+            try:
+                path.lstat()  # not stat: a link to nowhere is an entry too
+                return path
+            except (FileNotFoundError, ValueError):
+                return None  # ValueError: no file can have this name (a NUL)
+            except OSError:
+                pass
+        raise PolicyUnreadableException(
+            f"cannot tell whether there is a user policy of this name: {self.unlisted}"
+        )
 
 
 @dataclass
