@@ -444,18 +444,29 @@ user policy of this name: Permission denied: /home/jmo/.jmo/policies
 | `policies/` can be listed, but its files cannot be opened (mode `0400`) | A policy whose name is listed has no verdict. For any other, the built-in policy is used |
 | `policies/` cannot be listed, but its files can be opened by name (mode `0100`) | JMo looks for each policy by name. Yours is used if it is there, and otherwise the built-in policy |
 | `policies/` cannot be listed or searched, or `~/.jmo` cannot be searched | No policy has a verdict |
-| `policies` or `~/.jmo` is a file, or a link that does not lead to a directory (an unmounted share, for example) | No policy has a verdict |
+| `policies` or `~/.jmo` is a file, or a link that does not lead to a directory (an unmounted share, for example). Or your home directory is such a link | No policy has a verdict |
+
+An empty `policies/` means you have no policy of your own. If a share should be
+mounted on that folder and is not, the folder is simply empty. JMo cannot tell
+the difference, so the built-in policy is used.
 
 | Command | With no verdict |
 |---|---|
 | `jmo report`, `jmo ci` | With `fail_on_violation: true` or `--fail-on-policy-violation`, exit 2, even if another policy failed (its violations are still reported). Otherwise, an error line and no change to the exit code |
 | `jmo policy test`, `validate`, `show` | Exit 2 |
-| `jmo policy list` | If `policies/` cannot be listed, an error after which only the built-in policies are listed, and exit 1 |
+| `jmo policy list` | If `policies/` cannot be listed, an error, then only the built-in policies, and exit 1 |
 | `jmo wizard` | An `ERROR` line for that policy |
 
-**On Python 3.12 and 3.13, a `~/.jmo` that cannot be searched stops
-`jmo report` and `jmo ci` earlier.** They end with a `PermissionError`
-traceback and exit 1, before any policy is evaluated. The gate does not pass.
+**Some commands stop earlier when `~/.jmo` cannot be searched**, because JMo
+looks there for more than policies. No gate passes, and no policy has a verdict:
+
+- On Python 3.12 and 3.13, `jmo ci` ends with a `PermissionError` traceback and
+  exit 1. So does `jmo report`, when the results hold a tool's output.
+- On Python 3.12 and 3.13, `jmo policy list` ends that way too, after its error.
+  The wizard shows one error for the whole policy step.
+- On Python 3.14, if OPA is installed only in `~/.jmo/bin`, `jmo policy list`
+  and the wizard say that OPA is not installed. `jmo policy list` gives its own
+  error first, and exits 1.
 
 ## CI/CD Integration
 
@@ -622,8 +633,12 @@ export OPA_PATH=/custom/path/to/opa
 
 ### Your Policy Cannot Be Read
 
-**Error:** `Policy 'zero-secrets' could not be evaluated: the user policy cannot be read: ...`
-or `cannot tell whether there is a user policy of this name: ...`
+**Error:** `Policy 'zero-secrets' could not be evaluated: ...` (from
+`jmo policy`, `could not be used: ...`), followed by one of:
+
+- `the user policy cannot be read: ...`
+- `the user policy is not a file: ...`
+- `cannot tell whether there is a user policy of this name: ...`
 
 The built-in policy was not used instead: see
 [Overriding a Built-in Policy](#overriding-a-built-in-policy). The end of the
