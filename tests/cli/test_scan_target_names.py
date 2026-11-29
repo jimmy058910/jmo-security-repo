@@ -1359,7 +1359,7 @@ class TestDiscoveryHandsEachJobWhatItCanScan:
     def test_an_unreadable_api_spec_scans_nothing_and_says_why(self, env):
         rc = env.run("--url", self.API, "--api-spec", "missing.json", "--tools", "zap")
 
-        assert rc == 1, "every target refused: not a clean scan of a linkless page"
+        assert rc == 2, "every target refused: not a clean scan of a linkless page"
         assert not (env.results / "individual-web").exists()
 
 

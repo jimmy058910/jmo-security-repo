@@ -138,6 +138,18 @@ Bandit remains this repository's own pre-commit hook and lint step; only bandit 
 
 A name that is not in the matrix is a usage error, exit code 2, naming it. That includes the 17 removed tools, whose error says so. In v1.x, `--tools bandit` scanned with nothing and exited 1, and a typo selected nothing without a word.
 
+### A scan that scans nothing exits 2
+
+`jmo scan` and `jmo ci` exit 2, where v1.1.1 exited 1, in three cases where they stop before scanning anything:
+
+- no usable target: none was given, or every one was rejected, such as a `--repo` that does not exist
+- the install prompt was answered with `[3] Cancel scan`
+- `--allow-missing-tools` was given, and none of the requested tools that read the targets is installed
+
+Ctrl-C at the install prompt exits 130, where v1.1.1 exited 1. It is the code Ctrl-C gives during a scan.
+
+A script that treats every non-zero code as a failure needs no change. One that tests for 1 to catch any of these must test for 2, or 130 for Ctrl-C. One that lets 1 through as "findings" now stops on them. A scan where no tool worked on a target exits 1, and so does one with nothing installed and no `--allow-missing-tools`, or one that raised an error. See [Exit Codes](docs/CLI_REFERENCE.md#exit-codes).
+
 ### Every tool gets a row: `scan-timings.json` v4
 
 Each target's `scan-timings.json` is at `schema_version` 4. It has one row for **every requested tool**, including the ones that did not run. Each row is `ran`, `skipped:<reason>` or `failed:<reason>`, so a tool that was not installed, had nothing to read, or read zero files says so. v2 listed only the tools that ran, and those tools' fields changed:

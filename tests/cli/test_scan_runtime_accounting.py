@@ -768,7 +768,7 @@ class TestPreflightNoLongerDropsTools:
         rc = jmo.cmd_scan(scan_env)
         captured = capsys.readouterr()
 
-        assert rc == 1
+        assert rc == 2
         combined = captured.out + captured.err
         assert "--allow-missing-tools" in combined
         assert "trufflehog" in combined
@@ -801,7 +801,7 @@ class TestPreflightNoLongerDropsTools:
     def test_a_cancel_at_the_prompt_still_stops(self, scan_env, monkeypatch):
         monkeypatch.setattr(jmo, "_check_scan_tools", lambda args, tools: ([], []))
 
-        assert jmo.cmd_scan(scan_env) == 1
+        assert jmo.cmd_scan(scan_env) == 2
         assert not (Path(scan_env.results_dir) / ".scan_metadata.json").exists()
 
     @pytest.mark.parametrize("how", ["skip-tools", "config", "docker"])

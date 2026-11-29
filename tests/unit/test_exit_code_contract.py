@@ -11,7 +11,7 @@ The contract is now written down, and this exercises it:
 
     0  success
     1  ran, and the answer is negative (or a runtime error)
-    2  usage error - the command was invoked incorrectly and did not run
+    2  usage error, or nothing to check - the command did not run
 
 Subcommands are taken from the parser, not restated: `MAIN_SUBCOMMANDS` was a
 restated list and had drifted to 13 of the then-20 (#783).
@@ -156,6 +156,34 @@ def test_group_command_without_a_subcommand_is_a_usage_error(group):
     result = _run(group)
     assert result.returncode == 2
     assert "Unknown" in (result.stdout + result.stderr)
+
+
+@pytest.mark.parametrize("command", ["scan", "ci"])
+@pytest.mark.parametrize(
+    ("target", "said"),
+    [
+        ((), "No scan targets provided"),
+        (("--repo", "no-such-directory-xyz"), "Every target was rejected"),
+    ],
+    ids=["no-target", "missing-repo"],
+)
+def test_a_scan_with_no_usable_target_exits_2(command, target, said, tmp_path):
+    """#1703: `jmo scan` gave 1 here and `jmo ci` gave 2 for the same mistake.
+    The message shows the scan itself refused, since a usage error is 2 too."""
+    results = tmp_path / "results"
+    result = _run(
+        command,
+        *target,
+        "--tools",
+        "jmo-native",
+        "--results-dir",
+        str(results),
+        "--history-db",
+        str(tmp_path / "history.db"),
+    )
+    assert result.returncode == 2, result.stderr[-2000:]
+    assert said in result.stderr
+    assert not results.exists()
 
 
 def test_validate_unknown_category_is_a_usage_error():

@@ -787,14 +787,17 @@ class TestScanPreflightAtEOF:
         assert available == []
 
     def test_keyboard_interrupt_still_cancels(self, monkeypatch):
-        """Ctrl-C is a person deciding to stop; EOF is the absence of a person."""
+        """Ctrl-C is a person deciding to stop; EOF is the absence of a person.
+
+        None, where [3] gives an empty list: `cmd_scan` exits 130 for Ctrl-C
+        and 2 for [3] (#1703)."""
 
         def _interrupt(_prompt=""):
             raise KeyboardInterrupt
 
         available, missing = self._call(monkeypatch, isatty=True, on_input=_interrupt)
 
-        assert available == []
+        assert available is None
 
 
 class TestScanPreflightHonoursNonInteractive:
@@ -1017,17 +1020,21 @@ class TestScanExitsNonZeroWhenNothingWasScanned:
     cmd_scan returned 0 whenever discovery came up empty, so a CI gate reported
     success for a scan that never ran. Same call as #788 made for
     `jmo tools check`.
+
+    It is 2 and not 1 (#1703): 1 says a check ran and the answer is negative,
+    and here nothing was checked.
     """
 
     @staticmethod
     def _run(argv):
         """Run cmd_scan with tool pre-flight neutralised.
 
-        cmd_scan bails at `jmo.py:2929` when no requested tool is installed,
-        before discovery ever runs, and returns 1 (silently - #811). On a
-        runner without trufflehog that made the two exit-code tests below pass
-        for entirely the wrong reason: the missing-tool bail also returns
-        non-zero, so they were green while never reaching the code under test.
+        cmd_scan used to bail when no requested tool was installed, before
+        discovery ever ran, and return 1 (silently - #811). On a runner without
+        trufflehog that made the two exit-code tests below pass for entirely
+        the wrong reason: they were green while never reaching the code under
+        test. The missing-tool exit now comes after discovery and returns the
+        same 2 as these, so the code alone still cannot tell them apart.
         Pinning the pre-flight keeps these tests about target discovery.
         """
         from scripts.cli.jmo import cmd_scan, parse_args
@@ -1055,7 +1062,7 @@ class TestScanExitsNonZeroWhenNothingWasScanned:
                 "--no-store-history",
             ]
         )
-        assert rc != 0, "a scan that scanned nothing reported success"
+        assert rc == 2, "nothing was scanned, so 2: neither success nor 1"
         # Asserting the exit code alone is not enough: several earlier bail-outs
         # also return non-zero, so this must confirm it failed *here* (#811).
         assert "Every target was rejected" in capsys.readouterr().err
@@ -1072,7 +1079,7 @@ class TestScanExitsNonZeroWhenNothingWasScanned:
                 "--no-store-history",
             ]
         )
-        assert rc != 0
+        assert rc == 2
         # Asking for nothing stays a distinct message from asking for something
         # that does not exist.
         assert "No scan targets provided" in capsys.readouterr().err

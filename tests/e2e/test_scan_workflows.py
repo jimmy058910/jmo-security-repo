@@ -252,8 +252,8 @@ def test_scan_workflow(
     rc, stdout, stderr, results_dir = jmo_scan_runner(args)
 
     # Exit code 0 (no findings) or 1 (findings found) are success
-    # Exit code 2+ means error. A scan that rejected every target also exits 1;
-    # the validators catch it through meta.target_count.
+    # Exit code 2+ means error; 2 is also a scan that scanned nothing, such as
+    # one whose every target was rejected.
     assert rc in (0, 1), (
         f"Test {test_id} ({desc}) failed with exit code {rc}.\nstderr: {stderr[:500]}"
     )

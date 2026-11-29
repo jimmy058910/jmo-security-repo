@@ -449,7 +449,10 @@ def test_dest_with_tsv_is_not_refused(tmp_path, capsys, monkeypatch):
 
     err = capsys.readouterr().err
     assert "--dest only applies to --tsv" not in err
-    assert rc == 1, "every row refused: a target failure, not a usage error"
+    # The refusal above exits 2 as well (#1703), so the message is what shows
+    # this got as far as its rows.
+    assert "Every target was rejected" in err
+    assert rc == 2
 
 
 def test_the_e2e_comma_form_now_selects_both_tools():

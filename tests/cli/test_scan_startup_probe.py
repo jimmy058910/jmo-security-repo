@@ -16,7 +16,7 @@ from __future__ import annotations
 import sys
 import types
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -98,15 +98,42 @@ def test_nothing_that_can_run_here_is_installed(scan) -> None:
     rc = scan.run(
         "--repo", str(scan.project), "--tools", "trivy", "zap", "--allow-missing-tools"
     )
-    assert rc == 1
+    assert rc == 2
     assert "zap" not in scan.asked
 
 
 def test_no_target_means_no_question(scan, tmp_path) -> None:
     """A target that does not exist is refused before any tool is asked."""
     rc = scan.run("--repo", str(tmp_path / "typo"), "--tools", "trivy")
-    assert rc == 1
+    assert rc == 2
     assert scan.asked == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [("3", 2), (KeyboardInterrupt, 130)],
+    ids=["choice-3", "ctrl-c"],
+)
+def test_stopping_at_the_install_prompt(
+    scan, tmp_path, monkeypatch, answer, code
+) -> None:
+    """Both ways to stop, through the real pre-flight and `cmd_scan` (#1703).
+
+    `[3]` is an answer, and nothing was scanned: 2. Ctrl-C exits 130, as it
+    does during a scan. Neither writes anything."""
+    scan.missing.add("trivy")
+    for name in ("CI", "JMO_NON_INTERACTIVE", "DOCKER_CONTAINER"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(jmo, "stream_is_tty", lambda _stream: True)
+    monkeypatch.setattr(jmo, "_check_first_run", lambda: False)
+    prompt = MagicMock(side_effect=[answer])
+    monkeypatch.setattr("builtins.input", prompt)
+
+    rc = scan.run("--repo", str(scan.project), "--tools", "trivy", "hadolint")
+
+    assert rc == code
+    assert prompt.call_count == 1, "the install prompt was never asked"
+    assert not (tmp_path / "results").exists()
 
 
 def test_the_scan_gives_ctrl_c_back_when_it_ends(scan) -> None:
