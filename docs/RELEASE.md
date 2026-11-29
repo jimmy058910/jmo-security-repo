@@ -822,7 +822,7 @@ docker run --rm --platform linux/amd64 jmogaming/jmo-security:latest --help
 
 **Problem:** Tests fail in CI but pass locally
 
-- **Solution:** Check matrix differences (Ubuntu vs macOS, Python 3.12 vs 3.13)
+- **Solution:** Check matrix differences (Ubuntu vs macOS, Python 3.12 vs 3.13 vs 3.14)
 - **Check:** Run `make test` with different Python versions locally
 
 **Problem:** Coverage below 85%

@@ -42,6 +42,7 @@ import yaml
 
 from scripts.core import osv_database, rule_bundle
 from scripts.core.scan_timings import Reason
+from scripts.core.stat_probe import probe_exists
 
 logger = logging.getLogger(__name__)
 
@@ -330,11 +331,12 @@ def read_history(root: Path) -> tuple[bool, str]:
       worktree whose gitdir is not mounted). gitleaks' git mode then exits 0
       with "0 commits scanned", and its row read `ran` (measured).
 
-    `.git` is a file in a worktree or a submodule. Python 3.12 raises from
-    `exists()` where 3.11 returned False (#1163), hence the guard.
+    `.git` is a file in a worktree or a submodule. A root that cannot be
+    searched is not one with no `.git`, so it is named too; Python 3.14's
+    `exists()` returns False for both (#1747), hence `probe_exists`.
     """
     try:
-        if not (Path(root) / ".git").exists():
+        if not probe_exists(Path(root) / ".git"):
             return False, ""
     except OSError as exc:
         return False, f"its .git could not be checked: {exc}"

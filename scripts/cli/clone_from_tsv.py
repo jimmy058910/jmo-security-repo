@@ -21,6 +21,7 @@ import re
 import subprocess  # nosec B404 - this module intentionally shells out to git
 from pathlib import Path
 
+from scripts.core.stat_probe import probe_exists
 from scripts.core.tool_runner import run_bounded
 
 logger = logging.getLogger(__name__)
@@ -223,7 +224,7 @@ def clone_or_update(url: str, dest_root: Path) -> tuple[Path | None, str | None]
     # One row must never end the scan: every filesystem call here can raise
     # (a --dest that is a file, a folder name Windows refuses, no permission).
     try:
-        exists = target.exists()
+        exists = probe_exists(target)
     except OSError as exc:
         return None, f"cannot be read: {exc}"
     if exists:

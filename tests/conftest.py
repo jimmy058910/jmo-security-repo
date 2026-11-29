@@ -13,12 +13,14 @@ import os
 import re
 import shutil
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import uuid
 from collections.abc import Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -196,6 +198,30 @@ skip_on_linux = pytest.mark.skipif(IS_LINUX, reason="Test not applicable on Linu
 skip_on_macos = pytest.mark.skipif(IS_MACOS, reason="Test not applicable on macOS")
 windows_only = pytest.mark.skipif(not IS_WINDOWS, reason="Windows-only test")
 unix_only = pytest.mark.skipif(IS_WINDOWS, reason="Unix-only test (Linux/macOS)")
+
+# For a test that takes real permissions away (`path_mode`). Patching a `Path`
+# method to raise shows what JMo does with an error, not that Python raises it:
+# 3.14's `exists()`, `is_dir()` and `is_file()` return False instead, and the
+# tests that patched them passed on it (#1747).
+needs_permissions = pytest.mark.skipif(
+    IS_WINDOWS or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="needs directory permissions: not on Windows, and root bypasses them",
+)
+
+
+@contextmanager
+def path_mode(path: Path, mode: int):
+    """Give `path` this mode, then its own back, so pytest can clean it up.
+
+    0o000 can be neither listed nor searched. 0o400 can be listed and not
+    searched: `iterdir()` works, and every check of an entry fails.
+    """
+    before = stat.S_IMODE(path.stat().st_mode)
+    os.chmod(path, mode)
+    try:
+        yield path
+    finally:
+        os.chmod(path, before)
 
 
 # ============================================================================

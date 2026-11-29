@@ -54,6 +54,7 @@ from scripts.core.secret_output_redaction import (
     has_unfinished_pass,
     redact_secret_outputs,
 )
+from scripts.core.stat_probe import probe_exists, probe_is_dir
 from scripts.core.tool_diagnostics import (
     ToolDiagnostic,
     extract_tool_diagnostics,
@@ -394,9 +395,9 @@ def collect_tool_diagnostics(results_dir: Path) -> list[ToolDiagnostic]:
     out: list[ToolDiagnostic] = []
 
     for target_dir in _target_dirs(results_dir):
-        if not target_dir.exists():
+        if not probe_exists(target_dir):
             continue
-        for target in sorted(p for p in target_dir.iterdir() if p.is_dir()):
+        for target in sorted(p for p in target_dir.iterdir() if probe_is_dir(p)):
             # Debug: `gather_results` says what it leaves out, once.
             for tool_output in _outputs_of_this_scan(target, logger.debug):
                 adapter_name = loader._tool_to_adapter_name(tool_of_output(tool_output))
@@ -658,6 +659,13 @@ def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]
 
 
 def gather_results(results_dir: Path) -> list[dict[str, Any]]:
+    """Every finding in the outputs this scan's tools wrote.
+
+    Raises OSError when a results folder, or a target's folder in it, cannot be
+    checked. Python 3.14's `is_dir()` and `exists()` return False there, which
+    left every target out: `jmo report --fail-on HIGH` wrote 0 findings and
+    exited 0 (#1747).
+    """
     findings: list[dict[str, Any]] = []
 
     # Get lazy-loading registry and loader for tool name normalization
@@ -703,18 +711,18 @@ def gather_results(results_dir: Path) -> list[dict[str, Any]]:
     redact_secret_outputs(
         path
         for target_dir in target_dirs
-        if target_dir.is_dir()
-        for target in sorted(p for p in target_dir.iterdir() if p.is_dir())
+        if probe_is_dir(target_dir)
+        for target in sorted(p for p in target_dir.iterdir() if probe_is_dir(p))
         if has_unfinished_pass(target)
         for path in sorted(target.glob("*.json"))
     )
 
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
         for target_dir in target_dirs:
-            if not target_dir.exists():
+            if not probe_exists(target_dir):
                 continue
 
-            for target in sorted(p for p in target_dir.iterdir() if p.is_dir()):
+            for target in sorted(p for p in target_dir.iterdir() if probe_is_dir(p)):
                 # Discover the tool outputs this scan produced, through the
                 # plugin registry
                 for tool_output in _outputs_of_this_scan(target, logger.warning):
@@ -773,8 +781,8 @@ def gather_results(results_dir: Path) -> list[dict[str, Any]]:
     redact_secret_outputs(
         path
         for target_dir in target_dirs
-        if target_dir.is_dir()
-        for target in sorted(p for p in target_dir.iterdir() if p.is_dir())
+        if probe_is_dir(target_dir)
+        for target in sorted(p for p in target_dir.iterdir() if probe_is_dir(p))
         for path in sorted(target.glob("*.json"))
     )
 

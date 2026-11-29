@@ -30,7 +30,12 @@ from scripts.cli.clone_from_tsv import (
     run,
 )
 from tests.cli.conftest import REMOTE_URL, commit, git
-from tests.conftest import IS_WINDOWS, skip_on_windows
+from tests.conftest import (
+    IS_WINDOWS,
+    needs_permissions,
+    path_mode,
+    skip_on_windows,
+)
 
 
 class TestRun:
@@ -549,6 +554,23 @@ class TestOneRowNeverEndsTheScan:
 
         assert repo is None
         assert why
+
+    @needs_permissions
+    def test_an_existing_clone_that_cannot_be_checked_is_not_cloned_over(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """Real permissions: Python 3.14's `exists()` returns False here, and
+        the row went on to `git clone` over a clone that may be there (#1747)."""
+        owner = tmp_path / "dest" / clone_mod._folder(REMOTE_URL)[0]
+        (owner / clone_mod._folder(REMOTE_URL)[1]).mkdir(parents=True)
+        calls = _spy(monkeypatch, execute=False)
+
+        with path_mode(owner, 0o000):
+            repo, why = clone_or_update(REMOTE_URL, tmp_path / "dest")
+
+        assert repo is None
+        assert why and why.startswith("cannot be read: "), why
+        assert calls == []
 
 
 class TestRowsAreUntrusted:

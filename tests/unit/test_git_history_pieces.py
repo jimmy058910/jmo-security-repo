@@ -32,7 +32,7 @@ from scripts.core.normalize_and_report import (
 )
 from scripts.core.tool_descriptors import read_history
 from scripts.core.tool_runner import ToolResult
-from tests.conftest import git_commit_all
+from tests.conftest import git_commit_all, needs_permissions, path_mode
 
 # A made-up value: these tests never need a real-looking secret.
 SECRET = "not-a-secret-7f3a9c"
@@ -295,8 +295,9 @@ class TestReadHistory:
         assert read_history(tmp_path) == (False, "")
 
     def test_a_git_directory_that_cannot_be_checked_is_not_read(self, tmp_path) -> None:
-        """Python 3.12 raises PermissionError from `exists()` where 3.11
-        returned False (#1163): the tree is still scanned, history is not."""
+        """The tree is still scanned, history is not, and the reason is given.
+        The error is faked, so this runs on Windows too; the next test shows
+        that a real one arrives."""
         from unittest.mock import patch
 
         (tmp_path / ".git").mkdir()
@@ -304,11 +305,28 @@ class TestReadHistory:
         def denied(self, *args, **kwargs):
             raise PermissionError(13, "denied", str(self))
 
-        # Patched only around the read: the suite's guards call exists() too.
-        with patch.object(Path, "exists", denied):
+        # Patched only around the read: the suite's guards call stat() too.
+        with patch.object(Path, "stat", denied):
             readable, why = read_history(tmp_path)
         assert readable is False
-        assert why
+        assert why.startswith("its .git could not be checked: "), why
+
+    @needs_permissions
+    @pytest.mark.parametrize("mode", [0o000, 0o400], ids=["000", "400"])
+    def test_a_root_that_cannot_be_searched_says_history_was_not_read(
+        self, tmp_path, mode
+    ) -> None:
+        """Real permissions: Python 3.14's `exists()` returns False here, which
+        reads as "no `.git` at all" and said nothing (#1747). A secret that was
+        committed and later removed is then missing with no warning."""
+        repo = tmp_path / "repo"
+        (repo / ".git").mkdir(parents=True)
+
+        with path_mode(repo, mode):
+            readable, why = read_history(repo)
+
+        assert readable is False
+        assert why.startswith("its .git could not be checked: "), why
 
 
 def test_the_golden_generator_never_writes_the_digest(tmp_path) -> None:

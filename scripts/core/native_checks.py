@@ -81,6 +81,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from scripts.core.stat_probe import probe_is_dir
 from scripts.core.tool_descriptors import VENDORED_DIRS
 
 EXIT_CLEAN = 0
@@ -737,9 +738,13 @@ def migration_files(root: Path) -> list[Path]:
     """The migrations the RLS checks read: the `*.sql` directly in the root's
     `supabase/migrations`, in filename order. The filesystem decides letter
     case (`Supabase/Migrations` and `init.SQL` count on Windows, not on
-    Linux). Public: the row's trigger asks it the same question."""
+    Linux). Public: the row's trigger asks it the same question.
+
+    Raises OSError where it cannot look: the trigger then runs the row, and the
+    row fails. Python 3.14's `is_dir()` returns False there, which skipped it
+    (#1747)."""
     mig_dir = root / MIGRATIONS_DIR
-    if not mig_dir.is_dir():
+    if not probe_is_dir(mig_dir):
         return []
     return sorted(mig_dir.glob("*.sql"))
 

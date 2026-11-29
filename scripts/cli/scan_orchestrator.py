@@ -34,6 +34,7 @@ from scripts.core.scan_timings import (
     ToolRun,
     write_scan_timings,
 )
+from scripts.core.stat_probe import probe_exists, probe_is_dir, probe_is_file
 from scripts.core.tool_registry import TOOL_SCAN_TYPES
 from scripts.core.validation import validate_container_image, validate_url
 
@@ -92,26 +93,24 @@ def _unreadable(exc: OSError | UnicodeDecodeError, offset: int = 0) -> str:
     return f"cannot be read: {detail}"
 
 
-def _probe(check: Callable[[], bool], missing: str) -> str | None:
-    """Run one filesystem predicate, answering why the target is unusable.
+def _probe(check: Callable[[Path], bool], path: Path, missing: str) -> str | None:
+    """Run one filesystem check on `path`, answering why it is unusable.
 
-    ``Path.exists()`` is not total. Through 3.11 it swallowed every ``OSError``
-    from the underlying ``stat`` and answered ``False``; 3.12 narrowed that to
-    ``ValueError``, so ``PermissionError`` propagates. Discovery called it
-    unguarded, so a path the process may not stat produced a traceback and exit
-    1 instead of a scan or a legible refusal -- which is what every user
-    bind-mounting a directory owned by another uid got from the shipped v1.1.0
-    image (#1163).
+    ``check`` is one of ``stat_probe``'s, never a ``Path`` method. On a path the
+    process may not stat, ``Path.exists()`` raises on Python 3.12 and 3.13:
+    discovery did not catch it, so a target in a directory owned by another uid
+    was a traceback and exit 1 in the v1.1.0 image (#1163). On 3.14 it returns
+    ``False``, so the same target was said not to exist (#1747).
 
     Returns ``None`` when the target is usable, else the reason to reject it.
     Chaining with ``or`` therefore stops at the first real problem::
 
-        _probe(base.exists, "directory does not exist") or _probe(
-            base.is_dir, "is not a directory"
+        _probe(probe_exists, base, "directory does not exist") or _probe(
+            probe_is_dir, base, "is not a directory"
         )
     """
     try:
-        return None if check() else missing
+        return None if check(path) else missing
     except OSError as exc:
         return _unreadable(exc)
 
@@ -119,12 +118,14 @@ def _probe(check: Callable[[], bool], missing: str) -> str | None:
 def _probe_children(base: Path) -> tuple[list[Path], str | None]:
     """Subdirectories of ``base``, or why they could not be listed.
 
-    ``iterdir()`` and the ``is_dir()`` on each entry are further syscalls that
-    fail independently of the ``exists()`` that got us here -- a directory can
-    be stattable and still not readable.
+    ``iterdir()`` and the check on each entry are further syscalls that fail
+    independently of the checks that got us here: a directory can be stattable
+    and not listable, or listable and not searchable (mode 0o400). In the
+    second, 3.14's ``is_dir()`` is ``False`` for every entry, so the directory
+    was said to hold none (#1747).
     """
     try:
-        return [p for p in base.iterdir() if p.is_dir()], None
+        return [p for p in base.iterdir() if probe_is_dir(p)], None
     except OSError as exc:
         return [], _unreadable(exc)
 
@@ -662,7 +663,7 @@ class ScanOrchestrator:
                 return repos  # Return empty - path is invalid
 
             p = _user_path(repo_path)
-            why = _probe(p.exists, "path does not exist")
+            why = _probe(probe_exists, p, "path does not exist")
             if why:
                 self._reject("--repo", repo_path, why)
             else:
@@ -679,8 +680,8 @@ class ScanOrchestrator:
                 return repos
 
             base = _user_path(repos_dir_path)
-            why = _probe(base.exists, "directory does not exist") or _probe(
-                base.is_dir, "is not a directory"
+            why = _probe(probe_exists, base, "directory does not exist") or _probe(
+                probe_is_dir, base, "is not a directory"
             )
             if why:
                 self._reject("--repos-dir", repos_dir_path, why)
@@ -698,7 +699,7 @@ class ScanOrchestrator:
         # Targets file (list of repository paths)
         elif getattr(args, "targets", None):
             targets_file = _user_path(args.targets)
-            why = _probe(targets_file.exists, "file does not exist")
+            why = _probe(probe_exists, targets_file, "file does not exist")
             if why:
                 self._reject("--targets", args.targets, why)
             else:
@@ -713,7 +714,9 @@ class ScanOrchestrator:
                             continue
                         listed += 1
                         p = _user_path(line)
-                        entry_why = _probe(p.exists, "listed path does not exist")
+                        entry_why = _probe(
+                            probe_exists, p, "listed path does not exist"
+                        )
                         if entry_why:
                             self._reject("--targets", line, entry_why)
                         else:
@@ -750,7 +753,7 @@ class ScanOrchestrator:
             self._reject("--tsv", tsv, "needs --dest DIR, where to clone the rows")
             return []
         path = _user_path(tsv)
-        why = _probe(path.exists, "file does not exist")
+        why = _probe(probe_exists, path, "file does not exist")
         if why:
             self._reject("--tsv", tsv, why)
             return []
@@ -820,7 +823,7 @@ class ScanOrchestrator:
         # Images file
         if getattr(args, "images_file", None):
             images_file = _user_path(args.images_file)
-            why = _probe(images_file.exists, "file does not exist")
+            why = _probe(probe_exists, images_file, "file does not exist")
             if why:
                 self._reject("--images-file", args.images_file, why)
             else:
@@ -864,7 +867,7 @@ class ScanOrchestrator:
             if not value:
                 continue
             p = _user_path(value)
-            why = _probe(p.exists, "file does not exist")
+            why = _probe(probe_exists, p, "file does not exist")
             if why:
                 self._reject(flag, value, why)
             else:
@@ -896,7 +899,7 @@ class ScanOrchestrator:
         # URLs file
         if getattr(args, "urls_file", None):
             urls_file = _user_path(args.urls_file)
-            why = _probe(urls_file.exists, "file does not exist")
+            why = _probe(probe_exists, urls_file, "file does not exist")
             if why:
                 self._reject("--urls-file", args.urls_file, why)
             else:
@@ -950,8 +953,8 @@ class ScanOrchestrator:
         else:
             path = _user_path(spec)
             resolved = str(path.absolute())
-            why = _probe(path.exists, "spec file does not exist") or _probe(
-                path.is_file, "is not a file"
+            why = _probe(probe_exists, path, "spec file does not exist") or _probe(
+                probe_is_file, path, "is not a file"
             )
         if why:
             self._reject("--api-spec", spec, why)

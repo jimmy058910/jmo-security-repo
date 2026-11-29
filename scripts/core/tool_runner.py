@@ -31,6 +31,7 @@ from typing import Any, Protocol
 from scripts.core.config import RetryConfig
 from scripts.core.exceptions import ToolExecutionException
 from scripts.core.paths import get_isolated_venv_bin
+from scripts.core.stat_probe import probe_exists
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -683,16 +684,16 @@ class ToolRunner:
         nothing. ``output_file=None`` declares that no file is expected at all
         (noseyparker's init/scan phases).
 
-        Returns False when the path cannot be stat'd: on Python 3.12+
-        ``Path.exists()`` propagates ``PermissionError`` rather than returning
-        False (see ``.claude/rules/testing.cross-platform.rules.md``), and an
-        unreadable path is not evidence of absence -- failing open keeps a
-        permissions quirk from reddening an otherwise good scan.
+        Returns False when the path cannot be stat'd: an unreadable path is not
+        evidence of absence, and failing open keeps a permissions quirk from
+        reddening an otherwise good scan. Asked with ``probe_exists``, because
+        Python 3.14's ``Path.exists()`` returns False there, which reads as
+        absent (#1747).
         """
         if tool.output_file is None or tool.capture_stdout:
             return False
         try:
-            return not tool.output_file.exists()
+            return not probe_exists(tool.output_file)
         except OSError:
             return False
 

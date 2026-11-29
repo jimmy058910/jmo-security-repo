@@ -160,7 +160,9 @@ GitHub Actions runners use **UID 1001**. JMo Docker containers run as **`USER jm
 - pytest's `tmp_path` is owned by UID 1001 with mode `0o700` (pytest default).
 - Container code runs as UID 1000, treated as "other" relative to host UID.
 - Without world-rwx bits, the container can't even `stat` mounted files → `EACCES`.
-- **On Python 3.12+, `Path.exists()` propagates `PermissionError`** instead of silently returning False (3.11 behavior). Any code path calling `Path.exists()` on a non-traversable mount crashes.
+- **What `Path.exists()`, `is_dir()` and `is_file()` do then depends on the Python** (measured on 3.12.15, 3.13.5 and 3.14.10). 3.12 and 3.13 raise `PermissionError`, which crashes a caller that does not catch it. 3.14 returns `False`: unreadable reads as missing, and an `except OSError` around the check, or around a call that makes one, never runs. `jmo report --fail-on HIGH` wrote 0 findings and exited 0 that way (#1747). Where the two need different answers, use `scripts/core/stat_probe.py`, which raises on every version.
+- **A directory that lists but cannot be searched (mode `0o400`) is the case that hides.** `iterdir()` works and the check of each entry fails, so on 3.14 `[p for p in d.iterdir() if p.is_dir()]` is empty. With `0o000`, `iterdir()` itself raises on every version.
+- **Test this with real permissions** (`needs_permissions` and `path_mode` in `tests/conftest.py`). A test that patches a `Path` method to raise shows what the code does with an error, not that Python raises one: the ones for these checks passed on 3.14. Keep one for Windows, where `chmod` takes nothing away.
 
 **Fix pattern** for tests that bind-mount pytest `tmp_path`:
 
