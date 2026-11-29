@@ -655,6 +655,27 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **On Python 3.14, the checks below no longer take an unreadable path for a missing one
+  (#1747).**
+  For a path under a directory this user may not search, Python 3.12's and 3.13's
+  `Path.exists()`, `is_dir()` and `is_file()` raise an error, and 3.14's return False. So
+  on 3.14, measured on Linux with real permissions:
+  - `jmo report --fail-on HIGH` wrote 0 findings and exited 0 when a results folder could
+    be listed but not searched. It now ends as on 3.12 and 3.13: exit 1, with a
+    `PermissionError` traceback rather than a clean refusal.
+  - jmo-native skipped Supabase migrations it could not check, and the scan exited 0. The
+    row now fails, and the scan exits 1.
+  - `jmo scan` refused an unreadable target as one that does not exist. It now says
+    `cannot be read: Permission denied` and names the likely cause, a container mount
+    owned by another uid. `--repos-dir` no longer says it has no subdirectories, or scans
+    the rest without a child it could not check.
+  - The warning that git history was not read is back where `.git` could not be checked,
+    a tool whose written output could not be checked no longer fails its row, and a
+    `--tsv` row no longer runs `git clone` over a clone it could not check.
+
+  These now use `scripts/core/stat_probe.py`, which answers on every Python as 3.12 does,
+  so 3.12 and 3.13 behave as before. The nightly cross-platform tests also run on 3.14, on
+  Linux, macOS and Windows.
 - **The documented install keeps Checkov installable (#1695).** On a machine with no
   Python, `uv tool install "jmo-security[yara]"` picks uv's newest, 3.15 today, and
   `jmo tools install` builds Checkov's venv on it, where Checkov 3.4.6's pycares 4.11.0
