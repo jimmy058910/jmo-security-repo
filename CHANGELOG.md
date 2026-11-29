@@ -655,6 +655,34 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A built-in policy is no longer used because your own could not be read.** A policy in
+  `~/.jmo/policies` overrides the built-in one of its name. When JMo could not read that
+  directory, it found no override and evaluated the built-in policy. `jmo report`, `jmo ci`
+  and `jmo policy test` then exited 0 where your policy would have failed them.
+  - Measured on Linux, on Python 3.12 and 3.14, with real permissions and OPA: this happened
+    when `policies/` could not be listed (modes `0000` and `0100`), and when `policies` or
+    `~/.jmo` was a file or a link that did not lead to a directory. On 3.14 it also happened
+    when `~/.jmo` could not be searched. There, on 3.12 and 3.13, `jmo ci` still ends with a
+    traceback and exit 1, and so does `jmo report` on results that hold a tool's output.
+  - A policy JMo cannot read, or cannot tell whether you have, now has no verdict, and the
+    error names the path and the cause, even where the same unreadable `~/.jmo` hides OPA.
+    `jmo report` and `jmo ci` then exit 2 with enforcement on. Without it, they log an error
+    and the exit code does not change. Other policies are evaluated as usual where JMo can
+    tell that nothing unreadable overrides them. A missing `~/.jmo` or `~/.jmo/policies`
+    still means no override. With `policies/` at mode `0100`, your policy is now found by
+    its name and used.
+  - **`jmo policy test`, `validate` and `show` exit 2 for such a policy.** `test` had exited
+    1, the code of a policy that failed, where it found your policy and could not read it.
+    `validate` had called a directory named `zero-secrets.rego` valid. A FIFO in place of a
+    policy made `jmo report` hang.
+  - `jmo policy list` exits 1 when it cannot list your policies. It used to list only the
+    built-in ones and exit 0. `jmo policy install` no longer writes the built-in policy
+    through a broken link of that name unless `--force` is given.
+  - **The wizard's policy menu now uses your policy instead of the built-in one of its
+    name.** It never had, even when yours could be read, so it showed PASSED for a policy
+    that fails in `jmo report`. It still offers only the built-in names.
+
+  See [Overriding a Built-in Policy](docs/POLICY_AS_CODE.md#overriding-a-built-in-policy).
 - **On Python 3.14, the checks below no longer take an unreadable path for a missing one
   (#1747).**
   For a path under a directory this user may not search, Python 3.12's and 3.13's
