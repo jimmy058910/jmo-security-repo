@@ -38,6 +38,7 @@ import pytest
 from scripts.cli import jmo
 from scripts.core import normalize_and_report as nr
 from scripts.core.scan_timings import Reason, State, ToolRun, write_scan_timings
+from tests.conftest import needs_permissions, path_mode
 
 TARGET = "individual-repos/proj"
 
@@ -608,3 +609,46 @@ class TestAResultsDirWrittenByV1x:
         assert [f["tool"]["name"] for f in findings] == ["shellcheck"]
         said = _withheld(caplog)
         assert len(said) == 1 and "trivy" in said[0], said
+
+
+class TestAFolderThatCannotBeChecked:
+    """A results folder that cannot be checked is not one without findings.
+
+    Real permissions, because Python 3.14 changed what `Path` does with them:
+    its `exists()` and `is_dir()` return False where 3.12 and 3.13 raise. The
+    report then left every target out and wrote 0 findings: `jmo report
+    --fail-on HIGH` exited 0 on 3.14 and 1 on 3.12 (#1747).
+    """
+
+    @pytest.fixture
+    def results(self, tmp_path: Path) -> Path:
+        _scan_wrote(tmp_path, {"trivy": _ran("trivy")}, {"trivy.json": _trivy(1)})
+        assert len(nr.gather_results(tmp_path)) == 1, "the fixture reports nothing"
+        return tmp_path
+
+    @needs_permissions
+    @pytest.mark.parametrize("read", [nr.gather_results, nr.collect_tool_diagnostics])
+    @pytest.mark.parametrize("folder", [".", "individual-repos"])
+    def test_one_that_lists_but_cannot_be_searched_is_not_empty(
+        self, results: Path, folder: str, read
+    ) -> None:
+        with path_mode(results / folder, 0o400), pytest.raises(PermissionError):
+            read(results)
+
+    @needs_permissions
+    def test_it_is_what_a_folder_that_cannot_be_listed_already_does(
+        self, results: Path
+    ) -> None:
+        """The control, the same on every Python: listing the folder fails."""
+        with (
+            path_mode(results / "individual-repos", 0o000),
+            pytest.raises(PermissionError),
+        ):
+            nr.gather_results(results)
+
+    def test_a_results_directory_without_target_folders_is_still_empty(
+        self, tmp_path: Path
+    ) -> None:
+        """The negative control: absent is not unreadable."""
+        assert nr.gather_results(tmp_path) == []
+        assert nr.collect_tool_diagnostics(tmp_path) == []
