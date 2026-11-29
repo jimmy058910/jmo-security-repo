@@ -10,10 +10,18 @@ keep the workflow from drifting back.
 
 from __future__ import annotations
 
+import json
 import re
+import shlex
+import subprocess
+import sys
+from importlib import metadata
 from pathlib import Path
 
+import pytest
 import yaml
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MAINTENANCE_YML = REPO_ROOT / ".github" / "workflows" / "maintenance.yml"
@@ -152,3 +160,105 @@ def test_superseded_prs_are_closed_after_the_new_one_opens() -> None:
     close = next(i for i, run in enumerate(runs) if "gh pr close" in run)
 
     assert create < cleanup < close
+
+
+# Runs a script with some installed modules made impossible to import, as they
+# are on a runner that never installed them.
+_RUN_WITHOUT = """
+import json, pathlib, runpy, sys
+
+script, blocked = sys.argv[1], set(json.loads(sys.argv[2]))
+
+
+class NotInstalled:
+    def find_spec(self, name, path=None, target=None):
+        if name.partition(".")[0] in blocked:
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+        return None
+
+
+sys.meta_path.insert(0, NotInstalled())
+sys.path[0] = str(pathlib.Path(script).parent)
+sys.argv = [script, *sys.argv[3:]]
+runpy.run_path(script, run_name="__main__")
+"""
+
+
+def _pip_installs(job_id: str) -> set[str]:
+    """The packages a job's `pip install` lines name."""
+    return {
+        Requirement(word).name
+        for step in _job_steps(job_id)
+        for args in re.findall(
+            r"^\s*(?:python -m )?pip install (.+)$", step.get("run", ""), re.MULTILINE
+        )
+        for word in shlex.split(args)
+        if not word.startswith("-")
+    }
+
+
+def _modules_missing_with(packages: set[str]) -> set[str]:
+    """Modules installed here that installing only `packages` would not bring."""
+    wanted: set[str] = set()
+    queue = sorted(packages)
+    while queue:
+        name = canonicalize_name(queue.pop())
+        if name in wanted:
+            continue
+        wanted.add(name)
+        try:
+            requires = metadata.requires(name) or []
+        except metadata.PackageNotFoundError:
+            continue
+        queue += [
+            req.name
+            for req in map(Requirement, requires)
+            if req.marker is None or req.marker.evaluate({"extra": ""})
+        ]
+    return {
+        module
+        for module, dists in metadata.packages_distributions().items()
+        if wanted.isdisjoint(map(canonicalize_name, dists))
+    } - {"scripts"}
+
+
+def _sync_dry_run_with(packages: set[str]) -> subprocess.CompletedProcess[str]:
+    """`update_versions.py --sync --dry-run` with only `packages` installed."""
+    return subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _RUN_WITHOUT,
+            str(REPO_ROOT / "scripts" / "dev" / "update_versions.py"),
+            json.dumps(sorted(_modules_missing_with(packages))),
+            "--sync",
+            "--dry-run",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=50,
+    )
+
+
+@pytest.mark.parametrize("job_id", ["auto-update-tools", "check-versions"])
+def test_sync_runs_on_only_what_the_job_installs(job_id: str) -> None:
+    """Each job that runs `--sync` installs every package it imports.
+
+    The Sunday `check-versions` job installed only pyyaml and packaging. #1590
+    made `--sync` import `scripts.core.tool_descriptors`, which needs requests,
+    so from 2026-11-08 the job crashed every week and blamed the Dockerfile. PR
+    CI runs the same command, but with every dependency installed. Only the
+    packages this job names, and what they require, can be imported here.
+    """
+    # The control: with nothing installed the run must fail, or the block is
+    # not working and the assertion below proves nothing.
+    bare = _sync_dry_run_with(set())
+    assert bare.returncode == 2
+    assert "PyYAML not installed" in bare.stderr
+
+    result = _sync_dry_run_with(_pip_installs(job_id))
+
+    assert result.returncode == 0, result.stdout + result.stderr
