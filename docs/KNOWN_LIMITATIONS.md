@@ -278,7 +278,7 @@ That includes JavaScript and TypeScript: `javascript.yaml` holds 176 snapshot
 rules and 1 from GitLab, and `typescript.yaml` holds 18 snapshot rules. GitLab's
 maintained JavaScript set, `rules/lgpl`, is not in the bundle. It is LGPL-3.0,
 and its rules are to be scored one at a time after v2.0.0
-([#1465](https://github.com/jimmy058910/jmo-security-repo/issues/1465)).
+([#1750](https://github.com/jimmy058910/jmo-security-repo/issues/1750)).
 jmo-native runs beside the bundle, but it reads only Next.js, Supabase,
 Firebase and browser LLM keys ([TOOLS.md](TOOLS.md#jmo-native)).
 
