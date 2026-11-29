@@ -374,11 +374,11 @@ def load_config(path: str | None) -> Config:
     if not path:
         return Config()
     p = Path(path)
-    # Python 3.12+ propagates PermissionError (and other OSErrors besides
-    # FileNotFoundError / NotADirectoryError) from Path.exists(). Treat any
-    # OSError on the probe as "config not accessible, use defaults" — this is
-    # consistent with the docstring's "Raises: None" contract and matches the
-    # behavior users got on 3.11-. Breaks when a jmo scan is invoked from a
+    # Python 3.12 and 3.13 propagate PermissionError (and other OSErrors besides
+    # FileNotFoundError / NotADirectoryError) from Path.exists(); 3.14 returns
+    # False. Treat any OSError on the probe as "config not accessible, use
+    # defaults" — this is consistent with the docstring's "Raises: None"
+    # contract. Without it, this breaks when a jmo scan is invoked from a
     # directory the process can't traverse (e.g., Docker bind mount with UID
     # mismatch between host and container). See release.rules.md.
     try:
