@@ -145,6 +145,16 @@ def cmd_policy_list(args: argparse.Namespace) -> int:
     builtin_dir = get_builtin_policies_dir()
     user_dir = get_user_policies_dir()
 
+    # Before OPA is looked for: it may be in the same unreadable ~/.jmo, and
+    # its error then stands for this one.
+    found = UserPolicies(user_dir)
+    exit_code = 0
+    if found.unlisted:
+        # What follows is then not the whole answer: any built-in policy it
+        # lists may be overridden.
+        logger.error(f"User policies could not be listed: {found.unlisted}")
+        exit_code = 1
+
     engine = PolicyEngine()
 
     # Discover builtin policies
@@ -163,7 +173,6 @@ def cmd_policy_list(args: argparse.Namespace) -> int:
 
     # Discover user policies
     user_policies = []
-    found = UserPolicies(user_dir)
     for policy_file in sorted(found.files.values()):
         metadata = engine.get_metadata(policy_file)
         user_policies.append(
@@ -174,12 +183,6 @@ def cmd_policy_list(args: argparse.Namespace) -> int:
                 "source": "user",
             }
         )
-    exit_code = 0
-    if found.list_error is not None:
-        # What follows is then not the whole answer: any built-in policy it
-        # lists may be overridden.
-        logger.error(f"User policies could not be listed: {found.list_error}")
-        exit_code = 1
 
     # Display results
     if not builtin_policies and not user_policies:

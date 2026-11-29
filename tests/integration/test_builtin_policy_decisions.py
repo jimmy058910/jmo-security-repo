@@ -842,7 +842,12 @@ def test_a_readable_user_policy_decides(tmp_path, user_policy, enforce, failed):
 @pytest.mark.parametrize(("enforce", "code"), [(True, 2), (False, 0)])
 @pytest.mark.parametrize(
     ("locked", "mode"),
-    [("policies", 0o000), ("policies", 0o400), ("zero-secrets.rego", 0o000)],
+    [
+        (".jmo", 0o000),
+        ("policies", 0o000),
+        ("policies", 0o400),
+        ("zero-secrets.rego", 0o000),
+    ],
 )
 def test_an_unreadable_user_policy_is_not_replaced_by_the_builtin(
     tmp_path, user_policy, locked, mode, enforce, code
@@ -851,7 +856,7 @@ def test_an_unreadable_user_policy_is_not_replaced_by_the_builtin(
     At the other two `jmo policy test` exited 1, the code of a policy that
     failed, for one that was not evaluated (decided 2026-11-18)."""
     user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
-    path = user_policy if locked == user_policy.name else user_policy.parent
+    path = next(p for p in (user_policy, *user_policy.parents) if p.name == locked)
 
     with path_mode(path, mode):
         assert _gates(tmp_path, enforce) == (code, 2, None)

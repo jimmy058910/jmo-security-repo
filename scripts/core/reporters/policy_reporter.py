@@ -119,8 +119,6 @@ def evaluate_policies(
         builtin_dir = builtin_policies_dir()
     if user_dir is None:
         user_dir = user_policies_dir()
-    engine = PolicyEngine()
-    results = {}
 
     # Discover all available policies
     policies = {}
@@ -130,7 +128,9 @@ def evaluate_policies(
     user_policies = UserPolicies(user_dir)
     policies.update(user_policies.files)  # User policies override builtin
 
-    # Evaluate each requested policy
+    # Find each requested policy, and only then OPA. OPA may be in ~/.jmo too,
+    # and when that cannot be read, "OPA not installed" is not the reason.
+    found: dict[str, Path] = {}
     for policy_name in policy_names:
         try:
             user_policy = user_policies.find(policy_name)
@@ -153,7 +153,14 @@ def evaluate_policies(
                 )
             continue
 
-        policy_path = user_policy or policies[policy_name]
+        found[policy_name] = user_policy or policies[policy_name]
+
+    # Evaluate each policy found
+    results: dict[str, PolicyResult] = {}
+    if not found:
+        return results
+    engine = PolicyEngine()
+    for policy_name, policy_path in found.items():
         try:
             logger.info(f"Evaluating policy: {policy_name}")
             result = engine.evaluate(findings, policy_path)

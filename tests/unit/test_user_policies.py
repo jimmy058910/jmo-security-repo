@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import argparse
 import errno
+import io
 import json
 import os
+import re
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -28,7 +30,7 @@ from scripts.cli.policy_commands import cmd_policy
 from scripts.cli.report_orchestrator import cmd_report
 from scripts.cli.wizard_flows.policy_flow import policy_evaluation_menu
 from scripts.core import policy_engine
-from scripts.core.exceptions import PolicyUnreadableException
+from scripts.core.exceptions import OPANotFoundException, PolicyUnreadableException
 from scripts.core.policy_engine import (
     PolicyResult,
     UserPolicies,
@@ -45,28 +47,34 @@ OVERRIDE = f".jmo/policies/{NAME}.rego"
 
 # --- The states a user's policy can be in ------------------------------------
 
-# State -> (what is unreadable, its mode).
+NO_PERMISSION = os.strerror(errno.EACCES)
+NOT_A_DIRECTORY = os.strerror(errno.ENOTDIR)
+NOT_A_FILE = "the user policy is not a file"
+
+# State -> (what is locked, its mode, the path that then cannot be read).
 LOCKED = {
-    "policies-000": (POLICIES, 0o000),
-    "policies-400": (POLICIES, 0o400),
-    "jmo-000": (JMO, 0o000),
-    "jmo-400": (JMO, 0o400),
-    "file-000": (OVERRIDE, 0o000),
+    "policies-000": (POLICIES, 0o000, POLICIES),
+    "policies-400": (POLICIES, 0o400, OVERRIDE),
+    "jmo-000": (JMO, 0o000, POLICIES),
+    "jmo-400": (JMO, 0o400, POLICIES),
+    "file-000": (OVERRIDE, 0o000, OVERRIDE),
 }
-# State -> (the link, what it points to, why that cannot be read).
+# State -> (the link, what it points to, what is wrong with it).
 LINKS = {
-    "file-broken-link": (OVERRIDE, "gone.rego", errno.ENOENT),
-    "file-looping-link": (OVERRIDE, OVERRIDE, errno.ELOOP),
-    "policies-broken-link": (POLICIES, "unmounted", errno.ENOTDIR),
-    "policies-looping-link": (POLICIES, POLICIES, errno.ELOOP),
-    "jmo-broken-link": (JMO, "unmounted", errno.ENOTDIR),
+    "file-broken-link": (OVERRIDE, "gone.rego", os.strerror(errno.ENOENT)),
+    "file-looping-link": (OVERRIDE, OVERRIDE, os.strerror(errno.ELOOP)),
+    "file-link-to-a-directory": (OVERRIDE, "", NOT_A_FILE),
+    "policies-broken-link": (POLICIES, "unmounted", NOT_A_DIRECTORY),
+    "policies-looping-link": (POLICIES, POLICIES, NOT_A_DIRECTORY),
+    "jmo-broken-link": (JMO, "unmounted", NOT_A_DIRECTORY),
+    "jmo-looping-link": (JMO, JMO, NOT_A_DIRECTORY),
 }
-# State -> what is there, and is neither a directory of policies nor a policy.
+# State -> (what is there, what is wrong with it).
 WRONG_KIND = {
-    "file-is-a-directory": OVERRIDE,
-    "file-is-a-fifo": OVERRIDE,  # reading one waits for a writer, for good
-    "policies-is-a-file": POLICIES,
-    "jmo-is-a-file": JMO,
+    "file-is-a-directory": (OVERRIDE, NOT_A_FILE),
+    "file-is-a-fifo": (OVERRIDE, NOT_A_FILE),  # reading one waits for a writer
+    "policies-is-a-file": (POLICIES, NOT_A_DIRECTORY),
+    "jmo-is-a-file": (JMO, NOT_A_DIRECTORY),
 }
 
 UNREADABLE = [
@@ -97,12 +105,12 @@ def unreadable(state: str, home: Path):
     """Put the user's policy in this state, then make it removable again."""
     if state in LOCKED:
         write_policy(home)
-        path, mode = LOCKED[state]
+        path, mode, _ = LOCKED[state]
         with path_mode(home / path, mode):
             yield
         return
 
-    path = home / (LINKS[state][0] if state in LINKS else WRONG_KIND[state])
+    path = home / (LINKS[state] if state in LINKS else WRONG_KIND[state])[0]
     path.parent.mkdir(parents=True, exist_ok=True)
     if state in LINKS:
         path.symlink_to(home / LINKS[state][1])
@@ -116,15 +124,18 @@ def unreadable(state: str, home: Path):
 
 
 def assert_names_the_cause(state: str, home: Path, message: str) -> None:
+    """The message ends with what is wrong and that path, not one near it."""
     if state in LOCKED:
-        assert os.strerror(errno.EACCES) in message, message
+        expected = f"{NO_PERMISSION}: {home / LOCKED[state][2]}"
     elif state in LINKS:
-        link, target, why = LINKS[state]
-        assert os.strerror(why) in message, message
-        assert f"{home / link} (a link to {home / target})" in message, message
-    # Windows words these two its own way, and names a different one of the
-    # two directories: the path they share is in both.
-    assert str(home / JMO) in message, message
+        link, target, problem = LINKS[state]
+        expected = f"{problem}: {home / link} (a link to {home / target})"
+    else:
+        path, problem = WRONG_KIND[state]
+        expected = f"{problem}: {home / path}"
+    assert re.search(re.escape(expected) + "$", message, re.MULTILINE), (
+        f"{expected!r} does not end a line of {message!r}"
+    )
 
 
 # --- A home of its own, and a stand-in for OPA -------------------------------
@@ -333,11 +344,17 @@ def test_a_broken_link_is_an_override_where_only_its_name_can_be_asked_for(
 
 
 @needs_permissions
-@pytest.mark.parametrize("name", ["../outside", "./zero-secrets", "policies/../x"])
+@pytest.mark.parametrize(
+    "name", ["../outside", "./zero-secrets", "{home}/.jmo/outside"]
+)
 def test_a_name_never_reaches_outside_the_directory(name, home, engine) -> None:
-    """Asking for one name builds a path from it, where listing compared names."""
+    """Asking for one name builds a path from it, where listing compared names.
+    Each of these is the path of a file that is there."""
     write_policy(home)
-    (home / JMO / "outside.rego").write_text("package x\n", encoding="utf-8")
+    outside = home / JMO / "outside.rego"
+    outside.write_text("package x\n", encoding="utf-8")
+    name = name.format(home=home)
+    assert (home / POLICIES / f"{name}.rego").exists()
     failures: dict[str, str] = {}
 
     with path_mode(home / POLICIES, 0o100):
@@ -347,38 +364,137 @@ def test_a_name_never_reaches_outside_the_directory(name, home, engine) -> None:
     assert failures[name].startswith("no such policy"), failures
 
 
+@needs_permissions
+@pytest.mark.parametrize("name", ["a\0b", "a\ud800b"], ids=["nul", "surrogate"])
+@pytest.mark.parametrize("mode", [0o000, 0o100, 0o700], ids=["000", "100", "700"])
+def test_a_name_no_file_can_have_is_not_the_users(mode, name, home) -> None:
+    """Asking for one raises ValueError, not OSError. Here and not through
+    `evaluate_policies`, which logs the name: a captured surrogate crashes the
+    xdist worker that reports it."""
+    write_policy(home)
+
+    with path_mode(home / POLICIES, mode):
+        assert UserPolicies(home / POLICIES).find(name) is None
+
+
+@needs_permissions
+def test_a_name_no_file_can_have_leaves_other_results_alone(home, engine) -> None:
+    """Its ValueError took the result of a policy that had failed with it."""
+    override = write_policy(home)
+    failures: dict[str, str] = {}
+
+    with path_mode(home / POLICIES, 0o100):
+        results = evaluate_policies([], [NAME, "a\0b"], failures=failures)
+
+    assert engine.evaluated == [override]
+    assert results[NAME].passed is False
+    assert failures["a\0b"].startswith("no such policy"), failures
+
+
+def test_a_home_that_is_not_a_directory_has_no_override(home, engine) -> None:
+    """`HOME=/dev/null`, as a service account may have: nothing can be there."""
+    home.rmdir()
+    home.write_bytes(b"")
+
+    evaluate_policies([], [NAME])
+
+    assert engine.evaluated == [BUILTIN]
+
+
+@skip_on_windows
+def test_a_home_that_is_a_broken_link_may_have_one(home, engine) -> None:
+    home.rmdir()
+    home.symlink_to(home.with_name("unmounted"))
+    failures: dict[str, str] = {}
+
+    evaluate_policies([], [NAME], failures=failures)
+
+    assert engine.evaluated == []
+    assert failures[NAME].endswith(
+        f"{home} (a link to {home.with_name('unmounted')})"
+    ), failures
+
+
+def _fake_os(monkeypatch, **replaced) -> None:
+    """Change what `policy_engine` alone sees of `os`."""
+    fake = SimpleNamespace(**{**vars(os), **replaced})
+    monkeypatch.setattr(policy_engine, "os", fake)
+
+
+def _listdir_finds_nothing(path):
+    raise FileNotFoundError(errno.ENOENT, "cannot find the path", str(path))
+
+
 def test_a_file_in_place_of_jmo_is_not_a_missing_directory_on_windows(
     home, monkeypatch
 ) -> None:
     """There, listing `file/policies` is FileNotFoundError, as if it were
     missing: POSIX has NotADirectoryError for it."""
     (home / JMO).write_text("", encoding="utf-8")
-
-    def listdir(path):
-        raise FileNotFoundError(errno.ENOENT, "cannot find the path", str(path))
-
-    monkeypatch.setattr(
-        policy_engine, "os", SimpleNamespace(**{**vars(os), "listdir": listdir})
-    )
+    _fake_os(monkeypatch, listdir=_listdir_finds_nothing)
 
     with pytest.raises(PolicyUnreadableException, match="cannot tell") as raised:
         UserPolicies(home / POLICIES).find(NAME)
-    assert str(home / JMO) in str(raised.value)
+    assert str(raised.value).endswith(f"{NOT_A_DIRECTORY}: {home / JMO}")
+
+
+def test_a_directory_listed_as_missing_and_then_there_is_unknown(
+    home, monkeypatch
+) -> None:
+    """Replaced between the two looks, so neither is the answer."""
+    write_policy(home)
+    _fake_os(monkeypatch, listdir=_listdir_finds_nothing)
+
+    with pytest.raises(PolicyUnreadableException, match="cannot tell"):
+        UserPolicies(home / POLICIES).find(NAME)
+
+
+def test_a_drive_that_cannot_be_reached_is_unknown(home, monkeypatch) -> None:
+    """A Windows home on one: not even its root is there."""
+    path = SimpleNamespace(**{**vars(os.path), "lexists": lambda p: False})
+    _fake_os(monkeypatch, listdir=_listdir_finds_nothing, path=path)
+
+    with pytest.raises(PolicyUnreadableException, match="cannot tell"):
+        UserPolicies(home / POLICIES).find(NAME)
+
+
+@pytest.mark.parametrize("state", UNLISTABLE)
+def test_opa_is_not_blamed_for_an_unreadable_user_policy(
+    state, tmp_path, home, monkeypatch, caplog
+) -> None:
+    """`jmo tools install opa` puts it in ~/.jmo too, so what hides the user's
+    policies can hide OPA, and only "OPA not installed" was said."""
+
+    def no_opa():
+        raise OPANotFoundException()
+
+    for module in ("core.reporters.policy_reporter", "cli.policy_commands"):
+        monkeypatch.setattr(f"scripts.{module}.PolicyEngine", no_opa)
+
+    with unreadable(state, home):
+        failures: dict[str, str] = {}
+        assert evaluate_policies([], [NAME], failures=failures) == {}
+        assert_names_the_cause(state, home, failures[NAME])
+
+        caplog.clear()
+        assert policy("list", tmp_path) == 1
+        assert_names_the_cause(state, home, caplog.text)
 
 
 def test_a_failed_read_is_reported_with_its_path(home, monkeypatch) -> None:
     """The OSError of a read that fails after the file opened names no path."""
     override = write_policy(home)
 
-    def read_bytes(self):
-        raise OSError(errno.EIO, os.strerror(errno.EIO))
+    class Unreadable(io.BytesIO):
+        def read(self, size=-1):
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
 
     # Undone before the test ends: conftest's guards read files with it too.
     with (
         monkeypatch.context() as patched,
         pytest.raises(PolicyUnreadableException) as raised,
     ):
-        patched.setattr(Path, "read_bytes", read_bytes)
+        patched.setattr(Path, "open", lambda self, mode: Unreadable())
         UserPolicies(home / POLICIES).find(NAME)
     assert f"{os.strerror(errno.EIO)}: {override}" in str(raised.value)
 
@@ -538,7 +654,7 @@ def test_policy_list_says_it_could_not_list_the_user_policies(
     assert code == 1
     assert NAME in capsys.readouterr().out
     assert "User policies could not be listed" in caplog.text
-    assert str(home / JMO) in caplog.text
+    assert_names_the_cause(state, home, caplog.text)
 
 
 @skip_on_windows
