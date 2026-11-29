@@ -20,6 +20,7 @@ from scripts.core.tool_runner import (
     ToolRunner,
     run_tools,
 )
+from tests.conftest import needs_permissions, path_mode
 
 TOOL_RUNNER_SOURCE = (
     Path(__file__).resolve().parents[2] / "scripts" / "core" / "tool_runner.py"
@@ -1248,10 +1249,10 @@ class TestDeclaredOutputFile:
     def test_unstattable_output_file_fails_open(self, tmp_path: Path):
         """An unreadable path is not evidence of absence.
 
-        Python 3.12 made `Path.exists()` propagate `PermissionError` instead of
-        returning False (see .claude/rules/testing.cross-platform.rules.md).
         A permissions quirk on a bind mount must not redden an otherwise good
-        scan, and must certainly not raise out of run_tool.
+        scan, and must certainly not raise out of run_tool. This gives it the
+        error on any Python, Windows included; the next test shows that a real
+        one arrives.
         """
         out = tmp_path / "unstattable.json"
         tool = ToolDefinition(
@@ -1261,17 +1262,52 @@ class TestDeclaredOutputFile:
             capture_stdout=False,
         )
 
+        real_stat = Path.stat
+        asked: list[Path] = []
+
+        def denied(self, **kwargs):
+            if self == out:
+                asked.append(self)
+                raise PermissionError(13, "EACCES on bind mount")
+            return real_stat(self, **kwargs)
+
         runner = ToolRunner([tool])
         with (
             patch(
                 "scripts.core.tool_runner._run_bounded",
                 return_value=self._ok_subprocess(0),
             ),
-            patch.object(
-                Path, "exists", side_effect=PermissionError("EACCES on bind mount")
-            ),
+            patch.object(Path, "stat", denied),
         ):
             result = runner.run_tool(tool)
+
+        assert asked, "the run never looked for its output, so this proves nothing"
+        assert result.status == "success"
+
+    @needs_permissions
+    def test_an_output_in_a_folder_that_cannot_be_searched_fails_open(
+        self, tmp_path: Path
+    ):
+        """The same with real permissions: Python 3.14's `exists()` returns
+        False here, which failed a run that had written its output (#1747)."""
+        out = tmp_path / "out" / "mounted.json"
+        out.parent.mkdir()
+        out.write_bytes(b"{}")
+        tool = ToolDefinition(
+            name="mounted",
+            command=["mounted", "-o", str(out)],
+            output_file=out,
+            capture_stdout=False,
+        )
+
+        with (
+            patch(
+                "scripts.core.tool_runner._run_bounded",
+                return_value=self._ok_subprocess(0),
+            ),
+            path_mode(out.parent, 0o000),
+        ):
+            result = ToolRunner([tool]).run_tool(tool)
 
         assert result.status == "success"
 

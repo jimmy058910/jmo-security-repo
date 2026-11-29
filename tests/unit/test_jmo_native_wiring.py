@@ -38,6 +38,7 @@ from scripts.core.tool_descriptors import (
 )
 from scripts.core.tool_registry import BUILTIN_TOOLS, ToolRegistry
 from scripts.core.tool_utils import find_tool
+from tests.conftest import needs_permissions, path_mode
 from tests.unit.test_native_checks import FIXTURE, _readme_expected_triples
 
 TOOL = "jmo-native"
@@ -221,6 +222,27 @@ class TestTrigger:
 
         assert rc in (0, 1)
         assert (_trigger(repo) is None) == (rc == 1), rel
+
+    @needs_permissions
+    def test_migrations_that_cannot_be_checked_run_the_row_and_fail_it(
+        self, tmp_path, capsys
+    ):
+        """Both halves, with real permissions. Python 3.14's `is_dir()` returns
+        False here, so the row read `skipped` and the scan exited 0 (#1747); a
+        fix to the trigger alone gives a row that runs, reads no migration and
+        exits 0."""
+        repo = tmp_path / "repo"
+        _plant(repo, "supabase/migrations/1.sql", _SQL)
+
+        with path_mode(repo / "supabase", 0o000):
+            trigger = _trigger(repo)
+            rc = native_checks.main(
+                ["--target", str(repo), "--output", str(tmp_path / "o.sarif")]
+            )
+
+        assert trigger is None
+        assert rc == native_checks.EXIT_ERROR
+        assert "nothing was scanned" in capsys.readouterr().err
 
 
 # --- built in -----------------------------------------------------------------

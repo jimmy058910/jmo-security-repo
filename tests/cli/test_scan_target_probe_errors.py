@@ -1,51 +1,48 @@
-"""A filesystem probe on a user-supplied target must not crash the scan (#1163).
+"""A filesystem probe on a user-supplied target must not crash the scan (#1163),
+nor call an unreadable path a missing one (#1747).
 
-``Path.exists()`` is not a total function. Through Python 3.11 it swallowed
-every ``OSError`` from the underlying ``stat`` and answered ``False``; 3.12
-narrowed that to ``ValueError`` only, so ``PermissionError`` now *propagates*.
-Nothing in target discovery guarded for it, so a path the process may not stat
-produced an unhandled traceback and exit 1 instead of either a scan or a
-legible refusal.
+``Path.exists()``, ``is_dir()`` and ``is_file()`` depend on the Python. For a
+path the process may not stat they raise ``PermissionError`` on 3.12 and 3.13,
+and return ``False`` on 3.14. Nothing in target discovery caught the error, so
+on 3.12 such a path was an unhandled traceback and exit 1 instead of a legible
+refusal. Once it was caught, 3.14 stopped raising it, and the refusal said
+"path does not exist". Discovery now asks ``scripts.core.stat_probe``, which
+raises on every Python.
 
 That is not a CI artifact. The published images run as ``USER jmo`` (uid 1000);
 a user who bind-mounts a host directory owned by any other uid -- the default
-for essentially every non-root host account -- hits it on the first run. It
+for essentially every non-root host account -- can hit it on the first run. It
 shipped in v1.1.0.
 
-The same shape appears at thirteen places in ``scan_orchestrator``: eight
-``exists()`` probes, ``is_dir()`` and ``iterdir()`` on ``--repos-dir``, and the
-three ``read_text()`` calls that consume a list file. A path the process cannot
-stat is a path it cannot read, so the read side fails the same way from the
-same cause. Fixing one flag is what makes the next one of these get filed, so
-all thirteen go through the helpers and
-``test_no_discovery_method_probes_the_filesystem_directly`` fails when a
-fourteenth appears.
+The same shape appears all over ``scan_orchestrator``: the existence checks,
+the ``is_dir()``/``is_file()`` checks, ``iterdir()`` on ``--repos-dir`` with
+the check on each child, and the reads of a list file. A path the process
+cannot stat is a path it cannot read, so the read side fails the same way from
+the same cause. Fixing one flag is what makes the next one of these get filed,
+so all of them go through the helpers, and
+``test_no_discovery_method_probes_the_filesystem_directly`` fails when one
+does not.
+
+The tests marked ``needs_permissions`` take real permissions away. They are the
+ones that see what Python does; the patched ones give the code an error on any
+Python, show only what it does with it, and run on Windows too.
 
 The discriminator that keeps the fix honest is
-``test_a_missing_path_is_still_reported_as_missing``: swallowing the error and
-calling everything "does not exist" would pass every other test in this file
-while destroying the only signal that tells a typo apart from a mount problem.
+``test_a_missing_path_is_still_reported_as_missing``: calling everything
+unreadable would pass the tests above it while destroying the only signal that
+tells a typo apart from a mount problem.
 """
 
 from __future__ import annotations
 
 import ast
 import inspect
-import os
 from pathlib import Path
 
 import pytest
 
 from scripts.cli.scan_orchestrator import ScanConfig, ScanOrchestrator
-
-skip_as_root = pytest.mark.skipif(
-    hasattr(os, "geteuid") and os.geteuid() == 0,
-    reason="root bypasses the directory permissions this test relies on",
-)
-unix_only = pytest.mark.skipif(
-    os.name == "nt",
-    reason="chmod 0o000 does not deny traversal on Windows",
-)
+from tests.conftest import needs_permissions, path_mode
 
 
 class _Args:
@@ -56,6 +53,8 @@ class _Args:
             "repo": None,
             "repos_dir": None,
             "targets": None,
+            "tsv": None,
+            "dest": None,
             "image": None,
             "images_file": None,
             "url": None,
@@ -80,22 +79,27 @@ def orch(tmp_path):
     )
 
 
-def _raise_on(monkeypatch, target: Path, method: str) -> None:
-    """Make ``Path.<method>`` raise ``PermissionError`` for ``target`` only.
+def _raise_on(monkeypatch, target: Path, method: str, after: int = 0) -> list[str]:
+    """Make ``Path.<method>`` raise ``PermissionError`` for ``target`` only,
+    once it has worked ``after`` times. Returns the calls made on ``target``.
 
-    Patching ``Path.exists`` outright would also break the probes this test is
+    Patching ``Path.stat`` outright would also break the probes this test is
     not about, and would let a fix that simply never probes anything pass. The
     error is what the kernel returns for EACCES; the assertions below are all
     on the orchestrator's own behaviour, never on this patch.
     """
     real = getattr(Path, method)
+    calls: list[str] = []
 
     def fake(self, *a, **kw):
         if self == target:
-            raise PermissionError(13, "Permission denied")
+            calls.append(method)
+            if len(calls) > after:
+                raise PermissionError(13, "Permission denied")
         return real(self, *a, **kw)
 
     monkeypatch.setattr(Path, method, fake)
+    return calls
 
 
 # --------------------------------------------------------------------------
@@ -103,25 +107,23 @@ def _raise_on(monkeypatch, target: Path, method: str) -> None:
 # --------------------------------------------------------------------------
 
 
-@unix_only
-@skip_as_root
+@needs_permissions
 def test_a_path_under_an_unreadable_directory_is_rejected_not_raised(tmp_path, orch):
     """The container's situation, reproduced on the host filesystem.
 
     A directory with no execute bit cannot be traversed, so ``stat`` on
     anything inside it returns EACCES -- which is exactly what a uid-1000
     container gets from a bind mount owned by uid 1001. No mock is involved:
-    pre-fix this call raises ``PermissionError`` out of ``discover_targets``.
+    before #1163 this call raised ``PermissionError`` out of
+    ``discover_targets``, and on Python 3.14 it then read as a missing path
+    (#1747).
     """
     locked = tmp_path / "locked"
     locked.mkdir()
     inner = locked / "repo"
     inner.mkdir()
-    os.chmod(str(locked), 0o000)
-    try:
+    with path_mode(locked, 0o000):
         targets = orch.discover_targets(_Args(repo=str(inner)))
-    finally:
-        os.chmod(str(locked), 0o700)
 
     assert targets.repos == [], "an unreadable path was accepted as a scan target"
     assert targets.rejected, "an unreadable path was dropped without comment"
@@ -143,6 +145,7 @@ PATH_FLAGS = [
     ("repo", "--repo"),
     ("repos_dir", "--repos-dir"),
     ("targets", "--targets"),
+    ("tsv", "--tsv"),
     ("images_file", "--images-file"),
     ("urls_file", "--urls-file"),
     ("api_spec", "--api-spec"),
@@ -159,22 +162,48 @@ def test_the_flag_list_still_covers_every_path_valued_flag():
     suite stays green while testing nothing (#1061). This is the assertion
     that cannot be satisfied by emptiness.
     """
-    assert len(PATH_FLAGS) == 9, PATH_FLAGS
+    assert len(PATH_FLAGS) == 10, PATH_FLAGS
+
+
+def _given(attr: str, target: Path) -> _Args:
+    given: dict[str, object] = {attr: str(target)}
+    if attr == "api_spec":
+        # A spec is read only beside the URL it is aimed at (#1331).
+        given["url"] = ["http://127.0.0.1:8080"]
+    if attr == "tsv":
+        given["dest"] = str(target.parent / "clones")
+    return _Args(**given)
+
+
+@needs_permissions
+@pytest.mark.parametrize("attr, flag", PATH_FLAGS, ids=[f for _, f in PATH_FLAGS])
+def test_a_target_the_os_will_not_stat_is_named_as_unreadable(
+    attr, flag, tmp_path, orch
+):
+    """Real permissions, for every flag: a patched ``Path`` method raises on
+    any Python, and 3.14's no longer does (#1747)."""
+    target = tmp_path / "locked" / "target"
+    target.parent.mkdir()
+    target.write_bytes(b"")
+    with path_mode(target.parent, 0o000):
+        targets = orch.discover_targets(_given(attr, target))
+
+    joined = "\n".join(targets.rejected)
+    assert flag in joined, joined
+    assert "cannot be read: Permission denied" in joined, joined
+    assert "does not exist" not in joined, joined
 
 
 @pytest.mark.parametrize("attr, flag", PATH_FLAGS, ids=[f for _, f in PATH_FLAGS])
 def test_an_unstattable_target_is_rejected_not_raised(
     attr, flag, tmp_path, monkeypatch, orch
 ):
+    """The same without permissions, so Windows runs it too."""
     target = tmp_path / "target"
     target.mkdir()
-    _raise_on(monkeypatch, target, "exists")
-    given = {attr: str(target)}
-    if attr == "api_spec":
-        # A spec is read only beside the URL it is aimed at (#1331).
-        given["url"] = ["http://127.0.0.1:8080"]
+    _raise_on(monkeypatch, target, "stat")
 
-    targets = orch.discover_targets(_Args(**given))
+    targets = orch.discover_targets(_given(attr, target))
 
     assert targets.rejected, f"{flag} dropped an unstattable path without comment"
     joined = "\n".join(targets.rejected)
@@ -188,13 +217,14 @@ def test_an_unstattable_target_is_rejected_not_raised(
 
 
 def test_a_repos_dir_that_cannot_be_typed_is_rejected(tmp_path, monkeypatch, orch):
-    """``is_dir()`` raises from the same stat that ``exists()`` survived."""
+    """The second check stats again, and can fail where the first did not."""
     base = tmp_path / "repos"
     base.mkdir()
-    _raise_on(monkeypatch, base, "is_dir")
+    calls = _raise_on(monkeypatch, base, "stat", after=1)
 
     targets = orch.discover_targets(_Args(repos_dir=str(base)))
 
+    assert len(calls) == 2, calls
     assert targets.repos == []
     assert "Permission denied" in "\n".join(targets.rejected), targets.rejected
 
@@ -211,6 +241,55 @@ def test_a_repos_dir_that_cannot_be_listed_is_rejected(tmp_path, monkeypatch, or
     assert "Permission denied" in "\n".join(targets.rejected), targets.rejected
 
 
+@needs_permissions
+def test_a_repos_dir_that_lists_but_cannot_be_searched_is_rejected(tmp_path, orch):
+    """``iterdir()`` names the children and the check on each one fails. On
+    Python 3.14 that check returned ``False``, so the directory was said to
+    hold no subdirectories (#1747)."""
+    base = tmp_path / "repos"
+    (base / "alpha").mkdir(parents=True)
+
+    with path_mode(base, 0o400):
+        targets = orch.discover_targets(_Args(repos_dir=str(base)))
+
+    joined = "\n".join(targets.rejected)
+    assert targets.repos == []
+    assert "cannot be read: Permission denied" in joined, joined
+
+
+@needs_permissions
+def test_a_repos_dir_child_that_cannot_be_checked_is_not_dropped(tmp_path, orch):
+    """One child links into a directory nothing can search. On Python 3.14 the
+    others were scanned and it was left out without a word (#1747)."""
+    base = tmp_path / "repos"
+    (base / "alpha").mkdir(parents=True)
+    locked = tmp_path / "locked"
+    (locked / "beta").mkdir(parents=True)
+    (base / "beta").symlink_to(locked / "beta")
+
+    with path_mode(locked, 0o000):
+        targets = orch.discover_targets(_Args(repos_dir=str(base)))
+
+    joined = "\n".join(targets.rejected)
+    assert targets.repos == []
+    assert "cannot be read: Permission denied" in joined, joined
+
+
+@needs_permissions
+def test_a_dangling_link_in_a_repos_dir_is_still_passed_over(tmp_path, orch):
+    """The negative control for the two above: a child that is not there is
+    missing, not unreadable, and must not cost the others their scan."""
+    base = tmp_path / "repos"
+    (base / "alpha").mkdir(parents=True)
+    (base / "gone").symlink_to(tmp_path / "nowhere")
+    (base / "loop").symlink_to(base / "loop")
+
+    targets = orch.discover_targets(_Args(repos_dir=str(base)))
+
+    assert [p.name for p in targets.repos] == ["alpha"], targets.rejected
+    assert targets.rejected == []
+
+
 def test_a_listed_path_inside_a_targets_file_is_rejected_individually(
     tmp_path, monkeypatch, orch
 ):
@@ -225,7 +304,7 @@ def test_a_listed_path_inside_a_targets_file_is_rejected_individually(
     bad.mkdir()
     listing = tmp_path / "targets.txt"
     listing.write_text(f"{good}\n{bad}\n", encoding="utf-8")
-    _raise_on(monkeypatch, bad, "exists")
+    _raise_on(monkeypatch, bad, "stat")
 
     targets = orch.discover_targets(_Args(targets=str(listing)))
 
@@ -354,43 +433,64 @@ def test_a_missing_path_is_still_reported_as_missing(tmp_path, orch):
     )
 
 
-def test_no_discovery_method_probes_the_filesystem_directly():
-    """Guards the decision, not just today's thirteen call sites.
+def _direct_probes(source: str) -> tuple[list[str], list[str]]:
+    """The discovery methods in `source`, and each ``Path`` check they name.
 
-    #1163 left open whether the guard covers one flag or all of them. The
-    answer was all, so a bare ``.exists()`` added to discovery later is a
-    regression -- this fails when one appears rather than waiting for the next
-    user to hit it. The helpers are module-level, so scoping the walk to the
-    ``_discover_*`` methods leaves them free to make the calls for real.
+    A mention counts, not only a call: ``_probe(p.exists, ...)`` calls nothing
+    where it is written, and it is how every check here came to depend on what
+    ``Path.exists()`` does with an error (#1747).
     """
-    import scripts.cli.scan_orchestrator as mod
-
-    unguarded = {"exists", "is_dir", "iterdir", "read_text", "read_bytes"}
-    tree = ast.parse(inspect.getsource(mod))
+    unguarded = {
+        "exists", "is_dir", "is_file", "stat", "iterdir", "read_text", "read_bytes",
+    }  # fmt: skip
     visited: list[str] = []
     offenders: list[str] = []
 
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.FunctionDef) or not node.name.startswith(
-            "_discover_"
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.FunctionDef) or not (
+            node.name.startswith("_discover_")
+            or node.name in {"_clone_tsv", "_pair_api_spec"}
         ):
             continue
         visited.append(node.name)
-        for inner in ast.walk(node):
-            if (
-                isinstance(inner, ast.Call)
-                and isinstance(inner.func, ast.Attribute)
-                and inner.func.attr in unguarded
-            ):
-                offenders.append(
-                    f"{node.name} line {inner.lineno}: .{inner.func.attr}()"
-                )
+        offenders += [
+            f"{node.name} line {inner.lineno}: .{inner.attr}"
+            for inner in ast.walk(node)
+            if isinstance(inner, ast.Attribute) and inner.attr in unguarded
+        ]
+    return visited, offenders
 
-    assert len(visited) >= 6, (
+
+def test_no_discovery_method_probes_the_filesystem_directly():
+    """Guards the decision, not just today's call sites.
+
+    #1163 left open whether the guard covers one flag or all of them. The
+    answer was all, so a bare ``Path`` check added to discovery later is a
+    regression -- this fails when one appears rather than waiting for the next
+    user to hit it. The helpers are module-level, so scoping the walk to the
+    discovery methods leaves them free to make the calls for real.
+    """
+    import scripts.cli.scan_orchestrator as mod
+
+    visited, offenders = _direct_probes(inspect.getsource(mod))
+
+    assert len(visited) >= 8 and {"_clone_tsv", "_pair_api_spec"} <= set(visited), (
         f"the walk found only {visited} -- if discovery was renamed this guard "
         f"is inert, not passing"
     )
     assert not offenders, (
-        "filesystem probes in discovery must go through _probe/_probe_children/"
-        "_read_lines so an OSError becomes a rejection: " + "; ".join(offenders)
+        "filesystem probes in discovery must go through _probe (with a "
+        "stat_probe check)/_probe_children/_read_lines so an OSError becomes a "
+        "rejection: " + "; ".join(offenders)
     )
+
+
+@pytest.mark.parametrize(
+    "line", ["p.exists()", "_probe(p.exists, 'missing')", "_probe(Path.is_dir, p, '')"]
+)
+def test_the_guard_sees_a_check_that_is_called_or_handed_over(line):
+    """The guard's own proof. The second is how every check was written until
+    #1747, and the guard, which looked for calls only, passed it."""
+    _, offenders = _direct_probes(f"def _pair_api_spec(p):\n    return {line}\n")
+
+    assert len(offenders) == 1, offenders
