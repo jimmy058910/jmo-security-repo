@@ -11,14 +11,18 @@ Usage:
 
 from __future__ import annotations
 
-from tests.conftest import assert_no_jmo_traceback, windows_only
+from tests.conftest import (
+    assert_no_jmo_traceback,
+    assert_scanned_or_no_tool,
+    windows_only,
+)
 
 # Every `scan` below pins `--tools` to one cheap, network-free scanner.
 #
 # These tests assert path, argument and subprocess handling -- not findings,
-# and not which tools ran. Every assertion in this file is "no traceback", "no
-# invalid path", or "returncode in (0, 1)", so the tool list is irrelevant to
-# all of them.
+# and not which tools ran. Every assertion on a scan in this file is "no
+# traceback", "no invalid path", or `assert_scanned_or_no_tool`, so the tool
+# list is irrelevant to all of them.
 #
 # Left unpinned they invoke the whole default tool matrix, including
 # `semgrep --config auto`, which fetches its rule registry over the network.
@@ -374,7 +378,7 @@ class TestWindowsOutputFormatting:
 
         # Should handle Unicode without encoding errors
         # Note: Windows console may have encoding issues but shouldn't crash
-        assert result.returncode in (0, 1)
+        assert_scanned_or_no_tool(result.returncode, result.stderr)
 
     def test_ansi_color_handling(self, jmo_runner):
         """Verify ANSI color codes work or degrade gracefully."""

@@ -107,7 +107,7 @@ class TestCrossPlatformCompatibility:
         monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
         # No matrix scanner is a dev dependency in v2. bandit was, and it kept
         # this scan's pre-flight satisfied on every runner; without it the
-        # pre-flight finds nothing and the scan exits 1 before any platform
+        # pre-flight finds nothing and the scan exits 2 before any platform
         # behaviour is exercised. Container mode skips the host pre-flight, so
         # each missing tool reaches the scan core and is stubbed, as in Docker.
         monkeypatch.setenv("DOCKER_CONTAINER", "1")
@@ -209,7 +209,7 @@ class TestCrossPlatformCompatibility:
         monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
         # No matrix scanner is a dev dependency in v2. bandit was, and it kept
         # this scan's pre-flight satisfied on every runner; without it the
-        # pre-flight finds nothing and the scan exits 1 before any platform
+        # pre-flight finds nothing and the scan exits 2 before any platform
         # behaviour is exercised. Container mode skips the host pre-flight, so
         # each missing tool reaches the scan core and is stubbed, as in Docker.
         monkeypatch.setenv("DOCKER_CONTAINER", "1")
@@ -323,7 +323,7 @@ class TestCrossPlatformCompatibility:
         monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
         # No matrix scanner is a dev dependency in v2. bandit was, and it kept
         # this scan's pre-flight satisfied on every runner; without it the
-        # pre-flight finds nothing and the scan exits 1 before any platform
+        # pre-flight finds nothing and the scan exits 2 before any platform
         # behaviour is exercised. Container mode skips the host pre-flight, so
         # each missing tool reaches the scan core and is stubbed, as in Docker.
         monkeypatch.setenv("DOCKER_CONTAINER", "1")

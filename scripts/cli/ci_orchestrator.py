@@ -37,11 +37,12 @@ _REPORT_REQUIRED: dict[str, object] = {
 }
 
 #: Set on the namespace `cmd_scan` is given: False when it starts, True once it
-#: has written this run's `.scan_metadata.json`. An exit code cannot say
-#: whether the scan wrote anything: `cmd_scan` returns 1 both for a scan whose
-#: targets failed, which `jmo ci` must still report, and from exits taken before
-#: it writes (no target, every tool missing, the install prompt cancelled, the
-#: scan raising), where the results directory still holds an earlier run.
+#: has written this run's `.scan_metadata.json`. Before that, the results
+#: directory may still hold an earlier run. Each exit `cmd_scan` takes before it
+#: writes returns 2 (nothing was scanned) or 130 (Ctrl-C), or sets `SCAN_RAISED`,
+#: and `cmd_ci` acts on those first. This catches one added later that does
+#: neither: its 1 would read as a scan whose targets failed, which `jmo ci`
+#: must still report.
 SCAN_WROTE_RESULTS = "_scan_wrote_results"
 
 #: Set True by `cmd_scan` when it catches the scan raising, which it does only
@@ -150,22 +151,23 @@ def cmd_ci(args, cmd_scan_fn, cmd_report_fn) -> int:
     # store them in history as a new scan (measured: a rejected --repo exited
     # 1, stored a second row and rewrote summaries/), so it is not run.
     if scan_rc in (2, 130):
-        # 2: a usage error, raised before anything was scanned (an unknown
-        # name in jmo.yml's `tools:`, `--dest` without `--tsv`).
-        # 130: Ctrl-C stopped the scan, and its runs' output is partial.
-        # Decided 2026-11-05: no report after Ctrl-C.
+        # 2: nothing was scanned. A usage error (an unknown name in jmo.yml's
+        # `tools:`, `--dest` without `--tsv`), no target, every target
+        # rejected, [3] chosen at the install prompt, or nothing installed to
+        # scan with.
+        # 130: Ctrl-C, at the install prompt or during the scan, whose runs'
+        # output is then partial. Decided 2026-11-05: no report after Ctrl-C.
         return scan_rc
     if getattr(scan_args, SCAN_RAISED, False):
         # A runtime error, which exits 1: the same 1 the uncaught error gives
         # without --allow-missing-tools.
         return scan_rc
     if not getattr(scan_args, SCAN_WROTE_RESULTS, True):
-        # The scan stopped before writing this run's metadata: no target,
-        # every target rejected, the install prompt cancelled, or nothing
-        # installed to scan with. `cmd_scan` returns 1 for these, which a
-        # `--fail-on` gate reads as a finding at the threshold. Nothing was
-        # checked, so exit 2, as the report's refusal of an empty results
-        # directory did (decided 2026-11-18).
+        # The scan stopped before writing this run's metadata, with another
+        # code. No exit `cmd_scan` has does that since #1703; one added later
+        # might, and a `--fail-on` gate would read its 1 as a finding at the
+        # threshold. Nothing was checked, so exit 2, as the report's refusal
+        # of an empty results directory did (decided 2026-11-18).
         return 2
 
     # Import _log here to avoid circular dependency

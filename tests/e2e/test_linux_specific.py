@@ -20,6 +20,7 @@ from tests.conftest import (
     CHEAP_SCAN_TOOLS,
     IS_LINUX,
     assert_no_jmo_traceback,
+    assert_scanned_or_no_tool,
     scanner_installed,
     scanner_states,
 )
@@ -29,8 +30,9 @@ linux_only = pytest.mark.skipif(not IS_LINUX, reason="Linux-only test")
 # Every scan below names its tools, in one of two ways (#1517).
 #
 # A test of paths, permissions or arguments passes `*CHEAP_SCAN_TOOLS`: its
-# assertions are "no traceback" and "returncode in (0, 1)", which hold whichever
-# scanners run. Left unpinned the scan ran every eligible scanner, and with
+# assertions are "no traceback" and `assert_scanned_or_no_tool`, which hold
+# whether or not that scanner is installed. Left unpinned the scan ran every
+# eligible scanner, and with
 # `~/.jmo/bin` on PATH that was trivy and grype fetching 4.8 GB into each test's
 # home (24 GB over five tests).
 #
@@ -134,7 +136,7 @@ class TestLinuxPermissions:
         )
 
         # Should work without root
-        assert result.returncode in (0, 1)
+        assert_scanned_or_no_tool(result.returncode, result.stderr)
 
     def test_executable_permission_check(self, jmo_runner, tmp_path):
         """Verify executable permission checking works."""

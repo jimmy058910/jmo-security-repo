@@ -421,7 +421,7 @@ PR A ships no code a scan runs, so it can merge before PR B and be reviewed on i
   the fetched tarballs: opengrep-rules LGPL-2.1 + Commons Clause, GitLab `lgpl-cc`, and
   the MIT notices of 0xdea and elttam)
 - Create: `docs/RULE_BUNDLE.md`: what is in it (from `SOURCES.json`), what is excluded
-  and why (`generic/secrets/`, `rules/lgpl` → #1465, `rules/gitlab`, Trail of Bits, the
+  and why (`generic/secrets/`, `rules/lgpl` → #1750, `rules/gitlab`, Trail of Bits, the
   Semgrep registry, and D15's pack exclusions: elttam `rules-audit/` and its Kubernetes
   rules, all of dgryski, 0xdea `noisy`, the `join` rule, `raptor-use-after-free`), that the
   MIT packs' precision on C, C++, Java and Go is unmeasured, the freeze (R4: JavaScript

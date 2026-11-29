@@ -326,8 +326,33 @@ class TestCmdScan:
     ):
         rc, scanned, _db = self._run(tmp_path, monkeypatch, _tsv(tmp_path, "-h"))
 
-        assert rc == 1
+        assert rc == 2
         assert scanned == []
         err = capsys.readouterr().err
         assert "Every target was rejected" in err
         assert "--tsv -h:" in err
+
+    def test_the_only_clone_failing_exits_2(
+        self, git_remote, tmp_path, monkeypatch, capsys
+    ):
+        """The URL is allowed and git cannot clone it, where the row above is
+        refused before git runs. Both leave nothing to scan (#1703)."""
+        missing = "https://example.invalid/owner/missing.git"
+        rc, scanned, _db = self._run(tmp_path, monkeypatch, _tsv(tmp_path, missing))
+
+        assert rc == 2
+        assert scanned == []
+        err = capsys.readouterr().err
+        assert "Every target was rejected" in err
+        assert "clone failed" in err
+
+    def test_one_row_failing_does_not_change_the_exit_code(
+        self, git_remote, tmp_path, monkeypatch
+    ):
+        """The control: a row was rejected, but a scan ran, so its code counts."""
+        rc, scanned, _db = self._run(
+            tmp_path, monkeypatch, _tsv(tmp_path, "-h", git_remote.url)
+        )
+
+        assert rc == 0
+        assert scanned == [(tmp_path / "clones" / "owner" / "repo").resolve()]

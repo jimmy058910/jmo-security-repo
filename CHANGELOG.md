@@ -34,7 +34,7 @@ All notable changes to JMo Security will be documented in this file.
   fast-forwards an existing clone of the same URL, so it scans current code. Only
   `https://`, `ssh://` and `git@host:` URLs clone, never to a path outside `--dest` and
   never over a directory that is not a clone of that URL; each refused or failed row is
-  named, and a TSV none of whose rows cloned exits 1. Two repositories with one name
+  named, and a TSV none of whose rows cloned exits 2. Two repositories with one name
   (`alice/app`, `bob/app`) are both scanned, each into a results folder of its own.
   `include`/`exclude` drop a row before it is cloned. `--dest` has no default, and
   without `--tsv` it is a usage error (exit 2). No row waits on a prompt: one that needs a password,
@@ -478,9 +478,9 @@ All notable changes to JMo Security will be documented in this file.
   had no record anywhere. Each now gets `failed:not installed`, or `skipped:not installed`
   under `--allow-missing-tools`, on every target it reads. With every tool stripped from
   `PATH`, a scan writes 12 rows per target, where it used to exit 1 before scanning.
-  `--allow-missing-tools` with nothing installed still exits 1 (#811). A scan in which
-  no tool ran on any target is not stored in history, where its 0 findings would read
-  as every earlier finding resolved.
+  `--allow-missing-tools` with nothing installed still scans nothing (#811), and exits 2
+  (#1703). A scan in which no tool ran on any target is not stored in history, where its
+  0 findings would read as every earlier finding resolved.
 - **checkov runs only when there is IaC**: Terraform, CloudFormation, a Helm chart or a
   GitHub Actions workflow. It used to run on every repository. **zap and nuclei are
   URL-only**, and on any other target their row is `skipped:needs --url`. A tool you did
@@ -500,6 +500,17 @@ All notable changes to JMo Security will be documented in this file.
   `exclude` match that name (#1315).
 - **A scan left with no tool exits 2, saying why.** `--skip-tools` naming every tool, or
   `tools: []`, exited 1 with no message, and raised a traceback in the image (#1317).
+- **Breaking. `jmo scan` exits 2, not 1, when it stops before scanning anything**, the
+  code `jmo ci` gives. That is when it has no usable target (none was given, or every one
+  was rejected, a failed `--tsv` clone included), when `[3] Cancel scan` is chosen at the
+  install prompt, and when `--allow-missing-tools` is given and none of the requested
+  tools that read the targets is installed. Ctrl-C at the install prompt exits 130 from
+  both commands, as it does during a scan. 1 is still the code for a scan where no tool
+  worked on a target, and for one that raised an error. In v1.1.1 both commands exited 1
+  in the three cases and for Ctrl-C at the prompt. A script that treats every non-zero
+  code as a failure needs no change; one that tests for 1 to catch these must test for 2,
+  or 130 for Ctrl-C. After such a scan the wizard no longer shows its triage guide or
+  goes on to trend analysis and policy evaluation (#1703).
 - **`jmo history show` lists the rows about each target** and counts the rest, the
   tools that do not read that kind of target. An image showed twelve rows, ten of them
   such tools. `--json` lists every row (#1316).
@@ -808,8 +819,8 @@ All notable changes to JMo Security will be documented in this file.
   and into history as a new scan. Measured: a `--repo` that does not exist exited 1,
   stored a second history row and rewrote `summaries/`. Each case now exits 2, the code
   for a run that checked nothing, except the scan raising: a runtime error, which exits 1
-  as it does without `--allow-missing-tools`. `jmo scan`'s own exit codes are unchanged
-  (#1718).
+  as it does without `--allow-missing-tools` (#1718). `jmo scan` gives the same codes, and
+  Ctrl-C at the install prompt now exits 130 from both (#1703, under Changed).
 - **A scan no longer leaves an empty `.jmo/` in the working directory (#1700).**
   The checkpoint `jmo scan --resume` reads was kept at `<results dir's parent>/.jmo/`,
   the working directory with the default `--results-dir results`, and only the file was
