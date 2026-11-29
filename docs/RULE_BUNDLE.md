@@ -87,7 +87,7 @@ Nothing below is in the bundle. Trail of Bits' rules, the Semgrep registry and d
 
 | Not taken | Why |
 |-----------|-----|
-| GitLab `rules/lgpl` (152 rules: JavaScript 83, Kotlin 58, Swift 5, Java 4, Objective-C 2), ports of njsscan, mobsfscan and find-sec-bugs | LGPL-3.0. On a TypeScript application 1 of its 31 findings was a real defect; on juice-shop it finds bugs the snapshot misses (zip slip, local file read, NoSQL operator injection). Its rules are to be scored one at a time after the v2.0.0 tag ([#1465](https://github.com/jimmy058910/jmo-security-repo/issues/1465)). |
+| GitLab `rules/lgpl` (152 rules: JavaScript 83, Kotlin 58, Swift 5, Java 4, Objective-C 2), ports of njsscan, mobsfscan and find-sec-bugs | LGPL-3.0. On a TypeScript application 1 of its 31 findings was a real defect; on juice-shop it finds bugs the snapshot misses (zip slip, local file read, NoSQL operator injection). Its rules are to be scored one at a time after the v2.0.0 tag ([#1750](https://github.com/jimmy058910/jmo-security-repo/issues/1750)). |
 | GitLab `rules/gitlab` | GitLab's Enterprise Edition license. |
 | Trail of Bits rules | AGPL-3.0. |
 | The Semgrep registry | Semgrep Rules License v1.0. |
