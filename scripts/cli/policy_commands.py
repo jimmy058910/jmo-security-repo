@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -415,7 +416,9 @@ def cmd_policy_install(args: argparse.Namespace) -> int:
 
     # Check if already installed
     user_policy_path = user_dir / f"{policy_name}.rego"
-    if user_policy_path.exists():
+    # `lexists`: `exists()` is False for a link to nowhere, and the copy below
+    # then wrote the built-in policy through it without --force.
+    if os.path.lexists(user_policy_path):
         if not args.force:
             logger.warning(
                 f"Policy '{policy_name}' already installed at: {user_policy_path}"

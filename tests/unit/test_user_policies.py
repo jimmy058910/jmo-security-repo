@@ -531,3 +531,22 @@ def test_policy_list_says_it_could_not_list_the_user_policies(
     assert NAME in capsys.readouterr().out
     assert "User policies could not be listed" in caplog.text
     assert str(home / JMO) in caplog.text
+
+
+@skip_on_windows
+def test_policy_install_does_not_write_through_a_broken_link(
+    tmp_path, home, engine
+) -> None:
+    """Without --force it took the link for no policy at all, and copied the
+    built-in one to where the user's had been."""
+    target = home / "dotfiles" / f"{NAME}.rego"
+    target.parent.mkdir()
+    override = home / OVERRIDE
+    override.parent.mkdir(parents=True)
+    override.symlink_to(target)
+
+    assert policy("install", tmp_path) == 1
+    assert not target.exists()
+
+    assert policy("install", tmp_path, force=True) == 0
+    assert target.read_bytes() == BUILTIN.read_bytes()
