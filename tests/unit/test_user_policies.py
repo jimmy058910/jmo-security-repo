@@ -26,6 +26,7 @@ import pytest
 
 from scripts.cli.policy_commands import cmd_policy
 from scripts.cli.report_orchestrator import cmd_report
+from scripts.cli.wizard_flows.policy_flow import policy_evaluation_menu
 from scripts.core import policy_engine
 from scripts.core.exceptions import PolicyUnreadableException
 from scripts.core.policy_engine import (
@@ -159,6 +160,7 @@ def engine(monkeypatch) -> Engine:
     for module in (
         "scripts.core.reporters.policy_reporter",
         "scripts.cli.policy_commands",
+        "scripts.cli.wizard_flows.policy_flow",
     ):
         monkeypatch.setattr(f"{module}.PolicyEngine", lambda: stand_in)
     return stand_in
@@ -550,3 +552,38 @@ def test_policy_install_does_not_write_through_a_broken_link(
 
     assert policy("install", tmp_path, force=True) == 0
     assert target.read_bytes() == BUILTIN.read_bytes()
+
+
+# --- The wizard's policy menu ------------------------------------------------
+
+
+def menu(tmp_path: Path) -> dict[str, PolicyResult]:
+    return policy_evaluation_menu(
+        tmp_path, [], non_interactive=True, default_policies=[NAME]
+    )
+
+
+@pytest.mark.parametrize("state", UNREADABLE)
+def test_the_wizard_has_no_verdict_for_an_unreadable_user_policy(
+    state, tmp_path, home, engine, capsys
+) -> None:
+    with unreadable(state, home):
+        results = menu(tmp_path)
+
+    assert (results, engine.evaluated) == ({}, [])
+    printed = capsys.readouterr().out
+    assert f"{NAME:25} ERROR: " in printed
+    assert_names_the_cause(state, home, printed)
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_the_wizard_evaluates_what_report_does(
+    override, tmp_path, home, engine
+) -> None:
+    """It evaluated the built-in policy whatever the user's said."""
+    decides = write_policy(home) if override else BUILTIN
+
+    results = menu(tmp_path)
+
+    assert engine.evaluated == [decides]
+    assert results[NAME].passed is not override
