@@ -470,8 +470,9 @@ jobs:
           python -m pip install --upgrade pip
           # `packaging` is required by update_versions.py for semver bump
           # classification (--check-latest fails fast with 'packaging not
-          # installed' otherwise). Match auto-update-tools job above.
-          pip install pyyaml packaging
+          # installed' otherwise). `requests` is imported by what --sync reads.
+          # tests/unit/test_maintenance_automation.py runs --sync on this list.
+          pip install pyyaml requests packaging
 
       - name: Authenticate GitHub CLI
         run: |
