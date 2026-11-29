@@ -81,7 +81,7 @@ This will:
 - Scan every clone and write the reports
 
 Each row that cannot be used is named in the log with its reason, and the rest are
-still scanned. If no row could be cloned, the command exits 1. A URL listed twice is
+still scanned. If no row could be cloned, the command exits 2. A URL listed twice is
 scanned once. Results are written per repository
 (`results/individual-repos/<repo>/`). Two repositories with the same name, such as
 `alice/app` and `bob/app`, are both scanned, into `alice__app/` and `bob__app/`.

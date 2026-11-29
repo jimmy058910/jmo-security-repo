@@ -223,11 +223,11 @@ def test_a_missing_tool_gets_a_stub_beside_one_that_ran(tmp_path: Path):
 
 def test_with_every_requested_tool_missing_nothing_is_scanned(tmp_path: Path):
     """--allow-missing-tools does not turn a scan that can run nothing into a
-    clean one: it exits 1, names the tools, and writes no results."""
+    clean one: it exits 2, names the tools, and writes no results."""
     repo = _repo(tmp_path, "stub-repo")
     result, out_base = _scan_without_scanners(tmp_path, repo, ["trufflehog", "trivy"])
 
-    assert result.returncode == 1, result.stderr[-2000:]
+    assert result.returncode == 2, result.stderr[-2000:]
     assert "none of the requested tool(s)" in result.stderr
     assert "trufflehog, trivy" in result.stderr
     assert not out_base.exists()

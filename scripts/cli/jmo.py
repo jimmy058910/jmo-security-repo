@@ -2155,7 +2155,9 @@ def parse_args():
         raise
 
 
-def _check_scan_tools(args, requested_tools: list[str]) -> tuple[list[str], list[str]]:
+def _check_scan_tools(
+    args, requested_tools: list[str]
+) -> tuple[list[str] | None, list[str]]:
     """
     Check tool availability before scan and handle missing tools.
 
@@ -2170,8 +2172,9 @@ def _check_scan_tools(args, requested_tools: list[str]) -> tuple[list[str], list
 
     Returns:
         (tools to scan, missing tool names). The first element is every
-        requested tool when the scan goes ahead, and empty only when the user
-        cancelled (logged here).
+        requested tool when the scan goes ahead. It is empty only when the user
+        chose [3] Cancel scan, and None only when they pressed Ctrl-C at the
+        prompt (both logged here): `cmd_scan` exits 2 and 130.
 
         A missing tool is no longer removed from the scan (v2.0.0 Phase 3). It
         was, and on this host it then had no row anywhere: the scan jobs, which
@@ -2269,7 +2272,7 @@ def _check_scan_tools(args, requested_tools: list[str]) -> tuple[list[str], list
                 # A person deciding to stop, unlike EOF which is the absence of
                 # a person. Cancelling is what they asked for.
                 _log(args, "ERROR", "Scan cancelled at the missing-tool prompt.")
-                return [], missing_names
+                return None, missing_names
 
             if choice == "1":
                 # Install missing tools. Anything installed here invalidates the
@@ -3129,9 +3132,9 @@ def cmd_scan(args) -> int:
     from scripts.cli.scan_utils import clear_tool_warnings
     from scripts.core.tool_descriptors import UnknownToolError
 
-    # True only once this run's .scan_metadata.json is written, so `jmo ci`
-    # can tell a scan that wrote nothing from one whose targets failed: both
-    # return 1, and only the second has results of its own to report.
+    # True only once this run's .scan_metadata.json is written: until then the
+    # results directory may hold an earlier run's, which `jmo ci` must not
+    # report as this one's.
     setattr(args, SCAN_WROTE_RESULTS, False)
     setattr(args, SCAN_RAISED, False)
 
@@ -3245,6 +3248,10 @@ def cmd_scan(args) -> int:
     # a typo, because this returned 0. Same call as #788 made for
     # `jmo tools check`. The two cases are reported differently because they
     # are different mistakes.
+    #
+    # 2 here and at the two exits below, as `jmo ci` gives: nothing was
+    # checked. 1 says a check ran and the answer is negative (#1703, decided
+    # 2026-11-28; a scan that raised keeps its 1, decided 2026-11-27).
     if targets.is_empty():
         if targets.rejected:
             _log(
@@ -3260,7 +3267,7 @@ def cmd_scan(args) -> int:
                 "No scan targets provided (repos, images, IaC files, URLs, "
                 "GitLab, or K8s resources).",
             )
-        return 1
+        return 2
 
     # Log scan targets summary
     _log(args, "INFO", f"Scan targets: {targets.summary()}")
@@ -3286,9 +3293,12 @@ def cmd_scan(args) -> int:
     missing_tools: list[str] = []
     if runnable and not os.environ.get("DOCKER_CONTAINER"):
         checked, missing_tools = _check_scan_tools(args, runnable)
+        if checked is None:
+            # Ctrl-C at the prompt, which logged it: 130, as during the scan.
+            return 130
         if not checked:
-            # The user cancelled at the prompt, which logged it.
-            return 1
+            # The user chose [3] Cancel scan, which logged it.
+            return 2
         if getattr(args, "allow_missing_tools", False) and set(runnable) <= set(
             missing_tools
         ):
@@ -3304,7 +3314,7 @@ def cmd_scan(args) -> int:
                 "tool(s) that read these targets are installed, so there is "
                 f"nothing to scan with: {', '.join(missing_tools)}",
             )
-            return 1
+            return 2
         if missing_tools:
             _log(
                 args,

@@ -159,7 +159,7 @@ def test_scan_fails_when_only_requested_tool_missing(tmp_path: Path, monkeypatch
 
     v1.0.0 Architecture:
     - With allow_missing_tools=True: scan continues with available tools
-    - If ALL requested tools are missing, scan fails with exit code 1
+    - If ALL requested tools are missing, nothing is scanned: exit code 2
     - No stub files are created for unavailable tools
 
     This test verifies the failure behavior when requesting only an unavailable tool.
@@ -201,8 +201,8 @@ def test_scan_fails_when_only_requested_tool_missing(tmp_path: Path, monkeypatch
 
     rc = jmo.cmd_scan(Args())
 
-    # The only requested tool is missing, so nothing can run: exit 1.
-    assert rc == 1, f"Expected exit code 1 when tool missing, got {rc}"
+    # The only requested tool is missing, so nothing can run: exit 2 (#1703).
+    assert rc == 2, f"Expected exit code 2 when tool missing, got {rc}"
     # No stub files should be created
     trivy_out = out_base / "individual-repos" / repo.name / "trivy.json"
     assert not trivy_out.exists(), "Stub should NOT be created in v1.0.0 architecture"
