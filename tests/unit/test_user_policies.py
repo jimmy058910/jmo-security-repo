@@ -64,6 +64,7 @@ LINKS = {
 # State -> what is there, and is neither a directory of policies nor a policy.
 WRONG_KIND = {
     "file-is-a-directory": OVERRIDE,
+    "file-is-a-fifo": OVERRIDE,  # reading one waits for a writer, for good
     "policies-is-a-file": POLICIES,
     "jmo-is-a-file": JMO,
 }
@@ -71,7 +72,10 @@ WRONG_KIND = {
 UNREADABLE = [
     *(pytest.param(s, marks=needs_permissions) for s in LOCKED),
     *(pytest.param(s, marks=skip_on_windows) for s in LINKS),
-    *WRONG_KIND,
+    *(
+        pytest.param(s, marks=[skip_on_windows] if "fifo" in s else [])
+        for s in WRONG_KIND
+    ),
 ]
 # Those where the directory, not the file in it, is what cannot be read.
 UNLISTABLE = [
@@ -104,6 +108,8 @@ def unreadable(state: str, home: Path):
         path.symlink_to(home / LINKS[state][1])
     elif state == "file-is-a-directory":
         path.mkdir()
+    elif state == "file-is-a-fifo":
+        os.mkfifo(path)
     else:
         path.write_text("package jmo.policy.user\n", encoding="utf-8")
     yield
