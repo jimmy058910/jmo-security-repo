@@ -882,13 +882,6 @@ def _report_with(
 ) -> tuple[int, bool]:
     """`jmo report`'s exit code under `policy:` settings and `JMO_POLICY_*`
     variables, and whether any policy was evaluated."""
-    for name in (
-        "ENABLED",
-        "AUTO_EVALUATE",
-        "DEFAULT_POLICIES",
-        "FAIL_ON_VIOLATION",
-    ):
-        monkeypatch.delenv(f"JMO_POLICY_{name}", raising=False)
     for name, value in variables.items():
         monkeypatch.setenv(f"JMO_POLICY_{name}", value)
     (tmp_path / "jmo.yml").write_text(

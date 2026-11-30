@@ -353,6 +353,30 @@ _SWITCHES: dict[str, bool] = {
 }
 
 
+#: The most of a value that a message quotes.
+_SHOWN_CHARS = 80
+
+
+def _shown(value: object) -> str:
+    """``value`` as a message may show it, at a bounded length.
+
+    A list or mapping is named by its type and never printed: it may hold
+    anything, and YAML aliases make a few hundred bytes of it print as 25 MB
+    (measured). An int of more than 4,300 digits cannot be turned into text at
+    all, so a long one is not quoted either.
+    """
+    if isinstance(value, dict):
+        return "a mapping"
+    if isinstance(value, list):
+        return "a list"
+    if isinstance(value, int) and value.bit_length() > 64:
+        return "a very large number"
+    if not isinstance(value, (str, int, float)):
+        return f"a {type(value).__name__} value"
+    text = repr(value[: _SHOWN_CHARS + 1] if isinstance(value, str) else value)
+    return text if len(text) <= _SHOWN_CHARS else f"{text[:_SHOWN_CHARS]}..."
+
+
 def _policy_switch(value: object, current: bool, name: str, invalid: list[str]) -> bool:
     """``value`` as on or off. A blank one is not set, so ``current`` stands.
 
@@ -360,16 +384,21 @@ def _policy_switch(value: object, current: bool, name: str, invalid: list[str]) 
     these switches can turn a policy gate off (#1757). It never raises, since
     it runs inside ``load_config``, as does ``_policy_names``.
     """
-    text = "" if value is None else str(value).strip().lower()
-    if not text:
+    if value is None or (isinstance(value, str) and not value.strip()):
         return current
-    if text not in _SWITCHES:
+    if isinstance(value, str):
+        found = _SWITCHES.get(value.strip().lower())
+    elif isinstance(value, int) and value in (0, 1):  # a bool is an int too
+        found = bool(value)
+    else:
+        found = None
+    if found is None:
         invalid.append(
-            f"{name} is {value!r}, which is neither on nor off. Use true, 1, yes "
-            "or on, or false, 0, no or off"
+            f"{name} is {_shown(value)}, which is neither on nor off. Use true, 1, "
+            "yes or on, or false, 0, no or off"
         )
         return current
-    return _SWITCHES[text]
+    return found
 
 
 def _policy_names(
@@ -390,8 +419,8 @@ def _policy_names(
         understood = False
     if not understood:
         invalid.append(
-            f"{name} is {value!r}, which does not name policies. Use a list of "
-            "names, or one string with commas between them"
+            f"{name} is {_shown(value)}, which does not name policies. Use a list "
+            "of names, or one string with commas between them"
         )
         return current
     return names
@@ -408,7 +437,7 @@ def _policy_from_yaml(section: object, path: Path) -> PolicyConfig:
         return policy
     if not isinstance(section, dict):
         policy.invalid.append(
-            f"policy in {path} is {section!r}, which is not a set of "
+            f"policy in {path} is {_shown(section)}, which is not a set of "
             "`setting: value` lines"
         )
         return policy

@@ -26,13 +26,6 @@ OFF = ["false", "False", "FALSE", "0", "no", "No", "off", "OFF", " false "]
 NEITHER = ["ture", "2", "-1", "y", "enabled", "1.0", "none", "true,false"]
 
 
-@pytest.fixture(autouse=True)
-def _no_policy_variables(monkeypatch):
-    """The settings under test come from the test, not from this machine."""
-    for name in [*SWITCHES, "default_policies", "opa_binary", "opa_timeout"]:
-        monkeypatch.delenv(f"JMO_POLICY_{name.upper()}", raising=False)
-
-
 def load(tmp_path: Path, text: str) -> PolicyConfig:
     path = tmp_path / "jmo.yml"
     path.write_text(text, encoding="utf-8")
@@ -220,6 +213,47 @@ def test_every_problem_is_listed(tmp_path, monkeypatch):
     ]
 
 
+# --- Values no message can quote -----------------------------------------------
+
+HUGE_INT = "0x" + "f" * 5000  # more digits than Python turns into text
+
+
+def _aliases(levels: int) -> str:
+    """YAML whose last anchor prints as about 9 ** levels items."""
+    lines = ["a0: &a0 [x, x, x, x, x, x, x, x, x]"]
+    for n in range(1, levels):
+        lines.append(f"a{n}: &a{n} [{', '.join([f'*a{n - 1}'] * 9)}]")
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize("setting", [*SWITCHES, "default_policies"])
+@pytest.mark.parametrize("value", [HUGE_INT, f"[{HUGE_INT}]", "2026-11-29", "*a6"])
+def test_a_value_no_message_can_quote_is_still_refused(setting, value, tmp_path):
+    """`load_config` never raises. Quoting one of these raised ValueError, or
+    wrote 25 MB for the aliases."""
+    policy = load(tmp_path, f"{_aliases(7)}policy:\n  {setting}: {value}\n")
+
+    (problem,) = policy.invalid
+    assert problem.startswith(f"policy.{setting} in ")
+    assert len(problem) < 300 + len(str(tmp_path))
+
+
+@pytest.mark.parametrize("value", [HUGE_INT, "*a6", "[{opa: {token: s3cr3t-value}}]"])
+def test_a_section_no_message_can_quote_is_still_refused(value, tmp_path):
+    (problem,) = load(tmp_path, f"{_aliases(7)}policy: {value}\n").invalid
+
+    assert "s3cr3t-value" not in problem
+    assert len(problem) < 300 + len(str(tmp_path))
+
+
+def test_a_long_value_is_cut_short(tmp_path, monkeypatch):
+    monkeypatch.setenv("JMO_POLICY_ENABLED", "x" * 10_000)
+
+    (problem,) = load(tmp_path, "policy:\n").invalid
+    assert "xxx..." in problem
+    assert len(problem) < 300
+
+
 # --- The commands --------------------------------------------------------------
 
 GOOD = "policy:\n  fail_on_violation: yes\n"
@@ -276,6 +310,20 @@ def test_a_bad_variable_stops_the_command_before_it_starts(
 
     assert run(command, GOOD) == 2
     assert "JMO_POLICY_FAIL_ON_VIOLATION is 'ture'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["report", "scan", "ci"])
+def test_every_bad_setting_is_an_error_at_any_log_level(
+    command, run, monkeypatch, capsys
+):
+    """At INFO, `--log-level ERROR` would exit 2 and not say why."""
+    monkeypatch.setenv("JMO_POLICY_ENABLED", "ture")
+
+    assert run(command, BAD, "--log-level", "ERROR") == 2
+
+    said = capsys.readouterr().err
+    assert "policy.fail_on_violation in jmo.yml is 'ture'" in said
+    assert "JMO_POLICY_ENABLED is 'ture'" in said
 
 
 def test_the_flag_does_not_hide_a_bad_setting(run, capsys):
