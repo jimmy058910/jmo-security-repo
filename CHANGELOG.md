@@ -1725,6 +1725,18 @@ All notable changes to JMo Security will be documented in this file.
   none. The report rewrites `opengrep.json` the same way and replaces the secrets in
   `.opengrep/semgrep.log`, and a later report reads the same findings. A secret no listed
   rule matched can still appear in a nearby finding's snippet.
+- **history.db stores no code an opengrep finding matched, whatever its rule.** A finding
+  from a rule that matches secrets already lost its code (#1585). An ordinary rule's did
+  not, so a secret on the line it matched was stored in `raw_finding` (`lines`, `metavars`
+  and `dataflow_trace`), and in `remediation` when the rule has a fix, even with
+  `--no-store-raw-findings`. A fix merged into another tool's finding was stored under
+  that tool's name. `raw_finding` now keeps only the fields that #1585 lists as safe, and
+  `remediation` keeps no opengrep fix or the steps that apply it. The message stays as it
+  is, and can still quote the match
+  ([Known limitations](docs/KNOWN_LIMITATIONS.md#an-opengrep-message-in-historydb-can-quote-the-code-it-matched)).
+  `jmo diff` and `jmo trends` give the same results, but `jmo diff`'s JSON no longer
+  carries those fields for a scan stored with this change. Reports keep the code and the
+  fix, and databases that already exist keep what they have (#1510).
 - **A secret trivy finds in an image reaches no report, raw output or history through the
   image's build metadata (#1624).** trivy masks the secret it matched, but copies the
   command that built each secret's layer (`Layer.CreatedBy`) and the image's whole
