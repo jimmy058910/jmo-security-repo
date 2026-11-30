@@ -160,7 +160,7 @@
 <body>
     <div class="container">
         <h1>🔒 Privacy Policy</h1>
-        <p class="last-updated">Last Updated: October 16, 2025</p>
+        <p class="last-updated">Last Updated: November 30, 2026</p>
 
         <div class="highlight-box">
             <p><strong>TL;DR:</strong> We only collect your email if you explicitly opt-in. No tracking pixels, no ads, no selling your data. You can unsubscribe anytime. Your security scan data never leaves your machine unless you explicitly share it.</p>
@@ -174,7 +174,7 @@
             <li><strong>Opt-in Only:</strong> We never collect data without your explicit consent</li>
             <li><strong>Minimal Collection:</strong> We only collect what's necessary</li>
             <li><strong>Local-First:</strong> Security scan data stays on your machine</li>
-            <li><strong>Transparent:</strong> Open-source code means you can audit everything</li>
+            <li><strong>Transparent:</strong> The CLI is open source, so you can review how it works</li>
             <li><strong>GDPR Compliant:</strong> We respect EU data protection rights</li>
         </ul>
 
@@ -184,16 +184,14 @@
         <p>We collect your email address ONLY if you explicitly provide it through one of these channels:</p>
         <ul>
             <li><strong>CLI First-Run Prompt:</strong> When you first run <code>jmo scan</code>, you're asked if you'd like to subscribe</li>
-            <li><strong>Dashboard Form:</strong> Email form in the HTML dashboard results page</li>
-            <li><strong>Subscribe Page:</strong> Dedicated subscription landing page</li>
-            <li><strong>Website Contact:</strong> jmotools.com website forms</li>
+            <li><strong>Website Sign-Up Form:</strong> The form at <a href="https://jmotools.com/subscribe">jmotools.com/subscribe</a></li>
         </ul>
 
         <p><strong>What we use your email for:</strong></p>
         <ul>
-            <li>📧 Welcome email with quick start guide</li>
-            <li>🚀 Monthly feature announcements</li>
-            <li>🔒 Weekly security tips and best practices</li>
+            <li>📧 Welcome email, if you sign up in the CLI and email sending is set up there. The website form does not send one.</li>
+            <li>🚀 Feature announcements</li>
+            <li>🔒 Security tips and best practices</li>
             <li>💡 Real-world security case studies</li>
             <li>🎁 Exclusive guides and early access to premium features</li>
         </ul>
@@ -211,18 +209,20 @@
             <li>❌ Your source code or repository contents</li>
             <li>❌ Security scan results or findings</li>
             <li>❌ Secrets, credentials, or API keys discovered during scans</li>
-            <li>❌ IP addresses or device identifiers</li>
-            <li>❌ Browser fingerprints or tracking cookies</li>
             <li>❌ Location data</li>
-            <li>❌ Any personally identifiable information beyond email (if opted-in)</li>
         </ul>
+        <p>The CLI does not collect IP addresses, device identifiers or browser fingerprints. When you sign up on the website, the only personal information we save to the newsletter list is your email address. Section 2.4 explains what Cloudflare processes when you use the website.</p>
+
+        <h3>2.4 Website Spam Protection and Analytics</h3>
+        <p>The sign-up page uses Cloudflare Turnstile to block bots. Cloudflare says Turnstile processes your IP address, TLS fingerprint, browser's user-agent header, and the site key and website it is used on. We act as the data controller, and Cloudflare processes this data for us. Cloudflare also uses it as a data controller to improve Turnstile's bot detection. Cloudflare says Turnstile does not use it to identify, profile or target people. We do not save it with your email address. See the <a href="https://www.cloudflare.com/turnstile-privacy-policy/" target="_blank" rel="noopener">Turnstile Privacy Addendum</a>.</p>
+        <p>jmotools.com uses Cloudflare Web Analytics to measure page performance. Cloudflare says it does not collect or use visitors' personal data. See <a href="https://developers.cloudflare.com/web-analytics/about/" target="_blank" rel="noopener">About Cloudflare Web Analytics</a>.</p>
 
         <h2>3. How We Use Your Information</h2>
 
         <h3>3.1 Email Communications</h3>
         <p>If you've subscribed, we use your email to:</p>
         <ul>
-            <li>Send transactional emails (welcome message, subscription confirmation)</li>
+            <li>Send a welcome email if you sign up in the CLI and email sending is set up there</li>
             <li>Deliver newsletter content (security tips, feature announcements)</li>
             <li>Respond to support requests</li>
         </ul>
@@ -306,6 +306,11 @@
                     <td style="padding: 0.75rem; border: 1px solid #cbd5e0;"><a href="https://resend.com/legal/privacy-policy" target="_blank">Privacy Policy</a></td>
                 </tr>
                 <tr>
+                    <td style="padding: 0.75rem; border: 1px solid #cbd5e0;"><strong>Cloudflare</strong></td>
+                    <td style="padding: 0.75rem; border: 1px solid #cbd5e0;">Website hosting, sign-up spam protection and web analytics</td>
+                    <td style="padding: 0.75rem; border: 1px solid #cbd5e0;"><a href="https://www.cloudflare.com/privacypolicy/" target="_blank" rel="noopener">Privacy Policy</a></td>
+                </tr>
+                <tr>
                     <td style="padding: 0.75rem; border: 1px solid #cbd5e0;"><strong>GitHub</strong></td>
                     <td style="padding: 0.75rem; border: 1px solid #cbd5e0;">Code hosting, issue tracking</td>
                     <td style="padding: 0.75rem; border: 1px solid #cbd5e0;"><a href="https://docs.github.com/en/site-policy/privacy-policies/github-privacy-statement" target="_blank">Privacy Statement</a></td>
@@ -330,11 +335,10 @@
         <p>We may update this Privacy Policy from time to time. Changes will be posted on this page with an updated "Last Updated" date. We will notify subscribers via email for material changes.</p>
 
         <h2>9. Open Source Transparency</h2>
-        <p>JMo Security is 100% open-source. You can audit our data collection practices by reviewing:</p>
+        <p>The JMo Security CLI is open source. The website's code is not public. You can review how the CLI handles your email here:</p>
         <ul>
             <li><strong>Email Service:</strong> <code>scripts/core/email_service.py</code></li>
             <li><strong>CLI Onboarding:</strong> <code>scripts/cli/jmo.py</code> (search for <code>_collect_email_opt_in</code>)</li>
-            <li><strong>Dashboard Form:</strong> <code>scripts/core/reporters/html_reporter.py</code></li>
             <li><strong>GitHub Repository:</strong> <a href="https://github.com/jimmy058910/jmo-security-repo">github.com/jimmy058910/jmo-security-repo</a></li>
         </ul>
 
