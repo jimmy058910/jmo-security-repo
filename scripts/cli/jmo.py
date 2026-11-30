@@ -190,7 +190,9 @@ def _add_target_args(parser: argparse.ArgumentParser, target_group: Any = None) 
 
     # Container image scanning
     parser.add_argument(
-        "--image", help="Container image to scan (format: registry/image:tag)"
+        "--image",
+        action="append",
+        help="Container image to scan (format: registry/image:tag; repeat for several)",
     )
     parser.add_argument("--images-file", help="File with one image per line")
 

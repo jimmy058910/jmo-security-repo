@@ -321,7 +321,7 @@ def test_parse_args_multi_target_scanning(tmp_path: Path):
         args = parse_args()
         assert args.cmd == "scan"
         assert args.repo == str(tmp_path)
-        assert args.image == "nginx:latest"
+        assert args.image == ["nginx:latest"]  # repeatable (#1704)
         assert args.url == ["https://example.com"]  # repeatable (#1423)
 
 

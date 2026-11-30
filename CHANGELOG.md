@@ -1615,6 +1615,15 @@ All notable changes to JMo Security will be documented in this file.
   definition is the API of one URL, and the others go in `--urls-file`. A schedule naming
   `web.api_spec` with several `web.urls` is refused where it is built and exported
   (#1423).
+- **`jmo scan --image` and `jmo ci --image` are repeatable.** Each kept only the last
+  `--image`, so a schedule whose GitHub Actions, GitLab CI or cron export writes one
+  `--image` per image scanned one of them, exit 0. Every image given is now scanned, with
+  those in `--images-file`, into a folder of its own, and one given twice is scanned once.
+  A schedule that already exists needs no change: it scans every image once the `jmo` it
+  runs has this fix. **Behaviour change:** each image is checked on its own. A rejected one
+  is named and the others are scanned, where only the last was checked: a rejected image
+  before it was never named, and a rejected last one exited 2 with nothing scanned. If
+  every target is rejected, the scan still exits 2 (#1704).
 - **The scan session keys a target by its type and its id.** `--repo ./nginx --image
   nginx` shared one record, so a resumed scan could skip the unscanned repository as done
   and report the image's rows as its own. A session file written before this still loads

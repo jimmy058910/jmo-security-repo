@@ -126,10 +126,10 @@ def env(tmp_path: Path, monkeypatch):
     results = tmp_path / "results"
     db = tmp_path / "history.db"
 
-    def run(*argv: str) -> int:
+    def run(*argv: str, command: str = "scan") -> int:
         full = [
             "jmo",
-            "scan",
+            command,
             *argv,
             "--results-dir",
             str(results),
@@ -140,7 +140,7 @@ def env(tmp_path: Path, monkeypatch):
         ]
         with patch.object(sys, "argv", full):
             args = jmo.parse_args()
-        return jmo.cmd_scan(args)
+        return {"scan": jmo.cmd_scan, "ci": jmo.cmd_ci}[command](args)
 
     return types.SimpleNamespace(run=run, results=results, db=db, project=project)
 
@@ -465,6 +465,70 @@ class TestOneTargetOneFolder:
         target_type = "url" if flag == "--url" else "image"
         assert _tool_runs(env.results) == [(target_type, value, tool)]
         assert len(_timings(env.results)) == 1
+
+
+@pytest.mark.parametrize("command", ["scan", "ci"])
+class TestEveryImageGivenIsScanned:
+    """`--image` was a plain store, so only the last one reached the scan: the
+    others were neither scanned nor, if invalid, named, and the scan exited 0
+    (#1704). Decided 2026-11-29: it repeats, like `--url`."""
+
+    def test_each_one_and_the_images_files_get_their_own_results(
+        self, env, tmp_path, command
+    ):
+        listing = tmp_path / "images.txt"
+        listing.write_bytes(b"redis:7.2\n")
+
+        rc = env.run(
+            "--image",
+            "nginx:1.27",
+            "--image",
+            "alpine:3.19",
+            "--images-file",
+            str(listing),
+            "--tools",
+            "trivy",
+            command=command,
+        )
+
+        assert rc == 0
+        assert _timings(env.results) == {
+            "individual-images/nginx_1.27": ("image", "nginx:1.27"),
+            "individual-images/alpine_3.19": ("image", "alpine:3.19"),
+            "individual-images/redis_7.2": ("image", "redis:7.2"),
+        }
+
+    def test_one_given_twice_is_scanned_once(self, env, command):
+        argv = ("--image", "nginx:1.27", "--image", "nginx:1.27", "--tools", "trivy")
+
+        assert env.run(*argv, command=command) == 0
+        assert _tool_runs(env.results) == [("image", "nginx:1.27", "trivy")]
+
+    @pytest.mark.parametrize(
+        "images", [("bad image", "nginx:1.27"), ("nginx:1.27", "bad image")]
+    )
+    def test_a_rejected_one_is_named_and_the_other_is_scanned(
+        self, env, caplog, command, images
+    ):
+        """In either order: the last one alone used to decide the scan."""
+        argv = [arg for image in images for arg in ("--image", image)]
+
+        with caplog.at_level(logging.WARNING):
+            rc = env.run(*argv, "--tools", "trivy", command=command)
+
+        assert rc == 0
+        assert _tool_runs(env.results) == [("image", "nginx:1.27", "trivy")]
+        assert "Not scanning --image bad image: " in caplog.text
+
+    def test_all_rejected_exits_2_and_names_each(self, env, caplog, command):
+        argv = ("--image", "bad image", "--image", "worse;image", "--tools", "trivy")
+
+        with caplog.at_level(logging.WARNING):
+            assert env.run(*argv, command=command) == 2
+
+        assert "Not scanning --image bad image: " in caplog.text
+        assert "Not scanning --image worse;image: " in caplog.text
+        assert not (env.results / "individual-images").exists()
 
 
 class TestTheSessionKnowsEveryTarget:

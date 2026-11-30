@@ -805,16 +805,16 @@ class ScanOrchestrator:
         Discover container images from CLI arguments.
 
         Supports two input modes:
-        - --image: Single container image
+        - --image: one container image each, repeatable
         - --images-file: File with list of image names
 
         Security: Validates container image references to prevent injection.
         """
         images: list[str] = []
 
-        # Single image
-        if getattr(args, "image", None):
-            image = args.image
+        # `--image` is repeatable: a plain store kept only the last, so a
+        # schedule exporting one `--image` per image scanned one (#1704).
+        for image in getattr(args, "image", None) or []:
             if validate_container_image(image):
                 images.append(image)
             else:
