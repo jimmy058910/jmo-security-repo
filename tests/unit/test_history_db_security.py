@@ -5,14 +5,21 @@ Unit tests for history_db.py security features (Phase 6 Step 6.1).
 Tests cover:
 - Secret redaction for trufflehog findings
 - Non-secret tools unchanged
+- No code an opengrep finding matched is stored (#1510)
 - --no-store-raw-findings flag behavior
 """
 
 from __future__ import annotations
 
 import json
+import sqlite3
+from dataclasses import asdict
 
-from scripts.core.history_db import redact_secrets
+import pytest
+
+from scripts.core.adapters.opengrep_adapter import OpengrepAdapter
+from scripts.core.dedup_enhanced import FindingCluster
+from scripts.core.history_db import redact_secrets, store_scan
 
 
 class TestSecretRedaction:
@@ -205,3 +212,209 @@ class TestSecretRedaction:
         # Only raw_finding should be modified
         raw_data = json.loads(redacted["raw_finding"])
         assert raw_data["Raw"] == "[REDACTED]"
+
+
+SECRET = "hunter2-SEKRET"
+FIX = f"db.run(q, '{SECRET}')"
+
+
+class TestOpengrepMatchedCodeIsNotStored:
+    """No code an opengrep finding matched reaches history.db, whatever its
+    rule (#1510, decided 2026-11-29). A secret's own rule already lost it
+    (#1585); an ordinary rule's match can hold a secret on the same line. Each
+    case stores one finding in a file of its own: beside a secret-class result,
+    the adapter would redact it and hide the gap.
+    """
+
+    @pytest.fixture
+    def opengrep(self, tmp_path):
+        """A finding as the real adapter makes it, from an ordinary rule."""
+
+        def parse(**extra):
+            output = tmp_path / "opengrep.json"
+            result = {
+                "check_id": "python.sqli",
+                "path": "app.py",
+                "start": {"line": 3, "col": 1},
+                "end": {"line": 3, "col": 40},
+                "extra": {
+                    "message": "Build the query with parameters",
+                    "severity": "ERROR",
+                    "metadata": {"cwe": ["CWE-89: SQL Injection"]},
+                    "fingerprint": "f00d",
+                    "lines": f"db.run('{SECRET}')",
+                    "metavars": {"$Q": {"abstract_content": f"'{SECRET}'"}},
+                    "dataflow_trace": {"taint_source": f"'{SECRET}'"},
+                    "a_field_opengrep_adds_later": SECRET,
+                    **extra,
+                },
+            }
+            output.write_bytes(json.dumps({"results": [result]}).encode())
+            (finding,) = OpengrepAdapter().parse(output)
+            return {k: v for k, v in asdict(finding).items() if v is not None}
+
+        return parse
+
+    @pytest.fixture
+    def stored(self, tmp_path):
+        """Store one finding: its row, and every column that holds SECRET."""
+
+        def store(finding, **kwargs):
+            db = tmp_path / "history.db"
+            results = tmp_path / "results"
+            (results / "summaries").mkdir(parents=True)
+            store_scan(
+                results, tools=["opengrep"], db_path=db, findings=[finding], **kwargs
+            )
+            conn = sqlite3.connect(db)
+            conn.row_factory = sqlite3.Row
+            try:
+                holding = set()
+                tables = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                ).fetchall()
+                for (table,) in tables:
+                    for row in conn.execute(f'SELECT * FROM "{table}"'):
+                        holding |= {
+                            f"{table}.{c}" for c in row.keys() if SECRET in str(row[c])
+                        }
+                (row,) = conn.execute("SELECT * FROM findings").fetchall()
+                return dict(row), holding
+            finally:
+                conn.close()
+
+        return store
+
+    @staticmethod
+    def _checkov(severity, **fields):
+        return {
+            "id": "checkov-1",
+            "ruleId": "CKV_1",
+            "severity": severity,
+            "tool": {"name": "checkov", "version": "3"},
+            "location": {"path": "app.py", "startLine": 3},
+            "message": "Build the query with parameters",
+            "raw": {"check_id": "CKV_1"},
+            **fields,
+        }
+
+    @staticmethod
+    def _merged(lead, member):
+        cluster = FindingCluster(lead)
+        cluster.add(member, 0.9)
+        merged = cluster.to_consensus_finding()
+        assert merged["tool"] == lead["tool"]
+        return merged
+
+    def test_an_ordinary_rules_match_is_not_stored(self, opengrep, stored):
+        finding = opengrep()
+        assert SECRET in json.dumps(finding["raw"]), "the finding must quote it"
+
+        row, holding = stored(finding)
+
+        assert holding == set()
+        raw = json.loads(row["raw_finding"])
+        # What says where and what was found stays.
+        assert raw == {
+            "check_id": "python.sqli",
+            "path": "app.py",
+            "start": {"line": 3, "col": 1},
+            "end": {"line": 3, "col": 40},
+            "extra": {
+                "message": "Build the query with parameters",
+                "severity": "ERROR",
+                "metadata": {"cwe": ["CWE-89: SQL Injection"]},
+            },
+        }
+        assert (row["rule_id"], row["severity"], row["path"], row["start_line"]) == (
+            "python.sqli",
+            "HIGH",
+            "app.py",
+            3,
+        )
+        assert row["message"] == "Build the query with parameters"
+
+    @pytest.mark.parametrize("no_store_raw", [False, True])
+    def test_its_suggested_fix_is_not_stored(self, opengrep, stored, no_store_raw):
+        """A fix is the matched code rewritten. `--no-store-raw-findings`
+        empties `raw_finding` only, so it stored the fix too."""
+        finding = opengrep(fix=FIX)
+        assert finding["remediation"]["fix"] == FIX
+
+        row, holding = stored(finding, no_store_raw=no_store_raw)
+
+        assert holding == set()
+        # What the same finding without a fix stores: no step may point at one.
+        assert row["remediation"] == opengrep()["remediation"]
+
+    @pytest.mark.parametrize(
+        "remediation",
+        [None, {"url": "https://example.test/CKV_1"}],
+        ids=["no-remediation", "its-own-remediation"],
+    )
+    def test_a_fix_merged_under_another_tools_name_is_not_stored(
+        self, opengrep, stored, remediation
+    ):
+        """A merged finding's `remediation` is every member's, where `raw` is
+        its lead's alone: opengrep's fix was stored as checkov's."""
+        own = {} if remediation is None else {"remediation": remediation}
+        finding = self._merged(self._checkov("CRITICAL", **own), opengrep(fix=FIX))
+        assert finding["remediation"]["fix"] == FIX
+
+        row, holding = stored(finding)
+
+        assert holding == set()
+        assert json.loads(row["raw_finding"]) == {"check_id": "CKV_1"}
+        if remediation is None:
+            assert row["remediation"] == opengrep()["remediation"]
+        else:
+            assert json.loads(row["remediation"]) == remediation
+
+    def test_a_merged_finding_opengrep_leads_is_not_stored_with_code(
+        self, opengrep, stored
+    ):
+        finding = self._merged(opengrep(fix=FIX), self._checkov("LOW"))
+
+        _row, holding = stored(finding)
+
+        assert holding == set()
+
+    def test_another_tools_fix_and_raw_are_stored_as_they_are(self, stored):
+        """The control: the decision covers opengrep only."""
+        finding = self._checkov(
+            "HIGH", raw={"code": SECRET}, remediation={"fix": FIX, "steps": ["x"]}
+        )
+
+        row, holding = stored(finding)
+
+        assert holding == {"findings.raw_finding", "findings.remediation"}
+        assert json.loads(row["raw_finding"]) == finding["raw"]
+        assert json.loads(row["remediation"]) == finding["remediation"]
+
+    def test_the_finding_itself_keeps_its_code(self, opengrep, stored):
+        """Reports are written from the same finding, so storing it must not
+        change it."""
+        finding = opengrep(fix=FIX)
+        before = json.dumps(finding)
+
+        stored(finding)
+
+        assert json.dumps(finding) == before
+
+    @pytest.mark.parametrize(
+        ("raw", "kept"),
+        [
+            ({"check_id": "r", "extra": SECRET}, {"check_id": "r", "extra": {}}),
+            ([SECRET], {}),
+            (SECRET, {}),
+        ],
+        ids=["extra-is-text", "a-list", "text"],
+    )
+    def test_a_raw_record_of_another_shape_is_stored_without_code(
+        self, opengrep, stored, raw, kept
+    ):
+        """One malformed record must not lose the scan, nor keep the code."""
+        row, holding = stored({**opengrep(), "raw": raw})
+
+        assert holding == set()
+        assert json.loads(row["raw_finding"]) == kept
