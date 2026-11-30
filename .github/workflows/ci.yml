@@ -2316,11 +2316,11 @@ jobs:
             -p no:xdist -p no:rerunfailures --junitxml=$junit
           if ($LASTEXITCODE -ne 0) { throw "pytest exited $LASTEXITCODE" }
 
-          # Exactly 20 of the 62 cannot run here: 11 need a colon in a file name
+          # Exactly 20 of the 64 cannot run here: 11 need a colon in a file name
           # and 9 need POSIX permissions. One more skip is a test that checked
           # nothing, the network-path one among them, so it fails. Change both
           # numbers in the PR that adds or removes a test, and say why.
-          python scripts/dev/require_passed.py $junit --min 42 --max-skipped 20
+          python scripts/dev/require_passed.py $junit --min 44 --max-skipped 20
           if ($LASTEXITCODE -ne 0) { throw 'too few policy tests passed, or too many were skipped' }
 
       - name: Report Microsoft Defender (never fails the job)

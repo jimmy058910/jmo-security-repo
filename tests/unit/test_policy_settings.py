@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts.cli import jmo
 from scripts.cli.wizard_flows import policy_flow
@@ -254,10 +255,172 @@ def test_a_long_value_is_cut_short(tmp_path, monkeypatch):
     assert len(problem) < 300
 
 
+# --- Keys written more than once (#1771) ---------------------------------------
+#
+# YAML keeps the last of two equal keys and says nothing, so a later line could
+# turn the gate off.
+
+LOOSE = "base: &base {fail_on_violation: true, fail_on_violation: false}\n"
+
+
+@pytest.mark.parametrize("setting", [*SWITCHES, "default_policies", "opa", "other"])
+def test_a_setting_written_twice_is_named(setting, tmp_path):
+    policy = load(tmp_path, f"threads: 2\npolicy:\n  {setting}:\n  {setting}:\n")
+
+    (problem,) = policy.invalid
+    assert problem.startswith(
+        f"{setting!r} inside policy: in {tmp_path / 'jmo.yml'} is written 2 times, "
+        "first on line 3 and last on line 4."
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "start"),
+    [
+        pytest.param(
+            "policy:\n  fail_on_violation: true\npolicy:\n  opa: {timeout: 5}\n",
+            "'policy' in ",
+            id="second-section",
+        ),
+        pytest.param(
+            "policy:\n  fail_on_violation: true\n  'fail_on_violation': false\n",
+            "'fail_on_violation' inside policy:",
+            id="quoted",
+        ),
+        pytest.param(
+            "policy: {enabled: true, enabled: false}\n",
+            "'enabled' inside policy:",
+            id="one-line",
+        ),
+        pytest.param(
+            "policy:\n  opa: {timeout: 5, timeout: 6}\n",
+            "'timeout' inside policy:",
+            id="under-opa",
+        ),
+        pytest.param(
+            LOOSE + "policy: *base\n",
+            "'fail_on_violation' inside policy:",
+            id="alias",
+        ),
+        pytest.param(
+            LOOSE + "policy:\n  <<: *base\n",
+            "'fail_on_violation' inside policy:",
+            id="merged-into-policy",
+        ),
+        pytest.param(
+            "on: &on {fail_on_violation: true}\n"
+            "off: &off {fail_on_violation: false}\n"
+            "policy:\n  <<: *on\n  <<: *off\n",
+            "'<<' inside policy:",
+            id="two-merges",
+        ),
+        pytest.param(
+            "base: &base {policy: {enabled: true, enabled: false}}\n<<: *base\n",
+            "'enabled' inside policy:",
+            id="section-merged-into-the-file",
+        ),
+        pytest.param(
+            "base: &base\n  policy: {enabled: true}\n  policy: {enabled: false}\n"
+            "<<: [*base]\n",
+            "'policy' in ",
+            id="second-section-merged-into-the-file",
+        ),
+    ],
+)
+def test_a_repeated_key_is_found_wherever_the_settings_come_from(text, start, tmp_path):
+    (problem,) = load(tmp_path, text).invalid
+
+    assert problem.startswith(start)
+    assert "The last one wins" in problem
+
+
+def test_each_repeated_key_is_named_once_in_file_order(tmp_path):
+    policy = load(
+        tmp_path,
+        "policy:\n  enabled: true\n  opa: {timeout: 5, timeout: 6}\n"
+        "  enabled: true\n  enabled: true\n",
+    )
+
+    first, second = policy.invalid
+    assert "'enabled'" in first
+    assert "3 times, first on line 2 and last on line 5." in first
+    assert "'timeout'" in second
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("# only a comment\n", id="comment"),
+        pytest.param(
+            "base: &base {fail_on_violation: false}\n"
+            "policy:\n  <<: *base\n  fail_on_violation: true\n",
+            id="overrides-a-merged-key",
+        ),
+        pytest.param(
+            "a: &a {enabled: true}\nb: &b {fail_on_violation: true}\n"
+            "policy:\n  <<: [*a, *b]\n",
+            id="merges-a-list",
+        ),
+        pytest.param(
+            "policy:\n  enabled: true\n  opa: {enabled: true}\n",
+            id="same-name-in-two-mappings",
+        ),
+        pytest.param(
+            "opa: &opa {timeout: 5}\npolicy: {opa: *opa, other: *opa}\n",
+            id="same-alias-twice",
+        ),
+        pytest.param(
+            "base: &base {policy: {enabled: false}}\n"
+            "<<: *base\npolicy: {enabled: true}\n",
+            id="overrides-a-merged-section",
+        ),
+        pytest.param(
+            "threads: 2\nthreads: 4\npolicy: {enabled: true}\n", id="outside-policy"
+        ),
+    ],
+)
+def test_a_file_that_repeats_no_policy_key_loads_as_before(text, tmp_path):
+    """Keys repeated elsewhere in the file are still allowed."""
+    expected = (yaml.safe_load(text) or {}).get("policy", {})
+
+    policy = load(tmp_path, text)
+
+    assert policy.invalid == []
+    for setting in SWITCHES:
+        default = getattr(PolicyConfig(), setting)
+        assert getattr(policy, setting) is expected.get(setting, default)
+
+
+def test_a_section_that_contains_itself_is_read_to_the_end(tmp_path):
+    text = "policy: &p\n  self: *p\n  enabled: true\n  enabled: false\n"
+
+    (problem,) = load(tmp_path, text).invalid
+    assert "'enabled'" in problem
+
+
+def test_aliases_of_aliases_are_read_once_each(tmp_path):
+    """Followed every time, 64 levels of two would never finish."""
+    lines = ["a0: &a0 {enabled: true, enabled: false}"]
+    lines += [f"a{n}: &a{n} {{x: *a{n - 1}, y: *a{n - 1}}}" for n in range(1, 65)]
+
+    (problem,) = load(tmp_path, "\n".join([*lines, "policy: *a64\n"])).invalid
+    assert "'enabled'" in problem
+
+
+def test_a_long_repeated_key_is_cut_short(tmp_path):
+    key = "x" * 500
+
+    (problem,) = load(tmp_path, f"policy:\n  {key}: 1\n  {key}: 2\n").invalid
+    assert "xxx..." in problem
+    assert len(problem) < 400 + len(str(tmp_path))
+
+
 # --- The commands --------------------------------------------------------------
 
 GOOD = "policy:\n  fail_on_violation: yes\n"
 BAD = "policy:\n  fail_on_violation: ture\n"
+REPEATED = "policy:\n  fail_on_violation: true\n  fail_on_violation: false\n"
 
 
 class Reached(Exception):
@@ -330,6 +493,17 @@ def test_the_flag_does_not_hide_a_bad_setting(run, capsys):
     """Only `jmo ci` has the flag. The file is still wrong for the next run."""
     assert run("ci", BAD, "--fail-on-policy-violation") == 2
     assert "policy.fail_on_violation" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("command", ["report", "scan", "ci"])
+def test_a_repeated_setting_stops_the_command_before_it_starts(
+    command, run, tmp_path, capsys
+):
+    assert run(command, REPEATED, "--log-level", "ERROR") == 2
+
+    said = capsys.readouterr().err
+    assert "'fail_on_violation' inside policy: in jmo.yml is written 2 times" in said
+    assert not (tmp_path / "results" / "summaries").exists()
 
 
 @pytest.mark.parametrize("command", ["report", "scan", "ci"])

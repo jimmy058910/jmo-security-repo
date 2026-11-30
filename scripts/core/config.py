@@ -483,6 +483,66 @@ def _policy_from_yaml(section: object, path: Path) -> PolicyConfig:
     return policy
 
 
+def _repeated_policy_keys(root: Any, path: Path) -> list[str]:
+    """One message for each key written more than once in the policy settings.
+
+    YAML keeps the last of two equal keys and says nothing, so a later line
+    could turn a policy gate off (#1771). ``root`` is the file as PyYAML's
+    nodes, where both are still there. This looks at ``policy`` itself and at
+    every mapping inside it, those an alias or ``<<`` brings in included. A key
+    that overrides a merged one is written once, so it is not repeated.
+
+    Each node is read once: an alias can contain itself, and aliases of aliases
+    make a few hundred bytes of nodes reachable in billions of ways.
+    """
+    found: list[tuple[int, str]] = []
+
+    def check(mapping: Any, where: str, only: str | None = None) -> None:
+        lines: dict[tuple[str, str], list[int]] = {}
+        for key, _ in mapping.value:
+            if key.id == "scalar" and only in (None, key.value):
+                at = lines.setdefault((key.tag, key.value), [])
+                at.append(key.start_mark.line + 1)
+        for (_, name), at in lines.items():
+            if len(at) > 1:
+                message = (
+                    f"{_shown(name)} {where} is written {len(at)} times, first on "
+                    f"line {at[0]} and last on line {at[-1]}. The last one wins, "
+                    "which can turn the policy gate off. Keep one"
+                )
+                found.append((at[0], message))
+
+    # The file's own mapping, and each one `<<` merges into it: a `policy` key
+    # in any of them can be the one that is used.
+    sections: list[Any] = []
+    todo: list[Any] = [root]
+    seen: set[int] = set()
+    while todo:
+        node = todo.pop()
+        if node.id != "mapping" or id(node) in seen:
+            continue
+        seen.add(id(node))
+        check(node, f"in {path}", only="policy")
+        for key, value in node.value:
+            if key.tag == "tag:yaml.org,2002:merge":
+                todo.extend(value.value if value.id == "sequence" else [value])
+            elif key.id == "scalar" and key.value == "policy":
+                sections.append(value)
+
+    todo, seen = sections, set()
+    while todo:
+        node = todo.pop()
+        if node.id == "scalar" or id(node) in seen:
+            continue
+        seen.add(id(node))
+        if node.id == "mapping":
+            check(node, f"inside policy: in {path}")
+            todo.extend(value for _, value in node.value)
+        else:
+            todo.extend(node.value)
+    return [message for _, message in sorted(found)]
+
+
 def load_config(path: str | None) -> Config:
     """Load and parse JMo Security configuration from YAML file.
 
@@ -530,7 +590,8 @@ def load_config(path: str | None) -> Config:
         return Config()
     if yaml is None:
         return Config()
-    data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    text = p.read_text(encoding="utf-8")
+    data = yaml.safe_load(text) or {}
     if not isinstance(data, dict):
         # A jmo.yml holding a list or a scalar is not a config. Every reader
         # below assumes a mapping, so this used to die on `data.get(...)` with
@@ -622,6 +683,9 @@ def load_config(path: str | None) -> Config:
 
     # Policy configuration (Feature #5, v1.0.0)
     cfg.policy = _policy_from_yaml(data.get("policy"), p)
+    if "policy" in data:
+        root = yaml.compose(text, Loader=yaml.SafeLoader)
+        cfg.policy.invalid.extend(_repeated_policy_keys(root, p))
 
     return cfg
 

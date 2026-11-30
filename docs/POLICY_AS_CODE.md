@@ -638,6 +638,12 @@ That setting might be the one that turns your gate on, so JMo does not guess.
 This applies even if a CLI flag or an environment variable would override the
 setting.
 
+**A key written more than once is refused too.** YAML keeps only the last one, so
+a later line could turn your gate off. This covers a second `policy:` section, and
+any key repeated inside it, `<<` and the keys under `opa:` included. The error
+gives the first and last lines. Setting a key yourself to override a merged one
+is still fine. Other repeated keys in `jmo.yml` are not checked.
+
 ## Troubleshooting
 
 ### OPA Not Found
