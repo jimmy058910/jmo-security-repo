@@ -953,6 +953,9 @@ def test_enforcement_turned_off_on_purpose_is_off(
             {},
             id="second-section",
         ),
+        pytest.param(
+            ENFORCED + "  !!value fail_on_violation: false\n", {}, id="value-tag"
+        ),
     ],
 )
 def test_a_setting_jmo_cannot_read_is_refused_not_passed(

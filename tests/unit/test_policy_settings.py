@@ -257,10 +257,15 @@ def test_a_long_value_is_cut_short(tmp_path, monkeypatch):
 
 # --- Keys written more than once (#1771) ---------------------------------------
 #
-# YAML keeps the last of two equal keys and says nothing, so a later line could
-# turn the gate off.
+# PyYAML keeps the last of two equal keys and says nothing, so a later line could
+# turn the gate off. Two `<<` both apply, and the last wins where they conflict.
 
 LOOSE = "base: &base {fail_on_violation: true, fail_on_violation: false}\n"
+TWO = "on: &on {fail_on_violation: true}\noff: &off {fail_on_violation: false}\n"
+TWO_SECTIONS = (
+    "x: &x\n  policy: {fail_on_violation: true}\n"
+    "y: &y\n  policy: {fail_on_violation: false}\n"
+)
 
 
 @pytest.mark.parametrize("setting", [*SWITCHES, "default_policies", "opa", "other"])
@@ -308,11 +313,30 @@ def test_a_setting_written_twice_is_named(setting, tmp_path):
             id="merged-into-policy",
         ),
         pytest.param(
-            "on: &on {fail_on_violation: true}\n"
-            "off: &off {fail_on_violation: false}\n"
-            "policy:\n  <<: *on\n  <<: *off\n",
-            "'<<' inside policy:",
-            id="two-merges",
+            LOOSE + "policy:\n  <<: [*base]\n",
+            "'fail_on_violation' inside policy:",
+            id="list-merged-into-policy",
+        ),
+        pytest.param(
+            "policy:\n  fail_on_violation: true\n  !!value fail_on_violation: false\n",
+            "'fail_on_violation' inside policy:",
+            id="value-tag",
+        ),
+        pytest.param(
+            "policy:\n  fail_on_violation: true\n"
+            "  ? !!str {=: fail_on_violation}\n  : false\n",
+            "'fail_on_violation' inside policy:",
+            id="mapping-read-as-text",
+        ),
+        pytest.param(
+            "policy: {enabled: true}\n!!value policy: {enabled: false}\n",
+            "'policy' in ",
+            id="second-section-value-tag",
+        ),
+        pytest.param(
+            "? !!str {=: policy}\n: {enabled: true, enabled: false}\n",
+            "'enabled' inside policy:",
+            id="section-name-is-a-mapping-read-as-text",
         ),
         pytest.param(
             "base: &base {policy: {enabled: true, enabled: false}}\n<<: *base\n",
@@ -334,17 +358,72 @@ def test_a_repeated_key_is_found_wherever_the_settings_come_from(text, start, tm
     assert "The last one wins" in problem
 
 
+@pytest.mark.parametrize(
+    ("text", "start"),
+    [
+        pytest.param(
+            TWO + "policy:\n  <<: *on\n  <<: *off\n", "'<<' inside", id="policy"
+        ),
+        pytest.param(
+            TWO + "policy: {<<: *on, !!merge again: *off}\n",
+            "'<<' inside",
+            id="merge-tag",
+        ),
+        pytest.param(
+            TWO_SECTIONS + "<<: *x\n<<: *y\n",
+            "'<<' with a policy: section in",
+            id="file",
+        ),
+        pytest.param(
+            TWO_SECTIONS + "<<: [*x]\n<<: [*y]\n",
+            "'<<' with a policy: section in",
+            id="file-lists",
+        ),
+        pytest.param(
+            TWO_SECTIONS + "z: &z\n  <<: *x\n  <<: *y\n<<: *z\n",
+            "'<<' with a policy: section in",
+            id="one-level-down",
+        ),
+        pytest.param(
+            TWO_SECTIONS + "z: &z {<<: *y}\n<<: *x\n<<: *z\n",
+            "'<<' with a policy: section in",
+            id="through-another-merge",
+        ),
+    ],
+)
+def test_a_repeated_merge_that_can_change_the_settings_is_refused(
+    text, start, tmp_path
+):
+    """Keeping one `<<`, the advice for any other key, would drop settings."""
+    (problem,) = load(tmp_path, text).invalid
+
+    assert problem.startswith(start)
+    assert "All of them apply" in problem
+    assert "Use one '<<' with a list" in problem
+    assert "Keep one" not in problem
+
+
 def test_each_repeated_key_is_named_once_in_file_order(tmp_path):
+    """`opa:` is read after the keys beside it, though it comes first here."""
     policy = load(
         tmp_path,
-        "policy:\n  enabled: true\n  opa: {timeout: 5, timeout: 6}\n"
-        "  enabled: true\n  enabled: true\n",
+        "policy:\n  opa: {timeout: 5, timeout: 6}\n"
+        "  enabled: true\n  enabled: true\n  enabled: true\n",
     )
 
     first, second = policy.invalid
-    assert "'enabled'" in first
-    assert "3 times, first on line 2 and last on line 5." in first
-    assert "'timeout'" in second
+    assert "'timeout'" in first
+    assert "'enabled'" in second
+    assert "3 times, first on line 3 and last on line 5." in second
+
+
+def test_only_the_first_repeated_keys_are_named(tmp_path):
+    """A 6 KB file had 1,000, and each message loads the file again."""
+    text = f"policy: {{x: [{', '.join(['{a, a}'] * 1000)}]}}\n"
+
+    *named, rest = load(tmp_path, text).invalid
+    assert len(named) == 10
+    assert rest.startswith("990 more keys in the policy settings of ")
 
 
 @pytest.mark.parametrize(
@@ -376,6 +455,23 @@ def test_each_repeated_key_is_named_once_in_file_order(tmp_path):
             id="overrides-a-merged-section",
         ),
         pytest.param(
+            TWO_SECTIONS + "<<: *x\n<<: *y\npolicy: {enabled: true}\n",
+            id="overrides-two-merged-sections",
+        ),
+        pytest.param(
+            "base: &base {policy: {enabled: true, enabled: false}}\n"
+            "<<: *base\npolicy: {enabled: true}\n",
+            id="repeats-a-key-in-a-section-that-is-not-used",
+        ),
+        pytest.param(
+            "a: &a {policy: {enabled: false}}\nb: &b {threads: 2}\n<<: *a\n<<: *b\n",
+            id="only-one-of-two-merges-has-a-section",
+        ),
+        pytest.param(
+            "policy: {other: !!pairs [{[1]: 2}, {[1]: 3}]}\n",
+            id="a-list-where-a-key-would-be",
+        ),
+        pytest.param(
             "threads: 2\nthreads: 4\npolicy: {enabled: true}\n", id="outside-policy"
         ),
     ],
@@ -397,6 +493,16 @@ def test_a_section_that_contains_itself_is_read_to_the_end(tmp_path):
 
     (problem,) = load(tmp_path, text).invalid
     assert "'enabled'" in problem
+
+
+@pytest.mark.timeout(20)
+def test_a_file_that_merges_itself_is_read_to_the_end(tmp_path):
+    """Its section comes from a merge, so every `<<` is followed."""
+    text = "&file\nx: &x {policy: {fail_on_violation: true}}\n<<: [*x, *file]\n"
+
+    policy = load(tmp_path, text)
+
+    assert (policy.fail_on_violation, policy.invalid) == (True, [])
 
 
 def test_aliases_of_aliases_are_read_once_each(tmp_path):

@@ -638,11 +638,24 @@ That setting might be the one that turns your gate on, so JMo does not guess.
 This applies even if a CLI flag or an environment variable would override the
 setting.
 
-**A key written more than once is refused too.** YAML keeps only the last one, so
-a later line could turn your gate off. This covers a second `policy:` section, and
-any key repeated inside it, `<<` and the keys under `opa:` included. The error
-gives the first and last lines. Setting a key yourself to override a merged one
-is still fine. Other repeated keys in `jmo.yml` are not checked.
+**A key written more than once is refused too.** JMo would use only the last one,
+so a later line could turn your gate off. This covers:
+
+- a second `policy:` section
+- any key repeated inside `policy:`, including under `opa:`
+- `<<` written more than once inside `policy:`
+- `<<` written more than once elsewhere, when more than one brings in a `policy:`
+  section that JMo could use
+
+Every `<<` applies, and the last one wins where they set the same key. So if JMo
+refuses a repeated `<<`, don't just delete one, because that could drop the settings
+your gate needs. Use one `<<` with a list, such as `[*a, *b]`, and set each key they
+share yourself.
+
+The error names the key and gives the first and last line it was found on. If more
+than 10 keys are repeated, the first 10 are named and the rest are counted. You can
+still set a key yourself to override a merged one. Other repeated keys in `jmo.yml`
+are not checked.
 
 ## Troubleshooting
 
