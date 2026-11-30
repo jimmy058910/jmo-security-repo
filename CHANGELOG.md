@@ -34,7 +34,7 @@ All notable changes to JMo Security will be documented in this file.
   fast-forwards an existing clone of the same URL, so it scans current code. Only
   `https://`, `ssh://` and `git@host:` URLs clone, never to a path outside `--dest` and
   never over a directory that is not a clone of that URL; each refused or failed row is
-  named, and a TSV none of whose rows cloned exits 1. Two repositories with one name
+  named, and a TSV none of whose rows cloned exits 2. Two repositories with one name
   (`alice/app`, `bob/app`) are both scanned, each into a results folder of its own.
   `include`/`exclude` drop a row before it is cloned. `--dest` has no default, and
   without `--tsv` it is a usage error (exit 2). No row waits on a prompt: one that needs a password,
@@ -478,9 +478,9 @@ All notable changes to JMo Security will be documented in this file.
   had no record anywhere. Each now gets `failed:not installed`, or `skipped:not installed`
   under `--allow-missing-tools`, on every target it reads. With every tool stripped from
   `PATH`, a scan writes 12 rows per target, where it used to exit 1 before scanning.
-  `--allow-missing-tools` with nothing installed still exits 1 (#811). A scan in which
-  no tool ran on any target is not stored in history, where its 0 findings would read
-  as every earlier finding resolved.
+  `--allow-missing-tools` with nothing installed still scans nothing (#811), and exits 2
+  (#1703). A scan in which no tool ran on any target is not stored in history, where its
+  0 findings would read as every earlier finding resolved.
 - **checkov runs only when there is IaC**: Terraform, CloudFormation, a Helm chart or a
   GitHub Actions workflow. It used to run on every repository. **zap and nuclei are
   URL-only**, and on any other target their row is `skipped:needs --url`. A tool you did
@@ -500,6 +500,17 @@ All notable changes to JMo Security will be documented in this file.
   `exclude` match that name (#1315).
 - **A scan left with no tool exits 2, saying why.** `--skip-tools` naming every tool, or
   `tools: []`, exited 1 with no message, and raised a traceback in the image (#1317).
+- **Breaking. `jmo scan` exits 2, not 1, when it stops before scanning anything**, the
+  code `jmo ci` gives. That is when it has no usable target (none was given, or every one
+  was rejected, a failed `--tsv` clone included), when `[3] Cancel scan` is chosen at the
+  install prompt, and when `--allow-missing-tools` is given and none of the requested
+  tools that read the targets is installed. Ctrl-C at the install prompt exits 130 from
+  both commands, as it does during a scan. 1 is still the code for a scan where no tool
+  worked on a target, and for one that raised an error. In v1.1.1 both commands exited 1
+  in the three cases and for Ctrl-C at the prompt. A script that treats every non-zero
+  code as a failure needs no change; one that tests for 1 to catch these must test for 2,
+  or 130 for Ctrl-C. After such a scan the wizard no longer shows its triage guide or
+  goes on to trend analysis and policy evaluation (#1703).
 - **`jmo history show` lists the rows about each target** and counts the rest, the
   tools that do not read that kind of target. An image showed twelve rows, ten of them
   such tools. `--json` lists every row (#1316).
@@ -655,6 +666,61 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A colon in a path no longer makes OPA load a different policy (#1758).** OPA takes
+  `a:b` as the file `b`, to load under `a`. With a colon in the home folder's path, in
+  the path JMo is installed under, or in a policy's name, OPA loaded another file from the
+  current folder in place of the policy. A repository scanned from inside its own folder
+  could supply that file.
+  - Measured on Linux with OPA 1.21.4: `jmo report` (with `fail_on_violation: true`) and
+    `jmo policy test` exited 0 on a policy that always fails, because such a file passed.
+    `jmo policy validate` called a broken policy valid, and `jmo policy show` described
+    the other file. `jmo ci` and the wizard use the same code.
+  - JMo now gives OPA a private copy of the policy under a fixed name, and never a path.
+    Errors from `jmo policy validate` still name the policy's own file.
+  - `jmo policy validate` now needs a temp folder it can write to, as evaluating a policy
+    already did. If it cannot check a policy, it exits 2 and does not call it invalid.
+- **A policy setting JMo cannot read no longer turns the gate off (#1757).** Only `true`
+  read as on in `JMO_POLICY_ENABLED`, `JMO_POLICY_AUTO_EVALUATE` and
+  `JMO_POLICY_FAIL_ON_VIOLATION`. `1` and `yes` read as off, and overrode a `jmo.yml`
+  that had it on. `default_policies: zero-secrets`, a string and not a list, read as no
+  policies, and a blank `enabled:` turned them all off. A bad `opa.timeout` reset the
+  whole `policy:` section, `fail_on_violation: true` included. `jmo report` then exited
+  0 with a policy that fails. Both places now accept `true`, `1`, `yes` and `on`, and
+  `false`, `0`, `no` and `off`, in any case. `default_policies` may be one string with
+  commas between the names, and blank means not set. `jmo scan`, `jmo ci` and
+  `jmo report` refuse anything else. They exit 2 before they start and name the
+  setting. A bad `opa.timeout` now changes nothing else. **Behaviour change:** a quoted
+  `fail_on_violation: "false"` used to turn enforcement on, and now turns it off. The
+  other two switches change the same way. See
+  [Accepted Values](docs/POLICY_AS_CODE.md#accepted-values).
+- **A built-in policy is no longer used because your own could not be read.** A policy in
+  `~/.jmo/policies` overrides the built-in one of its name. When JMo could not read that
+  directory, it found no override and evaluated the built-in policy. `jmo report`, `jmo ci`
+  and `jmo policy test` then exited 0 where your policy would have failed them.
+  - Measured on Linux, on Python 3.12 and 3.14, with real permissions and OPA: this happened
+    when `policies/` could not be listed (modes `0000` and `0100`), and when `policies` or
+    `~/.jmo` was a file or a link that did not lead to a directory. On 3.14 it also happened
+    when `~/.jmo` could not be searched. There, on 3.12 and 3.13, `jmo ci` still ends with a
+    traceback and exit 1, and so does `jmo report` on results that hold a tool's output.
+  - A policy JMo cannot read, or cannot tell whether you have, now has no verdict, and the
+    error names the path and the cause, even where the same unreadable `~/.jmo` hides OPA.
+    `jmo report` and `jmo ci` then exit 2 with enforcement on. Without it, they log an error
+    and the exit code does not change. Other policies are evaluated as usual where JMo can
+    tell that nothing unreadable overrides them. A missing `~/.jmo` or `~/.jmo/policies`
+    still means no override. With `policies/` at mode `0100`, your policy is now found by
+    its name and used.
+  - **`jmo policy test`, `validate` and `show` exit 2 for such a policy.** `test` had exited
+    1, the code of a policy that failed, where it found your policy and could not read it.
+    `validate` had called a directory named `zero-secrets.rego` valid. A FIFO in place of a
+    policy made `jmo report` hang.
+  - `jmo policy list` exits 1 when it cannot list your policies. It used to list only the
+    built-in ones and exit 0. `jmo policy install` no longer writes the built-in policy
+    through a broken link of that name unless `--force` is given.
+  - **The wizard's policy menu now uses your policy instead of the built-in one of its
+    name.** It never had, even when yours could be read, so it showed PASSED for a policy
+    that fails in `jmo report`. It still offers only the built-in names.
+
+  See [Overriding a Built-in Policy](docs/POLICY_AS_CODE.md#overriding-a-built-in-policy).
 - **On Python 3.14, the checks below no longer take an unreadable path for a missing one
   (#1747).**
   For a path under a directory this user may not search, Python 3.12's and 3.13's
@@ -780,8 +846,8 @@ All notable changes to JMo Security will be documented in this file.
   and into history as a new scan. Measured: a `--repo` that does not exist exited 1,
   stored a second history row and rewrote `summaries/`. Each case now exits 2, the code
   for a run that checked nothing, except the scan raising: a runtime error, which exits 1
-  as it does without `--allow-missing-tools`. `jmo scan`'s own exit codes are unchanged
-  (#1718).
+  as it does without `--allow-missing-tools` (#1718). `jmo scan` gives the same codes, and
+  Ctrl-C at the install prompt now exits 130 from both (#1703, under Changed).
 - **A scan no longer leaves an empty `.jmo/` in the working directory (#1700).**
   The checkpoint `jmo scan --resume` reads was kept at `<results dir's parent>/.jmo/`,
   the working directory with the default `--results-dir results`, and only the file was
@@ -1549,6 +1615,15 @@ All notable changes to JMo Security will be documented in this file.
   definition is the API of one URL, and the others go in `--urls-file`. A schedule naming
   `web.api_spec` with several `web.urls` is refused where it is built and exported
   (#1423).
+- **`jmo scan --image` and `jmo ci --image` are repeatable.** Each kept only the last
+  `--image`, so a schedule whose GitHub Actions, GitLab CI or cron export writes one
+  `--image` per image scanned one of them, exit 0. Every image given is now scanned, with
+  those in `--images-file`, into a folder of its own, and one given twice is scanned once.
+  A schedule that already exists needs no change: it scans every image once the `jmo` it
+  runs has this fix. **Behaviour change:** each image is checked on its own. A rejected one
+  is named and the others are scanned, where only the last was checked: a rejected image
+  before it was never named, and a rejected last one exited 2 with nothing scanned. If
+  every target is rejected, the scan still exits 2 (#1704).
 - **The scan session keys a target by its type and its id.** `--repo ./nginx --image
   nginx` shared one record, so a resumed scan could skip the unscanned repository as done
   and report the image's rows as its own. A session file written before this still loads
@@ -1659,6 +1734,19 @@ All notable changes to JMo Security will be documented in this file.
   none. The report rewrites `opengrep.json` the same way and replaces the secrets in
   `.opengrep/semgrep.log`, and a later report reads the same findings. A secret no listed
   rule matched can still appear in a nearby finding's snippet.
+- **history.db stores no code an opengrep finding matched, whatever its rule.** A finding
+  from a rule that matches secrets already lost its code (#1585). An ordinary rule's did
+  not, so a secret on the line it matched was stored in `raw_finding` (`lines`, `metavars`
+  and `dataflow_trace`), and in `remediation` when the rule has a fix, even with
+  `--no-store-raw-findings`. A fix merged into another tool's finding was stored under
+  that tool's name. `raw_finding` now keeps only the fields that #1585 lists as safe, and
+  `remediation` keeps no opengrep fix or the steps that apply it. The message stays as it
+  is, and can still quote the match
+  ([Known limitations](docs/KNOWN_LIMITATIONS.md#an-opengrep-message-in-historydb-can-quote-the-code-it-matched)).
+  `jmo diff` and `jmo trends` give the same results. For a scan stored with this change,
+  the JSON from `jmo diff`, `jmo history export` and `jmo history show --findings --json`
+  no longer carries what is not stored. Reports keep the code and the fix, and databases
+  that already exist keep what they have (#1510).
 - **A secret trivy finds in an image reaches no report, raw output or history through the
   image's build metadata (#1624).** trivy masks the secret it matched, but copies the
   command that built each secret's layer (`Layer.CreatedBy`) and the image's whole

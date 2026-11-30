@@ -367,8 +367,9 @@ def test_environment_variables_without_config_file(monkeypatch):
 # ========== Category 6: Edge Cases and Error Handling ==========
 
 
-def test_load_config_invalid_policy_section_ignored(tmp_path):
-    """Test invalid policy section is gracefully ignored."""
+def test_load_config_invalid_policy_section_is_recorded(tmp_path):
+    """The defaults apply and the section is named, so a command can refuse it
+    (#1757). It used to be ignored, `fail_on_violation` and all."""
     from scripts.core.config import load_config
 
     config_file = write_yaml_file(
@@ -384,10 +385,12 @@ policy: "invalid_string_not_dict"
     # Should fall back to defaults
     assert config.policy.enabled is True
     assert config.policy.default_policies == []
+    (problem,) = config.policy.invalid
+    assert "invalid_string_not_dict" in problem
 
 
-def test_load_config_invalid_default_policies_ignored(tmp_path):
-    """Test invalid default_policies type is gracefully ignored."""
+def test_load_config_default_policies_may_be_one_name(tmp_path):
+    """A string names a policy. It used to read as no policies (#1757)."""
     from scripts.core.config import load_config
 
     config_file = write_yaml_file(
@@ -395,14 +398,14 @@ def test_load_config_invalid_default_policies_ignored(tmp_path):
         "jmo.yml",
         """
 policy:
-  default_policies: "invalid_string_not_list"
+  default_policies: "zero-secrets"
 """,
     )
 
     config = load_config(str(config_file))
 
-    # Should fall back to empty list
-    assert config.policy.default_policies == []
+    assert config.policy.default_policies == ["zero-secrets"]
+    assert config.policy.invalid == []
 
 
 def test_load_config_empty_policy_section(tmp_path):
@@ -520,8 +523,8 @@ def test_policy_config_negative_timeout():
         PolicyConfig(opa={"timeout": -10})
 
 
-def test_load_config_policy_value_error_fallback(tmp_path):
-    """Test that ValueError during policy parsing falls back to defaults."""
+def test_load_config_bad_opa_timeout_resets_only_itself(tmp_path):
+    """It used to reset the whole section, the gate included (#1757)."""
     from scripts.core.config import load_config
 
     config_file = write_yaml_file(
@@ -529,8 +532,8 @@ def test_load_config_policy_value_error_fallback(tmp_path):
         "jmo.yml",
         """
 policy:
-  enabled: true
-  default_policies: "invalid_string_not_list"
+  fail_on_violation: true
+  default_policies: [zero-secrets]
   opa:
     timeout: -1
 """,
@@ -538,14 +541,13 @@ policy:
 
     config = load_config(str(config_file))
 
-    # Should fall back to default PolicyConfig due to validation error
-    assert config.policy.enabled is True
-    assert config.policy.default_policies == []
     assert config.policy.opa["timeout"] == 30
+    assert config.policy.fail_on_violation is True
+    assert config.policy.default_policies == ["zero-secrets"]
 
 
-def test_load_config_policy_type_error_fallback(tmp_path):
-    """Test that TypeError during policy parsing falls back to defaults."""
+def test_load_config_null_policy_section_uses_defaults(tmp_path):
+    """`policy:` with nothing under it is not an error."""
     from scripts.core.config import load_config
 
     config_file = write_yaml_file(

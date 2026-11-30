@@ -33,6 +33,9 @@ Policy Discovery:
        scripts/core/policies/builtin/ in an installed wheel
     2. User: ~/.jmo/policies/ (custom user policies)
 
+    A user policy that cannot be read has no result. The built-in one of its
+    name is not evaluated instead.
+
 Rego Policy Interface:
     Policies must define:
     - `violations[msg]`: Findings that violate the policy
@@ -75,9 +78,11 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from scripts.core.exceptions import PolicyUnreadableException
 from scripts.core.policy_engine import (
     PolicyEngine,
     PolicyResult,
+    UserPolicies,
     builtin_policies_dir,
     user_policies_dir,
 )
@@ -103,8 +108,9 @@ def evaluate_policies(
             `builtin_policies_dir()`, which works from a wheel and a checkout)
         user_dir: Path to user policies directory (default: ~/.jmo/policies)
         failures: If given, filled with policy name -> why it has no result
-            (not found, or its evaluation raised). A caller that enforces the
-            verdict needs the reason: a policy with no result did not pass.
+            (not found, the user's policy of that name cannot be read, or its
+            evaluation raised). A caller that enforces the verdict needs the
+            reason: a policy with no result did not pass.
 
     Returns:
         Dict mapping policy name to PolicyResult
@@ -113,21 +119,30 @@ def evaluate_policies(
         builtin_dir = builtin_policies_dir()
     if user_dir is None:
         user_dir = user_policies_dir()
-    engine = PolicyEngine()
-    results = {}
 
     # Discover all available policies
     policies = {}
     if builtin_dir.exists():
         for policy_file in builtin_dir.glob("*.rego"):
             policies[policy_file.stem] = policy_file
-    if user_dir.exists():
-        for policy_file in user_dir.glob("*.rego"):
-            policies[policy_file.stem] = policy_file  # User policies override builtin
+    user_policies = UserPolicies(user_dir)
+    policies.update(user_policies.files)  # User policies override builtin
 
-    # Evaluate each requested policy
+    # Find each requested policy, and only then OPA. OPA may be in ~/.jmo too,
+    # and when that cannot be read, "OPA not installed" is not the reason.
+    found: dict[str, Path] = {}
     for policy_name in policy_names:
-        if policy_name not in policies:
+        try:
+            user_policy = user_policies.find(policy_name)
+        except PolicyUnreadableException as e:
+            # Not the built-in one instead: the user replaced it. Per policy,
+            # so a policy that did run keeps its result.
+            logger.error(f"Failed to evaluate policy '{policy_name}': {e}")
+            if failures is not None:
+                failures[policy_name] = str(e)
+            continue
+
+        if user_policy is None and policy_name not in policies:
             logger.warning(
                 f"Policy '{policy_name}' not found. Available: {', '.join(sorted(policies.keys()))}"
             )
@@ -138,7 +153,14 @@ def evaluate_policies(
                 )
             continue
 
-        policy_path = policies[policy_name]
+        found[policy_name] = user_policy or policies[policy_name]
+
+    # Evaluate each policy found
+    results: dict[str, PolicyResult] = {}
+    if not found:
+        return results
+    engine = PolicyEngine()
+    for policy_name, policy_path in found.items():
         try:
             logger.info(f"Evaluating policy: {policy_name}")
             result = engine.evaluate(findings, policy_path)

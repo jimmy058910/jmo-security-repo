@@ -477,7 +477,7 @@ jmo scan \
 
 #### Container Images
 
-- `--image IMAGE`: Scan a single container image (format: `registry/image:tag`)
+- `--image IMAGE`: Scan a container image (format: `registry/image:tag`). Repeat it to scan several; each gets its own results, and one given twice is scanned once
 - `--images-file FILE`: File with one image per line (supports `#` comments)
 
 **Example images.txt:**

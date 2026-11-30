@@ -88,6 +88,12 @@ def scrub_git_environment() -> None:
 
 def pytest_configure(config: pytest.Config) -> None:
     scrub_git_environment()
+    # Every scan and report reads these and refuses a value it cannot
+    # understand, so one set on this machine would decide tests that never
+    # mention it. Not a fixture: one that used `monkeypatch` would change when
+    # every test's patches are undone.
+    for name in [n for n in os.environ if n.startswith("JMO_POLICY_")]:
+        del os.environ[name]
     # Read now, before any test redirects HOME or the temp directory.
     config.stash[_DISK_FLOOR] = (
         disk_floor_setting(),
@@ -584,6 +590,22 @@ def assert_no_jmo_traceback(output: str) -> None:
     assert not frames, (
         f"JMo raised a traceback ({len(frames)} frame(s) in its own package, "
         f"first: {frames[0]!r}). Output tail:\n{output[-3000:]}"
+    )
+
+
+def assert_scanned_or_no_tool(returncode: int, output: str) -> None:
+    """For a `jmo scan --allow-missing-tools` that may find none of its tools.
+
+    Where one is installed the scan runs, and exits 0 or 1. Where none is, as
+    on most CI runners, it scans nothing, says so and exits 2 (#1703). That 2
+    counts only with its message: a usage error exits 2 too, so `in (0, 1, 2)`
+    would pass a command the parser refused. Callers pass stderr, or the
+    combined stdout + stderr.
+    """
+    if returncode == 2 and "nothing to scan with" in output:
+        return
+    assert returncode in (0, 1), (
+        f"jmo scan exited {returncode}. Output tail:\n{output[-3000:]}"
     )
 
 

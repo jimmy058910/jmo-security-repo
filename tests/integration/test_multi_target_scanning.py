@@ -31,7 +31,7 @@ def test_container_image_scan_creates_output(tmp_path: Path, monkeypatch):
         repo = None
         repos_dir = None
         targets = None
-        image = "alpine:latest"  # Use small image for fast test
+        image = ["alpine:latest"]  # Use small image for fast test
         images_file = None
         terraform_state = None
         cloudformation = None
@@ -181,7 +181,7 @@ resource "aws_s3_bucket" "test" {
         repo = repo_str  # Scan repo
         repos_dir = None
         targets = None
-        image = "alpine:latest"  # Scan image
+        image = ["alpine:latest"]  # Scan image
         images_file = None
         terraform_state = tf_file_str  # Scan IaC
         cloudformation = None
@@ -262,7 +262,7 @@ def test_ci_multi_target_with_fail_on(tmp_path: Path, monkeypatch):
             self.repo = str(repo)
             self.repos_dir = None
             self.targets = None
-            self.image = "alpine:latest"
+            self.image = ["alpine:latest"]
             self.images_file = None
             self.terraform_state = None
             self.cloudformation = None

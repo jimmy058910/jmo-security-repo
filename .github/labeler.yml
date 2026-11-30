@@ -47,7 +47,6 @@ javascript:
   - changed-files:
       - any-glob-to-any-file:
           - "scripts/dashboard/**"
-          - "scripts/api/**"
           - "**/*.js"
           - "**/*.jsx"
           - "**/*.ts"

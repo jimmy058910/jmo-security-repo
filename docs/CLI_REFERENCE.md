@@ -56,13 +56,14 @@ These flags are shared across multiple commands:
 
 Every `jmo` command uses the same three codes. Individual command sections
 below say what each code *means* for that command, but never introduce a
-fourth.
+fourth. The exception is `130`, which some commands give for Ctrl-C. `jmo scan`
+and `jmo ci` do when it stops a scan, or is pressed at the install prompt.
 
 | Code | Meaning | Examples |
 |-----:|---------|----------|
 | `0` | Success. The command ran and the answer is affirmative. | Scan completed; `validate` verdict GO; policy passed; `--help`; `--version` |
 | `1` | The command ran, and the answer is negative — **or** it hit a runtime error. | Findings at or above `--fail-on`; `validate` verdict NO-GO; a policy FAILED; verification failed; `opa` not installed |
-| `2` | **Usage error.** The command was invoked incorrectly and did not run. | Unknown flag or subcommand; missing required argument; mutually exclusive flags; an unknown name or a path that does not exist; a scan left with no tool (`--skip-tools` naming every one, or `tools: []`) |
+| `2` | **Usage error, or nothing to check.** The command was invoked incorrectly, or had nothing to check, and did not run. | Unknown flag or subcommand; missing required argument; mutually exclusive flags; an unknown name or a path that does not exist; a scan left with no tool (`--skip-tools` naming every one, or `tools: []`); a [policy setting](POLICY_AS_CODE.md#accepted-values) JMo cannot read; a scan with no usable target, and two more cases (below) |
 
 The distinction that matters is **1 vs 2**. `1` means the check ran and
 reported a problem; `2` means nothing was checked. A CI gate that treats every
@@ -89,6 +90,26 @@ $ echo $?
 > no subcommand printed a usage error but exited `1`. Scripts that keyed on `1`
 > meaning "any problem" are unaffected; scripts that need to tell a failed gate
 > from a broken invocation now can.
+
+`jmo scan` and `jmo ci` also exit `2` in three cases where they stop before
+scanning anything. They write no results, store nothing in history, and leave an
+earlier scan's results as they were:
+
+- **No usable target.** None was given, or every one was rejected: a path that
+  does not exist, an empty `--repos-dir`, a `--tsv` whose every clone failed.
+- **The install prompt was answered with `[3] Cancel scan`.** Ctrl-C at that
+  prompt exits `130` instead.
+- **Nothing to scan with.** `--allow-missing-tools` was given, and none of the
+  requested tools that read these targets is installed.
+
+A scan that ran keeps its own code, even when some of its targets were rejected:
+`1` if no tool ran successfully on one of its targets, which includes a scan
+with none installed and no `--allow-missing-tools`. A scan that raised an error
+also exits `1`.
+
+> **Changed in v2.0.0.** Both commands exited `1` in these three cases, and for
+> Ctrl-C at the install prompt (measured on v1.1.1). A script that checked for
+> `1` to catch them must check for `2`, or `130` for Ctrl-C.
 
 ---
 
@@ -120,7 +141,7 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 
 | Flag | Description |
 |------|-------------|
-| `--image IMAGE` | Container image to scan (format: `registry/image:tag`) |
+| `--image IMAGE` | Container image to scan (format: `registry/image:tag`; repeatable) |
 | `--images-file FILE` | File with one image per line |
 | `--url URL` | Web application URL to scan |
 | `--urls-file FILE` | File with URLs (one per line) |
@@ -156,7 +177,7 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 | `--timeout SECS` | Per-tool timeout in seconds (default: `jmo.yml`'s `timeout`, else 600). Given here, it also wins over a tool's minimum (opengrep and zap: 900 s), where `jmo.yml`'s cannot lower one; a `per_tool.<tool>.timeout` wins over both |
 | `--threads N` | Concurrent repos to scan (default: auto), and the most tool runs at once across the scan |
 | `--memory-budget MB` | Most memory, in MB, the scan's tool runs hold at once (default: `jmo.yml`'s `memory_budget_mb`, else half the memory free at scan start, never below 700). Each tool's run is counted at its measured cost; a run larger than the budget runs alone |
-| `--allow-missing-tools` | Skip missing tools instead of failing (creates empty JSON) |
+| `--allow-missing-tools` | Skip missing tools instead of failing (creates empty JSON). With none of the tools that read the targets installed, nothing is scanned (exit 2) |
 
 **History Storage:**
 
@@ -207,7 +228,7 @@ Combined scan + report for CI/CD pipelines. Supports all `jmo scan` flags plus:
 | `--fail-on SEV` | Exit non-zero at severity threshold |
 | `--profile` | Write `timings.json`: report-phase parse timing, as for `jmo report` |
 | `--policy NAME` | Policy to evaluate (repeatable: `--policy owasp-top-10 --policy zero-secrets`) |
-| `--fail-on-policy-violation` | Exit code 1 if any policy violations found; 2 if a requested policy could not be evaluated (OPA missing, unknown name, evaluation error) |
+| `--fail-on-policy-violation` | Exit code 1 if any policy violations found; 2 if a requested policy could not be evaluated (OPA missing, unknown name, a user policy that cannot be read, evaluation error) |
 | `--strict-versions` | Fail if tool versions don't match `versions.yaml` (for reproducible builds) |
 
 ---
@@ -338,9 +359,15 @@ Manage OPA-based policies for security governance.
 - Built-in: `policies/builtin/`
 - User: `~/.jmo/policies/`
 
+A user policy overrides the built-in one of the same name. If it cannot be read,
+or JMo cannot tell whether there is one, the built-in policy is not used in its
+place: `test`, `validate` and `show` exit 2 and say why. See
+[Overriding a Built-in Policy](POLICY_AS_CODE.md#overriding-a-built-in-policy).
+
 **jmo policy list**
 
-List all available policies (builtin + user). No flags.
+List all available policies (builtin + user). No flags. Exits 1 if the user
+policies cannot be listed: it says why, and lists only the built-in ones.
 
 **jmo policy validate**
 
@@ -366,7 +393,7 @@ List all available policies (builtin + user). No flags.
 | Flag | Description |
 |------|-------------|
 | `POLICY` | Policy name to install (positional, required) |
-| `--force` | Overwrite existing policy if already installed |
+| `--force` | Overwrite existing policy if already installed. A link of that name counts as installed, even if it leads nowhere |
 
 ---
 

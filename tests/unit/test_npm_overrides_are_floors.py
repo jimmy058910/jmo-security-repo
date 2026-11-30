@@ -42,7 +42,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # Every package.json in the repo that could grow an overrides block.
-MANIFESTS = ("scripts/dashboard/package.json", "scripts/api/package.json")
+MANIFESTS = ("scripts/dashboard/package.json",)
 
 # A range, not a version: it must start with a comparator or be a wildcard.
 _RANGE = re.compile(r"^\s*(?:[\^~]|>=?|<=?|\*|x|\d+\.x|latest)")

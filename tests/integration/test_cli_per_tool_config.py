@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from scripts.cli import jmo
-from tests.conftest import scanner_states
+from tests.conftest import assert_scanned_or_no_tool, scanner_states
 
 
 def _write_yaml(p: Path, data: dict) -> None:
@@ -425,7 +425,7 @@ per_tool:
     # only its own var, so setting just one leaves the other exposed.
     env = {**os.environ, "USERPROFILE": str(tmp_path), "HOME": str(tmp_path)}
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
-    assert result.returncode in [0, 1]
+    assert_scanned_or_no_tool(result.returncode, result.stderr)
 
     # Exact verification of excluded directories depends on opengrep log format
     # Output captured in result.stdout + result.stderr if needed for debugging
@@ -481,11 +481,11 @@ per_tool:
     # only its own var, so setting just one leaves the other exposed.
     env = {**os.environ, "USERPROFILE": str(tmp_path), "HOME": str(tmp_path)}
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
-    assert result.returncode in [0, 1]
+    assert_scanned_or_no_tool(result.returncode, result.stderr)
 
 
 def test_scan_startup_does_not_version_check_unrequested_tools(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, capsys
 ):
     """Scan startup cost must scale with the tools asked for, not the matrix.
 
@@ -547,7 +547,7 @@ def test_scan_startup_does_not_version_check_unrequested_tools(
     # tools installed) and fail on every CI runner (none) - the distribution,
     # not the invariant.
     rc = jmo.cmd_scan(args)
-    assert rc in (0, 1), f"cmd_scan returned {rc}, which is neither outcome"
+    assert_scanned_or_no_tool(rc, capsys.readouterr().err)
 
     # Liveness: `checked` being empty would satisfy the assertion below without
     # proving anything, so pin that startup really did probe.
@@ -564,7 +564,9 @@ def test_scan_startup_does_not_version_check_unrequested_tools(
     )
 
 
-def test_scan_startup_probes_each_tool_at_most_once(tmp_path: Path, monkeypatch):
+def test_scan_startup_probes_each_tool_at_most_once(
+    tmp_path: Path, monkeypatch, capsys
+):
     """Startup must not re-probe a tool it has already inspected.
 
     Measured: `ToolManager.check_tool("checkov")` costs 4.23s on the first call
@@ -654,7 +656,7 @@ def test_scan_startup_probes_each_tool_at_most_once(tmp_path: Path, monkeypatch)
     # Not `== 0` - see the sibling test above. The scan's outcome depends on
     # which tools the machine happens to have; the probing behaviour does not.
     rc = jmo.cmd_scan(args)
-    assert rc in (0, 1), f"cmd_scan returned {rc}, which is neither outcome"
+    assert_scanned_or_no_tool(rc, capsys.readouterr().err)
 
     # Liveness: an empty `probed` satisfies the assertion below while proving
     # nothing, which is exactly how the previous instrument failed.

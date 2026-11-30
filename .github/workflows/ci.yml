@@ -126,7 +126,7 @@ jobs:
           failure-threshold: warning
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'  # preserves the pin actions/setup-python held
@@ -387,7 +387,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'  # preserves the pin actions/setup-python held
@@ -532,7 +532,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'  # preserves the pin actions/setup-python held
@@ -959,7 +959,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'  # preserves the pin actions/setup-python held
@@ -1104,7 +1104,7 @@ jobs:
               - '.gitattributes'
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'
@@ -1232,36 +1232,6 @@ jobs:
         if: steps.changes.outputs.dashboard != 'true'
         run: echo "No dashboard-relevant changes; the wheel check above still ran."
 
-  # The subscribe endpoint's own test (scripts/api/subscribe_endpoint.test.js,
-  # #1437) ran nowhere: no job installed its dependencies or called it, so a
-  # Dependabot bump of /scripts/api (#1607 was one) merged on checks that never
-  # loaded the module. Not path-filtered like dashboard-smoke: `npm ci` and the
-  # test take seconds, and a job that always runs cannot skip itself green.
-  subscribe-api:
-    name: subscribe-api
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v7
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: scripts/api/package-lock.json
-
-      - name: Install the endpoint's dependencies
-        working-directory: scripts/api
-        run: npm ci
-
-      - name: Test the subscribe endpoint (node --test)
-        working-directory: scripts/api
-        run: npm test
-
   # The only job that runs `jmo` the way a user does.
   #
   # Before this existed, a PR ran 8,995 tests and invoked ZERO jmo subcommands.
@@ -1291,7 +1261,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'  # preserves the pin actions/setup-python held
@@ -1372,7 +1342,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'
@@ -1498,7 +1468,7 @@ jobs:
 
       - name: Set up uv
         if: steps.changes.outputs.docker == 'true'
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'
@@ -1612,7 +1582,7 @@ jobs:
 
       - name: Set up uv
         if: steps.changes.outputs.versions == 'true'
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'  # preserves the pin actions/setup-python held
@@ -1832,7 +1802,7 @@ jobs:
 
       - name: Set up uv
         if: steps.changes.outputs.bundle == 'true'
-        uses: astral-sh/setup-uv@v10.3.3
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'
@@ -1900,13 +1870,23 @@ jobs:
   #      reads, uploads and diffs.
   #   4. That scan's log is in its scratch, and no semgrep.log under the
   #      profile gained content.
-  #   5. REPORT ONLY: whether Microsoft Defender is on, and whether it flags the
+  #   5. OPA, the policy gate's engine (#1758): `jmo tools install opa` puts the
+  #      versions.yaml pin in ~/.jmo/bin, after checking it against OPA's own
+  #      sha256. The real-OPA tests that can run here then pass, one of them on
+  #      a policy on a network path, which OPA refuses to load itself. It is a
+  #      guest in this job because the job already installs a real tool on
+  #      Windows. It has its own path filter, and its steps run whether or not
+  #      opengrep's passed. policy-gate runs the same tests on Linux.
+  #   6. REPORT ONLY: whether Microsoft Defender is on, and whether it flags the
   #      rule files. It never fails the job; it is the first thing to read when
   #      a step above fails for a missing file.
   #
   # Not continue-on-error, and no step can report green over a failure. That is
   # properties 1 and 2 of the header. Property 3, a ruleset naming it, is the
   # maintainer's to add once it has run on main (see rule-bundle-reproducible).
+  #
+  # The name is older than the OPA steps. `main` requires this check by name, so
+  # renaming it would leave every PR to main waiting for the old one.
   #
   # Always runs and filters in-job, as tool-contract-tests does, so the check
   # name is stable. The filter is that job's opengrep paths, plus the two files
@@ -1967,10 +1947,26 @@ jobs:
               - 'tests/integration/test_rule_bundle_fixture.py'
               - 'tests/unit/test_opengrep_wiring.py'
               - 'tests/unit/test_jmo_rules_bundle.py'
+            opa:
+              - 'versions.yaml'
+              - 'scripts/dev/tool_pins.py'
+              - 'scripts/dev/require_passed.py'
+              - 'scripts/cli/tool_installer.py'
+              - 'scripts/core/install_config.py'
+              - 'scripts/core/tool_utils.py'
+              - 'scripts/core/secure_temp.py'
+              - 'scripts/core/policy_engine.py'
+              - 'scripts/core/reporters/policy_reporter.py'
+              - 'scripts/core/config.py'
+              - 'scripts/cli/policy_commands.py'
+              - 'scripts/cli/report_orchestrator.py'
+              - 'policies/builtin/**'
+              - 'tests/conftest.py'
+              - 'tests/integration/test_builtin_policy_decisions.py'
 
       - name: Set up uv
-        if: steps.changes.outputs.opengrep == 'true'
-        uses: astral-sh/setup-uv@v10.3.3
+        if: steps.changes.outputs.opengrep == 'true' || steps.changes.outputs.opa == 'true'
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'  # preserves the pin actions/setup-python held
@@ -1978,17 +1974,17 @@ jobs:
           cache-dependency-glob: "uv.lock"
 
       - name: Install dependencies
-        if: steps.changes.outputs.opengrep == 'true'
+        if: steps.changes.outputs.opengrep == 'true' || steps.changes.outputs.opa == 'true'
         run: uv sync --locked --group dev
 
       - name: Put the project venv and the JMo tool directory on PATH
-        if: steps.changes.outputs.opengrep == 'true'
+        if: steps.changes.outputs.opengrep == 'true' || steps.changes.outputs.opa == 'true'
         run: |
           "$env:GITHUB_WORKSPACE\.venv\Scripts" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
           "$env:USERPROFILE\.jmo\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
       - name: Configure Windows temp directory for faster I/O
-        if: steps.changes.outputs.opengrep == 'true'
+        if: steps.changes.outputs.opengrep == 'true' || steps.changes.outputs.opa == 'true'
         # pytest's tmp_path lands under D:\Temp\pytest-of-runneradmin: outside the
         # checkout (opengrep honours the .gitignore of a git work tree that
         # contains its target, and the fixture's files are ignored), and short
@@ -1999,7 +1995,7 @@ jobs:
           "TMP=D:\Temp" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - name: Read tool pins from versions.yaml
-        if: steps.changes.outputs.opengrep == 'true'
+        if: steps.changes.outputs.opengrep == 'true' || steps.changes.outputs.opa == 'true'
         # A copy of a pin in this file is one the weekly tool-update PR cannot
         # move, so the version is read here (#1470). Git Bash, not pwsh, because
         # test_workflow_tool_pins.py looks for the reader written as
@@ -2271,6 +2267,62 @@ jobs:
           if ($grew.Count -ne 0) { throw "a scan wrote into: $($grew -join ', ')" }
           Write-Host "semgrep.log files under the profile: $($after.Count); none gained content"
 
+      - name: Install OPA with jmo, and check what it reports
+        # After a failed opengrep step too, but not without the setup above:
+        # `pins` is its last step.
+        if: ${{ !cancelled() && steps.changes.outputs.opa == 'true' && steps.pins.outcome == 'success' }}
+        id: opa
+        env:
+          OPA_VERSION: ${{ steps.pins.outputs.OPA_VERSION }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = Join-Path $env:USERPROFILE '.jmo\bin\opa.exe'
+          Write-Host "versions.yaml pins OPA $env:OPA_VERSION"
+
+          # The installer checks the download against the release's sha256, and
+          # does not retry. A deterministic failure fails all three tries.
+          $installed = $false
+          foreach ($attempt in 1..3) {
+            jmo tools install opa --yes
+            if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $exe)) { $installed = $true; break }
+            Write-Host "install attempt $attempt failed (exit $LASTEXITCODE)"
+            Start-Sleep -Seconds 10
+          }
+          if (-not $installed) { throw "jmo tools install opa did not put $exe in place" }
+
+          $said = (& $exe version) -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw "$exe version exited $LASTEXITCODE" }
+          Write-Host $said
+          if ($said -notmatch "(?m)^Version:\s+$([regex]::Escape($env:OPA_VERSION))\s*$") {
+            throw "the installed OPA is not $env:OPA_VERSION, which versions.yaml pins"
+          }
+
+          # The tests skip when this finds nothing, so ask as the product does.
+          $found = python -c "from scripts.core.tool_utils import find_tool; print(find_tool('opa') or '')"
+          if ($LASTEXITCODE -ne 0 -or -not $found) { throw 'find_tool does not find OPA' }
+          Write-Host "find_tool resolves OPA to $found"
+          if ([IO.Path]::GetFullPath($found) -ine [IO.Path]::GetFullPath($exe)) { throw "JMo runs $found, not $exe" }
+
+      - name: Run the policy tests that need the real OPA
+        if: ${{ !cancelled() && steps.opa.outcome == 'success' }}
+        timeout-minutes: 8
+        env:
+          CI: "true"
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $junit = Join-Path $env:RUNNER_TEMP 'opa-junit.xml'
+          python -m pytest tests/integration/test_builtin_policy_decisions.py `
+            -v -rs --tb=short --timeout=300 `
+            -p no:xdist -p no:rerunfailures --junitxml=$junit
+          if ($LASTEXITCODE -ne 0) { throw "pytest exited $LASTEXITCODE" }
+
+          # Exactly 20 of the 62 cannot run here: 11 need a colon in a file name
+          # and 9 need POSIX permissions. One more skip is a test that checked
+          # nothing, the network-path one among them, so it fails. Change both
+          # numbers in the PR that adds or removes a test, and say why.
+          python scripts/dev/require_passed.py $junit --min 42 --max-skipped 20
+          if ($LASTEXITCODE -ne 0) { throw 'too few policy tests passed, or too many were skipped' }
+
       - name: Report Microsoft Defender (never fails the job)
         if: always() && steps.changes.outputs.opengrep == 'true'
         # The one step that may not fail: it reports, per the job's header. A
@@ -2330,7 +2382,7 @@ jobs:
           exit 0
 
       - name: Windows post-test cleanup
-        if: always() && steps.changes.outputs.opengrep == 'true'
+        if: always() && (steps.changes.outputs.opengrep == 'true' || steps.changes.outputs.opa == 'true')
         run: |
           $procs = Get-Process -Name python,cmd,node,java,opengrep -ErrorAction SilentlyContinue |
             Where-Object { $_.Id -ne $PID }
@@ -2339,10 +2391,17 @@ jobs:
             $procs | Stop-Process -Force -ErrorAction SilentlyContinue
           }
 
-      - name: Summarize skip
+      - name: Summarize skipped OPA checks
+        if: steps.changes.outputs.opa != 'true'
+        run: |
+          Write-Host "No OPA-affecting changes -- the Windows policy tests are not required."
+          Write-Host "Paths watched: versions.yaml and its reader, the installer, its URLs and the tool lookup, the policy engine,"
+          Write-Host "its callers and settings, the built-in policies, and the real-OPA tests with their count check"
+
+      - name: Summarize skipped opengrep checks
         if: steps.changes.outputs.opengrep != 'true'
         run: |
-          Write-Host "No opengrep-affecting changes -- the Windows check is not required."
+          Write-Host "No opengrep-affecting changes -- the Windows opengrep checks are not required."
           Write-Host "Paths watched: versions.yaml and its reader, the installer and its URLs, opengrep's row, adapter and rule bundle,"
           Write-Host "the fixture script, the fixture guard and the wiring and bundle tests"
 

@@ -46,7 +46,7 @@ def complete_args():
         repos_dir = "/path/to/repos"
         targets = "/path/to/targets.txt"
         # Container image scanning
-        image = "nginx:latest"
+        image = ["nginx:latest"]
         images_file = "/path/to/images.txt"
         # IaC scanning
         terraform_state = "/path/to/terraform.tfstate"
@@ -129,7 +129,7 @@ def test_cmd_ci_complete_args(complete_args):
     assert scan_args.repo == "/path/to/repo"
     assert scan_args.repos_dir == "/path/to/repos"
     assert scan_args.targets == "/path/to/targets.txt"
-    assert scan_args.image == "nginx:latest"
+    assert scan_args.image == ["nginx:latest"]
     assert scan_args.images_file == "/path/to/images.txt"
     assert scan_args.terraform_state == "/path/to/terraform.tfstate"
     assert scan_args.cloudformation == "/path/to/cloudformation.yaml"
@@ -325,7 +325,7 @@ def test_cmd_ci_container_image_args():
     """Test cmd_ci with container image scanning arguments."""
 
     class Args:
-        image = "nginx:latest"
+        image = ["nginx:latest"]
         images_file = "/path/to/images.txt"
         results_dir = "results"
 
@@ -336,7 +336,7 @@ def test_cmd_ci_container_image_args():
         cmd_ci(Args(), mock_scan, mock_report)
 
     scan_args = mock_scan.call_args[0][0]
-    assert scan_args.image == "nginx:latest"
+    assert scan_args.image == ["nginx:latest"]
     assert scan_args.images_file == "/path/to/images.txt"
 
 
@@ -751,9 +751,30 @@ def test_a_scan_stopped_by_ctrl_c_writes_no_report(minimal_args):
     assert not mock_report.called, "the report ran over a scan Ctrl-C stopped"
 
 
+@pytest.mark.parametrize("scan_rc", [0, 1])
+def test_a_scan_that_wrote_nothing_is_2_whatever_it_returned(minimal_args, scan_rc):
+    """The guard behind the exit codes, which needs a stub: every exit the real
+    `cmd_scan` takes before it writes returns 2 or 130, or marks that the scan
+    raised (the class below). One added later might return something else, and
+    over an earlier run's results its 1 would read as that run's findings and
+    its 0 as a pass."""
+
+    def mock_scan(scan_args):
+        setattr(scan_args, SCAN_WROTE_RESULTS, False)
+        return scan_rc
+
+    mock_report = MagicMock(return_value=0)
+
+    with patch("scripts.cli.jmo._log"):
+        rc = cmd_ci(minimal_args, mock_scan, mock_report)
+
+    assert rc == 2
+    assert not mock_report.called, "the report ran over results no scan wrote"
+
+
 class TestAScanThatWroteNothing:
-    """`jmo ci` through the real `cmd_scan`, whose every exit below returns 1
-    before this run writes its `.scan_metadata.json`.
+    """`jmo scan` and `jmo ci` through the real `cmd_scan`, at every exit it
+    takes before this run writes its `.scan_metadata.json`.
 
     Over a results directory an earlier run filled, the report would read that
     run's results and store them in history as a new scan. Measured before
@@ -765,8 +786,13 @@ class TestAScanThatWroteNothing:
     scan's 1, and the tests here ran only over an earlier scan, where the old
     code gave 1 too. On an empty results directory the report had refused with
     2, which is what `jmo ci --repo <missing>` exited before. So each case runs
-    over both. The exception is a scan that raised: a runtime error, which
-    exits 1 with `--allow-missing-tools` as it does without it.
+    over both. There are two exceptions. A scan that raised is a runtime error,
+    which exits 1 with `--allow-missing-tools` as it does without it. Ctrl-C at
+    the install prompt exits 130, as it does during a scan.
+
+    `jmo scan` went on exiting 1 at these exits after #1718 gave `jmo ci` its
+    2, so the same mistake read differently in each (#1703). Every case now
+    asks both commands and expects one answer.
 
     A fake `cmd_scan` cannot test this: it would only say what the fake was
     told to say."""
@@ -805,49 +831,94 @@ class TestAScanThatWroteNothing:
         report = MagicMock(return_value=0)
         monkeypatch.setattr(jmo, "_cmd_report_impl", report)
 
-        def run(*argv: str) -> int:
+        def run(
+            *argv: str, command: str = "ci", tools: tuple[str, ...] = ("trivy",)
+        ) -> int:
             full = [
                 "jmo",
-                "ci",
+                command,
                 *argv,
                 "--tools",
-                "trivy",
+                *tools,
                 "--results-dir",
                 str(results),
                 "--history-db",
                 str(tmp_path / "history.db"),
             ]
+            handler = {"scan": jmo.cmd_scan, "ci": jmo.cmd_ci}[command]
             with patch.object(sys, "argv", full):
-                return jmo.cmd_ci(jmo.parse_args())
+                return handler(jmo.parse_args())
+
+        def both(*argv: str, **kw) -> dict[str, int]:
+            """Each command's exit code, `jmo scan` first. In these cases
+            neither writes `.scan_metadata.json`, though a scan that raised
+            leaves its checkpoint."""
+            return {name: run(*argv, command=name, **kw) for name in ("scan", "ci")}
 
         def metadata() -> bytes | None:
             path = results / ".scan_metadata.json"
             return path.read_bytes() if path.exists() else None
 
         return types.SimpleNamespace(
-            run=run, report=report, project=project, earlier=earlier, metadata=metadata
+            run=run,
+            both=both,
+            report=report,
+            project=project,
+            earlier=earlier,
+            metadata=metadata,
         )
 
     def test_every_target_rejected(self, ci, tmp_path):
-        assert ci.run("--repo", str(tmp_path / "does-not-exist")) == 2
+        missing = str(tmp_path / "does-not-exist")
+        assert ci.both("--repo", missing) == {"scan": 2, "ci": 2}
         assert not ci.report.called, "the report ran over results no scan wrote"
         assert ci.metadata() == ci.earlier
 
     def test_no_target_at_all(self, ci):
-        assert ci.run() == 2
+        assert ci.both() == {"scan": 2, "ci": 2}
         assert not ci.report.called
+        assert ci.metadata() == ci.earlier
 
-    def test_the_install_prompt_cancelled(self, ci):
-        with patch("scripts.cli.jmo._check_scan_tools", return_value=([], ["trivy"])):
-            assert ci.run("--repo", str(ci.project)) == 2
+    @pytest.mark.parametrize(
+        ("answer", "code"),
+        [("3", 2), (KeyboardInterrupt, 130)],
+        ids=["choice-3", "ctrl-c"],
+    )
+    def test_stopping_at_the_install_prompt(self, ci, monkeypatch, answer, code):
+        """Through the real pre-flight, as on a terminal. `[3]` is an answer:
+        2. Ctrl-C exits 130 (decided 2026-11-28)."""
+        from scripts.cli import jmo
+        from scripts.cli.tool_manager import ToolManager, ToolStatus
+
+        monkeypatch.setattr(
+            ToolManager,
+            "check_tool",
+            lambda _self, name, *_a, **_k: ToolStatus(
+                name=name, installed=name != "trivy"
+            ),
+        )
+        for name in ("CI", "JMO_NON_INTERACTIVE", "DOCKER_CONTAINER"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(jmo, "stream_is_tty", lambda _stream: True)
+        monkeypatch.setattr(jmo, "_check_first_run", lambda: False)
+        prompt = MagicMock(side_effect=[answer, answer])
+        monkeypatch.setattr("builtins.input", prompt)
+
+        codes = ci.both("--repo", str(ci.project), tools=("trivy", "hadolint"))
+
+        assert codes == {"scan": code, "ci": code}
+        assert prompt.call_count == 2, "each command must ask"
         assert not ci.report.called
+        assert ci.metadata() == ci.earlier
 
     def test_nothing_to_scan_with(self, ci):
         with patch(
             "scripts.cli.jmo._check_scan_tools", return_value=(["trivy"], ["trivy"])
         ):
-            assert ci.run("--repo", str(ci.project), "--allow-missing-tools") == 2
+            codes = ci.both("--repo", str(ci.project), "--allow-missing-tools")
+        assert codes == {"scan": 2, "ci": 2}
         assert not ci.report.called
+        assert ci.metadata() == ci.earlier
 
     def test_the_scan_raised(self, ci):
         """A runtime error, which the exit-code table puts under 1. `cmd_scan`
@@ -857,24 +928,27 @@ class TestAScanThatWroteNothing:
         from scripts.cli.scan_orchestrator import ScanOrchestrator
 
         with patch.object(ScanOrchestrator, "scan_all", side_effect=RuntimeError("x")):
-            assert ci.run("--repo", str(ci.project), "--allow-missing-tools") == 1
+            codes = ci.both("--repo", str(ci.project), "--allow-missing-tools")
+        assert codes == {"scan": 1, "ci": 1}
         assert not ci.report.called
         assert ci.metadata() == ci.earlier
 
-    def test_the_scan_raised_without_allow_missing_tools(self, ci):
+    @pytest.mark.parametrize("command", ["scan", "ci"])
+    def test_the_scan_raised_without_allow_missing_tools(self, ci, command):
         from scripts.cli.scan_orchestrator import ScanOrchestrator
 
         with (
             patch.object(ScanOrchestrator, "scan_all", side_effect=RuntimeError("x")),
             pytest.raises(RuntimeError),
         ):
-            ci.run("--repo", str(ci.project))
+            ci.run("--repo", str(ci.project), command=command)
         assert not ci.report.called
         assert ci.metadata() == ci.earlier
 
-    def test_a_scan_whose_target_failed_is_still_reported(self, ci):
-        """The control: the same exit code, from a scan that wrote this run's
-        results. Its failed target is part of the answer, so it is reported."""
-        assert ci.run("--repo", str(ci.project)) == 1
+    @pytest.mark.parametrize("command", ["scan", "ci"])
+    def test_a_scan_whose_target_failed_is_still_reported(self, ci, command):
+        """The control: a scan that ran and wrote this run's results, whose
+        failed target is part of the answer. It stays 1 and is reported."""
+        assert ci.run("--repo", str(ci.project), command=command) == 1
         assert ci.report.call_count == 1
         assert ci.metadata() != ci.earlier

@@ -73,6 +73,15 @@ class OPANotFoundException(ToolNotFoundException):
         self.tool = "opa"
 
 
+class PolicyUnreadableException(JmoSecurityException):
+    """Raised when a user's policy, or whether there is one, cannot be read.
+
+    A user's policy overrides the built-in one of the same name, so the policy
+    asked for has no verdict: evaluating the built-in one instead would answer
+    with rules the user replaced. The message names the path and the cause.
+    """
+
+
 class AdapterParseException(JmoSecurityException):
     """Raised when a tool adapter fails to parse tool output.
 
@@ -247,6 +256,7 @@ __all__ = [
     "FingerprintCollisionException",
     "JmoSecurityException",
     "OPANotFoundException",
+    "PolicyUnreadableException",
     "ToolExecutionException",
     "ToolNotFoundException",
 ]

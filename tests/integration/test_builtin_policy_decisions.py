@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -49,11 +50,13 @@ from scripts.core.adapters.nuclei_adapter import NucleiAdapter
 from scripts.core.adapters.opengrep_adapter import OpengrepAdapter
 from scripts.core.adapters.trufflehog_adapter import TruffleHogAdapter
 from scripts.core.compliance_mapper import enrich_findings_with_compliance
+from scripts.core.policy_engine import PolicyEngine
 from scripts.core.reporters.policy_reporter import (
     evaluate_policies,
     write_policy_report,
 )
 from scripts.core.tool_utils import find_tool
+from tests.conftest import needs_permissions, path_mode
 
 BUILTIN_DIR = Path(__file__).parent.parent.parent / "policies" / "builtin"
 USER_DIR = Path.home() / ".jmo" / "policies"
@@ -766,3 +769,309 @@ def test_a_consensus_is_flagged_whenever_a_member_alone_would_be():
             policy,
             len(led_by_another),
         )
+
+
+# --- A user's policy that overrides a built-in one ---------------------------
+#
+# Every state a user's policy can be in is in tests/unit/test_user_policies.py,
+# with a stand-in for OPA. These run the real one, which alone shows whose
+# rules decided, and they are in this file because it is one of the two that
+# CI's policy-gate job runs.
+
+
+@pytest.fixture
+def user_policy(tmp_path, monkeypatch) -> Path:
+    """Where the user's zero-secrets goes, in a home of its own, and a results
+    folder the built-in zero-secrets passes."""
+    opa_dir = str(Path(find_tool("opa") or "").parent)
+    monkeypatch.setenv("PATH", os.pathsep.join([opa_dir, os.environ["PATH"]]))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+    target = tmp_path / "results" / "individual-repos" / "proj"
+    target.mkdir(parents=True)
+    (tmp_path / "findings.json").write_text('{"findings": []}', encoding="utf-8")
+
+    path = tmp_path / "home" / ".jmo" / "policies" / "zero-secrets.rego"
+    path.parent.mkdir(parents=True)
+    return path
+
+
+ALWAYS_FAILS = """package jmo.policy.secrets
+
+default allow := false
+
+violations := []
+
+message := "the user's own rules"
+"""
+
+
+def _gates(
+    tmp_path: Path, enforce: bool, name: str = "zero-secrets"
+) -> tuple[int, int, str | None]:
+    """`jmo report`'s exit code, `jmo policy test`'s, and the words of the
+    policy that decided the report, if one did."""
+    (tmp_path / "jmo.yml").write_text(
+        f"policy:\n  fail_on_violation: {str(enforce).lower()}\noutputs:\n  - json\n",
+        encoding="utf-8",
+    )
+    argv = ["jmo", "report", "results", "--policy", name]
+    with patch.object(sys, "argv", argv):
+        report = jmo.cmd_report(jmo.parse_args())
+    argv = ["jmo", "policy", "test", name, "--findings-file"]
+    with patch.object(sys, "argv", [*argv, "findings.json"]):
+        test = jmo.cmd_policy(jmo.parse_args())
+
+    written = tmp_path / "results" / "summaries" / "policy_results.json"
+    if not written.exists():
+        return report, test, None
+    (result,) = json.loads(written.read_text(encoding="utf-8"))["policies"]
+    return report, test, result["message"]
+
+
+@pytest.mark.parametrize(("enforce", "failed"), [(True, 1), (False, 0)])
+def test_a_readable_user_policy_decides(tmp_path, user_policy, enforce, failed):
+    """The controls: the built-in policy passes these findings, the user's
+    fails them, so the exit code says which of the two decided."""
+    report, test, message = _gates(tmp_path, enforce)
+    assert (report, test) == (0, 0)
+    assert message is not None and "No verified secrets" in message
+
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+    assert _gates(tmp_path, enforce) == (failed, 1, "the user's own rules")
+
+
+@needs_permissions
+@pytest.mark.parametrize(("enforce", "code"), [(True, 2), (False, 0)])
+@pytest.mark.parametrize(
+    ("locked", "mode"),
+    [
+        (".jmo", 0o000),
+        ("policies", 0o000),
+        ("policies", 0o400),
+        ("zero-secrets.rego", 0o000),
+    ],
+)
+def test_an_unreadable_user_policy_is_not_replaced_by_the_builtin(
+    tmp_path, user_policy, locked, mode, enforce, code
+):
+    """With `policies` at 0o000 both gates exited 0 on the built-in policy.
+    At the other two `jmo policy test` exited 1, the code of a policy that
+    failed, for one that was not evaluated (decided 2026-11-18)."""
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+    path = next(p for p in (user_policy, *user_policy.parents) if p.name == locked)
+
+    with path_mode(path, mode):
+        assert _gates(tmp_path, enforce) == (code, 2, None)
+
+
+@needs_permissions
+def test_a_user_policy_found_by_name_alone_decides(tmp_path, user_policy):
+    """A directory that can be searched and not listed, which read as empty."""
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+
+    with path_mode(user_policy.parent, 0o100):
+        assert _gates(tmp_path, enforce=True) == (1, 1, "the user's own rules")
+
+
+# --- A setting that used to turn the gate off --------------------------------
+#
+# Every spelling is in tests/unit/test_policy_settings.py. These run the real
+# OPA, because a setting that is read correctly and not enforced still exits 0.
+
+
+def _report_with(
+    tmp_path: Path, monkeypatch, policy: str, *flags: str, **variables: str
+) -> tuple[int, bool]:
+    """`jmo report`'s exit code under `policy:` settings and `JMO_POLICY_*`
+    variables, and whether any policy was evaluated."""
+    for name, value in variables.items():
+        monkeypatch.setenv(f"JMO_POLICY_{name}", value)
+    (tmp_path / "jmo.yml").write_text(
+        f"outputs: [json]\npolicy:\n{policy}", encoding="utf-8"
+    )
+    with patch.object(sys, "argv", ["jmo", "report", "results", *flags]):
+        code = jmo.cmd_report(jmo.parse_args())
+    written = tmp_path / "results" / "summaries" / "policy_results.json"
+    return code, written.exists()
+
+
+ENFORCED = "  fail_on_violation: true\n"
+LISTED = "  default_policies: [zero-secrets]\n"
+ASKED = ("--policy", "zero-secrets")
+
+
+@pytest.mark.parametrize(
+    ("policy", "flags", "variables"),
+    [
+        pytest.param(ENFORCED, ASKED, {}, id="control-flag"),
+        pytest.param(ENFORCED + LISTED, (), {}, id="control-list"),
+        pytest.param(ENFORCED, ASKED, {"FAIL_ON_VIOLATION": "1"}, id="env-1"),
+        pytest.param(ENFORCED, ASKED, {"FAIL_ON_VIOLATION": "yes"}, id="env-yes"),
+        pytest.param(ENFORCED + LISTED, (), {"ENABLED": "1"}, id="env-enabled"),
+        pytest.param(ENFORCED + LISTED, (), {"AUTO_EVALUATE": "on"}, id="env-auto"),
+        pytest.param(
+            ENFORCED + "  default_policies: zero-secrets\n", (), {}, id="one-name"
+        ),
+        pytest.param(ENFORCED + LISTED + "  enabled:\n", (), {}, id="blank-enabled"),
+        pytest.param(
+            ENFORCED + LISTED + '  opa: {timeout: "30"}\n', (), {}, id="opa-timeout"
+        ),
+    ],
+)
+def test_a_failing_policy_fails_the_report_however_it_was_turned_on(
+    tmp_path, user_policy, monkeypatch, policy, flags, variables
+):
+    """Every one but the two controls exited 0 (#1757)."""
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+
+    assert _report_with(tmp_path, monkeypatch, policy, *flags, **variables) == (1, True)
+
+
+@pytest.mark.parametrize("value", ["false", "0", "no", "off"])
+def test_enforcement_turned_off_on_purpose_is_off(
+    tmp_path, user_policy, monkeypatch, value
+):
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+
+    assert _report_with(
+        tmp_path, monkeypatch, ENFORCED, *ASKED, FAIL_ON_VIOLATION=value
+    ) == (0, True)
+
+
+@pytest.mark.parametrize(
+    ("policy", "variables"),
+    [
+        pytest.param(ENFORCED, {"FAIL_ON_VIOLATION": "ture"}, id="env"),
+        pytest.param("  fail_on_violation: ture\n", {}, id="file"),
+        pytest.param("  - fail_on_violation: true\n", {}, id="list"),
+        pytest.param(ENFORCED + "  default_policies: 5\n", {}, id="names"),
+    ],
+)
+def test_a_setting_jmo_cannot_read_is_refused_not_passed(
+    tmp_path, user_policy, monkeypatch, policy, variables
+):
+    """Exit 2 with no verdict, as for any policy that was not evaluated."""
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+
+    assert _report_with(tmp_path, monkeypatch, policy, *ASKED, **variables) == (
+        2,
+        False,
+    )
+
+
+# --- A colon in a policy's path ----------------------------------------------
+#
+# OPA takes `a:b` as the file `b`, to load under `a`. With a colon in the home
+# path or in the policy's name it loaded `b` from the current folder, so a
+# repository scanned from its own folder could supply the policy (#1758).
+# tests/unit/test_policy_engine.py checks on every system that OPA is given no
+# path at all. Windows allows no colon in a file name, so these do not run there.
+
+DECOY = ALWAYS_FAILS.replace(":= false", ":= true").replace("the user's own", "decoy")
+BROKEN = "package jmo.policy.secrets this does not parse\n"
+
+
+class Colon:
+    """A user's policy with a colon in its path, and the file that OPA loads
+    in its place when it is given that path."""
+
+    def __init__(self, name: str, policy: Path, decoy: Path) -> None:
+        self.name, self.policy, self.decoy = name, policy, decoy
+
+    def write(self, policy: str, decoy: str) -> None:
+        for path, text in ((self.policy, policy), (self.decoy, decoy)):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture(
+    params=["home", "name"],
+    ids=["colon-in-home", "colon-in-name"],
+)
+def colon(request, tmp_path, user_policy, monkeypatch) -> Colon:
+    if os.name == "nt":
+        pytest.skip("Windows allows no colon in a file name")
+    if request.param == "name":
+        return Colon("a:b", user_policy.with_name("a:b.rego"), tmp_path / "b.rego")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "ho:me"))
+    below_home = Path(".jmo") / "policies" / "zero-secrets.rego"
+    return Colon(
+        "zero-secrets",
+        tmp_path / "ho:me" / below_home,
+        tmp_path / "me" / below_home,
+    )
+
+
+@pytest.mark.parametrize(("enforce", "failed"), [(True, 1), (False, 0)])
+def test_a_colon_does_not_let_another_file_decide(tmp_path, colon, enforce, failed):
+    """Both gates exited 0 on the decoy, which the current folder supplied."""
+    colon.write(ALWAYS_FAILS, DECOY)
+    assert _gates(tmp_path, enforce, colon.name) == (
+        failed,
+        1,
+        "the user's own rules",
+    )
+
+    # The control: swapped, the user's policy passes and the decoy would fail.
+    colon.write(DECOY, ALWAYS_FAILS)
+    assert _gates(tmp_path, enforce, colon.name) == (0, 0, "decoy rules")
+
+
+@pytest.mark.parametrize(
+    ("policy", "decoy", "valid"),
+    [(ALWAYS_FAILS, BROKEN, True), (BROKEN, ALWAYS_FAILS, False)],
+    ids=["broken-decoy", "broken-policy"],
+)
+def test_a_colon_does_not_let_another_file_be_validated(colon, policy, decoy, valid):
+    """A broken policy was called valid, because the decoy parsed."""
+    colon.write(policy, decoy)
+
+    said_valid, error = PolicyEngine().validate_policy(colon.policy)
+
+    assert said_valid is valid
+    assert valid or f"{colon.policy}:1: rego_parse_error" in error
+
+
+def test_a_colon_does_not_let_another_file_describe_the_policy(colon):
+    """Only OPA can work these names out. Plain ones are also read by the
+    parser get_metadata falls back on, which hid an OPA given the real path."""
+    text = 'package jmo.policy.secrets\n\nmetadata := {{"name": {name}}}\n'
+    colon.write(
+        text.format(name='concat("", ["mi", "ne"])'),
+        text.format(name='concat("", ["dec", "oy"])'),
+    )
+
+    assert PolicyEngine().get_metadata(colon.policy) == {"name": "mine"}
+
+
+def test_a_colon_in_the_install_path_is_safe_too(tmp_path, user_policy):
+    """Where JMo is installed decides a built-in policy's path."""
+    if os.name == "nt":
+        pytest.skip("Windows allows no colon in a file name")
+    below = Path("policies") / "builtin" / "zero-secrets.rego"
+    builtin = Colon("zero-secrets", tmp_path / "in:st" / below, tmp_path / "st" / below)
+    builtin.write(ALWAYS_FAILS, DECOY)
+
+    result = PolicyEngine().evaluate([], builtin.policy)
+
+    assert (result.passed, result.message) == (False, "the user's own rules")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has network paths")
+def test_a_policy_on_a_network_path_decides(user_policy):
+    """OPA refuses to load a network path, so a home folder on a share had no
+    verdict. A `file://` URL would be worse: OPA drops its host, and loads
+    another local file. This is the drive's own administrative share. CI's
+    windows-opengrep job fails if this skips."""
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+    drive, below = os.path.splitdrive(os.path.abspath(user_policy))
+    shared = Path(f"\\\\localhost\\{drive[0]}${below}")
+    try:
+        shared.read_bytes()
+    except OSError as e:
+        pytest.skip(f"this account cannot open {shared}: {e}")
+
+    result = PolicyEngine().evaluate([], shared)
+
+    assert (result.passed, result.message) == (False, "the user's own rules")

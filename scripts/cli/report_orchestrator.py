@@ -11,7 +11,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from scripts.core.config import load_config_with_env_overrides
+from scripts.core.config import Config, load_config_with_env_overrides
 from scripts.core.exceptions import OPANotFoundException
 from scripts.core.normalize_and_report import (
     TARGET_FOLDERS,
@@ -167,6 +167,17 @@ def _nothing_to_report(results_dir: Path) -> str | None:
     )
 
 
+def policy_settings_refused(cfg: Config, args, _log_fn) -> bool:
+    """Log every policy setting JMo could not understand. True if there is one.
+
+    The caller then exits 2. The setting might be what turns a gate on, and a
+    gate left off looks like one that passed (#1757).
+    """
+    for problem in cfg.policy.invalid:
+        _log_fn(args, "ERROR", problem)
+    return bool(cfg.policy.invalid)
+
+
 def cmd_report(args, _log_fn) -> int:
     """Run report command: aggregate findings and generate outputs.
 
@@ -178,6 +189,8 @@ def cmd_report(args, _log_fn) -> int:
         Exit code (0 for success, 1 if threshold exceeded, 2 for errors)
     """
     cfg = load_config_with_env_overrides(args.config)
+    if policy_settings_refused(cfg, args, _log_fn):
+        return 2
 
     # Normalize results_dir from positional or optional
     rd = (

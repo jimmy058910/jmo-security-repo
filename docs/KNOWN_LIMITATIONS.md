@@ -264,6 +264,23 @@ the failure.
 **What to do:** close whatever holds the named file and run `jmo report` again. Do not
 upload the results directory while the warning stands.
 
+### An opengrep message in history.db can quote the code it matched
+
+`.jmo/history.db` stores an opengrep finding without the code it matched, but keeps its
+message. Some rules put part of the match in the message. A name such as a function's or
+a variable's is the usual case, but it can be a whole expression. A secret in that part is
+stored in the `message` column, and in the copy of the message in `raw_finding`. Of the
+1,456 bundled rules, at most 139 that do not look for secrets have such a message. The
+bundled rules that match a secret's value store their message without it. A rule of your
+own does too if it has CWE-798, CWE-259 or CWE-321.
+
+The message is kept because it says what the finding is, and `jmo diff` compares it.
+`--no-store-raw-findings` and `--encrypt-findings` cover `raw_finding` only, so neither
+covers the `message` column.
+
+**What to do:** keep `history.db` as private as the code it describes. It is readable
+only by its owner on Linux and macOS. `--no-store-history` stores nothing from a scan.
+
 ### Most of the rule bundle is a frozen snapshot, JavaScript and TypeScript included
 
 JMo's code scanner, opengrep, reads the rule bundle in `scripts/jmo_rules/`

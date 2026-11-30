@@ -17,7 +17,9 @@ from typing import Any
 from scripts.core.policy_engine import (
     PolicyEngine,
     PolicyResult,
+    UserPolicies,
     builtin_policies_dir,
+    user_policies_dir,
 )
 
 # Patterns for sensitive data truncation (Fix 3.3 - Issue #12)
@@ -60,7 +62,10 @@ def _configured_default_policies() -> list[str]:
     """
     from scripts.core.config import load_config_with_env_overrides
 
-    return list(load_config_with_env_overrides("jmo.yml").policy.default_policies)
+    policy = load_config_with_env_overrides("jmo.yml").policy
+    for problem in policy.invalid:
+        logger.warning(problem)
+    return list(policy.default_policies)
 
 
 def policy_evaluation_menu(
@@ -164,10 +169,15 @@ def policy_evaluation_menu(
     print(f"\n🔍 Evaluating {len(selected_policies)} policies...")
 
     results = {}
+    user_policies = UserPolicies(user_policies_dir())
     for policy_path in selected_policies:
         policy_name = policy_path.stem
         try:
-            result = engine.evaluate(findings, policy_path)
+            # The user's policy of this name overrides the built-in one, as it
+            # does in `jmo report`. One that cannot be read raises, and the
+            # policy is an ERROR below: the built-in one does not stand in.
+            user_policy = user_policies.find(policy_name)
+            result = engine.evaluate(findings, user_policy or policy_path)
             results[policy_name] = result
 
             if result.passed:

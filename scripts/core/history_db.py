@@ -30,6 +30,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from scripts.core.adapters.opengrep_adapter import (
+    raw_without_code,
+    remediation_without_fix,
+)
 from scripts.core.jmo_version import get_jmo_version
 from scripts.core.scan_timings import ToolRun
 
@@ -737,8 +741,9 @@ def redact_secrets(finding: dict, store_raw: bool = True) -> dict:
     """
     Redact secret values from findings before storing in database (Phase 6 Step 6.1).
 
-    This function removes sensitive data from secret scanner findings
-    (trufflehog) before persisting to history database.
+    This function removes sensitive data from the raw records of the secret
+    scanners and opengrep before persisting to history database. Only the raw
+    record: `_stored_remediation` handles `remediation`.
 
     Args:
         finding: CommonFinding dict with tool, message, raw data
@@ -748,11 +753,13 @@ def redact_secrets(finding: dict, store_raw: bool = True) -> dict:
         Finding dict with 'raw_finding' key containing:
         - None if store_raw=False
         - JSON string with secrets redacted if secret scanner tool
-        - Original JSON string if non-secret tool
+        - JSON string without the matched code if opengrep
+        - Original JSON string for any other tool
 
     Redaction Strategy:
         - trufflehog: Replace 'Raw', 'RawV2' fields with '[REDACTED]'
         - gitleaks: Replace SARIF's 'snippet' (the matched secret) the same way
+        - opengrep: Keep only the `extra` fields that never quote code (#1510)
         - Other tools: No redaction is applied; the raw finding is stored as written
 
     Example:
@@ -780,6 +787,11 @@ def redact_secrets(finding: dict, store_raw: bool = True) -> dict:
     tool_info = finding.get("tool", {})
     tool_name = tool_info.get("name") if isinstance(tool_info, dict) else str(tool_info)
 
+    # A merged finding's raw is its lead's alone, so the tool names its owner.
+    if tool_name == "opengrep":
+        result["raw_finding"] = json.dumps(raw_without_code(raw_data))
+        return result
+
     # Secret scanner tools, and the raw keys that hold the secret itself.
     # Each adapter already drops these; this is the second layer, for a
     # finding that reaches history by another road.
@@ -789,7 +801,7 @@ def redact_secrets(finding: dict, store_raw: bool = True) -> dict:
     }
 
     if tool_name not in SECRET_KEYS:
-        # Non-secret tools: store raw data unchanged
+        # Other tools: store raw data unchanged
         result["raw_finding"] = json.dumps(raw_data)
         return result
 
@@ -802,6 +814,20 @@ def redact_secrets(finding: dict, store_raw: bool = True) -> dict:
 
     result["raw_finding"] = json.dumps(redacted_raw)
     return result
+
+
+def _stored_remediation(finding: dict[str, Any]) -> Any:
+    """A finding's `remediation` without opengrep's fix, which is the matched
+    code rewritten (#1510).
+
+    Apart from `redact_secrets`, as `--no-store-raw-findings` does not drop this
+    column. A merged finding's `remediation` holds every member's, so opengrep's
+    fix can sit under another tool's name: `detected_by` says it is there.
+    """
+    tools = [finding.get("tool"), *(finding.get("detected_by") or [])]
+    if any(isinstance(t, dict) and t.get("name") == "opengrep" for t in tools):
+        return remediation_without_fix(finding.get("remediation"))
+    return finding.get("remediation")
 
 
 def _redact_secret_keys(data: dict | list, keys: tuple[str, ...]) -> None:
@@ -1473,7 +1499,7 @@ def store_scan(
                 # Defensive serialization for fields that might be dicts/lists
                 title = _serialize_for_sqlite(finding.get("title"))
                 message = _serialize_for_sqlite(finding.get("message", ""))
-                remediation = _serialize_for_sqlite(finding.get("remediation"))
+                remediation = _serialize_for_sqlite(_stored_remediation(finding))
 
                 # Compliance data (v1.2.0)
                 compliance = finding.get("compliance", {})

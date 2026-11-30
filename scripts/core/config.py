@@ -58,6 +58,10 @@ class PolicyConfig:
             "timeout": 30,
         }
     )
+    # One message for each setting JMo could not understand, naming it. The
+    # setting keeps its earlier value, and the commands that evaluate policies
+    # exit 2 while there is one (`policy_settings_refused`).
+    invalid: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Validate policy configuration."""
@@ -341,6 +345,144 @@ def _warn_removed_tool_entries(path: Path, per_tool: dict) -> None:
     )
 
 
+#: How a policy switch may be written, in ``jmo.yml`` and in its ``JMO_POLICY_*``
+#: variable alike. Upper or lower case, and spaces around it, do not matter.
+_SWITCHES: dict[str, bool] = {
+    **dict.fromkeys(("true", "1", "yes", "on"), True),
+    **dict.fromkeys(("false", "0", "no", "off"), False),
+}
+
+
+#: The most of a value that a message quotes.
+_SHOWN_CHARS = 80
+
+
+def _shown(value: object) -> str:
+    """``value`` as a message may show it, at a bounded length.
+
+    A list or mapping is named by its type and never printed: it may hold
+    anything, and YAML aliases make a few hundred bytes of it print as 25 MB
+    (measured). An int of more than 4,300 digits cannot be turned into text at
+    all, so a long one is not quoted either.
+    """
+    if isinstance(value, dict):
+        return "a mapping"
+    if isinstance(value, list):
+        return "a list"
+    if isinstance(value, int) and value.bit_length() > 64:
+        return "a very large number"
+    if not isinstance(value, (str, int, float)):
+        return f"a {type(value).__name__} value"
+    text = repr(value[: _SHOWN_CHARS + 1] if isinstance(value, str) else value)
+    return text if len(text) <= _SHOWN_CHARS else f"{text[:_SHOWN_CHARS]}..."
+
+
+def _policy_switch(value: object, current: bool, name: str, invalid: list[str]) -> bool:
+    """``value`` as on or off. A blank one is not set, so ``current`` stands.
+
+    Anything else is added to ``invalid``, never read as off: every one of
+    these switches can turn a policy gate off (#1757). It never raises, since
+    it runs inside ``load_config``, as does ``_policy_names``.
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return current
+    if isinstance(value, str):
+        found = _SWITCHES.get(value.strip().lower())
+    elif isinstance(value, int) and value in (0, 1):  # a bool is an int too
+        found = bool(value)
+    else:
+        found = None
+    if found is None:
+        invalid.append(
+            f"{name} is {_shown(value)}, which is neither on nor off. Use true, 1, "
+            "yes or on, or false, 0, no or off"
+        )
+        return current
+    return found
+
+
+def _policy_names(
+    value: object, current: list[str], name: str, invalid: list[str]
+) -> list[str]:
+    """``value`` as policy names: a list of them, or one string with commas
+    between them. Blank is not set, and an empty list asks for none."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return current
+    names: list[str] = []
+    if isinstance(value, str):
+        names = [n.strip() for n in value.split(",") if n.strip()]
+        understood = bool(names)
+    elif isinstance(value, list):
+        names = [n.strip() for n in value if isinstance(n, str) and n.strip()]
+        understood = len(names) == len(value)
+    else:
+        understood = False
+    if not understood:
+        invalid.append(
+            f"{name} is {_shown(value)}, which does not name policies. Use a list "
+            "of names, or one string with commas between them"
+        )
+        return current
+    return names
+
+
+def _policy_from_yaml(section: object, path: Path) -> PolicyConfig:
+    """The ``policy:`` section of ``path``, each setting read on its own.
+
+    One bad value used to reset the whole section, so ``opa.timeout: "30"``
+    also dropped ``fail_on_violation: true`` (#1757).
+    """
+    policy = PolicyConfig()
+    if section is None:  # `policy:` with nothing under it
+        return policy
+    if not isinstance(section, dict):
+        policy.invalid.append(
+            f"policy in {path} is {_shown(section)}, which is not a set of "
+            "`setting: value` lines"
+        )
+        return policy
+
+    def where(key: str) -> str:
+        return f"policy.{key} in {path}"
+
+    invalid = policy.invalid
+    policy.enabled = _policy_switch(
+        section.get("enabled"), policy.enabled, where("enabled"), invalid
+    )
+    policy.auto_evaluate = _policy_switch(
+        section.get("auto_evaluate"),
+        policy.auto_evaluate,
+        where("auto_evaluate"),
+        invalid,
+    )
+    policy.fail_on_violation = _policy_switch(
+        section.get("fail_on_violation"),
+        policy.fail_on_violation,
+        where("fail_on_violation"),
+        invalid,
+    )
+    policy.default_policies = _policy_names(
+        section.get("default_policies"),
+        policy.default_policies,
+        where("default_policies"),
+        invalid,
+    )
+
+    opa = section.get("opa")
+    if isinstance(opa, dict):
+        default_timeout = policy.opa["timeout"]
+        policy.opa.update(opa)
+        timeout = policy.opa["timeout"]
+        if (
+            not isinstance(timeout, (int, float))
+            or isinstance(timeout, bool)
+            or not timeout > 0
+        ):
+            # Ignored, as a bad JMO_POLICY_OPA_TIMEOUT is. It gates nothing.
+            policy.opa["timeout"] = default_timeout
+    return policy
+
+
 def load_config(path: str | None) -> Config:
     """Load and parse JMo Security configuration from YAML file.
 
@@ -479,35 +621,7 @@ def load_config(path: str | None) -> Config:
             cfg.deduplication = DeduplicationConfig()
 
     # Policy configuration (Feature #5, v1.0.0)
-    policy_section = data.get("policy", {})
-    if isinstance(policy_section, dict):
-        try:
-            # Build OPA config with defaults
-            opa_config = {
-                "binary": "opa",
-                "version": ">=0.70.0",
-                "timeout": 30,
-            }
-            if isinstance(policy_section.get("opa"), dict):
-                opa_config.update(policy_section["opa"])
-
-            # Create PolicyConfig
-            policy_config = PolicyConfig(
-                enabled=policy_section.get("enabled", True),
-                auto_evaluate=policy_section.get("auto_evaluate", True),
-                default_policies=(
-                    policy_section.get("default_policies", [])
-                    if isinstance(policy_section.get("default_policies"), list)
-                    else []
-                ),
-                fail_on_violation=policy_section.get("fail_on_violation", False),
-                opa=opa_config,
-            )
-
-            cfg.policy = policy_config
-        except (ValueError, TypeError):
-            # If policy config is invalid, use defaults
-            cfg.policy = PolicyConfig()
+    cfg.policy = _policy_from_yaml(data.get("policy"), p)
 
     return cfg
 
@@ -523,25 +637,33 @@ def load_config_with_env_overrides(path: str | None) -> Config:
     """
     config = load_config(path)
 
-    # Override policy settings from environment
-    if os.getenv("JMO_POLICY_ENABLED"):
-        config.policy.enabled = os.getenv("JMO_POLICY_ENABLED", "").lower() == "true"
-
-    if os.getenv("JMO_POLICY_AUTO_EVALUATE"):
-        config.policy.auto_evaluate = (
-            os.getenv("JMO_POLICY_AUTO_EVALUATE", "").lower() == "true"
-        )
-
-    if os.getenv("JMO_POLICY_DEFAULT_POLICIES"):
-        policies_str = os.getenv("JMO_POLICY_DEFAULT_POLICIES", "")
-        config.policy.default_policies = [
-            p.strip() for p in policies_str.split(",") if p.strip()
-        ]
-
-    if os.getenv("JMO_POLICY_FAIL_ON_VIOLATION"):
-        config.policy.fail_on_violation = (
-            os.getenv("JMO_POLICY_FAIL_ON_VIOLATION", "").lower() == "true"
-        )
+    # Override policy settings from environment. A variable that is set and
+    # blank is not set: the value from jmo.yml stands.
+    policy = config.policy
+    policy.enabled = _policy_switch(
+        os.getenv("JMO_POLICY_ENABLED"),
+        policy.enabled,
+        "JMO_POLICY_ENABLED",
+        policy.invalid,
+    )
+    policy.auto_evaluate = _policy_switch(
+        os.getenv("JMO_POLICY_AUTO_EVALUATE"),
+        policy.auto_evaluate,
+        "JMO_POLICY_AUTO_EVALUATE",
+        policy.invalid,
+    )
+    policy.fail_on_violation = _policy_switch(
+        os.getenv("JMO_POLICY_FAIL_ON_VIOLATION"),
+        policy.fail_on_violation,
+        "JMO_POLICY_FAIL_ON_VIOLATION",
+        policy.invalid,
+    )
+    policy.default_policies = _policy_names(
+        os.getenv("JMO_POLICY_DEFAULT_POLICIES"),
+        policy.default_policies,
+        "JMO_POLICY_DEFAULT_POLICIES",
+        policy.invalid,
+    )
 
     if os.getenv("JMO_POLICY_OPA_BINARY"):
         config.policy.opa["binary"] = os.getenv("JMO_POLICY_OPA_BINARY", "opa")
