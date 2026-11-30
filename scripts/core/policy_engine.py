@@ -226,6 +226,9 @@ class PolicyMetadata:
 #: What OPA is given in place of the policy's and the input's own paths.
 _POLICY_COPY = "policy.rego"
 _INPUT_COPY = "input.json"
+#: Where an OPA error gives the copy as its location. A policy's own text, which
+#: OPA quotes below that, may name a `policy.rego` too and is left alone.
+_COPY_AS_LOCATION = re.compile(rf"(?m)(^|: ){re.escape(_POLICY_COPY)}(?=:\d+:)")
 
 
 class PolicyEngine:
@@ -258,10 +261,12 @@ class PolicyEngine:
         a Windows network path (`//server/share`) becomes another local file.
 
         `args` name the copies: `_POLICY_COPY`, and `_INPUT_COPY` for
-        `input_doc`. OPA's errors name the policy's own path again.
+        `input_doc`. Locations in OPA's stderr, where `opa check` puts its
+        errors, name the policy's own path again.
 
         Raises:
-            OSError: If the policy cannot be read, or OPA cannot be started
+            OSError: If the policy cannot be read or copied, or OPA cannot be
+                started. Nothing was checked.
         """
         with secure_temp_dir(prefix="jmo_policy_") as folder:
             (folder / _POLICY_COPY).write_bytes(policy_path.read_bytes())
@@ -271,7 +276,9 @@ class PolicyEngine:
                 )
             result = subprocess.run(
                 # Absolute, because OPA does not start in the caller's folder.
-                [os.path.abspath(cast(str, self._opa_path)), *args],
+                # Not `os.path.abspath`: it drops `..` without following links,
+                # so it can name another program than the one found.
+                [str(Path(cast(str, self._opa_path)).absolute()), *args],
                 cwd=folder,
                 capture_output=True,
                 # OPA emits UTF-8 JSON (RFC 8259) and echoes matched finding
@@ -282,7 +289,10 @@ class PolicyEngine:
                 errors="replace",
                 timeout=timeout,
             )
-        result.stderr = result.stderr.replace(_POLICY_COPY, str(policy_path))
+        # A function, because backslashes in a replacement string are escapes.
+        result.stderr = _COPY_AS_LOCATION.sub(
+            lambda found: f"{found[1]}{policy_path}", result.stderr
+        )
         return result
 
     def _verify_opa_available(self) -> None:
@@ -451,12 +461,11 @@ class PolicyEngine:
 
         Returns:
             Tuple of (is_valid, error_message)
+
+        Raises:
+            OSError: If it could not be checked, which does not make it invalid
         """
-        try:
-            result = self._run_opa(policy_path, "check", _POLICY_COPY, timeout=10)
-        except OSError as e:
-            # OPA used to read the file itself, and report this in its stderr.
-            return (False, f"Could not check {policy_path}: {e}")
+        result = self._run_opa(policy_path, "check", _POLICY_COPY, timeout=10)
 
         if result.returncode != 0:
             return (False, result.stderr.strip())
@@ -546,18 +555,23 @@ class PolicyEngine:
             if not package_name:
                 package_name = "data.jmo.policy"
             # Use OPA to evaluate just the metadata
-            result = self._run_opa(
-                policy_path,
-                "eval",
-                "-d",
-                _POLICY_COPY,
-                "--format",
-                "json",
-                f"{package_name}.metadata",
-                timeout=10,
-            )
+            result = None
+            try:
+                result = self._run_opa(
+                    policy_path,
+                    "eval",
+                    "-d",
+                    _POLICY_COPY,
+                    "--format",
+                    "json",
+                    f"{package_name}.metadata",
+                    timeout=10,
+                )
+            except OSError as e:
+                # No temp folder, say. The parser below needs only the policy.
+                logger.debug(f"OPA could not read metadata from {policy_path}: {e}")
 
-            if result.returncode == 0:
+            if result is not None and result.returncode == 0:
                 output = json.loads(result.stdout)
                 # OPA eval returns: {"result": [{"expressions": [{"value": {...}}]}]}
                 if output.get("result") and len(output["result"]) > 0:

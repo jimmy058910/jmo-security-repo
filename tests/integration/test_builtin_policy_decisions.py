@@ -969,7 +969,6 @@ def test_a_setting_jmo_cannot_read_is_refused_not_passed(
 # path at all. Windows allows no colon in a file name, so these do not run there.
 
 DECOY = ALWAYS_FAILS.replace(":= false", ":= true").replace("the user's own", "decoy")
-METADATA = 'metadata := {"name": "NAME", "version": "1.0.0"}\n'
 BROKEN = "package jmo.policy.secrets this does not parse\n"
 
 
@@ -1035,10 +1034,25 @@ def test_a_colon_does_not_let_another_file_be_validated(colon, policy, decoy, va
 
 
 def test_a_colon_does_not_let_another_file_describe_the_policy(colon):
-    mine = METADATA.replace("NAME", "mine")
+    """Only OPA can work these names out. Plain ones are also read by the
+    parser get_metadata falls back on, which hid an OPA given the real path."""
+    text = 'package jmo.policy.secrets\n\nmetadata := {{"name": {name}}}\n'
     colon.write(
-        f"package jmo.policy.secrets\n\n{mine}",
-        f"package jmo.policy.secrets\n\n{mine.replace('mine', 'decoy')}",
+        text.format(name='concat("", ["mi", "ne"])'),
+        text.format(name='concat("", ["dec", "oy"])'),
     )
 
-    assert PolicyEngine().get_metadata(colon.policy)["name"] == "mine"
+    assert PolicyEngine().get_metadata(colon.policy) == {"name": "mine"}
+
+
+def test_a_colon_in_the_install_path_is_safe_too(tmp_path, user_policy):
+    """Where JMo is installed decides a built-in policy's path."""
+    if os.name == "nt":
+        pytest.skip("Windows allows no colon in a file name")
+    below = Path("policies") / "builtin" / "zero-secrets.rego"
+    builtin = Colon("zero-secrets", tmp_path / "in:st" / below, tmp_path / "st" / below)
+    builtin.write(ALWAYS_FAILS, DECOY)
+
+    result = PolicyEngine().evaluate([], builtin.policy)
+
+    assert (result.passed, result.message) == (False, "the user's own rules")

@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import os
+import stat
 import subprocess
+from argparse import Namespace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,6 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts.cli import policy_commands
 from scripts.core.exceptions import OPANotFoundException
 from scripts.core.policy_engine import PolicyEngine, PolicyMetadata, PolicyResult
 
@@ -434,13 +437,14 @@ class TestOpaIsGivenACopyAndNeverAPath:
             if argv[1:] == ["version"]:
                 return MagicMock(returncode=0, stdout="Version: 1.21.4", stderr="")
             folder = Path(kwargs.get("cwd") or Path.cwd())
-            seen.update(argv=argv, folder=folder)
+            mode = stat.S_IMODE(folder.stat().st_mode)
+            seen.update(argv=argv, folder=folder, mode=mode)
             if "cwd" in kwargs:
                 seen["files"] = {f.name: f.read_bytes() for f in folder.iterdir()}
             return MagicMock(
                 returncode=seen.get("returncode", 0),
                 stdout='{"result": [{"expressions": [{"value": {"allow": true}}]}]}',
-                stderr="policy.rego:3: rego_parse_error: no",
+                stderr=seen.get("stderr", ""),
             )
 
         opa_path = str(Path("tools") / "opa")  # relative, as a PATH entry may be
@@ -470,6 +474,8 @@ class TestOpaIsGivenACopyAndNeverAPath:
         self.CALLS[call](PolicyEngine(), policy)
 
         assert opa["folder"] not in (policy.parent, Path.cwd())
+        if os.name != "nt":  # Windows has no such mode bits
+            assert opa["mode"] == 0o700
         assert not opa["folder"].exists()
         assert policy.read_bytes() == self.SOURCE
 
@@ -479,17 +485,42 @@ class TestOpaIsGivenACopyAndNeverAPath:
 
         assert opa["argv"][0] == os.path.abspath(Path("tools") / "opa")
 
-    def test_errors_name_the_policy_and_not_the_copy(self, policy, opa):
-        opa["returncode"] = 1
-        engine = PolicyEngine()
+    @pytest.mark.skipif(os.name == "nt", reason="needs a symlink")
+    @pytest.mark.parametrize("call", CALLS)
+    def test_the_opa_that_was_found_is_the_one_that_runs(
+        self, call, policy, opa, tmp_path, monkeypatch
+    ):
+        """`abspath` turned links/current/../bin into links/bin, where another
+        program could be, and that one passed the gate."""
+        for folder in ("app/v1", "app/bin", "links/bin"):
+            (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / "links" / "current").symlink_to(tmp_path / "app" / "v1")
+        found = tmp_path / "app" / "bin" / "opa"
+        for program in (found, tmp_path / "links" / "bin" / "opa"):
+            program.write_text("", encoding="utf-8")
+        through_link = tmp_path / "links" / "current" / ".." / "bin" / "opa"
+        assert os.path.samefile(through_link, found)  # the control
+        monkeypatch.setattr(
+            "scripts.core.policy_engine.find_tool", lambda name: str(through_link)
+        )
 
-        valid, error = engine.validate_policy(policy)
-        with pytest.raises(RuntimeError) as raised:
-            engine.evaluate([], policy)
+        self.CALLS[call](PolicyEngine(), policy)
+
+        assert os.path.samefile(opa["argv"][0], found)
+
+    @pytest.mark.parametrize(
+        "before", ["", "2 errors occurred during loading:\n", "1 error occurred: "]
+    )
+    def test_check_errors_name_the_policy_and_quote_its_text(self, before, policy, opa):
+        quoted = '\tallow := = "see policy.rego, or policy.rego:3"'
+        opa["returncode"] = 1
+        opa["stderr"] = f"{before}policy.rego:3: rego_parse_error: no\n{quoted}"
+
+        valid, error = PolicyEngine().validate_policy(policy)
 
         assert not valid
-        for said in (error, str(raised.value)):
-            assert f"{policy}:3: rego_parse_error" in said
+        assert f"{policy}:3: rego_parse_error: no" in error
+        assert quoted.strip() in error, "the policy's own text must not change"
 
     def test_a_policy_that_cannot_be_read_never_reaches_opa(
         self, policy, opa, monkeypatch
@@ -506,9 +537,36 @@ class TestOpaIsGivenACopyAndNeverAPath:
 
         monkeypatch.setattr(Path, "read_bytes", denied)
 
-        valid, error = engine.validate_policy(policy)
-        assert not valid
-        assert str(policy) in error and "Permission denied" in error
-        with pytest.raises(PermissionError):
-            engine.evaluate([], policy)
+        for call in ("evaluate", "validate"):
+            with pytest.raises(PermissionError, match="example.rego"):
+                self.CALLS[call](engine, policy)
         assert "argv" not in opa
+
+    @pytest.fixture
+    def no_temp_folder(self, monkeypatch):
+        def full(*args, **kwargs):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr("scripts.core.policy_engine.secure_temp_dir", full)
+
+    def test_a_policy_that_could_not_be_checked_is_not_called_invalid(
+        self, policy, opa, no_temp_folder, monkeypatch, capsys, caplog
+    ):
+        """Exit 2, nothing was checked (decided 2026-11-18). It said "is
+        invalid" and exited 1, of a policy that is valid."""
+        monkeypatch.setattr(policy_commands, "_find_policy", lambda name: policy)
+
+        code = policy_commands.cmd_policy_validate(Namespace(policy="example"))
+
+        assert code == 2
+        assert "'example' could not be checked" in caplog.text
+        assert "No space left on device" in caplog.text
+        assert "invalid" not in capsys.readouterr().out
+
+    def test_metadata_does_not_need_a_temp_folder(self, policy, opa, no_temp_folder):
+        policy.write_text(
+            'package jmo.policy.example\n\nmetadata := {"name": "Example"}\n',
+            encoding="utf-8",
+        )
+
+        assert PolicyEngine().get_metadata(policy) == {"name": "Example"}
