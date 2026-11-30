@@ -179,10 +179,8 @@ paperclip/
 # Note: Use --history-db flag to store database elsewhere if needed
 .jmo/
 
-# Node.js dependencies (API)
+# Node.js dependencies
 node_modules/
-scripts/api/node_modules/
-scripts/api/.vercel/
 .vercel
 
 # Environment variable files

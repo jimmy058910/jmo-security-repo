@@ -89,7 +89,7 @@ build/
 node_modules/
 # Docker ignore patterns are anchored at the context root, so the rule above
 # matches ONLY ./node_modules -- it does NOT match scripts/dashboard/node_modules
-# (237MB) or scripts/api/node_modules (23MB). Both are gitignored, so a clean
+# (237MB) or, until it was removed, scripts/api/node_modules (23MB). Both were gitignored, so a clean
 # CI checkout never had them and release builds were unaffected; a developer
 # building locally after `npm install` shipped 260MB of them into the image via
 # `COPY . /opt/jmo-security/`. Needs the explicit `**/` prefix. Measured chunk 21.

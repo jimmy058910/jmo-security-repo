@@ -131,7 +131,7 @@ unless the pattern is prefixed with `**/`.
 
 So `node_modules/` in `.dockerignore` excluded `./node_modules` and nothing
 else. `scripts/dashboard/node_modules` (237MB) and `scripts/api/node_modules`
-(23MB) were shipped into every locally-built image via `COPY . /opt/jmo-security/`,
+(23MB, since removed) were shipped into every locally-built image via `COPY . /opt/jmo-security/`,
 while `git check-ignore` cheerfully reported them ignored.
 
 **Release images were never affected** — both directories are gitignored, so the

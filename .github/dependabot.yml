@@ -199,29 +199,6 @@ updates:
       - dependency-name: "https://github.com/pre-commit/mirrors-mypy"
       - dependency-name: "https://github.com/PyCQA/bandit"
 
-  # npm dependencies - scripts/api
-  - package-ecosystem: "npm"
-    directory: "/scripts/api"
-    # Retargeted from the default branch (main) to dev for the v1.1.0
-    # audit campaign: every bot PR against main widens a divergence the
-    # release has to fast-forward across. Revert once v1.1.0 ships.
-    target-branch: "dev"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-      time: "04:00"
-      timezone: "Etc/UTC"
-    cooldown:
-      default-days: 7
-    open-pull-requests-limit: 3
-    groups:
-      api-deps:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
-
 # Important notes:
 # 1. Dependabot DOES NOT track binary tools (trivy, trufflehog, syft, etc.)
 #    Those are managed via versions.yaml + update_versions.py + CI checks
