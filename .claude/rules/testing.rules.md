@@ -104,6 +104,14 @@ not contain, and passes or fails for the wrong reason (measured, #1548's E2E
 work). In a worktree, run `uv sync --frozen --group dev` once and use its own
 `.venv/bin/python -m pytest`.
 
+**A crashed xdist worker can hide a failing test behind exit 0.** A test that
+logs a lone surrogate (`"\udcff"`) crashes its worker. pytest then exits 0 or 3,
+and the last line still says "N passed". Measured 2026-11-29 with `-n 2` and no
+project config: a test that logs one and then fails, beside one that passes,
+exited 0 with "1 passed" in all 4 runs, and the failing test was never reported.
+Search the output for `INTERNALERROR`, and check that as many tests were
+reported as collected.
+
 **Run pytest in the foreground of its shell.** A job a non-interactive shell starts
 in the background (`cmd &` in a script) begins with SIGINT ignored, so the two Ctrl-C
 tests in `tests/unit/test_peakmem.py` fail on any tree. Measured 2026-11-27 at
@@ -218,6 +226,14 @@ deeper, inside a test's lambda. Guard a new stub as #1617 does, by asserting
 `time.sleep is real_sleep` while the stub is active. The slowdown depends on
 the leaked threads, so it goes away once #1208 stops them; the stub would
 still reach every other thread, so the rule stays.
+
+Putting a fake stdlib module in `sys.modules` is the same mistake, and undoing
+it is not enough: a module first imported while the fake is there keeps it. With
+a fake `signal` (#1728), psutil's first import failed, and `tool_runner` kept a
+`signal` without `SIGKILL`, so a later process-tree kill raised. Importing
+psutil first hid only the first failure. An import inside a function reads
+`sys.modules`, so move it to module level and patch that name. Run such a test
+alone too: in a full run, earlier imports can hide this.
 
 ## Timeout Configuration
 

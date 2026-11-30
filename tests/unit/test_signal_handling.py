@@ -1,4 +1,5 @@
 import platform
+import signal
 import sys
 import types
 from pathlib import Path
@@ -70,15 +71,19 @@ def test_cmd_scan_signal_stop(tmp_path: Path, monkeypatch):
     captured = {"handler": None}
 
     def fake_signal(sig, handler):
+        # Only `cmd_scan` may see the stub. Every module first imported while a
+        # fake sits in `sys.modules` keeps it: psutil failed on `signal.Signals`,
+        # and `tool_runner` lost `SIGKILL` for later tests (#1728).
+        assert sys.modules["signal"] is signal
         previous = captured.get(sig)
         captured[sig] = captured["handler"] = handler
         if sig == 2 and previous is None:
             handler(2, None)
         return previous
 
-    # Ensure that the import inside cmd_scan picks up our fake module
-    monkeypatch.setitem(
-        sys.modules,
+    # The name `cmd_scan` looks up, never the shared module (see `fake_signal`).
+    monkeypatch.setattr(
+        jmo,
         "signal",
         types.SimpleNamespace(signal=fake_signal, SIGINT=2, SIGTERM=15, SIG_DFL=0),
     )

@@ -869,3 +869,89 @@ def test_a_user_policy_found_by_name_alone_decides(tmp_path, user_policy):
 
     with path_mode(user_policy.parent, 0o100):
         assert _gates(tmp_path, enforce=True) == (1, 1, "the user's own rules")
+
+
+# --- A setting that used to turn the gate off --------------------------------
+#
+# Every spelling is in tests/unit/test_policy_settings.py. These run the real
+# OPA, because a setting that is read correctly and not enforced still exits 0.
+
+
+def _report_with(
+    tmp_path: Path, monkeypatch, policy: str, *flags: str, **variables: str
+) -> tuple[int, bool]:
+    """`jmo report`'s exit code under `policy:` settings and `JMO_POLICY_*`
+    variables, and whether any policy was evaluated."""
+    for name, value in variables.items():
+        monkeypatch.setenv(f"JMO_POLICY_{name}", value)
+    (tmp_path / "jmo.yml").write_text(
+        f"outputs: [json]\npolicy:\n{policy}", encoding="utf-8"
+    )
+    with patch.object(sys, "argv", ["jmo", "report", "results", *flags]):
+        code = jmo.cmd_report(jmo.parse_args())
+    written = tmp_path / "results" / "summaries" / "policy_results.json"
+    return code, written.exists()
+
+
+ENFORCED = "  fail_on_violation: true\n"
+LISTED = "  default_policies: [zero-secrets]\n"
+ASKED = ("--policy", "zero-secrets")
+
+
+@pytest.mark.parametrize(
+    ("policy", "flags", "variables"),
+    [
+        pytest.param(ENFORCED, ASKED, {}, id="control-flag"),
+        pytest.param(ENFORCED + LISTED, (), {}, id="control-list"),
+        pytest.param(ENFORCED, ASKED, {"FAIL_ON_VIOLATION": "1"}, id="env-1"),
+        pytest.param(ENFORCED, ASKED, {"FAIL_ON_VIOLATION": "yes"}, id="env-yes"),
+        pytest.param(ENFORCED + LISTED, (), {"ENABLED": "1"}, id="env-enabled"),
+        pytest.param(ENFORCED + LISTED, (), {"AUTO_EVALUATE": "on"}, id="env-auto"),
+        pytest.param(
+            ENFORCED + "  default_policies: zero-secrets\n", (), {}, id="one-name"
+        ),
+        pytest.param(ENFORCED + LISTED + "  enabled:\n", (), {}, id="blank-enabled"),
+        pytest.param(
+            ENFORCED + LISTED + '  opa: {timeout: "30"}\n', (), {}, id="opa-timeout"
+        ),
+    ],
+)
+def test_a_failing_policy_fails_the_report_however_it_was_turned_on(
+    tmp_path, user_policy, monkeypatch, policy, flags, variables
+):
+    """Every one but the two controls exited 0 (#1757)."""
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+
+    assert _report_with(tmp_path, monkeypatch, policy, *flags, **variables) == (1, True)
+
+
+@pytest.mark.parametrize("value", ["false", "0", "no", "off"])
+def test_enforcement_turned_off_on_purpose_is_off(
+    tmp_path, user_policy, monkeypatch, value
+):
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+
+    assert _report_with(
+        tmp_path, monkeypatch, ENFORCED, *ASKED, FAIL_ON_VIOLATION=value
+    ) == (0, True)
+
+
+@pytest.mark.parametrize(
+    ("policy", "variables"),
+    [
+        pytest.param(ENFORCED, {"FAIL_ON_VIOLATION": "ture"}, id="env"),
+        pytest.param("  fail_on_violation: ture\n", {}, id="file"),
+        pytest.param("  - fail_on_violation: true\n", {}, id="list"),
+        pytest.param(ENFORCED + "  default_policies: 5\n", {}, id="names"),
+    ],
+)
+def test_a_setting_jmo_cannot_read_is_refused_not_passed(
+    tmp_path, user_policy, monkeypatch, policy, variables
+):
+    """Exit 2 with no verdict, as for any policy that was not evaluated."""
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+
+    assert _report_with(tmp_path, monkeypatch, policy, *ASKED, **variables) == (
+        2,
+        False,
+    )
