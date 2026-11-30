@@ -1734,9 +1734,10 @@ All notable changes to JMo Security will be documented in this file.
   `remediation` keeps no opengrep fix or the steps that apply it. The message stays as it
   is, and can still quote the match
   ([Known limitations](docs/KNOWN_LIMITATIONS.md#an-opengrep-message-in-historydb-can-quote-the-code-it-matched)).
-  `jmo diff` and `jmo trends` give the same results, but `jmo diff`'s JSON no longer
-  carries those fields for a scan stored with this change. Reports keep the code and the
-  fix, and databases that already exist keep what they have (#1510).
+  `jmo diff` and `jmo trends` give the same results. For a scan stored with this change,
+  the JSON from `jmo diff`, `jmo history export` and `jmo history show --findings --json`
+  no longer carries what is not stored. Reports keep the code and the fix, and databases
+  that already exist keep what they have (#1510).
 - **A secret trivy finds in an image reaches no report, raw output or history through the
   image's build metadata (#1624).** trivy masks the secret it matched, but copies the
   command that built each secret's layer (`Layer.CreatedBy`) and the image's whole
