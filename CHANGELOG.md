@@ -676,8 +676,7 @@ All notable changes to JMo Security will be documented in this file.
     `jmo policy validate` called a broken policy valid, and `jmo policy show` described
     the other file. `jmo ci` and the wizard use the same code.
   - JMo now gives OPA a private copy of the policy under a fixed name, and never a path.
-    Errors from `jmo policy validate` still name the policy's own file. Not tested with
-    OPA on Windows.
+    Errors from `jmo policy validate` still name the policy's own file.
   - `jmo policy validate` now needs a temp folder it can write to, as evaluating a policy
     already did. If it cannot check a policy, it exits 2 and does not call it invalid.
 - **A policy setting JMo cannot read no longer turns the gate off (#1757).** Only `true`
