@@ -92,66 +92,19 @@
             margin-bottom: 2rem;
         }
 
-        form {
-            display: flex;
-            gap: 0.75rem;
-            flex-wrap: wrap;
-        }
-
-        input[type="email"] {
-            flex: 1 1 300px;
-            padding: 0.875rem 1rem;
-            font-size: 1rem;
-            border: 2px solid #e2e8f0;
-            border-radius: 8px;
-            transition: border-color 0.2s, box-shadow 0.2s;
-        }
-
-        input[type="email"]:focus {
-            outline: none;
-            border-color: #667eea;
-            box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
-        }
-
-        button {
-            flex: 0 0 auto;
+        .subscribe-button {
+            display: inline-block;
             padding: 0.875rem 2rem;
             background: #667eea;
             color: white;
-            border: none;
             border-radius: 8px;
-            font-size: 1rem;
             font-weight: 600;
-            cursor: pointer;
-            transition: background 0.2s, transform 0.1s;
+            text-align: center;
+            text-decoration: none;
         }
 
-        button:hover {
+        .subscribe-button:hover {
             background: #5a67d8;
-        }
-
-        button:active {
-            transform: translateY(1px);
-        }
-
-        button:disabled {
-            background: #cbd5e0;
-            cursor: not-allowed;
-        }
-
-        .success-message {
-            display: none;
-            background: #f0fdf4;
-            border: 2px solid #86efac;
-            color: #166534;
-            padding: 1.5rem;
-            border-radius: 8px;
-            margin-bottom: 1.5rem;
-            font-weight: 600;
-        }
-
-        .success-message.visible {
-            display: block;
         }
 
         .privacy-note {
@@ -222,13 +175,8 @@
                 font-size: 1.75rem;
             }
 
-            form {
-                flex-direction: column;
-            }
-
-            input[type="email"],
-            button {
-                width: 100%;
+            .subscribe-button {
+                display: block;
             }
 
             .stats {
@@ -252,29 +200,8 @@
             </ul>
         </div>
 
-        <div id="successMessage" class="success-message">
-            ✅ <strong>You're subscribed!</strong> Check your inbox for a welcome email.
-        </div>
-
         <div class="form-container">
-            <form id="subscribeForm" action="https://api.jmotools.com/api/subscribe" method="post">
-                <input type="email"
-                       id="emailInput"
-                       name="email"
-                       placeholder="your@email.com"
-                       required
-                       aria-label="Email address">
-                <input type="hidden" name="source" value="subscribe_page">
-                <!-- Honeypot field - hidden from humans, attracts bots -->
-                <input type="text"
-                       name="website"
-                       id="website"
-                       autocomplete="off"
-                       tabindex="-1"
-                       style="position: absolute; left: -9999px; width: 1px; height: 1px;"
-                       aria-hidden="true">
-                <button type="submit" id="submitBtn">Subscribe - It's Free</button>
-            </form>
+            <a class="subscribe-button" href="https://jmotools.com/subscribe">Subscribe on jmotools.com</a>
         </div>
 
         <p class="privacy-note">
@@ -301,82 +228,5 @@
             </div>
         </div>
     </div>
-
-    <script>
-        (function() {
-            const form = document.getElementById('subscribeForm');
-            const successMsg = document.getElementById('successMessage');
-            const emailInput = document.getElementById('emailInput');
-            const submitBtn = document.getElementById('submitBtn');
-
-            // Check if already subscribed
-            try {
-                if (localStorage.getItem('jmo_email_subscribed') === 'true') {
-                    form.style.display = 'none';
-                    successMsg.textContent = '✅ You\'re already subscribed! Thanks for being part of the community.';
-                    successMsg.classList.add('visible');
-                }
-            } catch(e) {}
-
-            form.addEventListener('submit', async function(e) {
-                e.preventDefault();
-
-                const email = emailInput.value.trim();
-                const honeypot = document.getElementById('website').value;
-
-                // Honeypot check - if filled, it's likely a bot
-                if (honeypot) {
-                    console.log('Bot detected via honeypot');
-                    return; // Silently reject
-                }
-
-                if (!email || !email.includes('@')) {
-                    alert('Please enter a valid email address');
-                    return;
-                }
-
-                // Disable form during submission
-                submitBtn.disabled = true;
-                submitBtn.textContent = 'Subscribing...';
-
-                try {
-                    // Submit to jmotools.com API
-                    const response = await fetch(form.action, {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                        },
-                        body: JSON.stringify({
-                            email: email,
-                            source: 'subscribe_page'
-                        })
-                    });
-
-                    if (response.ok) {
-                        // Success!
-                        form.style.display = 'none';
-                        successMsg.classList.add('visible');
-
-                        // Track in localStorage
-                        try {
-                            localStorage.setItem('jmo_email_subscribed', 'true');
-                            localStorage.setItem('jmo_email_date', new Date().toISOString());
-                        } catch(e) {}
-                    } else {
-                        // Fallback: show success anyway
-                        form.style.display = 'none';
-                        successMsg.classList.add('visible');
-                    }
-                } catch (error) {
-                    // Network error - show graceful message
-                    console.error('Subscription error:', error);
-                    alert('Unable to connect. Please try again or email us directly at marketing@jmotools.com');
-                } finally {
-                    submitBtn.disabled = false;
-                    submitBtn.textContent = 'Subscribe - It\'s Free';
-                }
-            });
-        })();
-    </script>
 </body>
 </html>
