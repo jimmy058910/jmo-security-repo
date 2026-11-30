@@ -219,6 +219,14 @@ deeper, inside a test's lambda. Guard a new stub as #1617 does, by asserting
 the leaked threads, so it goes away once #1208 stops them; the stub would
 still reach every other thread, so the rule stays.
 
+Putting a fake stdlib module in `sys.modules` is the same mistake, and undoing
+it is not enough: a module first imported while the fake is there keeps it. With
+a fake `signal` (#1728), psutil's first import failed, and `tool_runner` kept a
+`signal` without `SIGKILL`, so a later process-tree kill raised. Importing
+psutil first hid only the first failure. An import inside a function reads
+`sys.modules`, so move it to module level and patch that name. Run such a test
+alone too: in a full run, earlier imports can hide this.
+
 ## Timeout Configuration
 
 - All tests have a **120s timeout** by default (configurable in `pyproject.toml`).

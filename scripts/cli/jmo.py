@@ -5,6 +5,7 @@ import argparse
 import json
 import logging
 import os
+import signal
 import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -3475,8 +3476,6 @@ def cmd_scan(args) -> int:
             f"Stopping the scan: {killed} running tool(s) stopped. Press Ctrl-C "
             "again to quit at once.",
         )
-
-    import signal
 
     # Given back when the scan ends: left installed, the next Ctrl-C (in `jmo
     # ci`'s report, or a test session) only set the stop and was swallowed.
