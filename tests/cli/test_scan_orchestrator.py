@@ -261,7 +261,7 @@ class TestScanOrchestrator:
         orchestrator = ScanOrchestrator(config)
 
         args = MagicMock()
-        args.image = "nginx:latest"
+        args.image = ["nginx:latest"]
         args.images_file = None
 
         images = orchestrator._discover_images(args)
@@ -540,7 +540,7 @@ class TestScanOrchestrator:
         args.repo = None
         args.repos_dir = str(tmp_path / "repos")
         args.targets = None
-        args.image = "nginx:latest"
+        args.image = ["nginx:latest"]
         args.images_file = None
         args.terraform_state = None
         args.cloudformation = None
@@ -1075,9 +1075,11 @@ class TestRejectedTargetsAreNamed:
             "k8s_all_namespaces": False,
         }
         base.update(kw)
-        # `--url` is repeatable (#1423): the parser gives a list.
-        if isinstance(base["url"], str):
-            base["url"] = [base["url"]]
+        # `--url` (#1423) and `--image` (#1704) are repeatable: the parser
+        # gives a list.
+        for repeatable in ("url", "image"):
+            if isinstance(base[repeatable], str):
+                base[repeatable] = [base[repeatable]]
         return SimpleNamespace(**base)
 
     @staticmethod
