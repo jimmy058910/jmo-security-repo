@@ -666,6 +666,16 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A colon in a path no longer makes OPA load a different policy (#1758).** OPA takes
+  `a:b` as the file `b`, to load under `a`. With a colon in the home folder's path or in
+  a policy's name, OPA loaded another file from the current folder in place of the
+  user's policy. A repository scanned from inside its own folder could supply that file.
+  - Measured on Linux with OPA 1.21.4: `jmo report` (with `fail_on_violation: true`) and
+    `jmo policy test` exited 0 on a policy that always fails, because such a file passed.
+    `jmo policy validate` called a broken policy valid, and `jmo policy show` described
+    the other file. `jmo ci` and the wizard use the same code.
+  - JMo now gives OPA a private copy of the policy under a fixed name, and never a path.
+    OPA's errors still name the policy's own file. Not tested with OPA on Windows.
 - **A policy setting JMo cannot read no longer turns the gate off (#1757).** Only `true`
   read as on in `JMO_POLICY_ENABLED`, `JMO_POLICY_AUTO_EVALUATE` and
   `JMO_POLICY_FAIL_ON_VIOLATION`. `1` and `yes` read as off, and overrode a `jmo.yml`

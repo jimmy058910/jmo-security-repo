@@ -50,6 +50,7 @@ from scripts.core.adapters.nuclei_adapter import NucleiAdapter
 from scripts.core.adapters.opengrep_adapter import OpengrepAdapter
 from scripts.core.adapters.trufflehog_adapter import TruffleHogAdapter
 from scripts.core.compliance_mapper import enrich_findings_with_compliance
+from scripts.core.policy_engine import PolicyEngine
 from scripts.core.reporters.policy_reporter import (
     evaluate_policies,
     write_policy_report,
@@ -805,17 +806,19 @@ message := "the user's own rules"
 """
 
 
-def _gates(tmp_path: Path, enforce: bool) -> tuple[int, int, str | None]:
+def _gates(
+    tmp_path: Path, enforce: bool, name: str = "zero-secrets"
+) -> tuple[int, int, str | None]:
     """`jmo report`'s exit code, `jmo policy test`'s, and the words of the
     policy that decided the report, if one did."""
     (tmp_path / "jmo.yml").write_text(
         f"policy:\n  fail_on_violation: {str(enforce).lower()}\noutputs:\n  - json\n",
         encoding="utf-8",
     )
-    argv = ["jmo", "report", "results", "--policy", "zero-secrets"]
+    argv = ["jmo", "report", "results", "--policy", name]
     with patch.object(sys, "argv", argv):
         report = jmo.cmd_report(jmo.parse_args())
-    argv = ["jmo", "policy", "test", "zero-secrets", "--findings-file"]
+    argv = ["jmo", "policy", "test", name, "--findings-file"]
     with patch.object(sys, "argv", [*argv, "findings.json"]):
         test = jmo.cmd_policy(jmo.parse_args())
 
@@ -955,3 +958,87 @@ def test_a_setting_jmo_cannot_read_is_refused_not_passed(
         2,
         False,
     )
+
+
+# --- A colon in a policy's path ----------------------------------------------
+#
+# OPA takes `a:b` as the file `b`, to load under `a`. With a colon in the home
+# path or in the policy's name it loaded `b` from the current folder, so a
+# repository scanned from its own folder could supply the policy (#1758).
+# tests/unit/test_policy_engine.py checks on every system that OPA is given no
+# path at all. Windows allows no colon in a file name, so these do not run there.
+
+DECOY = ALWAYS_FAILS.replace(":= false", ":= true").replace("the user's own", "decoy")
+METADATA = 'metadata := {"name": "NAME", "version": "1.0.0"}\n'
+BROKEN = "package jmo.policy.secrets this does not parse\n"
+
+
+class Colon:
+    """A user's policy with a colon in its path, and the file that OPA loads
+    in its place when it is given that path."""
+
+    def __init__(self, name: str, policy: Path, decoy: Path) -> None:
+        self.name, self.policy, self.decoy = name, policy, decoy
+
+    def write(self, policy: str, decoy: str) -> None:
+        for path, text in ((self.policy, policy), (self.decoy, decoy)):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture(
+    params=["home", "name"],
+    ids=["colon-in-home", "colon-in-name"],
+)
+def colon(request, tmp_path, user_policy, monkeypatch) -> Colon:
+    if os.name == "nt":
+        pytest.skip("Windows allows no colon in a file name")
+    if request.param == "name":
+        return Colon("a:b", user_policy.with_name("a:b.rego"), tmp_path / "b.rego")
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "ho:me"))
+    below_home = Path(".jmo") / "policies" / "zero-secrets.rego"
+    return Colon(
+        "zero-secrets",
+        tmp_path / "ho:me" / below_home,
+        tmp_path / "me" / below_home,
+    )
+
+
+@pytest.mark.parametrize(("enforce", "failed"), [(True, 1), (False, 0)])
+def test_a_colon_does_not_let_another_file_decide(tmp_path, colon, enforce, failed):
+    """Both gates exited 0 on the decoy, which the current folder supplied."""
+    colon.write(ALWAYS_FAILS, DECOY)
+    assert _gates(tmp_path, enforce, colon.name) == (
+        failed,
+        1,
+        "the user's own rules",
+    )
+
+    # The control: swapped, the user's policy passes and the decoy would fail.
+    colon.write(DECOY, ALWAYS_FAILS)
+    assert _gates(tmp_path, enforce, colon.name) == (0, 0, "decoy rules")
+
+
+@pytest.mark.parametrize(
+    ("policy", "decoy", "valid"),
+    [(ALWAYS_FAILS, BROKEN, True), (BROKEN, ALWAYS_FAILS, False)],
+    ids=["broken-decoy", "broken-policy"],
+)
+def test_a_colon_does_not_let_another_file_be_validated(colon, policy, decoy, valid):
+    """A broken policy was called valid, because the decoy parsed."""
+    colon.write(policy, decoy)
+
+    said_valid, error = PolicyEngine().validate_policy(colon.policy)
+
+    assert said_valid is valid
+    assert valid or f"{colon.policy}:1: rego_parse_error" in error
+
+
+def test_a_colon_does_not_let_another_file_describe_the_policy(colon):
+    mine = METADATA.replace("NAME", "mine")
+    colon.write(
+        f"package jmo.policy.secrets\n\n{mine}",
+        f"package jmo.policy.secrets\n\n{mine.replace('mine', 'decoy')}",
+    )
+
+    assert PolicyEngine().get_metadata(colon.policy)["name"] == "mine"

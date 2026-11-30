@@ -27,7 +27,7 @@ from scripts.core.exceptions import (
     OPANotFoundException,
     PolicyUnreadableException,
 )
-from scripts.core.secure_temp import secure_temp_file
+from scripts.core.secure_temp import secure_temp_dir
 from scripts.core.tool_utils import find_tool
 
 # Import packaging for version comparison
@@ -223,6 +223,11 @@ class PolicyMetadata:
     frameworks: list[str] = field(default_factory=list)  # e.g., ["OWASP", "PCI DSS"]
 
 
+#: What OPA is given in place of the policy's and the input's own paths.
+_POLICY_COPY = "policy.rego"
+_INPUT_COPY = "input.json"
+
+
 class PolicyEngine:
     """OPA-based policy evaluation engine."""
 
@@ -235,6 +240,50 @@ class PolicyEngine:
         self.opa_binary = opa_binary
         self._opa_path: str | None = None  # Resolved path, set by _verify_opa_available
         self._verify_opa_available()
+
+    def _run_opa(
+        self,
+        policy_path: Path,
+        *args: str,
+        timeout: int,
+        input_doc: dict[str, Any] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Run OPA in a private folder, on a copy of the policy with a fixed name.
+
+        Every OPA command that reads a policy goes through here, and none is
+        given the policy's own path. OPA takes `a:b` as the file `b`, to load
+        under `a`, so a colon in the home path or in the policy's name made it
+        load a file from the current folder, which a scanned repository can
+        supply (#1758). A `file://` URL is no way out: OPA drops its host, so
+        a Windows network path (`//server/share`) becomes another local file.
+
+        `args` name the copies: `_POLICY_COPY`, and `_INPUT_COPY` for
+        `input_doc`. OPA's errors name the policy's own path again.
+
+        Raises:
+            OSError: If the policy cannot be read, or OPA cannot be started
+        """
+        with secure_temp_dir(prefix="jmo_policy_") as folder:
+            (folder / _POLICY_COPY).write_bytes(policy_path.read_bytes())
+            if input_doc is not None:
+                (folder / _INPUT_COPY).write_text(
+                    json.dumps(input_doc), encoding="utf-8"
+                )
+            result = subprocess.run(
+                # Absolute, because OPA does not start in the caller's folder.
+                [os.path.abspath(cast(str, self._opa_path)), *args],
+                cwd=folder,
+                capture_output=True,
+                # OPA emits UTF-8 JSON (RFC 8259) and echoes matched finding
+                # values back, so its output carries scanned-repo bytes. In an
+                # evaluation, a locale decode failure would silently corrupt a
+                # policy verdict.
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+            )
+        result.stderr = result.stderr.replace(_POLICY_COPY, str(policy_path))
+        return result
 
     def _verify_opa_available(self) -> None:
         """Verify OPA binary is available and version is compatible."""
@@ -304,48 +353,33 @@ class PolicyEngine:
             "metadata": input_data or {},
         }
 
-        # Write input to secure temporary file (0o600 permissions, auto-cleanup)
-        with secure_temp_file(prefix="jmo_policy_", suffix=".json") as input_file:
-            input_file.write_text(json.dumps(input_doc), encoding="utf-8")
+        # Extract package name from policy file
+        package_name = self._extract_package_name(policy_path)
+        if not package_name:
+            package_name = "data.jmo.policy"  # Fallback to root namespace
 
-            # Extract package name from policy file
-            package_name = self._extract_package_name(policy_path)
-            if not package_name:
-                package_name = "data.jmo.policy"  # Fallback to root namespace
+        # Evaluate policy using OPA eval
+        result = self._run_opa(
+            policy_path,
+            "eval",
+            "-d",
+            _POLICY_COPY,
+            "-i",
+            _INPUT_COPY,
+            "--format",
+            "json",
+            package_name,  # Use policy-specific package
+            timeout=30,
+            input_doc=input_doc,
+        )
 
-            # Evaluate policy using OPA eval
-            result = subprocess.run(
-                [
-                    self._opa_path,  # type: ignore[list-item]
-                    "eval",
-                    "-d",
-                    str(policy_path),
-                    "-i",
-                    str(input_file),
-                    "--format",
-                    "json",
-                    package_name,  # Use policy-specific package
-                ],
-                capture_output=True,
-                # This is the evaluation that decides PASS/FAIL. Its input is
-                # the findings document, and OPA echoes matched values back as
-                # UTF-8 JSON -- i.e. scanned-repo bytes. A locale decode failure
-                # here silently corrupts a policy verdict.
-                encoding="utf-8",
-                errors="replace",
-                timeout=30,
-            )
+        if result.returncode != 0:
+            logger.error(f"OPA evaluation failed: {result.stderr}")
+            raise RuntimeError(f"Policy evaluation error: {result.stderr}")
 
-            if result.returncode != 0:
-                logger.error(f"OPA evaluation failed: {result.stderr}")
-                raise RuntimeError(f"Policy evaluation error: {result.stderr}")
-
-            # Parse OPA output
-            output = json.loads(result.stdout)
-            policy_result = self._parse_opa_output(output, policy_path.stem)
-
-            return policy_result
-        # Note: Temp file is automatically cleaned up by secure_temp_file context manager
+        # Parse OPA output
+        output = json.loads(result.stdout)
+        return self._parse_opa_output(output, policy_path.stem)
 
     def _parse_opa_output(
         self, output: dict[str, Any], policy_name: str
@@ -418,15 +452,11 @@ class PolicyEngine:
         Returns:
             Tuple of (is_valid, error_message)
         """
-        result = subprocess.run(
-            [self._opa_path, "check", str(policy_path)],  # type: ignore[list-item]
-            capture_output=True,
-            # OPA emits UTF-8 JSON (RFC 8259) and echoes matched finding values
-            # back, so its stdout carries scanned-repo bytes.
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-        )
+        try:
+            result = self._run_opa(policy_path, "check", _POLICY_COPY, timeout=10)
+        except OSError as e:
+            # OPA used to read the file itself, and report this in its stderr.
+            return (False, f"Could not check {policy_path}: {e}")
 
         if result.returncode != 0:
             return (False, result.stderr.strip())
@@ -516,19 +546,14 @@ class PolicyEngine:
             if not package_name:
                 package_name = "data.jmo.policy"
             # Use OPA to evaluate just the metadata
-            result = subprocess.run(
-                [
-                    self._opa_path,  # type: ignore[list-item]
-                    "eval",
-                    "-d",
-                    str(policy_path),
-                    "--format",
-                    "json",
-                    f"{package_name}.metadata",
-                ],
-                capture_output=True,
-                encoding="utf-8",
-                errors="replace",
+            result = self._run_opa(
+                policy_path,
+                "eval",
+                "-d",
+                _POLICY_COPY,
+                "--format",
+                "json",
+                f"{package_name}.metadata",
                 timeout=10,
             )
 
