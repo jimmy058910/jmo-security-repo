@@ -974,38 +974,39 @@ KICS_FILES: dict[str, str] = {
 
 
 ZIZMOR = "zizmor"
-ZIZMOR_VERSION = "1.32.0"
-ZIZMOR_COMMIT = "21bd300700d43d9ba04b0c1fce72a89391ac80b4"  # the v1.32.0 tag
+ZIZMOR_VERSION = "1.33.1"
+ZIZMOR_COMMIT = "0af0be985a4cae71ecfaa64ef574a94b35dc722a"  # the v1.33.1 tag
 ZIZMOR_URL = "https://raw.githubusercontent.com/zizmorcore/zizmor/{commit}/{path}"
 # zizmorcore/zizmor (MIT): its integration tests' insta snapshots of zizmor's own
-# output, and the inputs they run on. Only the 28 audit test files that hold a
+# output, and the inputs they run on. Only the 29 audit test files that hold a
 # test run as JMo runs zizmor (one input, offline, the regular persona, no
-# config), and the 75 inputs those tests name, graded by
+# config), and the 76 inputs those tests name, graded by
 # tests/integration/test_zizmor_answer_key.py.
 ZIZMOR_FILES: dict[str, str] = {
     "crates/zizmor/tests/integration/audit/adhoc_packages.rs": "aeedb20eddcd9f7b4c5f2a6ef04f847a73041a5fab293920b2328f7c3dd68838",
     "crates/zizmor/tests/integration/audit/anonymous_definition.rs": "c91b49d3ae96e7ba6e99365181de6a15c556ee9b7c94db9d106f6ffcab64fa99",
-    "crates/zizmor/tests/integration/audit/archived_uses.rs": "a387cd18a42ba1bea9be247b38cc504164308f186a0a66399668b69520949aa0",
+    "crates/zizmor/tests/integration/audit/archived_uses.rs": "8226efa1f88a7bd465aa148c059a2648d094a80ba8fd8c146f252d3b64cb4106",
     "crates/zizmor/tests/integration/audit/artipacked.rs": "ed5eea2174dad6f0c49dbc5a19e4e93207f2316ea294ffcb2455efbc5662a8a6",
     "crates/zizmor/tests/integration/audit/bot_conditions.rs": "09b864c5821e67a7d03a764658a199f932b11ebc55d04f8f63a16e765cf8725c",
     "crates/zizmor/tests/integration/audit/cache_poisoning.rs": "2c8bd4c32529ac46cbc0542dc041717a97e167b8fba45a161fb51d14cc30877b",
-    "crates/zizmor/tests/integration/audit/dependabot_cooldown.rs": "8c7ada40c76ce23d8f046d436d0bedefbc1afbb75c9de622a058f36119489f94",
+    "crates/zizmor/tests/integration/audit/dangerous_checkout.rs": "9708baf01d42d6f216d1f7106d1007bef2e3fcadc3d763cc8a74326f25d2737a",
+    "crates/zizmor/tests/integration/audit/dependabot_cooldown.rs": "492d6d1711d5caedcf1240d8b001db4d3e43f31b5dc7763a98da223cdcd7e3c7",
     "crates/zizmor/tests/integration/audit/github_app.rs": "9cf5f406acf7690569c5ca05af39e8b6f27910bcbe878237e9b78535f639e953",
     "crates/zizmor/tests/integration/audit/github_env.rs": "1a70e9d6a0a026d2c221842b653eb8ad91fd1d17bc436628bad6c6052c0032b7",
     "crates/zizmor/tests/integration/audit/insecure_commands.rs": "5095480fd383b7ab95728232a3fff002088065c9b0ea693acd0ba6b73eb0da7a",
     "crates/zizmor/tests/integration/audit/insecure_url_scheme.rs": "6c9c3da48620962e271ffb6d5205ca8b701804a3b2ff493db1c5450df9e67c3d",
     "crates/zizmor/tests/integration/audit/misfeature.rs": "b1e0ee34030332688e417ec3e3717da94963a5d7f852707f857afe614a943ca8",
-    "crates/zizmor/tests/integration/audit/obfuscation.rs": "c0a2d64e50b31d39ca3ed813f82eaa0cc6ec0d5a4c8f714ab21effa89302f997",
+    "crates/zizmor/tests/integration/audit/obfuscation.rs": "0695f6d4b45814ae6489fb2c14bfba67eb659dc8c0c1ad83a5ed4c04654de591",
     "crates/zizmor/tests/integration/audit/overprovisioned_secrets.rs": "7e86632d71674b17ac40e5d940eff7dd575632c6eec3daabab90c1c71db5ec50",
     "crates/zizmor/tests/integration/audit/secrets_inherit.rs": "7fc28199868b958f290efc7d2919205797978926f4483335e67694253c6f72a7",
     "crates/zizmor/tests/integration/audit/self_hosted_runner.rs": "ba26064e06f5d02a74bd81c210f48f63a07f6def8d72a4024591af4fb41e9bbc",
     "crates/zizmor/tests/integration/audit/self_repository.rs": "1877ea1c26e8e57ff7ca3667422f12e923f69fed9d45c1b55c6cfabc7e23d4c9",
     "crates/zizmor/tests/integration/audit/template_injection.rs": "5f49c60492cd70d535dd822e55bd2bbdef46ca3ddcea2604ddc54f18d0ed4778",
     "crates/zizmor/tests/integration/audit/typosquat_uses.rs": "862a5a20b01e5a38f82a5e4e1e86e91807c12923c969761acab5e8035fad33c7",
-    "crates/zizmor/tests/integration/audit/undocumented_permissions.rs": "2576a43ea0da5bf729197d902f99d41f57c2d12fbefbb82794c925a90c8f5feb",
+    "crates/zizmor/tests/integration/audit/undocumented_permissions.rs": "b5eab6517d5a0106fa058be52988223534e1245e46bafa6e54abf2ebfaea1b8f",
     "crates/zizmor/tests/integration/audit/unpinned_images.rs": "fd68a64b587742a448c79908182e5d3e6977ff05d2a0fc6012afbc07d61c81cf",
     "crates/zizmor/tests/integration/audit/unpinned_tools.rs": "ad5df455b704486828180212cadad0595dc676b8f86593c988b3ebcde843489a",
-    "crates/zizmor/tests/integration/audit/unpinned_uses.rs": "a13c11f33ccd27832e121043ad18fc3f7637077c48b56bf4734b866e69f148ac",
+    "crates/zizmor/tests/integration/audit/unpinned_uses.rs": "1040e809e26a2722051e149962ec32181259bd8ba0e6ba00f750dd737d10efb1",
     "crates/zizmor/tests/integration/audit/unredacted_secrets.rs": "7b118d0f3eed637191f67c027071266ac8a49fb38f42b7c72a0c15b25e026dfa",
     "crates/zizmor/tests/integration/audit/unsound_condition.rs": "b305f186fa37215392bc9330320048f3bf46c457d80b158cda2ace0322c4dfbc",
     "crates/zizmor/tests/integration/audit/unsound_contains.rs": "a90cd2490b957761a24c39dad09a1ea18211a5c675ac53eb42e420f1fb1db4e4",
@@ -1015,7 +1016,7 @@ ZIZMOR_FILES: dict[str, str] = {
     "crates/zizmor/tests/integration/test-data/anonymous-definition.yml": "e9f66a0cf3c656a438f1b2d23f8d88a3691439680108fa072a88b1bd288a1027",
     "crates/zizmor/tests/integration/test-data/archived-uses.yml": "651d10a200b7a179ea13f773cf4f6241ebd08d3966a6c1ba2b6b733fa35d8dec",
     "crates/zizmor/tests/integration/test-data/archived-uses/action/action.yml": "0d73fe4dbdfce270c559ba4f3214616af72a631b2a28b3c55dc16626cfd7e1aa",
-    "crates/zizmor/tests/integration/test-data/archived-uses/pre-commit/.pre-commit-config.yaml": "1b970c857cf0049204cae5af53746fb58706e54318dec77c1bac992c7141b25c",
+    "crates/zizmor/tests/integration/test-data/archived-uses/pre-commit/.pre-commit-config.yaml": "8e93f22f691d305fdd41f5a6382db15b4dfc68b815511a4fde844052e91153c0",
     "crates/zizmor/tests/integration/test-data/artipacked.yml": "12cba4f8752bfd922aae52069ab2e75b27cafc5ebffabc64e88f02b2c9048788",
     "crates/zizmor/tests/integration/test-data/bot-conditions.yml": "19251a2aea45dec763464867196cee52c0c8ff780c3be5617cd02dd321144bf1",
     "crates/zizmor/tests/integration/test-data/cache-poisoning/caching-opt-out.yml": "737ddcd41d23feeaf0162bb49638778ac117843823a79835b5b3653d1c7b746f",
@@ -1031,6 +1032,7 @@ ZIZMOR_FILES: dict[str, str] = {
     "crates/zizmor/tests/integration/test-data/cache-poisoning/publisher-step.yml": "a4d02677af83166302d6166258b1394a8ba2a44c0c71e1b8d85d92d4495e8698",
     "crates/zizmor/tests/integration/test-data/cache-poisoning/trigger-heuristics/tag-only.yml": "1d41a5856dc1d1818b01c9aaf305c4f58570e2e473db3fd6aa2a1529b0ab4704",
     "crates/zizmor/tests/integration/test-data/cache-poisoning/workflow-tag-trigger.yml": "f06414eb85fa9d2ef533b8cdc7621dec8be52814695803286a20306b9a955dab",
+    "crates/zizmor/tests/integration/test-data/dangerous-checkout.yml": "e5c7ec5d118feb85ef41018886bda48c5b276dc376bbeb001e9bbdc5e7ec472e",
     "crates/zizmor/tests/integration/test-data/dependabot-cooldown/opentofu-no-cooldown/dependabot.yml": "30544cae85851002d843e6651d2ba69e0aa65bb0075bc1dc849bab67045f41af",
     "crates/zizmor/tests/integration/test-data/github-app.yml": "064468311910c14208b986d2f3c2015a596d77cce4935b5401a41e49550c82dd",
     "crates/zizmor/tests/integration/test-data/github-app/issue-2219-repro.yml": "9a21cd51ace084ff118a240c75858ea4b556e5a15235cc6025280fcef62b84e8",

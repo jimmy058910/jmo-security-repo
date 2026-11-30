@@ -2,7 +2,7 @@
 
 zizmor's `crates/zizmor/tests/integration/audit/*.rs` hold insta snapshots of
 its text output on inputs under `test-data/`. They are the answer key here,
-pinned at zizmor's v1.32.0 tag and fetched, never committed:
+pinned at zizmor's v1.33.1 tag and fetched, never committed:
 
     python scripts/dev/fetch_answer_keys.py zizmor
 
@@ -28,6 +28,9 @@ pre-commit configs too (#1592); the three pre-commit inputs hold the other 7.
 At v1.32.0 (2026-11-25): 286 snapshots, 75 comparable, 202 findings, all
 read. zizmor's own `insecure-url-scheme` input moved from
 `.pre-commit-config.yml` to `.yaml` there, the one name pre-commit reads.
+At v1.33.1 (2026-11-30): 290 snapshots, 76 comparable, 207 findings, all
+read. Its new `unsafe-checkout` audit has an input of its own and also
+reports the `obfuscation/issue-1769-repro.yml` one (#1798).
 """
 
 from __future__ import annotations
@@ -260,8 +263,8 @@ def test_zizmor_reports_its_own_snapshots_through_jmo_scan(
         shutil.copyfile(file, repo / where)
         placed[where] = case
     # A parser that found nothing would pass everything below.
-    assert len(placed) >= 75, len(placed)
-    assert sum(sum(c.findings.values()) for c in placed.values()) >= 202
+    assert len(placed) >= 76, len(placed)
+    assert sum(sum(c.findings.values()) for c in placed.values()) >= 207
 
     results = tmp_path / "results"
     run = jmo_runner(
