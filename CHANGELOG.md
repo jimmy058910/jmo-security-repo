@@ -666,6 +666,20 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A policy setting JMo cannot read no longer turns the gate off (#1757).** Only `true`
+  read as on in `JMO_POLICY_ENABLED`, `JMO_POLICY_AUTO_EVALUATE` and
+  `JMO_POLICY_FAIL_ON_VIOLATION`. `1` and `yes` read as off, and overrode a `jmo.yml`
+  that had it on. `default_policies: zero-secrets`, a string and not a list, read as no
+  policies, and a blank `enabled:` turned them all off. A bad `opa.timeout` reset the
+  whole `policy:` section, `fail_on_violation: true` included. `jmo report` then exited
+  0 with a policy that fails. Both places now accept `true`, `1`, `yes` and `on`, and
+  `false`, `0`, `no` and `off`, in any case. `default_policies` may be one string with
+  commas between the names, and blank means not set. `jmo scan`, `jmo ci` and
+  `jmo report` refuse anything else. They exit 2 before they start and name the
+  setting. A bad `opa.timeout` now changes nothing else. **Behaviour change:** a quoted
+  `fail_on_violation: "false"` used to turn enforcement on, and now turns it off. The
+  other two switches change the same way. See
+  [Accepted Values](docs/POLICY_AS_CODE.md#accepted-values).
 - **A built-in policy is no longer used because your own could not be read.** A policy in
   `~/.jmo/policies` overrides the built-in one of its name. When JMo could not read that
   directory, it found no override and evaluated the built-in policy. `jmo report`, `jmo ci`

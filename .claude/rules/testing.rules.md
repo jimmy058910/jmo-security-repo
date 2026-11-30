@@ -104,6 +104,10 @@ not contain, and passes or fails for the wrong reason (measured, #1548's E2E
 work). In a worktree, run `uv sync --frozen --group dev` once and use its own
 `.venv/bin/python -m pytest`.
 
+**Read pytest's exit code, not only its last line.** A test that logs a lone
+surrogate (`"\udcff"`) crashes its xdist worker. pytest then exits 3, yet the
+last line still says "N passed" (seen 2026-11-29).
+
 **Run pytest in the foreground of its shell.** A job a non-interactive shell starts
 in the background (`cmd &` in a script) begins with SIGINT ignored, so the two Ctrl-C
 tests in `tests/unit/test_peakmem.py` fail on any tree. Measured 2026-11-27 at

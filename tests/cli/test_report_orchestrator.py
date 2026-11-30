@@ -24,6 +24,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from scripts.cli.report_orchestrator import cmd_report, fail_code
+from scripts.core.config import PolicyConfig
 
 # =============================================================================
 # fail_code() tests
@@ -134,11 +135,9 @@ def mock_config():
     cfg.profiling_max_threads = 16
     cfg.tools = ["trivy", "semgrep"]
     # Policy configuration
-    cfg.policy = MagicMock()
-    cfg.policy.enabled = False
-    cfg.policy.auto_evaluate = False
-    cfg.policy.default_policies = []
-    cfg.policy.fail_on_violation = False
+    # Real, not a mock: an unset attribute of a mock is truthy, so `invalid`
+    # would read as a setting JMo could not understand.
+    cfg.policy = PolicyConfig(enabled=False, auto_evaluate=False)
     # CSV configuration
     cfg.csv = None
     return cfg

@@ -1067,8 +1067,9 @@ tools:
     assert cfg.tools == ["trufflehog", "123", "True"]
 
 
-def test_load_config_invalid_policy_section_ignored(tmp_path: Path):
-    """Test invalid policy section is gracefully ignored."""
+def test_load_config_invalid_policy_section_is_recorded(tmp_path: Path):
+    """The defaults apply and the section is named, so a command can refuse it
+    (#1757). It used to be ignored, `fail_on_violation` and all."""
     from scripts.core.config import load_config
 
     config_file = write_yaml_file(
@@ -1084,6 +1085,8 @@ policy: "invalid_string_not_dict"
     # Should fall back to defaults
     assert config.policy.enabled is True
     assert config.policy.default_policies == []
+    (problem,) = config.policy.invalid
+    assert "invalid_string_not_dict" in problem
 
 
 def test_environment_variable_invalid_timeout_ignored(monkeypatch):
