@@ -315,6 +315,58 @@ def _consumers() -> list[tuple[str, str, int, dict, list[str]]]:
     return found
 
 
+def _runs_whenever(reader_if: str | None, step_if: str | None) -> bool:
+    """Whether a pins step with `reader_if` has run whenever a step with
+    `step_if` runs. An `if:` this cannot follow is a no, never a guess.
+
+    Besides no condition and the same one, it follows `A || B` on the pins
+    step, where the other step requires A or B among its `&&` parts. A step
+    that can run after a failure (`!cancelled()`) must also require that the
+    pins step succeeded, because that failure may have skipped it.
+    """
+    if reader_if is None or reader_if == step_if:
+        return True
+    step = (step_if or "").strip()
+    if step.startswith("${{") and step.endswith("}}"):
+        step = step[3:-2]
+    if "||" in step or "(" in reader_if or "!" in reader_if:
+        return False
+    required = {part.strip() for part in step.split("&&")}
+    if not required & {part.strip() for part in reader_if.split("||")}:
+        return False
+    after_a_failure = re.search(r"\b(always|cancelled|failure)\(\)", step)
+    return not after_a_failure or "steps.pins.outcome == 'success'" in required
+
+
+@pytest.mark.parametrize(
+    ("reader_if", "step_if", "expected"),
+    [
+        (None, "a == 'true'", True),
+        ("a == 'true'", "a == 'true'", True),
+        ("a == 'true' || b == 'true'", "a == 'true'", True),
+        ("a == 'true' || b == 'true'", "b == 'true' && c == 'true'", True),
+        (
+            "a == 'true' || b == 'true'",
+            "${{ !cancelled() && b == 'true' && steps.pins.outcome == 'success' }}",
+            True,
+        ),
+        # After a failure that skipped the pins step, this one still runs.
+        ("a == 'true' || b == 'true'", "${{ !cancelled() && b == 'true' }}", False),
+        ("a == 'true' || b == 'true'", "always() && b == 'true'", False),
+        # These can run when neither alternative holds.
+        ("a == 'true' || b == 'true'", None, False),
+        ("a == 'true' || b == 'true'", "c == 'true'", False),
+        ("a == 'true' || b == 'true'", "a == 'true' || c == 'true'", False),
+        ("a == 'true'", None, False),
+        # More than it follows.
+        ("(a == 'true' || b == 'true')", "a == 'true'", False),
+        ("a == 'true' && b == 'true'", "a == 'true'", False),
+    ],
+)
+def test_a_pins_step_is_known_to_run_only_when_it_must(reader_if, step_if, expected):
+    assert _runs_whenever(reader_if, step_if) is expected
+
+
 def test_the_pins_steps_are_found():
     """Every converted workflow has readers, so the next test is not vacuous."""
     assert {wf for wf, *_ in _consumers()} == {"ci.yml", "release.yml", "scheduled.yml"}
@@ -338,7 +390,10 @@ def test_each_reader_has_a_pins_step_before_it_in_its_job(consumer):
     assert "scripts/dev/tool_pins.py" in reader.get("run", "")
     assert "$GITHUB_OUTPUT" in reader.get("run", "")
     # The read must run whenever the install does, or the install gets nothing.
-    assert reader.get("if") in (None, step.get("if"))
+    assert _runs_whenever(reader.get("if"), step.get("if")), (
+        f"the pins step runs if {reader.get('if')!r}, which may not hold "
+        f"whenever this step runs: {step.get('if')!r}"
+    )
 
     known = tool_pins.read_pins(REPO_ROOT / "versions.yaml")
     assert set(names) <= set(known), set(names) - set(known)

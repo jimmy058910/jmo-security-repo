@@ -239,7 +239,7 @@ def cmd_policy_validate(args: argparse.Namespace) -> int:
         args: Parsed command-line arguments (requires args.policy)
 
     Returns:
-        Exit code (0 = valid, 1 = invalid)
+        Exit code (0 = valid, 1 = invalid, 2 = it could not be checked)
     """
     policy_name = args.policy
 
@@ -250,7 +250,12 @@ def cmd_policy_validate(args: argparse.Namespace) -> int:
 
     # Validate
     engine = PolicyEngine()
-    is_valid, error = engine.validate_policy(policy_path)
+    try:
+        is_valid, error = engine.validate_policy(policy_path)
+    except OSError as e:
+        # Nothing was checked, so this says nothing about the policy.
+        logger.error(f"Policy '{policy_name}' could not be checked: {e}")
+        return 2
 
     if is_valid:
         _safe_print(f"✅ Policy '{policy_name}' is valid")
