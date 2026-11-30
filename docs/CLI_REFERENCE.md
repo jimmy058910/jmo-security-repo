@@ -63,7 +63,7 @@ and `jmo ci` do when it stops a scan, or is pressed at the install prompt.
 |-----:|---------|----------|
 | `0` | Success. The command ran and the answer is affirmative. | Scan completed; `validate` verdict GO; policy passed; `--help`; `--version` |
 | `1` | The command ran, and the answer is negative — **or** it hit a runtime error. | Findings at or above `--fail-on`; `validate` verdict NO-GO; a policy FAILED; verification failed; `opa` not installed |
-| `2` | **Usage error, or nothing to check.** The command was invoked incorrectly, or had nothing to check, and did not run. | Unknown flag or subcommand; missing required argument; mutually exclusive flags; an unknown name or a path that does not exist; a scan left with no tool (`--skip-tools` naming every one, or `tools: []`); a scan with no usable target, and two more cases (below) |
+| `2` | **Usage error, or nothing to check.** The command was invoked incorrectly, or had nothing to check, and did not run. | Unknown flag or subcommand; missing required argument; mutually exclusive flags; an unknown name or a path that does not exist; a scan left with no tool (`--skip-tools` naming every one, or `tools: []`); a [policy setting](POLICY_AS_CODE.md#accepted-values) JMo cannot read; a scan with no usable target, and two more cases (below) |
 
 The distinction that matters is **1 vs 2**. `1` means the check ran and
 reported a problem; `2` means nothing was checked. A CI gate that treats every

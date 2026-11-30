@@ -614,6 +614,30 @@ export JMO_POLICY_FAIL_ON_VIOLATION=true
 
 **Priority:** CLI flags > Environment variables > jmo.yml config
 
+### Accepted Values
+
+`jmo.yml` and the environment variables accept the same values. Upper and lower
+case are the same, and spaces around a value are ignored.
+
+| Setting | Accepted |
+|---|---|
+| `enabled`, `auto_evaluate`, `fail_on_violation` | On: `true`, `1`, `yes`, `on`. Off: `false`, `0`, `no`, `off` |
+| `default_policies` | One string with commas between the names (`zero-secrets` or `zero-secrets,owasp-top-10`). In `jmo.yml`, also a list of names, where an empty list (`[]`) asks for no policies |
+
+A blank value counts as not set. A blank variable leaves the value from
+`jmo.yml` in place, and a blank setting in `jmo.yml` keeps its default.
+
+**Any other value is refused.** So is a `policy:` section that is not made of
+`setting: value` lines. `jmo scan`, `jmo ci` and `jmo report` exit 2 before they
+start, with an error for each setting they cannot read. For example:
+
+> JMO_POLICY_FAIL_ON_VIOLATION is 'ture', which is neither on nor off. Use true,
+> 1, yes or on, or false, 0, no or off
+
+That setting might be the one that turns your gate on, so JMo does not guess.
+This applies even if a CLI flag or an environment variable would override the
+setting.
+
 ## Troubleshooting
 
 ### OPA Not Found

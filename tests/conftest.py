@@ -88,6 +88,12 @@ def scrub_git_environment() -> None:
 
 def pytest_configure(config: pytest.Config) -> None:
     scrub_git_environment()
+    # Every scan and report reads these and refuses a value it cannot
+    # understand, so one set on this machine would decide tests that never
+    # mention it. Not a fixture: one that used `monkeypatch` would change when
+    # every test's patches are undone.
+    for name in [n for n in os.environ if n.startswith("JMO_POLICY_")]:
+        del os.environ[name]
     # Read now, before any test redirects HOME or the temp directory.
     config.stash[_DISK_FLOOR] = (
         disk_floor_setting(),

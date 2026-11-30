@@ -5,6 +5,7 @@ import argparse
 import json
 import logging
 import os
+import signal
 import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -19,6 +20,7 @@ from scripts.cli.diff_commands import cmd_diff
 from scripts.cli.history_commands import cmd_history
 from scripts.cli.policy_commands import cmd_policy
 from scripts.cli.report_orchestrator import cmd_report as _cmd_report_impl
+from scripts.cli.report_orchestrator import policy_settings_refused
 
 # PHASE 1 REFACTORING: Import refactored modules
 from scripts.cli.scan_orchestrator import (
@@ -34,7 +36,7 @@ from scripts.cli.scan_orchestrator import (
 from scripts.cli.schedule_commands import cmd_schedule
 from scripts.cli.terminal import stream_is_tty
 from scripts.cli.trend_commands import cmd_trends
-from scripts.core.config import load_config
+from scripts.core.config import load_config, load_config_with_env_overrides
 from scripts.core.exceptions import (
     ConfigurationException,
 )
@@ -3189,6 +3191,12 @@ def cmd_scan(args) -> int:
             + ". Name at least one with --tools.",
         )
         return 2
+    # The report after the scan refuses these too, but only once every tool has
+    # run. `jmo ci` stops on this 2 as well.
+    if policy_settings_refused(
+        load_config_with_env_overrides(getattr(args, "config", None)), args, _log
+    ):
+        return 2
 
     clear_tool_warnings()
 
@@ -3475,8 +3483,6 @@ def cmd_scan(args) -> int:
             f"Stopping the scan: {killed} running tool(s) stopped. Press Ctrl-C "
             "again to quit at once.",
         )
-
-    import signal
 
     # Given back when the scan ends: left installed, the next Ctrl-C (in `jmo
     # ci`'s report, or a test session) only set the stop and was swallowed.

@@ -62,7 +62,10 @@ def _configured_default_policies() -> list[str]:
     """
     from scripts.core.config import load_config_with_env_overrides
 
-    return list(load_config_with_env_overrides("jmo.yml").policy.default_policies)
+    policy = load_config_with_env_overrides("jmo.yml").policy
+    for problem in policy.invalid:
+        logger.warning(problem)
+    return list(policy.default_policies)
 
 
 def policy_evaluation_menu(

@@ -666,6 +666,33 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A colon in a path no longer makes OPA load a different policy (#1758).** OPA takes
+  `a:b` as the file `b`, to load under `a`. With a colon in the home folder's path, in
+  the path JMo is installed under, or in a policy's name, OPA loaded another file from the
+  current folder in place of the policy. A repository scanned from inside its own folder
+  could supply that file.
+  - Measured on Linux with OPA 1.21.4: `jmo report` (with `fail_on_violation: true`) and
+    `jmo policy test` exited 0 on a policy that always fails, because such a file passed.
+    `jmo policy validate` called a broken policy valid, and `jmo policy show` described
+    the other file. `jmo ci` and the wizard use the same code.
+  - JMo now gives OPA a private copy of the policy under a fixed name, and never a path.
+    Errors from `jmo policy validate` still name the policy's own file.
+  - `jmo policy validate` now needs a temp folder it can write to, as evaluating a policy
+    already did. If it cannot check a policy, it exits 2 and does not call it invalid.
+- **A policy setting JMo cannot read no longer turns the gate off (#1757).** Only `true`
+  read as on in `JMO_POLICY_ENABLED`, `JMO_POLICY_AUTO_EVALUATE` and
+  `JMO_POLICY_FAIL_ON_VIOLATION`. `1` and `yes` read as off, and overrode a `jmo.yml`
+  that had it on. `default_policies: zero-secrets`, a string and not a list, read as no
+  policies, and a blank `enabled:` turned them all off. A bad `opa.timeout` reset the
+  whole `policy:` section, `fail_on_violation: true` included. `jmo report` then exited
+  0 with a policy that fails. Both places now accept `true`, `1`, `yes` and `on`, and
+  `false`, `0`, `no` and `off`, in any case. `default_policies` may be one string with
+  commas between the names, and blank means not set. `jmo scan`, `jmo ci` and
+  `jmo report` refuse anything else. They exit 2 before they start and name the
+  setting. A bad `opa.timeout` now changes nothing else. **Behaviour change:** a quoted
+  `fail_on_violation: "false"` used to turn enforcement on, and now turns it off. The
+  other two switches change the same way. See
+  [Accepted Values](docs/POLICY_AS_CODE.md#accepted-values).
 - **A built-in policy is no longer used because your own could not be read.** A policy in
   `~/.jmo/policies` overrides the built-in one of its name. When JMo could not read that
   directory, it found no override and evaluated the built-in policy. `jmo report`, `jmo ci`
