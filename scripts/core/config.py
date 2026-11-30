@@ -489,10 +489,18 @@ def _policy_from_yaml(section: object, path: Path) -> PolicyConfig:
 _NAMED_REPEATS = 10
 
 _LAST_WINS = "The last one wins, which can turn the policy gate off. Keep one"
-_ALL_APPLY = (
-    "All of them apply, and the last one wins where they set the same key, which "
-    "can turn the policy gate off. Use one '<<' with a list, such as [*a, *b], "
-    "and set each key they share yourself"
+# PyYAML 6.0.4 does not always let the last `<<` win, so these do not say which
+# does. Settings merge, and sections replace each other whole, so a list is safe
+# advice only for the first.
+_ONE_VALUE = (
+    "All of them apply, but only one value is used where they set the same key, "
+    "which can turn the policy gate off. Use one '<<' with a list, such as "
+    "[*a, *b], and set each key they share yourself"
+)
+_ONE_SECTION = (
+    "Only one of those sections is used, and they are not combined, which can "
+    "turn the policy gate off. Write one policy: section at the top level of the "
+    "file, with every setting you need"
 )
 
 
@@ -504,9 +512,9 @@ def _repeated_policy_keys(loader: Any, path: Path) -> list[str]:
     This reads its nodes, where every copy is still there, and has ``loader``
     build each key, since ``policy`` and ``!!value policy`` are one key.
 
-    A mapping's own key replaces one that ``<<`` merges in, so that is not a
-    repeat. Each node is read once: an alias can contain itself, and aliases of
-    aliases make a few hundred bytes of nodes reachable in billions of ways.
+    A key that replaces one ``<<`` merges in is not a repeat. Each node is read
+    once: an alias can contain itself, and aliases of aliases make a few hundred
+    bytes of nodes reachable in billions of ways.
     """
     found: list[tuple[int, str]] = []
 
@@ -533,36 +541,42 @@ def _repeated_policy_keys(loader: Any, path: Path) -> list[str]:
                 build = loader.construct_scalar if is_text else loader.construct_object
                 keys.setdefault(build(key), []).append(entry)
             except Exception:  # Acceptable: such a key sets nothing JMo reads
-                # The file loaded, so this is not a mapping's key: `!!pairs`
-                # allows any node as one. It repeats nothing.
+                # The file loaded, so PyYAML did not use this as a mapping's
+                # key: `!!pairs` allows any node as one, for example, and a
+                # mapping read as text skips its other keys. It repeats nothing.
                 continue
         return keys, merges
 
-    # Which `policy:` sections can be used. A mapping's own hides any that `<<`
-    # would bring in, so look past `<<` only where there is none.
+    # Which `policy:` sections can be used. The file's own hides any that `<<`
+    # brings in. In a mapping merged into the file, PyYAML 6.0.4 can use one
+    # that `<<` brings in instead of its own, so look at both there. A list of
+    # mappings to merge is a node too, so a list used often is stored once.
+    root = loader.get_single_node()
     sections: list[Any] = []
     has_policy: list[int] = []
-    merged: dict[int, list[tuple[int, list[Any]]]] = {}
+    merged: dict[int, list[tuple[int, Any]]] = {}
     merged_into: dict[int, list[int]] = {}
-    todo: list[Any] = [loader.get_single_node()]
+    todo: list[Any] = [root]
     while todo:
         node = todo.pop()
-        if node.id != "mapping" or id(node) in merged:
+        if node.id == "scalar" or id(node) in merged:
             continue
         merged[id(node)] = []
-        keys, merges = read(node)
-        own = keys.get("policy", [])
-        if own:
-            check([line for line, _ in own], "'policy'", f"in {path}", _LAST_WINS)
-            sections.extend(value for _, value in own)
-            has_policy.append(id(node))
-            continue
-        for line, value in merges:
-            sources = value.value if value.id == "sequence" else [value]
-            merged[id(node)].append((line, sources))
-            for source in sources:
-                merged_into.setdefault(id(source), []).append(id(node))
-            todo.extend(sources)
+        sources = node.value
+        if node.id == "mapping":
+            keys, merges = read(node)
+            own = keys.get("policy", [])
+            if own:
+                check([line for line, _ in own], "'policy'", f"in {path}", _LAST_WINS)
+                sections.extend(value for _, value in own)
+                has_policy.append(id(node))
+                if node is root:
+                    continue
+            merged[id(node)] = merges
+            sources = [value for _, value in merges]
+        for source in sources:
+            merged_into.setdefault(id(source), []).append(id(node))
+        todo.extend(sources)
 
     # A repeated `<<` matters there if more than one brings a section in.
     brings: set[int] = set()
@@ -571,11 +585,9 @@ def _repeated_policy_keys(loader: Any, path: Path) -> list[str]:
         if node_id not in brings:
             brings.add(node_id)
             has_policy.extend(merged_into.get(node_id, []))
-    for entries in merged.values():
-        lines = [
-            line for line, sources in entries if any(id(s) in brings for s in sources)
-        ]
-        check(lines, "'<<' with a policy: section", f"in {path}", _ALL_APPLY)
+    for merges in merged.values():
+        lines = [line for line, source in merges if id(source) in brings]
+        check(lines, "'<<' with a policy: section", f"in {path}", _ONE_SECTION)
 
     seen: set[int] = set()
     inside = f"inside policy: in {path}"
@@ -591,14 +603,14 @@ def _repeated_policy_keys(loader: Any, path: Path) -> list[str]:
         keys, merges = read(node)
         for name, pairs in keys.items():
             check([line for line, _ in pairs], _shown(name), inside, _LAST_WINS)
-        check([line for line, _ in merges], "'<<'", inside, _ALL_APPLY)
+        check([line for line, _ in merges], "'<<'", inside, _ONE_VALUE)
         todo.extend(value for _, value in node.value)
 
     messages = [message for _, message in sorted(found)]
     more = len(messages) - _NAMED_REPEATS
     if more > 0:
         messages[_NAMED_REPEATS:] = [
-            f"{more} more keys in the policy settings of {path} are repeated"
+            f"Other repeated keys in the policy settings of {path}: {more}"
         ]
     return messages
 

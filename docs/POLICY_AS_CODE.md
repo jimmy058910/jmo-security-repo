@@ -647,10 +647,15 @@ so a later line could turn your gate off. This covers:
 - `<<` written more than once elsewhere, when more than one brings in a `policy:`
   section that JMo could use
 
-Every `<<` applies, and the last one wins where they set the same key. So if JMo
-refuses a repeated `<<`, don't just delete one, because that could drop the settings
-your gate needs. Use one `<<` with a list, such as `[*a, *b]`, and set each key they
-share yourself.
+If JMo refuses a repeated `<<`, don't just delete one. That could drop the settings
+your gate needs.
+
+- **Inside `policy:`**, every `<<` applies, but only one value is used where they set
+  the same key. Which one can depend on your PyYAML version. Use one `<<` with a list,
+  such as `[*a, *b]`, and set each key they share yourself.
+- **Elsewhere**, only one of the `policy:` sections is used, and they are not combined.
+  Write one `policy:` section at the top level of the file, with every setting you
+  need. It replaces any that `<<` brings in.
 
 The error names the key and gives the first and last line it was found on. If more
 than 10 keys are repeated, the first 10 are named and the rest are counted. You can

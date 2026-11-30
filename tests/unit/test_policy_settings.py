@@ -12,6 +12,7 @@ the real one, which alone shows that a policy was enforced.
 from __future__ import annotations
 
 import sys
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,11 @@ import yaml
 
 from scripts.cli import jmo
 from scripts.cli.wizard_flows import policy_flow
-from scripts.core.config import PolicyConfig, load_config_with_env_overrides
+from scripts.core.config import (
+    PolicyConfig,
+    _repeated_policy_keys,
+    load_config_with_env_overrides,
+)
 
 SWITCHES = ["enabled", "auto_evaluate", "fail_on_violation"]
 ON = ["true", "True", "TRUE", "1", "yes", "Yes", "on", "ON", " true "]
@@ -258,7 +263,8 @@ def test_a_long_value_is_cut_short(tmp_path, monkeypatch):
 # --- Keys written more than once (#1771) ---------------------------------------
 #
 # PyYAML keeps the last of two equal keys and says nothing, so a later line could
-# turn the gate off. Two `<<` both apply, and the last wins where they conflict.
+# turn the gate off. Two `<<` both apply, but only one value is used where they
+# conflict, and which one depends on the file and the PyYAML version.
 
 LOOSE = "base: &base {fail_on_violation: true, fail_on_violation: false}\n"
 TWO = "on: &on {fail_on_violation: true}\noff: &off {fail_on_violation: false}\n"
@@ -334,6 +340,18 @@ def test_a_setting_written_twice_is_named(setting, tmp_path):
             id="second-section-value-tag",
         ),
         pytest.param(
+            "z: &z\n  policy: {enabled: true, enabled: false}\n"
+            "m: &m\n  <<: [*m, *z]\n  policy: {enabled: true}\n<<: *m\n",
+            "'enabled' inside policy:",
+            id="under-a-merged-mapping-with-its-own-section",
+        ),
+        pytest.param(
+            "k: &k policy\nz: &z\n  *k : {enabled: true, enabled: false}\n"
+            "x: &x\n  <<: *z\n  *k : {enabled: true}\n<<: *x\n",
+            "'enabled' inside policy:",
+            id="under-a-merged-mapping-with-an-alias-for-a-key",
+        ),
+        pytest.param(
             "? !!str {=: policy}\n: {enabled: true, enabled: false}\n",
             "'enabled' inside policy:",
             id="section-name-is-a-mapping-read-as-text",
@@ -359,48 +377,73 @@ def test_a_repeated_key_is_found_wherever_the_settings_come_from(text, start, tm
 
 
 @pytest.mark.parametrize(
-    ("text", "start"),
+    "text",
     [
-        pytest.param(
-            TWO + "policy:\n  <<: *on\n  <<: *off\n", "'<<' inside", id="policy"
-        ),
-        pytest.param(
-            TWO + "policy: {<<: *on, !!merge again: *off}\n",
-            "'<<' inside",
-            id="merge-tag",
-        ),
-        pytest.param(
-            TWO_SECTIONS + "<<: *x\n<<: *y\n",
-            "'<<' with a policy: section in",
-            id="file",
-        ),
-        pytest.param(
-            TWO_SECTIONS + "<<: [*x]\n<<: [*y]\n",
-            "'<<' with a policy: section in",
-            id="file-lists",
-        ),
-        pytest.param(
-            TWO_SECTIONS + "z: &z\n  <<: *x\n  <<: *y\n<<: *z\n",
-            "'<<' with a policy: section in",
-            id="one-level-down",
-        ),
-        pytest.param(
-            TWO_SECTIONS + "z: &z {<<: *y}\n<<: *x\n<<: *z\n",
-            "'<<' with a policy: section in",
-            id="through-another-merge",
-        ),
+        pytest.param(TWO + "policy:\n  <<: *on\n  <<: *off\n", id="two"),
+        pytest.param(TWO + "policy: {<<: *on, !!merge again: *off}\n", id="merge-tag"),
     ],
 )
-def test_a_repeated_merge_that_can_change_the_settings_is_refused(
-    text, start, tmp_path
-):
+def test_a_repeated_merge_inside_policy_is_refused(text, tmp_path):
     """Keeping one `<<`, the advice for any other key, would drop settings."""
     (problem,) = load(tmp_path, text).invalid
 
-    assert problem.startswith(start)
-    assert "All of them apply" in problem
+    assert problem.startswith("'<<' inside policy: in ")
     assert "Use one '<<' with a list" in problem
-    assert "Keep one" not in problem
+    assert "set each key they share yourself" in problem
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("<<: *x\n<<: *y\n", id="file"),
+        pytest.param("<<: [*x]\n<<: [*y]\n", id="lists"),
+        pytest.param("<<: [*x, *none]\n<<: *y\n", id="first-in-a-list"),
+        pytest.param("<<: [*none, *x]\n<<: *y\n", id="last-in-a-list"),
+        pytest.param("z: &z\n  <<: *x\n  <<: *y\n<<: *z\n", id="one-level-down"),
+        pytest.param("z: &z {<<: *y}\n<<: *x\n<<: *z\n", id="through-a-merge"),
+    ],
+)
+def test_two_merges_that_each_bring_in_a_section_are_refused(text, tmp_path):
+    """Sections replace each other whole, so the advice for `<<` inside
+    `policy:`, a list and the keys they share, would drop settings here."""
+    none = "none: &none {threads: 2}\n"
+
+    (problem,) = load(tmp_path, TWO_SECTIONS + none + text).invalid
+
+    assert problem.startswith("'<<' with a policy: section in ")
+    assert "Write one policy: section at the top level" in problem
+    assert "list" not in problem
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            TWO + "policy:\n  default_policies: [zero-secrets]\n"
+            "  <<: [*on, *off]\n  fail_on_violation: true\n",
+            id="one-list-and-the-key-they-share",
+        ),
+        pytest.param(
+            TWO + "policy:\n  default_policies: [zero-secrets]\n"
+            "  <<: [*off, *on]\n  fail_on_violation: true\n",
+            id="the-list-the-other-way-round",
+        ),
+        pytest.param(
+            TWO_SECTIONS + "<<: *x\n<<: *y\n"
+            "policy:\n  fail_on_violation: true\n  default_policies: [zero-secrets]\n",
+            id="one-section-with-every-setting",
+        ),
+    ],
+)
+def test_following_the_advice_keeps_the_gate_on(text, tmp_path):
+    """Whatever order PyYAML merges in (6.0.3 and 6.0.4 differ)."""
+    policy = load(tmp_path, text)
+
+    assert policy.invalid == []
+    assert (policy.fail_on_violation, policy.default_policies) == (
+        True,
+        ["zero-secrets"],
+    )
 
 
 def test_each_repeated_key_is_named_once_in_file_order(tmp_path):
@@ -417,13 +460,45 @@ def test_each_repeated_key_is_named_once_in_file_order(tmp_path):
     assert "3 times, first on line 3 and last on line 5." in second
 
 
-def test_only_the_first_repeated_keys_are_named(tmp_path):
+@pytest.mark.parametrize(("repeats", "named"), [(10, 10), (11, 10), (1000, 10)])
+def test_only_the_first_repeated_keys_are_named(repeats, named, tmp_path):
     """A 6 KB file had 1,000, and each message loads the file again."""
-    text = f"policy: {{x: [{', '.join(['{a, a}'] * 1000)}]}}\n"
+    text = f"policy: {{x: [{', '.join(['{a, a}'] * repeats)}]}}\n"
 
-    *named, rest = load(tmp_path, text).invalid
-    assert len(named) == 10
-    assert rest.startswith("990 more keys in the policy settings of ")
+    messages = load(tmp_path, text).invalid
+
+    assert sum("is written 2 times" in m for m in messages) == named
+    rest = [m for m in messages if "is written" not in m]
+    assert rest == (
+        []
+        if repeats == named
+        else [
+            f"Other repeated keys in the policy settings of {tmp_path / 'jmo.yml'}: "
+            f"{repeats - named}"
+        ]
+    )
+
+
+def test_a_shared_merge_list_is_stored_once():
+    """Stored once for each mapping that used it, 4,500 of each took 800 MB.
+
+    Only this check is measured: PyYAML builds the merged mappings itself.
+    """
+    size = 1000
+    mappings = "".join(f"m{n}: &m{n} {{<<: *l}}\n" for n in range(size))
+    text = (
+        "p: &p {policy: {enabled: true}}\na: &a {x: 1}\n"
+        f"l: &l [{', '.join(['*a'] * size)}]\n{mappings}"
+        f"<<: [*p, {', '.join(f'*m{n}' for n in range(size))}]\n"
+    )
+
+    tracemalloc.start()
+    try:
+        assert _repeated_policy_keys(yaml.SafeLoader(text), Path("jmo.yml")) == []
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 15_000_000  # 2 MB, or 43 MB stored once for each
 
 
 @pytest.mark.parametrize(
