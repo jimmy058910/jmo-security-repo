@@ -679,6 +679,17 @@ All notable changes to JMo Security will be documented in this file.
     Errors from `jmo policy validate` still name the policy's own file.
   - `jmo policy validate` now needs a temp folder it can write to, as evaluating a policy
     already did. If it cannot check a policy, it exits 2 and does not call it invalid.
+- **A policy key written twice in `jmo.yml` no longer turns the gate off (#1771).** JMo
+  used one of two equal keys, usually the last, and nothing said so. A second
+  `fail_on_violation: false`, `default_policies: []` or `policy:` section could turn the
+  gate off or drop its policies. A second `<<` could too, inside `policy:` or where it
+  brings in another `policy:` section. `jmo report` then exited 0 when a policy failed,
+  or without evaluating one. `jmo scan`, `jmo ci` and `jmo report` now exit 2 before
+  they start, and name up to 10 repeated keys. A key that overrides a merged one still
+  works, and keys repeated elsewhere in `jmo.yml` are not checked. **Behaviour change:**
+  a file whose repeated keys did no harm is refused too, such as two `<<` in `policy:`
+  that set different keys. For how to fix a file that is refused, see
+  [Accepted Values](docs/POLICY_AS_CODE.md#accepted-values).
 - **A policy setting JMo cannot read no longer turns the gate off (#1757).** Only `true`
   read as on in `JMO_POLICY_ENABLED`, `JMO_POLICY_AUTO_EVALUATE` and
   `JMO_POLICY_FAIL_ON_VIOLATION`. `1` and `yes` read as off, and overrode a `jmo.yml`

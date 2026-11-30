@@ -946,6 +946,16 @@ def test_enforcement_turned_off_on_purpose_is_off(
         pytest.param("  fail_on_violation: ture\n", {}, id="file"),
         pytest.param("  - fail_on_violation: true\n", {}, id="list"),
         pytest.param(ENFORCED + "  default_policies: 5\n", {}, id="names"),
+        # PyYAML keeps the last one, so these exited 0 (#1771).
+        pytest.param(ENFORCED + "  fail_on_violation: false\n", {}, id="written-twice"),
+        pytest.param(
+            ENFORCED + LISTED + "policy:\n  opa: {timeout: 30}\n",
+            {},
+            id="second-section",
+        ),
+        pytest.param(
+            ENFORCED + "  !!value fail_on_violation: false\n", {}, id="value-tag"
+        ),
     ],
 )
 def test_a_setting_jmo_cannot_read_is_refused_not_passed(

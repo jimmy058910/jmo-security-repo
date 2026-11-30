@@ -168,10 +168,11 @@ def _nothing_to_report(results_dir: Path) -> str | None:
 
 
 def policy_settings_refused(cfg: Config, args, _log_fn) -> bool:
-    """Log every policy setting JMo could not understand. True if there is one.
+    """Log each policy setting JMo could not understand or that `jmo.yml` repeats.
+    True if there is one.
 
     The caller then exits 2. The setting might be what turns a gate on, and a
-    gate left off looks like one that passed (#1757).
+    gate left off looks like one that passed (#1757, #1771).
     """
     for problem in cfg.policy.invalid:
         _log_fn(args, "ERROR", problem)
