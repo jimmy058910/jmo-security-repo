@@ -20,5 +20,4 @@ ignore: |
   dist/
   .venv/
   results/
-  scripts/api/node_modules/
   scripts/jmo_rules/
