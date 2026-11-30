@@ -1615,6 +1615,15 @@ All notable changes to JMo Security will be documented in this file.
   definition is the API of one URL, and the others go in `--urls-file`. A schedule naming
   `web.api_spec` with several `web.urls` is refused where it is built and exported
   (#1423).
+- **`jmo scan --image` and `jmo ci --image` are repeatable.** Each kept only the last
+  `--image`, so a schedule whose GitHub Actions, GitLab CI or cron export writes one
+  `--image` per image scanned one of them, exit 0. Every image given is now scanned, with
+  those in `--images-file`, into a folder of its own, and one given twice is scanned once.
+  A schedule that already exists needs no change: it scans every image once the `jmo` it
+  runs has this fix. **Behaviour change:** each image is checked on its own. A rejected one
+  is named and the others are scanned, where only the last was checked: a rejected image
+  before it was never named, and a rejected last one exited 2 with nothing scanned. If
+  every target is rejected, the scan still exits 2 (#1704).
 - **The scan session keys a target by its type and its id.** `--repo ./nginx --image
   nginx` shared one record, so a resumed scan could skip the unscanned repository as done
   and report the image's rows as its own. A session file written before this still loads
@@ -1725,6 +1734,19 @@ All notable changes to JMo Security will be documented in this file.
   none. The report rewrites `opengrep.json` the same way and replaces the secrets in
   `.opengrep/semgrep.log`, and a later report reads the same findings. A secret no listed
   rule matched can still appear in a nearby finding's snippet.
+- **history.db stores no code an opengrep finding matched, whatever its rule.** A finding
+  from a rule that matches secrets already lost its code (#1585). An ordinary rule's did
+  not, so a secret on the line it matched was stored in `raw_finding` (`lines`, `metavars`
+  and `dataflow_trace`), and in `remediation` when the rule has a fix, even with
+  `--no-store-raw-findings`. A fix merged into another tool's finding was stored under
+  that tool's name. `raw_finding` now keeps only the fields that #1585 lists as safe, and
+  `remediation` keeps no opengrep fix or the steps that apply it. The message stays as it
+  is, and can still quote the match
+  ([Known limitations](docs/KNOWN_LIMITATIONS.md#an-opengrep-message-in-historydb-can-quote-the-code-it-matched)).
+  `jmo diff` and `jmo trends` give the same results. For a scan stored with this change,
+  the JSON from `jmo diff`, `jmo history export` and `jmo history show --findings --json`
+  no longer carries what is not stored. Reports keep the code and the fix, and databases
+  that already exist keep what they have (#1510).
 - **A secret trivy finds in an image reaches no report, raw output or history through the
   image's build metadata (#1624).** trivy masks the secret it matched, but copies the
   command that built each secret's layer (`Layer.CreatedBy`) and the image's whole

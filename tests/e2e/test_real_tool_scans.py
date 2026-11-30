@@ -113,7 +113,7 @@ class TestRealToolScans:
                 self.allow_missing_tools = True
                 self.profile = False
                 # Multi-target args - testing image scanning
-                self.image = "nginx:1.19.0"
+                self.image = ["nginx:1.19.0"]
                 self.images_file = None
                 self.terraform_state = None
                 self.cloudformation = None

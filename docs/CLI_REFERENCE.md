@@ -141,7 +141,7 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 
 | Flag | Description |
 |------|-------------|
-| `--image IMAGE` | Container image to scan (format: `registry/image:tag`) |
+| `--image IMAGE` | Container image to scan (format: `registry/image:tag`; repeatable) |
 | `--images-file FILE` | File with one image per line |
 | `--url URL` | Web application URL to scan |
 | `--urls-file FILE` | File with URLs (one per line) |

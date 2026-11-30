@@ -116,10 +116,18 @@ CI metadata is always collected because it's non-PII and critical for tracking b
 
 **How it works:**
 
-- The secret scanner (trufflehog) automatically redacts sensitive fields
-- Redacted fields: `Raw`, `RawV2`
-- Non-secret scanners (trivy, semgrep, checkov) retain full raw data
-- Redaction is **automatic and always enabled** for secret scanners
+- The secret scanners' raw records are stored with the secret redacted: `Raw` and `RawV2` for trufflehog, `snippet` for gitleaks
+- Opengrep's findings are stored without the code they matched (below)
+- The other scanners (trivy and checkov, for example) keep their full raw data
+- Redaction is **automatic and always enabled**
+
+**Opengrep findings:** any rule can match a line that also holds a secret, so history keeps none of the matched code, whatever the rule:
+
+- **Kept:** the rule, message, severity, file, line and the rule's metadata.
+- **Not stored in `raw_finding`:** `lines`, `metavars`, `dataflow_trace`, `fix` and every other `extra` field not known to be free of code.
+- **Not stored in `remediation`:** a rule's suggested fix, which is the matched code rewritten, and the steps that apply it. This includes a fix merged into another tool's finding. The reports still show it.
+- **The message can still quote code.** Some rules put part of the match in their message, which is stored as it is, in the `message` column and in `raw_finding` ([Known limitations](KNOWN_LIMITATIONS.md#an-opengrep-message-in-historydb-can-quote-the-code-it-matched)).
+- **Older databases keep what they have.** Findings stored before this change still hold the code. To be sure it is gone, delete `history.db`, and `history.db-wal` and `history.db-shm` if they are there.
 
 **Example:**
 
@@ -164,7 +172,7 @@ jmo scan --repo ./myapp --store-history --no-store-raw-findings
 
 - The `findings.raw_finding` column is **nullable**
 - Redacted secrets show `"[REDACTED]"` placeholder
-- `--no-store-raw-findings` stores `NULL` in `raw_finding` column
+- `--no-store-raw-findings` stores `NULL` in the `raw_finding` column. The other columns, the message included, are stored as usual
 
 ### Finding Data Encryption
 
@@ -199,7 +207,7 @@ jmo scan --repo ./myapp --store-history --encrypt-findings
 **What gets encrypted:**
 
 - Only the `raw_finding` column in the `findings` table
-- Metadata (severity, rule_id, file paths, timestamps) remains **unencrypted** for querying
+- Metadata (severity, rule_id, file paths, timestamps) and the message and remediation columns remain **unencrypted** for querying
 - Encryption uses **Fernet symmetric encryption** (AES-128-CBC with HMAC authentication)
 
 **Decryption on retrieval:**

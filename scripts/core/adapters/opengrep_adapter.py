@@ -80,6 +80,10 @@ from scripts.core.secret_value_rules import (
 SECRET_SAFE_EXTRA = frozenset(
     {"engine_kind", "is_ignored", "message", "metadata", "severity", "validation_state"}
 )
+#: The advice for a finding whose rule has no fix.
+NO_FIX_REMEDIATION = "Review and remediate per rule guidance."
+#: The steps that go with a rule's fix, and mean nothing without it.
+FIX_STEPS = ("Apply the suggested fix above", "Test the changes", "Commit the fix")
 #: Stands for a secret in a message. One marker, unlike the secret scanners'
 #: per-secret stand-ins: nothing pairs opengrep findings by their secret.
 REDACTED = "[redacted]"
@@ -203,6 +207,34 @@ def _without_code(result: dict[str, Any], message: str) -> dict[str, Any]:
     kept = {k: v for k, v in extra.items() if k in SECRET_SAFE_EXTRA}
     kept["message"] = message
     return {**{k: v for k, v in result.items() if k != "extra"}, "extra": kept}
+
+
+def raw_without_code(raw: Any) -> dict[str, Any]:
+    """A finding's `raw` as history.db stores it, with no code its rule matched
+    (#1510), whatever the rule: an ordinary rule's match can hold a secret too.
+    The message stays (decided 2026-11-29), even where it quotes the code. A
+    record of another shape may hold code anywhere, so none of it is kept.
+    """
+    if not isinstance(raw, dict):
+        return {}
+    extra = raw.get("extra")
+    kept = extra if isinstance(extra, dict) else {}
+    return {**raw, "extra": {k: v for k, v in kept.items() if k in SECRET_SAFE_EXTRA}}
+
+
+def remediation_without_fix(remediation: Any) -> Any:
+    """A `remediation` without opengrep's fix, which is the matched code
+    rewritten (#1510), or the steps that apply it. What other tools' members
+    added to a merged finding's stays."""
+    if not isinstance(remediation, dict) or "fix" not in remediation:
+        return remediation
+    kept = {k: v for k, v in remediation.items() if k not in ("fix", "steps")}
+    steps = remediation.get("steps")
+    if isinstance(steps, list):
+        steps = [step for step in steps if step not in FIX_STEPS]
+    if steps:
+        kept["steps"] = steps
+    return kept or NO_FIX_REMEDIATION
 
 
 def redact_results(results: list[Any]) -> list[Any]:
@@ -345,19 +377,12 @@ class OpengrepAdapter(AdapterPlugin):
 
             # Remediation with autofix
             # v1.1.0: Return dict for autofix, string otherwise
-            remediation: str | dict[str, Any] = (
-                "Review and remediate per rule guidance."
-            )
+            remediation: str | dict[str, Any] = NO_FIX_REMEDIATION
             autofix = extra.get("fix")
             if autofix:
-                remediation_steps = [
-                    "Apply the suggested fix above",
-                    "Test the changes",
-                    "Commit the fix",
-                ]
                 remediation = {
                     "fix": autofix,
-                    "steps": remediation_steps,
+                    "steps": list(FIX_STEPS),
                 }
 
             # Risk metadata (CWE, OWASP, confidence)
