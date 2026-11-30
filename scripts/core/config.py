@@ -488,17 +488,17 @@ def _policy_from_yaml(section: object, path: Path) -> PolicyConfig:
 #: command loads this file again for every message it logs.
 _NAMED_REPEATS = 10
 
-_LAST_WINS = "The last one wins, which can turn the policy gate off. Keep one"
-# PyYAML 6.0.4 does not always let the last `<<` win, so these do not say which
-# does. Settings merge, and sections replace each other whole, so a list is safe
-# advice only for the first.
+# Someone will follow these, so none may tell them to drop a setting. Settings
+# merge, but sections replace each other whole, so "keep one" is wrong for them.
+# None says which copy wins: PyYAML 6.0.4 does not always use the last.
+_ONE_KEY = "Only one is used, which can turn the policy gate off. Keep the one you want"
 _ONE_VALUE = (
     "All of them apply, but only one value is used where they set the same key, "
     "which can turn the policy gate off. Use one '<<' with a list, such as "
-    "[*a, *b], and set each key they share yourself"
+    "[*a, *b], and set each key they share yourself, next to that '<<'"
 )
 _ONE_SECTION = (
-    "Only one of those sections is used, and they are not combined, which can "
+    "At most one of those sections is used, and they are not combined, which can "
     "turn the policy gate off. Write one policy: section at the top level of the "
     "file, with every setting you need"
 )
@@ -507,8 +507,8 @@ _ONE_SECTION = (
 def _repeated_policy_keys(loader: Any, path: Path) -> list[str]:
     """One message for each key written more than once in the policy settings.
 
-    PyYAML keeps the last of two equal keys and says nothing, so a later line
-    could turn a policy gate off (#1771). ``loader`` has not read the file yet.
+    PyYAML uses one of two equal keys, usually the last, and says nothing, so a
+    later line could turn a policy gate off (#1771). ``loader`` has not read the file yet.
     This reads its nodes, where every copy is still there, and has ``loader``
     build each key, since ``policy`` and ``!!value policy`` are one key.
 
@@ -567,7 +567,7 @@ def _repeated_policy_keys(loader: Any, path: Path) -> list[str]:
             keys, merges = read(node)
             own = keys.get("policy", [])
             if own:
-                check([line for line, _ in own], "'policy'", f"in {path}", _LAST_WINS)
+                check([line for line, _ in own], "'policy'", f"in {path}", _ONE_SECTION)
                 sections.extend(value for _, value in own)
                 has_policy.append(id(node))
                 if node is root:
@@ -602,7 +602,7 @@ def _repeated_policy_keys(loader: Any, path: Path) -> list[str]:
             continue
         keys, merges = read(node)
         for name, pairs in keys.items():
-            check([line for line, _ in pairs], _shown(name), inside, _LAST_WINS)
+            check([line for line, _ in pairs], _shown(name), inside, _ONE_KEY)
         check([line for line, _ in merges], "'<<'", inside, _ONE_VALUE)
         todo.extend(value for _, value in node.value)
 

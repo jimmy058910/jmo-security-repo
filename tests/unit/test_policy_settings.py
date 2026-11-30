@@ -262,12 +262,15 @@ def test_a_long_value_is_cut_short(tmp_path, monkeypatch):
 
 # --- Keys written more than once (#1771) ---------------------------------------
 #
-# PyYAML keeps the last of two equal keys and says nothing, so a later line could
-# turn the gate off. Two `<<` both apply, but only one value is used where they
+# PyYAML uses one of two equal keys, usually the last, and says nothing, so a later
+# line could turn the gate off. Two `<<` both apply, but only one value is used where they
 # conflict, and which one depends on the file and the PyYAML version.
 
 LOOSE = "base: &base {fail_on_violation: true, fail_on_violation: false}\n"
-TWO = "on: &on {fail_on_violation: true}\noff: &off {fail_on_violation: false}\n"
+TWO = (
+    "strict: &strict {fail_on_violation: true}\n"
+    "loose: &loose {fail_on_violation: false}\n"
+)
 TWO_SECTIONS = (
     "x: &x\n  policy: {fail_on_violation: true}\n"
     "y: &y\n  policy: {fail_on_violation: false}\n"
@@ -373,14 +376,20 @@ def test_a_repeated_key_is_found_wherever_the_settings_come_from(text, start, tm
     (problem,) = load(tmp_path, text).invalid
 
     assert problem.startswith(start)
-    assert "The last one wins" in problem
+    # Sections replace each other whole, so keeping one would drop settings.
+    section = start.startswith("'policy'")
+    assert ("Write one policy: section at the top level" in problem) is section
+    assert ("Keep the one you want" in problem) is not section
+    assert "The last one wins" not in problem
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        pytest.param(TWO + "policy:\n  <<: *on\n  <<: *off\n", id="two"),
-        pytest.param(TWO + "policy: {<<: *on, !!merge again: *off}\n", id="merge-tag"),
+        pytest.param(TWO + "policy:\n  <<: *strict\n  <<: *loose\n", id="two"),
+        pytest.param(
+            TWO + "policy: {<<: *strict, !!merge again: *loose}\n", id="merge-tag"
+        ),
     ],
 )
 def test_a_repeated_merge_inside_policy_is_refused(text, tmp_path):
@@ -389,7 +398,7 @@ def test_a_repeated_merge_inside_policy_is_refused(text, tmp_path):
 
     assert problem.startswith("'<<' inside policy: in ")
     assert "Use one '<<' with a list" in problem
-    assert "set each key they share yourself" in problem
+    assert "set each key they share yourself, next to that '<<'" in problem
 
 
 @pytest.mark.parametrize(
@@ -420,18 +429,32 @@ def test_two_merges_that_each_bring_in_a_section_are_refused(text, tmp_path):
     [
         pytest.param(
             TWO + "policy:\n  default_policies: [zero-secrets]\n"
-            "  <<: [*on, *off]\n  fail_on_violation: true\n",
+            "  <<: [*strict, *loose]\n  fail_on_violation: true\n",
             id="one-list-and-the-key-they-share",
         ),
         pytest.param(
             TWO + "policy:\n  default_policies: [zero-secrets]\n"
-            "  <<: [*off, *on]\n  fail_on_violation: true\n",
+            "  <<: [*loose, *strict]\n  fail_on_violation: true\n",
             id="the-list-the-other-way-round",
+        ),
+        pytest.param(
+            TWO + "base: &base\n  policy:\n    default_policies: [zero-secrets]\n"
+            "    <<: [*strict, *loose]\n    fail_on_violation: true\n<<: *base\n",
+            id="the-key-beside-the-list-in-a-merged-section",
         ),
         pytest.param(
             TWO_SECTIONS + "<<: *x\n<<: *y\n"
             "policy:\n  fail_on_violation: true\n  default_policies: [zero-secrets]\n",
-            id="one-section-with-every-setting",
+            id="one-section-for-two-merged-ones",
+        ),
+        pytest.param(
+            "policy:\n  opa: {timeout: 60}\n"
+            "  fail_on_violation: true\n  default_policies: [zero-secrets]\n",
+            id="one-section-for-two-written-ones",
+        ),
+        pytest.param(
+            "policy:\n  fail_on_violation: true\n  default_policies: [zero-secrets]\n",
+            id="the-value-you-want-for-a-repeated-key",
         ),
     ],
 )

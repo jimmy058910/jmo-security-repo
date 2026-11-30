@@ -638,8 +638,8 @@ That setting might be the one that turns your gate on, so JMo does not guess.
 This applies even if a CLI flag or an environment variable would override the
 setting.
 
-**A key written more than once is refused too.** JMo would use only the last one,
-so a later line could turn your gate off. This covers:
+**A key written more than once is refused too.** JMo would use only one copy of an
+ordinary key, usually the last, so a later line could turn your gate off. This covers:
 
 - a second `policy:` section
 - any key repeated inside `policy:`, including under `opa:`
@@ -647,15 +647,20 @@ so a later line could turn your gate off. This covers:
 - `<<` written more than once elsewhere, when more than one brings in a `policy:`
   section that JMo could use
 
-If JMo refuses a repeated `<<`, don't just delete one. That could drop the settings
-your gate needs.
+If JMo refuses a repeated `policy:` or `<<`, don't just delete one. That could drop the
+settings your gate needs.
 
-- **Inside `policy:`**, every `<<` applies, but only one value is used where they set
-  the same key. Which one can depend on your PyYAML version. Use one `<<` with a list,
-  such as `[*a, *b]`, and set each key they share yourself.
-- **Elsewhere**, only one of the `policy:` sections is used, and they are not combined.
-  Write one `policy:` section at the top level of the file, with every setting you
-  need. It replaces any that `<<` brings in.
+- **More than one `policy:` section**, whether you wrote it twice or `<<` brings in
+  more than one: at most one of them is used, and they are not combined. Write one
+  `policy:` section at the top level of the file, with every setting you need. It
+  replaces any that `<<` brings in.
+- **`<<` more than once inside `policy:`**: every `<<` applies, but only one value is
+  used where they set the same key. Which one can depend on your PyYAML version. Use
+  one `<<` with a list, such as `[*a, *b]`, and set each key they share yourself, next
+  to that `<<`. Don't set them in a new `policy:` section at the top level, because it
+  would replace this one.
+
+For any other repeated key, keep the one you want.
 
 The error names the key and gives the first and last line it was found on. If more
 than 10 keys are repeated, the first 10 are named and the rest are counted. You can
