@@ -1056,3 +1056,22 @@ def test_a_colon_in_the_install_path_is_safe_too(tmp_path, user_policy):
     result = PolicyEngine().evaluate([], builtin.policy)
 
     assert (result.passed, result.message) == (False, "the user's own rules")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows has network paths")
+def test_a_policy_on_a_network_path_decides(user_policy):
+    """OPA refuses to load a network path, so a home folder on a share had no
+    verdict. A `file://` URL would be worse: OPA drops its host, and loads
+    another local file. This is the drive's own administrative share. CI's
+    windows-opengrep job fails if this skips."""
+    user_policy.write_text(ALWAYS_FAILS, encoding="utf-8")
+    drive, below = os.path.splitdrive(os.path.abspath(user_policy))
+    shared = Path(f"\\\\localhost\\{drive[0]}${below}")
+    try:
+        shared.read_bytes()
+    except OSError as e:
+        pytest.skip(f"this account cannot open {shared}: {e}")
+
+    result = PolicyEngine().evaluate([], shared)
+
+    assert (result.passed, result.message) == (False, "the user's own rules")
