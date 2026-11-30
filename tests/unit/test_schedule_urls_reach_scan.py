@@ -1,9 +1,10 @@
-"""Every web URL a schedule exports is a target of the scan it runs (#1423).
+"""Every web URL and image a schedule exports is a target of its scan.
 
 The GitHub Actions, GitLab CI and cron exports write one `--url` per entry in
-`web.urls`, and `jmo scan --url` was a plain store: the last one won, so a
-schedule listing three URLs scanned one, exit 0. Each export's command is fed to
-the real `jmo scan` parser and the real target discovery.
+`web.urls` and one `--image` per entry in `images`. Each option was a plain
+store: the last one won, so a schedule listing three scanned one, exit 0 (#1423
+for `--url`, #1704 for `--image`). Each export's command is fed to the real
+parser and the real target discovery.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ def _gitlab_command(schedule) -> str:
         for job in jobs.values()
         if isinstance(job, dict)
         for line in job.get("script", [])
-        if "jmo scan" in line
+        if line.startswith(("jmo scan ", "jmo ci "))
     ]
     return script.replace("\\\n", " ")
 
@@ -67,6 +68,35 @@ def test_every_url_a_schedule_exports_is_a_target_of_its_scan(tmp_path, export):
 
     assert argv.count("--url") == len(URLS), argv
     assert targets.urls == URLS
+    assert targets.rejected == []
+
+
+IMAGES = ["nginx:1.27", "registry.test:5000/team/app:v1", "redis:7.2"]
+
+
+@pytest.mark.parametrize(
+    ("command", "options"),
+    [("scan", {}), ("ci", {"fail_on": "HIGH"})],
+    ids=["scan", "ci"],
+)
+@pytest.mark.parametrize("export", COMMANDS)
+def test_every_image_a_schedule_exports_is_a_target_of_its_scan(
+    tmp_path, export, command, options
+):
+    """A severity threshold makes the exported command `jmo ci` (#1277), so
+    both commands have to keep every image (#1704)."""
+    schedule = _schedule_with({"images": IMAGES})
+    schedule.spec.jobTemplate.options = options
+    line = re.sub(r"\$\([^)]*\)", "2026-11-29", COMMANDS[export](schedule))
+    argv = shlex.split(line)
+
+    args = build_parser().parse_args(argv[argv.index(command) :])
+    targets = ScanOrchestrator(
+        ScanConfig(tools=["trivy"], results_dir=tmp_path)
+    ).discover_targets(args)
+
+    assert argv.count("--image") == len(IMAGES), argv
+    assert targets.images == IMAGES
     assert targets.rejected == []
 
 

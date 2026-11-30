@@ -46,7 +46,7 @@ def complete_args():
         repos_dir = "/path/to/repos"
         targets = "/path/to/targets.txt"
         # Container image scanning
-        image = "nginx:latest"
+        image = ["nginx:latest"]
         images_file = "/path/to/images.txt"
         # IaC scanning
         terraform_state = "/path/to/terraform.tfstate"
@@ -129,7 +129,7 @@ def test_cmd_ci_complete_args(complete_args):
     assert scan_args.repo == "/path/to/repo"
     assert scan_args.repos_dir == "/path/to/repos"
     assert scan_args.targets == "/path/to/targets.txt"
-    assert scan_args.image == "nginx:latest"
+    assert scan_args.image == ["nginx:latest"]
     assert scan_args.images_file == "/path/to/images.txt"
     assert scan_args.terraform_state == "/path/to/terraform.tfstate"
     assert scan_args.cloudformation == "/path/to/cloudformation.yaml"
@@ -325,7 +325,7 @@ def test_cmd_ci_container_image_args():
     """Test cmd_ci with container image scanning arguments."""
 
     class Args:
-        image = "nginx:latest"
+        image = ["nginx:latest"]
         images_file = "/path/to/images.txt"
         results_dir = "results"
 
@@ -336,7 +336,7 @@ def test_cmd_ci_container_image_args():
         cmd_ci(Args(), mock_scan, mock_report)
 
     scan_args = mock_scan.call_args[0][0]
-    assert scan_args.image == "nginx:latest"
+    assert scan_args.image == ["nginx:latest"]
     assert scan_args.images_file == "/path/to/images.txt"
 
 
