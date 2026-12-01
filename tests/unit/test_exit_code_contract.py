@@ -186,6 +186,17 @@ def test_a_scan_with_no_usable_target_exits_2(command, target, said, tmp_path):
     assert not results.exists()
 
 
+def test_tools_install_unknown_name_is_a_usage_error():
+    """`--dry-run` offered to install the name and exited 0. The control is a
+    name that exists and needs no download, so it exits 0 on any machine."""
+    refused = _run("tools", "install", "--dry-run", "no-such-tool-xyz")
+    assert refused.returncode == 2, refused.stderr
+    assert "unknown tool 'no-such-tool-xyz'" in refused.stderr
+    assert "Would install" not in refused.stdout
+
+    assert _run("tools", "install", "--dry-run", "jmo-native").returncode == 0
+
+
 def test_validate_unknown_category_is_a_usage_error():
     """`--category bogus` printed `0/0 PASS`, `Verdict: GO`, and exited 0."""
     result = _run("validate", "--category", "definitely-not-a-category")

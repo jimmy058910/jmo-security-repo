@@ -454,6 +454,11 @@ Each tool in the per-tool dict carries:
 | `--sequential`, `-S` | Install sequentially (slower, for debugging) |
 | `--jobs N`, `-j N` | Parallel jobs (default: 4, max: 8) |
 
+A name JMo does not know, or one v2.0.0 removed, exits 2 and nothing is
+installed, not even the other tools named. The error for an unknown name lists
+the names JMo accepts. This applies with `--dry-run` and `--print-script` too.
+See [Exit Codes](#exit-codes).
+
 **jmo tools update**
 
 | Flag | Description |

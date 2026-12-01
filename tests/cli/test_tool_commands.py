@@ -991,7 +991,7 @@ class TestARemovedToolIsNamedAsRemoved:
         assert removed_tools_message(["semgrep"]) in str(exc.value)
 
     def test_the_policy_engine_and_unknown_names_are_not_refused(self):
-        """Only a removed name is refused here: `opa` is no scanner and is
+        """`check` refuses only a removed name: `opa` is no scanner and is
         checked by name, and an unknown name keeps its old behaviour."""
         from scripts.cli.tool_commands import cmd_tools_check
 
@@ -1010,6 +1010,86 @@ class TestARemovedToolIsNamedAsRemoved:
 
         assert result == 0
         assert mock_manager.check_tool.call_count == 2
+
+
+class TestInstallRefusesAnUnknownName:
+    """Naming a tool that does not exist is a usage error, exit 2
+    (docs/CLI_REFERENCE.md, Exit Codes). `jmo tools install --dry-run
+    no-such-tool` printed "Would install" and exited 0, so a script with a typo
+    in a tool's name read it as a tool that can be installed."""
+
+    @staticmethod
+    def _install(tools, **options):
+        """Run the handler: its exit code, the manager and the installer class.
+
+        Every tool the manager is asked about reads as installed, so a name that
+        is accepted exits 0 and installs nothing. The registry is the real one:
+        a mocked `get_tool` knows every name.
+        """
+        from scripts.cli.tool_commands import cmd_tools_install
+
+        flags = {"dry_run": False, "print_script": False, "force": False, **options}
+        manager = MagicMock()
+        manager.check_tool.side_effect = _status
+        with (
+            patch("scripts.cli.tool_commands.ToolManager", return_value=manager),
+            patch("scripts.cli.tool_installer.ToolInstaller") as installer,
+        ):
+            result = cmd_tools_install(
+                argparse.Namespace(tools=tools, yes=True, **flags)
+            )
+        return result, manager, installer
+
+    @pytest.mark.parametrize(
+        "options",
+        [{}, {"dry_run": True}, {"print_script": True}, {"force": True}],
+        ids=["install", "dry-run", "print-script", "force"],
+    )
+    def test_every_mode_exits_2_and_does_nothing(self, options, capsys):
+        result, manager, installer = self._install(["no-such-tool"], **options)
+
+        captured = capsys.readouterr()
+        assert result == 2
+        assert captured.out == ""
+        assert "error: unknown tool 'no-such-tool'" in captured.err
+        manager.check_tool.assert_not_called()
+        installer.assert_not_called()
+
+    def test_a_known_name_beside_it_is_not_installed(self, capsys):
+        result, manager, installer = self._install(
+            ["trivy", "no-such-tool"], force=True
+        )
+
+        said = capsys.readouterr().err
+        assert result == 2
+        assert "unknown tool 'no-such-tool'." in said
+        manager.check_tool.assert_not_called()
+        installer.assert_not_called()
+
+    def test_a_removed_name_and_an_unknown_one_are_both_named(self, capsys):
+        result, _, _ = self._install(["semgrep", "no-such-tool"])
+
+        said = capsys.readouterr().err
+        assert result == 2
+        assert "opengrep replaced semgrep" in said
+        assert "unknown tool 'no-such-tool'." in said
+
+    def test_every_tool_jmo_knows_is_accepted_and_listed(self, capsys):
+        """No one list holds them all: the matrix lacks `opa`, and versions.yaml
+        lacks the tools it does not pin (`jmo-native`, `yara-x`)."""
+        from scripts.core.tool_registry import ToolRegistry
+
+        pinned = {t.name for t in ToolRegistry().get_all_tools()}
+        names = sorted({*TOOL_MATRIX, POLICY_ENGINE} | pinned)
+        assert {"opa", "jmo-native", "yara-x", "shfmt"} <= set(names)
+
+        result, _, _ = self._install(names, dry_run=True)
+        assert result == 0
+        assert capsys.readouterr().err == ""
+
+        self._install(["no-such-tool"], dry_run=True)
+        listed = capsys.readouterr().err.split("The tools are: ")[1]
+        assert sorted(listed.strip().split(", ")) == names
 
 
 # ========== Category: Helper Functions ==========

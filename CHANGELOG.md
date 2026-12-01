@@ -666,6 +666,13 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo tools install` exits 2 for a tool name it does not know.** `jmo tools install
+  --dry-run no-such-tool` said it would install the tool and exited 0, and
+  `--print-script` printed a script that installed nothing. With or without those flags,
+  the command now names the unknown tool on stderr, lists the names it accepts, and
+  installs nothing, not even the other tools named. Every tool `jmo tools list` shows is
+  still accepted, and so are `jmo-native` and `yara-x`. **Behaviour change:** a real
+  install of an unknown name exited 1, after installing the other tools named.
 - **A colon in a path no longer makes OPA load a different policy (#1758).** OPA takes
   `a:b` as the file `b`, to load under `a`. With a colon in the home folder's path, in
   the path JMo is installed under, or in a policy's name, OPA loaded another file from the

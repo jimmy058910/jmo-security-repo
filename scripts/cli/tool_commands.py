@@ -150,12 +150,40 @@ def _osv_missing_ecosystems(statuses: dict[str, ToolStatus]) -> list[str] | None
 def _refuse_removed_tools(tools: list[str]) -> int | None:
     """Exit code 2, after saying so, when any named tool is one v2.0.0 removed:
     a usage error, as `--tools semgrep` is. Without it `check` read the name as
-    a tool that is merely missing and `install --dry-run` offered to install
-    it. None when every name is still a name."""
+    a tool that is merely missing. None when every name is still a name."""
     removed = [t for t in tools if t in REMOVED_TOOLS]
     if not removed:
         return None
     print(f"error: {removed_tools_message(removed)}", file=sys.stderr)
+    return 2
+
+
+def _refuse_unknown_tools(tools: list[str]) -> int | None:
+    """Exit code 2, after saying so, when any named tool is not one JMo knows,
+    a removed one included: a usage error, as `--tools no-such-tool` is. Without
+    it `install --dry-run` offered to install the name and exited 0. None when
+    every name is known."""
+    known = [*TOOL_MATRIX, POLICY_ENGINE]
+    if all(t in known for t in tools):
+        return None
+    # versions.yaml also pins tools no scan runs (shfmt), which `jmo tools list`
+    # shows. It cannot replace the two above: it has no row for jmo-native or
+    # yara-x.
+    known += [t.name for t in ToolRegistry().get_all_tools() if t.name not in known]
+
+    removed = [t for t in tools if t in REMOVED_TOOLS]
+    unknown = [t for t in tools if t not in known and t not in REMOVED_TOOLS]
+    parts = []
+    if removed:
+        parts.append(removed_tools_message(removed))
+    if unknown:
+        parts.append(
+            f"unknown tool {', '.join(repr(t) for t in unknown)}. "
+            f"The tools are: {', '.join(known)}"
+        )
+    if not parts:
+        return None
+    print(f"error: {'; '.join(parts)}", file=sys.stderr)
     return 2
 
 
@@ -494,10 +522,10 @@ def cmd_tools_install(args: argparse.Namespace) -> int:
         jmo tools install --jobs 8            # Use 8 parallel workers
 
     Returns:
-        0 on success, 1 on failure
+        0 on success, 1 on failure, 2 when a named tool does not exist
     """
     tools_arg = getattr(args, "tools", None) or []
-    refused = _refuse_removed_tools(tools_arg)
+    refused = _refuse_unknown_tools(tools_arg)
     if refused is not None:
         return refused
     manager = ToolManager()
