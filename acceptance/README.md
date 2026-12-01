@@ -46,7 +46,7 @@ rows are `not_run`, and `--rows J03` alone is exit 2, because nothing would run.
 
 | Row | Kind | What it needs |
 |---|---|---|
-| J03 | `linux` | Linux. It installs every tool: about 1.5 GB and a minute |
+| J03 | `linux` | Linux. It installs every tool: about 2 GB and a minute |
 | J13 | `docker` | A Docker that answers. It builds the image, which takes many minutes and several GB, and runs it |
 | J14 | `windows` | Windows, with the `sh` of Git for Windows |
 
