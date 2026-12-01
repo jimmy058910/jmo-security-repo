@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import re
 import urllib.error
 from pathlib import Path
@@ -612,3 +613,25 @@ def test_the_benchproctor_pins_are_the_two_quicktest_bundles() -> None:
 
 def test_benchproctor_is_registered_under_the_name_the_command_takes() -> None:
     assert fak.KEYS["benchproctor"] is fak.benchproctor
+
+
+def test_the_acceptance_gate_pins_the_same_keys() -> None:
+    """acceptance/ has its own copy of these pins, so the code it judges cannot
+    choose its own key. A pin that moves in one copy only leaves the gate
+    grading another key than the tests do, or a row blocked. Nothing else
+    compares the two. The file is read as data: nothing there is imported.
+    """
+    path = fak.ROOT / "acceptance" / "answer_keys.json"
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        fak.VIBEPROOF: {
+            "commit": fak.VIBEPROOF_COMMIT,
+            "url": fak.VIBEPROOF_URL,
+            "files": fak.VIBEPROOF_FILES,
+        },
+        fak.ZIZMOR: {
+            "version": fak.ZIZMOR_VERSION,
+            "commit": fak.ZIZMOR_COMMIT,
+            "url": fak.ZIZMOR_URL,
+            "files": fak.ZIZMOR_FILES,
+        },
+    }

@@ -1,0 +1,8 @@
+row = "J08"
+problem = "bad-tool"
+breaks = "An unknown name in --tools exits 1"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''parser.error(f"{option_string}: {exc}")'''
+replace = '''parser.exit(1, f"{option_string}: {exc}\n")'''

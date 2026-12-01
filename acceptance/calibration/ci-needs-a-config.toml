@@ -1,0 +1,11 @@
+row = "J12.1774"
+problem = "ci-control"
+breaks = "`jmo ci` exits 2 when there is no jmo.yml, though nobody asked for one"
+
+[[change]]
+file = "scripts/cli/ci_orchestrator.py"
+find = '''    scan_rc = int(cmd_scan_fn(scan_args))'''
+replace = '''
+    if not Path("jmo.yml").exists():
+        return 2
+    scan_rc = int(cmd_scan_fn(scan_args))'''

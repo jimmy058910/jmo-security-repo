@@ -1,0 +1,15 @@
+row = "J09"
+problem = "named-control"
+breaks = "Every scan exits 1, even one whose tool ran"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''
+    if failed_targets:
+        _log(
+'''
+replace = '''
+    failed_targets = failed_targets or ["every target"]
+    if failed_targets:
+        _log(
+'''

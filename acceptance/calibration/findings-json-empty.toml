@@ -1,0 +1,8 @@
+row = "J10"
+problem = "json-empty"
+breaks = "findings.json leaves out every finding"
+
+[[change]]
+file = "scripts/core/reporters/basic_reporter.py"
+find = '''output = {"meta": metadata, "findings": findings}'''
+replace = '''output = {"meta": metadata, "findings": []}'''

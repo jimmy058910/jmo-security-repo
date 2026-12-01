@@ -1,0 +1,8 @@
+row = "J10"
+problem = "dashboard-empty"
+breaks = "The dashboard is written with nothing in it"
+
+[[change]]
+file = "scripts/core/reporters/html_reporter.py"
+find = '''    p.write_text(_mark_template_source(doc, source), encoding="utf-8")'''
+replace = '''    p.write_text("", encoding="utf-8")'''

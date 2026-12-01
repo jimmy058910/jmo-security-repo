@@ -1,0 +1,8 @@
+row = "J12"
+problem = "by-variable-exit"
+breaks = "JMO_POLICY_FAIL_ON_VIOLATION does nothing"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''        os.getenv("JMO_POLICY_FAIL_ON_VIOLATION"),'''
+replace = '''        None,'''

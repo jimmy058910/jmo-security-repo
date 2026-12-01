@@ -1,0 +1,8 @@
+row = "J12.1779"
+problem = "test-control"
+breaks = "Every policy that was evaluated passes"
+
+[[change]]
+file = "scripts/core/policy_engine.py"
+find = '''passed = result_value.get("allow", False)'''
+replace = '''passed = True'''

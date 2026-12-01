@@ -1,0 +1,10 @@
+row = "J12.1799"
+problem = "loose-control-6.0.4"
+breaks = "`fail_on_violation: false` is read as true"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''    data = yaml.safe_load(text) or {}'''
+replace = '''
+    text = text.replace("fail_on_violation: false", "fail_on_violation: true")
+    data = yaml.safe_load(text) or {}'''

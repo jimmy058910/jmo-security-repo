@@ -11,7 +11,9 @@ install is the one README.md documents:
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+import shutil
 import tomllib
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -37,9 +39,11 @@ TOOLS = {
     "opengrep": "--version",
     "opa": "version",
 }
-# Where J01 and J02 take what they expect. Both files are read before the build,
-# because the candidate's `setup.py` runs in the folder that holds them.
-DECLARED = ("pyproject.toml", "versions.yaml")
+# Where J01 and J02 take what they expect, and the schema J10 uses if it has the
+# pinned hash. They are read before the build, because the candidate's `setup.py`
+# runs in the folder that holds them.
+FINDING_SCHEMA = "docs/schemas/common_finding.v1.json"
+DECLARED = ("pyproject.toml", "versions.yaml", FINDING_SCHEMA)
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
@@ -62,6 +66,7 @@ class Context:
 @dataclass
 class Build:
     source: Path
+    wheel: str = ""  # what `uv tool install` is given, with its extra
     wheel_sha256: str = ""
     commands: list[Command] = field(default_factory=list)
     # The text of each `DECLARED` file, as committed.
@@ -110,18 +115,31 @@ class Run:
             "SOURCE_DATE_EPOCH": str(self.context.commit_time),
         }
 
-    def env(self, home: Path) -> dict[str, str]:
+    def env(self, home: Path, bin_dir: Path | None = None) -> dict[str, str]:
         """What a user's shell gives `jmo`, with a home folder of its own. The
         caller's PATH is left out: a scanner on it would stand in for one JMo
-        did not install."""
+        did not install. `bin_dir` holds another install of `jmo`."""
         home.mkdir(parents=True, exist_ok=True)
         return inherited(NETWORK) | {
             "HOME": str(home),
             "USERPROFILE": str(home),
             "LANG": "C.UTF-8",
-            "PATH": f"{self.bin}:/usr/bin:/bin",
+            "PATH": f"{bin_dir or self.bin}:/usr/bin:/bin",
             "TMPDIR": str(self.tmp),
         }
+
+    def need_absent(self, *tools: str) -> None:
+        """Raise `Blocked` if this host has one of these tools where `jmo` can
+        see it: a row about a missing tool could not be tried then."""
+        path = self.env(self.work / "home")["PATH"]
+        found = sorted(tool for tool in tools if shutil.which(tool, path=path))
+        if found:
+            raise Blocked(
+                "tool-on-host",
+                f"this host has {', '.join(found)} in /usr/bin or /bin, so it "
+                "cannot be missing here",
+                detail=found,
+            )
 
     @cached_property
     def build(self) -> Build:
@@ -175,9 +193,10 @@ class Run:
             )
             return build
         build.wheel_sha256 = hashlib.sha256(wheels[0].read_bytes()).hexdigest()
-        wheel = f"./dist/{wheels[0].name}[yara]"
+        build.wheel = f"{wheels[0]}[yara]"
+        relative = f"./dist/{wheels[0].name}[yara]"
         if not step(
-            ["uv", "tool", "install", "--python", PYTHON, wheel],
+            ["uv", "tool", "install", "--python", PYTHON, relative],
             "wheel-install",
             "the wheel does not install",
         ):
@@ -245,6 +264,57 @@ class Run:
             match = _VERSION.search(said.stdout + said.stderr)
             versions[tool] = match.group() if match and said.exit_code == 0 else "none"
         return Tools(home, install, versions)
+
+    def need_tool(self, tool: str) -> str:
+        """The version of a tool JMo installed. Raise `Blocked` without one."""
+        version = self.tools.versions.get(tool, "none")
+        if version == "none":
+            raise Blocked(
+                "scanner-missing",
+                f"{tool} is not installed",
+                detail=tool,
+                commands=[self.tools.install],
+            )
+        return version
+
+    def home_with(self, home: Path, tool: str) -> Path:
+        """A home folder of a row's own, with one of the tools JMo installed.
+        The home that holds them all is shared, so no row may write to it."""
+        self.need_tool(tool)
+        target = home / ".jmo" / "bin" / tool
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.link(self.tools.home / ".jmo" / "bin" / tool, target)
+        return home
+
+    def installed_pyyaml(self) -> str:
+        said = self.product_python("import yaml; print(yaml.__version__)")
+        return said.stdout.strip()
+
+    def install_with_pyyaml(self, version: str) -> Path:
+        """Install the same wheel again, with this PyYAML. Returns the folder
+        that holds its `jmo`."""
+        root = self.work / f"pyyaml-{version}"
+        env = self.uv_env() | {
+            "UV_TOOL_DIR": str(root / "tools"),
+            "UV_TOOL_BIN_DIR": str(root / "bin"),
+        }
+        done = run(
+            ["uv", "tool", "install", "--python", PYTHON]
+            + ["--with", f"pyyaml=={version}", self.build.wheel],
+            cwd=self.work,
+            env=env,
+            timeout=300,
+            scratch=self.tmp,
+        )
+        if done.exit_code != 0:
+            raise Blocked(
+                "pyyaml-install",
+                f"the wheel does not install with PyYAML {version}: "
+                f"{error_line(done.stderr) or 'no output'}",
+                detail={"pyyaml": version, "exit": done.exit_code},
+                commands=[done],
+            )
+        return root / "bin"
 
     def key(self, name: str) -> keys.Key:
         """An answer key's folder. A key that could not be completed is not

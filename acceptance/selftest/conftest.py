@@ -73,7 +73,7 @@ def stub_journeys(exported: Path) -> Callable[..., None]:
         for row_id in local_ids(load_rows()):
             lines += [
                 f"@pytest.mark.row({row_id!r})",
-                f"def test_{row_id}(row, run, request):",
+                f"def test_{row_id.replace('.', '_')}(row, run, request):",
                 f"    {bodies.get(row_id, 'pass')}",
                 "",
             ]

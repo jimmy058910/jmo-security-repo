@@ -1,0 +1,8 @@
+row = "J12.1772"
+problem = "documented-keys-control"
+breaks = "JMo reads `default_policy`, and ignores the documented `default_policies`"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''section.get("default_policies"),'''
+replace = '''section.get("default_policy"),'''

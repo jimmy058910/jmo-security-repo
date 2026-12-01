@@ -1,0 +1,8 @@
+row = "J12.1773"
+problem = "evaluated-control"
+breaks = "--fail-on-policy-violation does nothing"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''getattr(args, "fail_on_policy_violation", False)'''
+replace = '''False'''

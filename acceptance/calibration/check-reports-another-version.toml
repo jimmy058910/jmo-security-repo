@@ -1,0 +1,12 @@
+row = "J02"
+problem = "check-disagrees"
+breaks = "`jmo tools check --json` reports a version the tools do not have"
+
+[[change]]
+file = "scripts/cli/tool_commands.py"
+find = '''
+"installed_version": status.installed_version,
+        "expected_version"'''
+replace = '''
+"installed_version": "0.0.1",
+        "expected_version"'''

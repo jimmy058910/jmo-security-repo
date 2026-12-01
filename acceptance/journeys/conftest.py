@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 from jmo_gate.hooks import RECORD, RUN
 from jmo_gate.keys import vibeproof_project
+from jmo_gate.policies import Bench
 from jmo_gate.process import Command
 from jmo_gate.product import Run
 from jmo_gate.record import Finding, RowRecord
@@ -33,13 +34,34 @@ def folder(run: Run, row: RowRecord) -> Path:
 
 @pytest.fixture
 def jmo(run: Run, row: RowRecord, folder: Path) -> Callable[..., Command]:
-    """Run the installed `jmo` in the row's folder, with a fresh home."""
+    """Run the installed `jmo` in the row's folder, with a fresh home.
+
+    `run.env` drops every variable that changes what JMo does. One that a
+    journey is about goes in `setting`. It is put in front of the command with
+    `env`, so the scorecard shows it."""
     run.need_jmo()
 
-    def call(*args: str, home: Path | None = None) -> Command:
-        return row.run(["jmo", *args], cwd=folder, env=run.env(home or folder / "home"))
+    def call(
+        *args: str,
+        home: Path | None = None,
+        cwd: Path | None = None,
+        setting: Mapping[str, str] | None = None,
+        bin_dir: Path | None = None,
+    ) -> Command:
+        given = [f"{name}={value}" for name, value in (setting or {}).items()]
+        return row.run(
+            [*(["env", *given] if given else []), "jmo", *args],
+            cwd=cwd or folder,
+            env=run.env(home or folder / "home", bin_dir),
+        )
 
     return call
+
+
+@pytest.fixture
+def bench(run: Run, row: RowRecord, folder: Path, jmo: Callable[..., Command]) -> Bench:
+    """For a row that needs OPA. Without OPA the row is `blocked`."""
+    return Bench(row, folder, jmo, run.home_with(folder / "home", "opa"))
 
 
 @pytest.fixture
