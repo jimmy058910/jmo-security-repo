@@ -15,7 +15,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from conftest import ACCEPTANCE
+from conftest import ACCEPTANCE, git
 from jmo_gate import cluster, janitor, process
 from jmo_gate.guides import Unreadable, guides, read_text, simple_commands
 from jmo_gate.product import Build, shipped_opa
@@ -503,6 +503,39 @@ def test_j17_finds_what_a_partial_fix_leaves_out() -> None:
     assert j17.missing(expected, whole[:4]) == {"secrets": "some"}
     unplaced = [*whole[:4], finding("S1", "", raw=config)]
     assert j17.missing(expected, unplaced) == {"secrets": "some"}
+
+
+# --- J18: the git history ------------------------------------------------------------------
+
+
+def test_j18s_history_is_the_same_each_time_and_hides_the_secret(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The commit is the expected result, so the user's own git settings must not
+    change it. Its file is not in the last commit, or in the first."""
+    j18 = journey("test_j18_git_history")
+    settings = tmp_path / "gitconfig"
+    settings.write_text("[core]\n\tautocrlf = true\n[commit]\n\tgpgsign = true\n")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(settings))
+    monkeypatch.setenv("GIT_AUTHOR_NAME", "Somebody else")
+    added = [j18.make_history(tmp_path / name, tmp_path) for name in ("a", "b")]
+    assert added[0] == added[1]
+    project = tmp_path / "a"
+    commits = git(project, "rev-list", "HEAD").splitlines()
+    assert len(commits) == 4 and commits.index(added[0]) == 2
+    assert not (project / j18.SECRET_FILE).exists()
+    assert j18.token() in git(project, "show", f"{added[0]}:{j18.SECRET_FILE}")
+    files = git(project, "ls-tree", "-r", "--name-only", "HEAD")
+    assert files.splitlines() == ["README.md", "app.py"]
+
+
+def test_j18_reads_the_commit_from_each_scanners_own_output() -> None:
+    j18 = journey("test_j18_git_history")
+    report = json.dumps([{"File": "f", "Commit": "c1", "Secret": "x"}])
+    assert j18.in_gitleaks(report) == {("f", "c1")}
+    found = {"SourceMetadata": {"Data": {"Git": {"file": "f", "commit": "c1"}}}}
+    lines = [{"level": "info-0", "msg": "running"}, {"DetectorName": "Github", **found}]
+    assert j18.in_trufflehog("\n".join(map(json.dumps, lines))) == {("f", "c1")}
 
 
 # --- smaller parts ----------------------------------------------------------------------------

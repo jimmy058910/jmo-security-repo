@@ -1,7 +1,8 @@
-row = "J09.encrypt"
+row = "J16.d"
 problem = "no-key-exit"
 leaves = [
   "no-key-exit",
+  "no-key-started",
 ]
 breaks = "A partial fix: --encrypt-findings is refused without the cryptography package, and still passes without a key"
 

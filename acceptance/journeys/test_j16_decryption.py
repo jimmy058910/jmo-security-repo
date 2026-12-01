@@ -13,7 +13,7 @@ with the key must give exactly what the second one holds. So neither an empty
 answer nor storing it in plain text is a fix.
 
 It needs the `cryptography` package, which README.md's install leaves out. So
-this row installs the wheel again, with it. J09.encrypt is about the install
+this row installs the wheel again, with it. J16.d is about the install
 without it.
 """
 

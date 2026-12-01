@@ -15,14 +15,13 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
 from .process import Command
 from .record import RowRecord
-from .scorecard import Row
 
 ZERO_SECRETS = "zero-secrets"
 # A policy of the user's own, which docs/POLICY_AS_CODE.md says goes in
@@ -119,13 +118,6 @@ def stand_in(path: Path, script: str) -> Path:
     path.write_bytes(f"#!/bin/sh\n{script}\n".encode())
     path.chmod(0o755)
     return path
-
-
-def decided_exit(rows: Iterable[Row], row: RowRecord, warned: int) -> int:
-    """The exit code for a mistake whose outcome is not decided yet, by the row's
-    `on_mistake` in rows.toml. `warned` is the code if JMo only warns."""
-    (choice,) = [one.on_mistake for one in rows if one.id == row.row_id]
-    return {"refuse": 2, "fail": 1, "warn": warned}[choice]
 
 
 @dataclass(frozen=True)

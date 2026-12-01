@@ -28,7 +28,7 @@ from jmo_gate import (
     repository,
     scorecard,
 )
-from jmo_gate.policies import complaints, decided_exit, names, said
+from jmo_gate.policies import complaints, names, said
 from jmo_gate.process import Command, inherited
 from jmo_gate.product import Context, Run, Tools
 from jmo_gate.record import Blocked, Problem, RowRecord, error_line, signature
@@ -199,27 +199,6 @@ def test_a_line_the_control_gave_too_is_not_a_complaint() -> None:
     assert complaints(printed(routine, named), control) == [
         "'fail_on_violation' is not a setting"
     ]
-
-
-def test_one_setting_decides_the_exit_code_of_each_undecided_row(
-    tmp_path: Path,
-) -> None:
-    rows = scorecard.load_rows()
-    undecided = {row.id: row.on_mistake for row in rows if row.on_mistake}
-    assert undecided == {"J09.encrypt": "refuse"}
-
-    text = (ACCEPTANCE / "rows.toml").read_text()
-    changed = tmp_path / "rows.toml"
-    record = RowRecord("J09.encrypt", tmp_path / "evidence", tmp_path)
-    for choice, code in (("refuse", 2), ("fail", 1), ("warn", 0)):
-        setting = f'on_mistake = "{choice}"'
-        changed.write_text(text.replace('on_mistake = "refuse"', setting))
-        rows = scorecard.load_rows(changed)
-        assert decided_exit(rows, record, warned=0) == code
-
-    changed.write_text(text.replace('on_mistake = "refuse"', 'on_mistake = "ignore"'))
-    with pytest.raises(GateFault, match="ignore"):
-        scorecard.load_rows(changed)
 
 
 # --- what a row needs -------------------------------------------------------------------
@@ -580,7 +559,7 @@ def test_the_markdown_has_one_line_for_each_row(tmp_path: Path) -> None:
         [*command, str(path)], capture_output=True, text=True, timeout=60
     )
     table = [x for x in done.stdout.splitlines() if x.startswith("| J")]
-    assert len(table) == len(rows) == 38
+    assert len(table) == len(rows) == 39
     assert "| J08 | **fail** | Usage errors exit 2 | a \\| b c | #1743 |" in table
     path.write_text("[]")
     broken = subprocess.run([*command, str(path)], capture_output=True, timeout=60)
@@ -649,7 +628,7 @@ def test_the_gates_inputs_load_and_a_broken_one_is_a_fault(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     given = inputs.load()
-    assert len(given.rows) == 38 and given.exceptions
+    assert len(given.rows) == 39 and given.exceptions
     assert {"vibeproof", "zizmor"} <= set(given.pins)
     assert given.sarif_schema["title"].endswith("Version 2.1.0 JSON Schema")
     (tmp_path / "schemas").mkdir()

@@ -1,0 +1,14 @@
+row = "J16.d"
+problem = "no-key-started"
+leaves = [
+  "no-package-started",
+  "no-key-started",
+]
+breaks = "A partial fix: the scan runs, and exits 2 at its end when its history could not be encrypted"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''    final_code = max(code, policy_exit_code, store_exit_code)'''
+replace = '''    if store_error is not None and getattr(args, "encrypt_findings", False):
+        store_exit_code = 2
+    final_code = max(code, policy_exit_code, store_exit_code)'''

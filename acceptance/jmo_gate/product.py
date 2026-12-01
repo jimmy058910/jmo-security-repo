@@ -389,15 +389,24 @@ class Run:
         """Trivy, for J17, which is not one of J02's tools. J17 owns this home."""
         return self._install("cluster", "trivy", timeout=600)
 
+    @cached_property
+    def history_tools(self) -> Tools:
+        """The two scanners that read git history. J18 owns this home."""
+        return self._install("history", "gitleaks", "trufflehog", timeout=600)
+
     def need_tool(self, tool: str) -> str:
-        """The version of a tool JMo installed. Raise `Blocked` without one."""
-        version = self.tools.versions.get(tool, "none")
+        """The version of one of J02's tools. Raise `Blocked` without it."""
+        return self.need_from(self.tools, tool)
+
+    def need_from(self, tools: Tools, tool: str) -> str:
+        """The same for a tool from another install."""
+        version = tools.versions.get(tool, "none")
         if version == "none":
             raise Blocked(
                 "scanner-missing",
                 f"{tool} is not installed",
                 detail=tool,
-                commands=[self.tools.install],
+                commands=[tools.install],
             )
         return version
 
@@ -467,7 +476,7 @@ class Run:
             )
             python = said.stdout.strip() or python
         tools: dict[str, str] = {}
-        for name in ("tools", "full_tools", "cluster_tools"):
+        for name in ("tools", "full_tools", "cluster_tools", "history_tools"):
             if name in self.__dict__:
                 tools |= self.__dict__[name].versions
         return {"python": python, "tools": dict(sorted(tools.items()))}

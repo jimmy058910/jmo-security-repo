@@ -25,7 +25,6 @@ ROWS = [
     "J08",
     "J09",
     "J09.1730",
-    "J09.encrypt",
     "J10",
     "J11",
     "J11.1792",
@@ -50,7 +49,9 @@ ROWS = [
     "J16.a",
     "J16.b",
     "J16.c",
+    "J16.d",
     "J17",
+    "J18",
 ]
 RUNNER = ("J03", "J03.1696", "J13", "J13.1341", "J14", "J15.1697")
 LOCAL = [row_id for row_id in ROWS if row_id not in RUNNER]

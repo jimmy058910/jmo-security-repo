@@ -1,0 +1,10 @@
+row = "J18"
+problem = "trufflehog-lost"
+breaks = "TruffleHog reads the files, and not the git history"
+
+[[change]]
+file = "scripts/core/tool_descriptors.py"
+find = '''    if ctx.history:
+        # G1: history names the commit'''
+replace = '''    if False:
+        # G1: history names the commit'''

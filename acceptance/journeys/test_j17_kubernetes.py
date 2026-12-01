@@ -115,13 +115,7 @@ def test_a_cluster_scan_reports_what_trivy_finds(
     run: Run, row: RowRecord, folder: Path, jmo: Callable[..., Command]
 ) -> None:
     tools = run.cluster_tools
-    if tools.versions.get("trivy", "none") == "none":
-        raise Blocked(
-            "scanner-missing",
-            "trivy is not installed",
-            detail="trivy",
-            commands=[tools.install],
-        )
+    run.need_from(tools, "trivy")
     home = tools.home
     manifest = WORKLOAD.replace("@TOKEN@", token())
     scopes = {

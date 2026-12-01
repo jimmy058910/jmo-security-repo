@@ -85,9 +85,9 @@ python3 render_scorecard.py <out>/scorecard.json > scorecard.md
   0.13.1, which CI pins, and with 0.13.8. uv provides Python 3.12 and downloads it
   if there is none. The Markdown script needs any Python 3.
 - **Network.** A run with a row that needs one of J02's six tools downloads all
-  six from GitHub, because installing them is what J02 tests. J17 downloads
-  Trivy, its database, the images in its cluster, and the node image if Docker
-  does not have it. Other downloads come from a cache when they are there: Python
+  six from GitHub, because installing them is what J02 tests. J18 downloads
+  Gitleaks and TruffleHog. J17 downloads Trivy, its database, the images in its
+  cluster, and the node image if Docker does not have it. Other downloads come from a cache when they are there: Python
   3.12, the gate's packages, setuptools, JMo's dependencies, PyYAML 6.0.3 and
   6.0.4, `cryptography`, and the answer keys.
 - **The scanners and the OPA that a host has do not matter.** `jmo` cannot see
@@ -154,7 +154,7 @@ order. Where the contract leaves a value open:
   pins, the wheel does not install with one of J12.1799's PyYAML versions, or with
   `cryptography`, Docker, `kind` or `kubectl` is missing, Docker does not answer,
   J17's cluster cannot be made or removed, Trivy alone does not find what J17
-  planted, J16.a cannot ask `jmo` without running it, or the host is not the kind
+  planted, Gitleaks or TruffleHog alone does not name J18's commit, J16.a cannot ask `jmo` without running it, or the host is not the kind
   that the row needs. A row that had already found a difference is `fail`. `not_run` means it was not executed, and `reason` says
   why. Only `pass` is green.
 - **`command` and `exit_code`** are for the command the first problem is about. In
@@ -180,8 +180,8 @@ order. Where the contract leaves a value open:
   a row of its own, such as J12.1772, so fixing one closes no other. J16.a is the
   exception: it has four issues, because one check covers them all. J03 and J03.1696
   share #1696.
-- **A row with no issue yet says so in a comment in rows.toml**: J09.encrypt, and
-  J16.a for the commands that no issue covers. When one is filed, put its number in
+- **A row with no issue yet says so in a comment in rows.toml**: J16.d, and J16.a
+  for the commands that no issue covers. J18 has no issue, because it passes. When one is filed, put its number in
   `issues`, and for J16.a also in place of `"no-issue"` in
   `journeys/test_j16_guides.py`. Do not change a row's id: its signature starts
   with it.
@@ -236,13 +236,16 @@ They come from JMo's documents or from upstream, and never from JMo's output.
   are not judged: other unknown keys under `opa:`, and other repeated keys.
   `fail_on_violation: true` in jmo.yml with no policy to evaluate only warns, and
   J12.1773 judges that too.
-- **J09.encrypt depends on a decision that is not made yet:** the exit code when
-  `--encrypt-findings` cannot encrypt, and whether that belongs under J09. The row
-  has one setting in `rows.toml`, `on_mistake`: `"refuse"` is exit 2, `"fail"` is
-  exit 1, and `"warn"` is exit 0 with a warning or an error that names what is
-  missing. Nothing else needs to change. No other row depends on it. Whatever the
-  setting, storing the scan encrypted with exit 0 passes, and storing it in plain
-  text fails.
+- **J16.d follows another decision of that day:** with no `JMO_ENCRYPTION_KEY`, or
+  no `cryptography`, `jmo scan --encrypt-findings` exits 2 before it starts. So the
+  row also checks that it wrote nothing.
+- **J18 compares JMo with Gitleaks and TruffleHog themselves.** Each is run on a
+  repository whose second of four commits added a made-up token, and whose third
+  removed it. Its own output must name the second, or the row is `blocked`. JMo
+  must then give that commit's whole id. The commits have fixed dates and authors,
+  so it is the same on every run. TruffleHog can verify a secret by using it. The
+  gate tells it not to, and JMo does not unless it is asked. The token is made up,
+  and is kept out of the evidence.
 - **J12.1791 and J15.1775 accept either of two fixes**, because their issues do.
   J12.1791: each setting works, or is refused and no longer shipped. J15.1775:
   `--policy` works, or is refused and no longer taught. J16.c accepts commands that
@@ -297,7 +300,7 @@ Use it only for commands that start no scanner.
 ./gate-calibrate --repo <clone> --commit <commit> --out <folder> [--runner linux]
 ```
 
-`calibration/` holds 114 deliberately broken versions, with at least one for each
+`calibration/` holds 118 deliberately broken versions, with at least one for each
 row. Each names the text to change in JMo's source, the row that must go
 red, and the problem that row must report. The command commits each one to a
 scratch repository and runs the real `./gate` on it. Some source files have CRLF
@@ -474,6 +477,9 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   a hung OPA, `jmo policy test` exits 1, which means that the policy failed.
 - **J13.1341 builds with Docker alone.** A label that only the release workflow
   sets is not seen, so the Dockerfile itself must give the right one.
+- **J18 has one secret of one kind**, in a full clone. It does not judge a shallow
+  clone, a folder that is not the top of its repository, or a secret that is still
+  in the files.
 - **J17 checks ids, and not how often each is found.** In the planted namespace,
   each misconfiguration and secret must also name its resource. A vulnerability is
   matched by its id alone, so one in two images can be reported once.

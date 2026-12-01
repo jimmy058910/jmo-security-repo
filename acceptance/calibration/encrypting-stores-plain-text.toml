@@ -1,4 +1,4 @@
-row = "J09.encrypt"
+row = "J16.d"
 problem = "no-package-plain"
 breaks = "--encrypt-findings is accepted, and the findings are stored as they are"
 
