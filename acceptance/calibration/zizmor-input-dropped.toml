@@ -1,0 +1,9 @@
+row = "J06"
+problem = "snapshot-differs"
+breaks = "JMo no longer hands zizmor the pre-commit configs, as before #1592"
+
+[[change]]
+file = "scripts/core/tool_descriptors.py"
+find = '''                "**/.pre-commit-config.yaml",
+'''
+replace = ''

@@ -1,0 +1,442 @@
+"""The parts whose mistakes would not show as a wrong exit code."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+import zlib
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from conftest import ACCEPTANCE, git
+from jmo_gate import GateFault, calibrate, inputs, keys, process, repository, scorecard
+from jmo_gate.process import Command, inherited
+from jmo_gate.record import Blocked, Problem, RowRecord, error_line, signature
+
+
+def test_nothing_here_imports_the_repository() -> None:
+    files = sorted(ACCEPTANCE.rglob("*.py"))
+    assert len(files) > 15
+    for path in files:
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0:
+                names = [node.module or ""]
+            tops = {name.split(".")[0] for name in names}
+            assert not tops & {"scripts", "tests"}, path
+
+
+# --- signatures -----------------------------------------------------------------
+
+# What setuptools prints before an error, which depends on its version.
+WARNINGS = """\
+/usr/lib/setuptools/dist.py:759: SetuptoolsDeprecationWarning: License classifiers
+!!
+        ****************************************************************
+        Please consider removing the following classifiers in favor of SPDX
+        ****************************************************************
+!!
+  self._finalize_license_expression()
+"""
+BUILD_FAILURE = """\
+Resolved 3 packages in {ms}ms
+{warnings}\
+2026-12-01T0{h}:15:00Z copying scripts/a.py -> build/lib
+  File "/home/someone/{folder}/build/src/setup.py", line {line}, in run
+ValueError: {what} is missing in /var/{folder}/.tmpAb{h}Cd9/src (0x7f{h}a, {ms}ms)
+error: Failed to build `/home/someone/{folder}/build/src`
+  cause: The build backend returned an error
+"""
+
+
+def failure(what: str = "versions.yaml", h: int = 1, warnings: str = "") -> str:
+    folder = f"gate-work-x{h}"
+    text = BUILD_FAILURE.format(
+        what=what, h=h, ms=h * 37, line=h * 10, folder=folder, warnings=warnings
+    )
+    return signature("J01", "fail", [Problem("wheel-build", "", error_line(text))])
+
+
+def test_the_same_failure_has_the_same_signature_on_another_run() -> None:
+    assert failure(h=1) == failure(h=2)
+
+
+def test_another_failure_has_another_signature() -> None:
+    assert failure("versions.yaml") != failure("LICENSE")
+
+
+def test_another_setuptools_version_does_not_change_a_build_failures_signature() -> (
+    None
+):
+    assert failure() == failure(warnings=WARNINGS)
+    assert failure("LICENSE", warnings=WARNINGS) != failure(warnings=WARNINGS)
+    # `setup.py` can also stop without a traceback: its message is the line.
+    stopped = "setup.py: versions.yaml is missing\nerror: Failed to build `/a/src`\n"
+    assert error_line(WARNINGS + stopped) == "setup.py: versions.yaml is missing"
+
+
+def test_a_signature_reads_the_details_and_not_the_text_or_the_order() -> None:
+    one, two = Problem("a", "words", 1), Problem("b", "more words", 2)
+    again = [Problem("b", "other words", 2), Problem("a", "", 1)]
+    assert signature("J02", "fail", [one, two]) == signature("J02", "fail", again)
+    assert signature("J02", "fail", [one]) != signature("J02", "fail", [one, two])
+    changed = [one, Problem("b", "more words", 3)]
+    assert signature("J02", "fail", [one, two]) != signature("J02", "fail", changed)
+    assert signature("J02", "fail", []) == ""
+
+
+def test_an_exit_code_problem_tells_a_crash_from_another(tmp_path: Path) -> None:
+    def signed(code: int | None, raised: str = "") -> str:
+        stderr = f"Traceback (most recent call last):\n{raised}\n" if raised else ""
+        row = RowRecord("J08", tmp_path, tmp_path)
+        command = Command(("jmo", "x"), "/w", code, "", stderr)
+        assert not row.expect_exit(command, 2, "bad-repo")
+        return signature("J08", "fail", row.problems)
+
+    seen = [signed(0), signed(1), signed(None)]
+    seen += [signed(1, "KeyError: 'a'"), signed(1, "KeyError: 'b'")]
+    assert len(set(seen)) == len(seen)
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_the_expected_exit_code_with_a_traceback_is_still_a_problem(
+    stream: str, tmp_path: Path
+) -> None:
+    crashed = "Traceback (most recent call last):\nRuntimeError: it broke\n"
+    shown = {"stdout": "", "stderr": "", stream: crashed}
+    row = RowRecord("J07", tmp_path, tmp_path)
+    command = Command(("jmo", "ci"), "/w", 1, **shown)
+    assert not row.expect_exit(command, 1, "vulnerable-exit")
+    assert [p.key for p in row.problems] == ["traceback"]
+    clean = Command(("jmo", "ci"), "/w", 1, "", "1 finding\n")
+    assert row.expect_exit(clean, 1, "vulnerable-exit")
+
+
+# --- output JMo wrote -------------------------------------------------------------
+
+
+def test_output_in_the_wrong_shape_is_a_problem_and_not_a_fault(
+    tmp_path: Path,
+) -> None:
+    row = RowRecord("J04", tmp_path, tmp_path)
+    for broken in ("[]", "{}", "not json", '{"findings": 3}'):
+        with pytest.raises(Exception) as raised, row.reading("findings.json"):
+            [f["ruleId"] for f in json.loads(broken)["findings"]]
+        assert type(raised.value).__name__ == "RowFailed"
+    assert [p.key for p in row.problems] == ["unreadable-output"] * 4
+
+
+# --- the scorecard ------------------------------------------------------------------
+
+
+def test_the_gate_refuses_a_scorecard_that_does_not_describe_its_run() -> None:
+    rows = scorecard.load_rows()
+    about = {"candidate": {"commit": "c", "wheel_sha256": ""}}
+    passed = scorecard.Outcome("pass", ("jmo",), 0, "", "")
+
+    def card() -> dict:
+        return scorecard.compose(rows, {"J01": passed}, about)
+
+    assert scorecard.verdict(card(), rows, ["J01"], "c") is True
+    with pytest.raises(GateFault):  # for another commit
+        scorecard.verdict(card(), rows, ["J01"], "d")
+    with pytest.raises(GateFault):  # a selected row that did not run
+        scorecard.verdict(card(), rows, ["J01", "J02"], "c")
+    with pytest.raises(GateFault):  # a row is gone
+        short = card()
+        short["rows"].pop()
+        scorecard.verdict(short, rows, ["J01"], "c")
+    with pytest.raises(GateFault):  # red without a signature
+        red = card()
+        red["rows"][0] |= {"status": "fail", "reason": "why"}
+        scorecard.verdict(red, rows, ["J01"], "c")
+
+
+def test_the_markdown_has_one_line_for_each_row(tmp_path: Path) -> None:
+    rows = scorecard.load_rows()
+    failed = scorecard.Outcome("fail", ("jmo",), 1, "a | b\nc", "J08:fail:x:1")
+    about = {
+        "candidate": {"commit": "c", "wheel_sha256": ""},
+        "journeys": {"commit": "j"},
+        "environment": {"python": "3.12.1", "platform": "linux", "tools": {}},
+        "started": "s",
+        "finished": "f",
+    }
+    path = tmp_path / "scorecard.json"
+    scorecard.write(scorecard.compose(rows, {"J08": failed}, about), path)
+    command = [sys.executable, str(ACCEPTANCE / "render_scorecard.py")]
+    done = subprocess.run(
+        [*command, str(path)], capture_output=True, text=True, timeout=60
+    )
+    table = [x for x in done.stdout.splitlines() if x.startswith("| J")]
+    assert len(table) == len(rows) == 14
+    assert "| J08 | **fail** | Usage errors exit 2 | a \\| b c | #1743 |" in table
+    path.write_text("[]")
+    broken = subprocess.run([*command, str(path)], capture_output=True, timeout=60)
+    assert broken.returncode == 2
+
+
+# --- answer keys ----------------------------------------------------------------------
+
+
+def test_a_key_file_is_used_only_when_it_matches_its_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    upstream = tmp_path / "upstream" / "c1"
+    upstream.mkdir(parents=True)
+    (upstream / "a.txt").write_bytes(b"right")
+    pin = {
+        "commit": "c1",
+        "url": (tmp_path / "upstream").as_uri() + "/{commit}/{path}",
+        "files": {"a.txt": hashlib.sha256(b"right").hexdigest()},
+    }
+    monkeypatch.setattr(keys, "time", SimpleNamespace(sleep=lambda seconds: None))
+    cache = tmp_path / "cache"
+
+    key = keys.ensure("k", pin, cache)
+    assert key.read("a.txt") == b"right"
+    # Changed after it was fetched and checked: refused when it is used.
+    (key.folder / "a.txt").write_bytes(b"altered")
+    with pytest.raises(GateFault, match="changed during this run"):
+        key.read("a.txt")
+    # The next run puts it right again.
+    assert keys.ensure("k", pin, cache).read("a.txt") == b"right"
+    (key.folder / "a.txt").unlink()
+    with pytest.raises(GateFault, match="went missing"):
+        key.read("a.txt")
+    keys.ensure("k", pin, cache)
+
+    (upstream / "a.txt").write_bytes(b"wrong")
+    keys.ensure("k", pin, cache)  # the cache still matches, so nothing is fetched
+    with pytest.raises(Blocked, match="mismatch"):
+        keys.ensure("k", pin, tmp_path / "empty")
+    assert not [p for p in (tmp_path / "empty").rglob("*") if p.is_file()]
+    (upstream / "a.txt").unlink()
+    with pytest.raises(Blocked, match="unavailable"):
+        keys.ensure("k", pin, tmp_path / "empty")
+
+
+def test_a_vibeproof_project_is_made_only_of_checked_bytes(tmp_path: Path) -> None:
+    files = {
+        "test/fixtures/clean/a.ts": b"let a = 1;",
+        "test/fixtures/clean/env.example.fixture": b"KEY=__ANON_JWT__",
+    }
+    pins = {path: hashlib.sha256(data).hexdigest() for path, data in files.items()}
+    for path, data in files.items():
+        (tmp_path / "key" / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "key" / path).write_bytes(data)
+    key = keys.Key("vibeproof", tmp_path / "key", pins)
+    made = keys.vibeproof_project(key, "clean", tmp_path / "one")
+    assert (made / "a.ts").read_bytes() == b"let a = 1;"
+    assert b"__ANON_JWT__" not in (made / ".env.example").read_bytes()
+    (tmp_path / "key" / "test/fixtures/clean/a.ts").write_bytes(b"let a = 2;")
+    with pytest.raises(GateFault, match="changed during this run"):
+        keys.vibeproof_project(key, "clean", tmp_path / "two")
+
+
+def test_the_gates_inputs_load_and_a_broken_one_is_a_fault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given = inputs.load()
+    assert len(given.rows) == 14 and given.exceptions
+    assert {"vibeproof", "zizmor"} <= set(given.pins)
+    for name in ("exceptions.toml", "answer_keys.json"):
+        (tmp_path / name).write_bytes((ACCEPTANCE / name).read_bytes())
+    monkeypatch.setattr(inputs, "ACCEPTANCE", tmp_path)
+    inputs.load()
+    (tmp_path / "answer_keys.json").write_text("{}")
+    with pytest.raises(GateFault):
+        inputs.load()
+
+
+# --- the commit's files -----------------------------------------------------------------
+
+
+def commit_tree(repo: Path, entries: list[tuple[str, str, bytes]]) -> str:
+    """Commit a tree whose names git itself would refuse. Each entry is
+    (mode, name, content). The tree object is written by hand."""
+    body = b""
+    for mode, name, content in entries:
+        source = repo.parent / "content"
+        source.write_bytes(content)
+        oid = git(repo, "hash-object", "-w", str(source))
+        body += f"{mode} {name}".encode() + b"\0" + bytes.fromhex(oid)
+    raw = b"tree %d\0" % len(body) + body
+    tree = hashlib.sha1(raw, usedforsecurity=False).hexdigest()
+    path = repo / ".git" / "objects" / tree[:2] / tree[2:]
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(zlib.compress(raw))
+    return git(repo, "commit-tree", "-m", "by hand", tree)
+
+
+def test_the_export_keeps_modes_and_times_and_inside_links_whatever_the_umask(
+    fake_repo: Path, tmp_path: Path
+) -> None:
+    (fake_repo / "run.sh").write_text("#!/bin/sh\n")
+    (fake_repo / "run.sh").chmod(0o755)
+    (fake_repo / "inside").symlink_to("run.sh")
+    (fake_repo / "acceptance" / "gate").write_text("the candidate's own gate")
+    git(fake_repo, "add", "--all")
+    git(fake_repo, "commit", "--quiet", "--message", "more")
+    commit = repository.resolve(fake_repo, "HEAD", tmp_path)
+    target = tmp_path / "exported-files"
+    before = os.umask(0o077)
+    try:
+        repository.export(commit, target, tmp_path)
+    finally:
+        os.umask(before)
+    assert (target / "run.sh").stat().st_mode & 0o777 == 0o755
+    assert (target / "fake_jmo.py").stat().st_mode & 0o777 == 0o644
+    assert (target / "fake_jmo.py").stat().st_mtime == commit.time
+    assert (target / "inside").read_text() == "#!/bin/sh\n"
+    assert not (target / "acceptance").exists()
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [("100644", "..", b"x")],
+        [("100644", ".git", b"x")],
+        [("120000", "link", b"/etc/passwd")],
+        [("120000", "link", b"../outside")],
+        [("120000", "link", b"")],
+        [("120000", "link", b"a\0b")],
+        # Inside by its text alone, and outside once the first link is followed.
+        [("120000", "here", b"."), ("120000", "out", b"here/../../outside")],
+        [("100644", "n" * 300, b"x")],
+    ],
+)
+def test_a_tree_that_would_write_or_point_outside_is_refused(
+    entries: list[tuple[str, str, bytes]], fake_repo: Path, tmp_path: Path
+) -> None:
+    sha = commit_tree(fake_repo, entries)
+    commit = repository.resolve(fake_repo, sha, tmp_path)
+    (tmp_path / "in").mkdir()
+    with pytest.raises(repository.UnsafeTree):
+        repository.export(commit, tmp_path / "in" / "files", tmp_path)
+    assert sorted(p.name for p in (tmp_path / "in").iterdir()) in ([], ["files"])
+
+
+def test_one_failed_download_stops_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr(keys, "_download", asked.append)  # returns None: no network
+    pin = {
+        "commit": "c",
+        "url": "u/{path}",
+        "files": dict.fromkeys(map(str, range(99)), ""),
+    }
+    with pytest.raises(Blocked, match="unavailable"):
+        keys.ensure("k", pin, tmp_path)
+    assert 1 <= len(asked) <= 16  # at most what the 8 threads had begun
+
+
+def test_j06_does_not_read_what_jmo_made_of_zizmors_output() -> None:
+    source = (ACCEPTANCE / "journeys" / "test_j06_zizmor.py").read_text()
+    assert "findings(" not in source and "findings.json" not in source
+
+
+# --- commands -------------------------------------------------------------------------
+
+
+def alive(pid: int) -> bool:
+    try:
+        return (
+            Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] != "Z"
+        )
+    except OSError:
+        return False
+
+
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="needs /proc")
+def test_a_time_limit_stops_what_the_command_started_too(tmp_path: Path) -> None:
+    """Even a grandchild in a session of its own, which holds the output open."""
+    pid_file = tmp_path / "pid"
+    code = (
+        "import pathlib, subprocess, sys, time\n"
+        "p = subprocess.Popen(['sleep', '60'], start_new_session=True)\n"
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid))\n"
+        "time.sleep(60)\n"
+    )
+    started = time.monotonic()
+    done = process.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        env=inherited(("PATH",)),
+        timeout=3,
+        scratch=tmp_path,
+    )
+    assert done.timed_out and done.exit_code is None
+    assert time.monotonic() - started < 20
+    pid = int(pid_file.read_text())
+    deadline = time.monotonic() + 5
+    while alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not alive(pid)
+
+
+def test_a_command_stays_in_the_gates_process_group(tmp_path: Path) -> None:
+    """So a caller that kills the gate's group leaves nothing running."""
+    done = process.run(
+        [sys.executable, "-c", "import os; print(os.getpgid(0))"],
+        cwd=tmp_path,
+        env=inherited(("PATH",)),
+        timeout=30,
+        scratch=tmp_path,
+    )
+    assert int(done.stdout) == os.getpgid(0)
+
+
+def test_a_command_gets_none_of_the_settings_that_change_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("PYTHONUTF8", "PYTEST_ADDOPTS", "OPA_X", "GIT_DIR", "GH_TOKEN"):
+        monkeypatch.setenv(name, "set")
+    kept = inherited(process.CALLER)
+    assert {"HOME", "PATH"} <= set(kept)
+    assert not [name for name in kept if os.environ[name] == "set"]
+
+
+# --- calibration ------------------------------------------------------------------------
+
+
+def test_every_local_row_has_a_broken_version() -> None:
+    versions = calibrate.load()
+    assert len(versions) >= 5
+    local = set(scorecard.local_ids(scorecard.load_rows()))
+    assert {broken.row for broken in versions} == local
+
+
+def test_only_a_new_problem_of_the_named_kind_counts_as_caught() -> None:
+    broken = calibrate.Broken("b", "J08", "bad-repo", "", [])
+
+    def caught(before: list[str], status: str, after: list[str]) -> bool:
+        now = {"status": status, "problems": after, "reason": "why"}
+        return calibrate.decide(broken, {"problems": before}, now)[0]
+
+    assert caught([], "fail", ["bad-repo"])
+    assert caught(["other"], "fail", ["bad-repo", "other"])  # red before, for another
+    assert not caught(["bad-repo"], "fail", ["bad-repo"])  # red before, for this
+    assert not caught([], "fail", ["other"])  # red for another reason
+    assert not caught([], "blocked", ["bad-repo"])
+    assert not caught([], "pass", [])
+
+
+def test_a_change_that_no_longer_matches_is_refused(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "a.py").write_text("x = 1\nx = 1\n")
+    for find in ("x = 2", "x = 1"):  # not there, and there twice
+        change = [{"file": "a.py", "find": find, "replace": "y"}]
+        broken = calibrate.Broken("b", "J01", "p", "", change)
+        with pytest.raises(GateFault, match="not once"):
+            calibrate.commit_broken(broken, source, tmp_path / find.replace(" ", ""))

@@ -1,0 +1,8 @@
+row = "J07"
+problem = "clean-exit"
+breaks = "`--fail-on` always fails, even with nothing found"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''    return 1 if any(counts.get(s, 0) > 0 for s in severities) else 0'''
+replace = '''    return 1'''

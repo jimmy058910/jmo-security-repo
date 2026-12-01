@@ -234,7 +234,9 @@ markers = [
     "native_encoding: marks tests that run the CLI under a non-UTF-8 console codec (cp1252/cp437/cp850). Guards the Windows console-encoding class that PYTHONUTF8=1 hides.",
 ]
 # Exclude smoke tests by default (post-release only); run with: pytest -m smoke
-addopts = "-m 'not smoke'"
+# acceptance/ is the release gate: it has its own pytest.ini and tests an
+# installed wheel, so no shard may collect it. It runs as acceptance/gate.
+addopts = "-m 'not smoke' --ignore=acceptance"
 
 # An empty parametrize list is otherwise ONE SKIPPED test at exit 0, so a test
 # parametrized over a module constant goes quiet, not red, when that constant
