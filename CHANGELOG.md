@@ -673,6 +673,22 @@ All notable changes to JMo Security will be documented in this file.
   installs nothing, not even the other tools named. Every tool `jmo tools list` shows is
   still accepted, and so are `jmo-native` and `yara-x`. **Behaviour change:** a real
   install of an unknown name exited 1, after installing the other tools named.
+- **An `OPA_*` environment variable no longer changes a policy result (#1779).** OPA takes
+  `OPA_<COMMAND>_<FLAG>` as that flag of that command, and JMo passed these variables on.
+  One set for another use of OPA could make a failing policy pass.
+  - Measured on Linux with OPA 1.21.4: with `OPA_EVAL_BUNDLE` naming a folder with another
+    policy, `jmo report` (with `fail_on_violation: true`), `jmo ci
+    --fail-on-policy-violation` and `jmo policy test` exited 0 on a policy that fails. With
+    `OPA_EVAL_FAIL_DEFINED=true`, no policy had a verdict. `OPA_CHECK_SCHEMA` and
+    `OPA_CHECK_BUNDLE` made `jmo policy validate` call a valid policy invalid, and
+    `OPA_CHECK_V0_COMPATIBLE=true` made it call an invalid one valid. A value OPA could not
+    read in `OPA_VERSION_CHECK` stopped JMo from evaluating or validating any policy.
+  - When JMo evaluates, validates or describes a policy, it now runs OPA without any variable
+    whose name starts with `OPA_`. Its own `JMO_POLICY_*` variables are not affected, and
+    `jmo tools check` is unchanged: it can still report OPA as not ready because of
+    `OPA_VERSION_CHECK`. **Behaviour change:** an `OPA_*` variable set on purpose, such as
+    `OPA_EVAL_V0_COMPATIBLE=true` for a policy in the syntax from before OPA 1.0, no longer
+    has an effect on a policy, and a policy cannot read one through `opa.runtime()`.
 - **A colon in a path no longer makes OPA load a different policy (#1758).** OPA takes
   `a:b` as the file `b`, to load under `a`. With a colon in the home folder's path, in
   the path JMo is installed under, or in a policy's name, OPA loaded another file from the

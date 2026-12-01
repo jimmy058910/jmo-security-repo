@@ -231,6 +231,22 @@ _INPUT_COPY = "input.json"
 _COPY_AS_LOCATION = re.compile(rf"(?m)(^|: ){re.escape(_POLICY_COPY)}(?=:\d+:)")
 
 
+def _opa_env() -> dict[str, str]:
+    """JMo's own environment, without any `OPA_*` variable.
+
+    OPA takes `OPA_<COMMAND>_<FLAG>` as that flag of that command, so one left
+    in a shell or a CI job made a failing policy pass, with another policy from
+    `OPA_EVAL_BUNDLE`, or stopped OPA from running at all (#1779). Every one is
+    dropped, not a list of them: the flags change with the OPA version.
+
+    Every command the engine runs uses this, `opa version` included. Windows
+    gives names in upper case here, and OPA reads no others elsewhere.
+    """
+    return {
+        name: value for name, value in os.environ.items() if not name.startswith("OPA_")
+    }
+
+
 class PolicyEngine:
     """OPA-based policy evaluation engine."""
 
@@ -280,6 +296,7 @@ class PolicyEngine:
                 # so it can name another program than the one found.
                 [str(Path(cast(str, self._opa_path)).absolute()), *args],
                 cwd=folder,
+                env=_opa_env(),
                 capture_output=True,
                 # OPA emits UTF-8 JSON (RFC 8259) and echoes matched finding
                 # values back, so its output carries scanned-repo bytes. In an
@@ -307,6 +324,7 @@ class PolicyEngine:
         try:
             result = subprocess.run(
                 [self._opa_path, "version"],
+                env=_opa_env(),
                 capture_output=True,
                 encoding="utf-8",
                 errors="replace",

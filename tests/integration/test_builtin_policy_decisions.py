@@ -1085,3 +1085,79 @@ def test_a_policy_on_a_network_path_decides(user_policy):
     result = PolicyEngine().evaluate([], shared)
 
     assert (result.passed, result.message) == (False, "the user's own rules")
+
+
+# --- OPA_* environment variables ---------------------------------------------
+#
+# OPA takes `OPA_<COMMAND>_<FLAG>` as that flag of that command. One set for
+# another use of OPA decided JMo's policy results too (#1779).
+# tests/unit/test_policy_engine.py checks that no such variable reaches OPA,
+# whatever its name. These are ones that changed a result.
+
+
+def _set(monkeypatch, tmp_path: Path, variable: str) -> None:
+    """Set `NAME=value`, with the test's folder in place of `{here}`."""
+    if variable:
+        name, value = variable.split("=")
+        monkeypatch.setenv(name, value.format(here=tmp_path))
+
+
+@pytest.mark.parametrize(
+    "variable",
+    [
+        pytest.param("", id="control"),
+        "OPA_EVAL_BUNDLE={here}/bundle",  # a failing policy passed
+        "OPA_EVAL_FAIL_DEFINED=true",  # the others left no verdict
+        "OPA_EVAL_PARTIAL=true",
+        "OPA_VERSION_CHECK=neither",
+    ],
+)
+@pytest.mark.parametrize(
+    ("policy", "failed", "message"),
+    [(ALWAYS_FAILS, 1, "the user's own rules"), (DECOY, 0, "decoy rules")],
+    ids=["fails", "passes"],
+)
+def test_no_opa_variable_changes_a_verdict(
+    tmp_path, user_policy, monkeypatch, variable, policy, failed, message
+):
+    user_policy.write_text(policy, encoding="utf-8")
+    # OPA merges this with the policy, where only a default says `false`.
+    (tmp_path / "bundle").mkdir()
+    (tmp_path / "bundle" / "other.rego").write_text(
+        "package jmo.policy.secrets\n\nallow := true\n", encoding="utf-8"
+    )
+    _set(monkeypatch, tmp_path, variable)
+
+    assert _gates(tmp_path, True) == (failed, failed, message)
+
+
+# Rego before OPA 1.0, which needs `if` here.
+OLD_SYNTAX = "package jmo.policy.secrets\n\nallow { input.findings }\n"
+
+
+@pytest.mark.parametrize(
+    "variable",
+    [
+        pytest.param("", id="control"),
+        "OPA_CHECK_SCHEMA={here}/no-such-folder",  # a valid policy was invalid
+        "OPA_CHECK_BUNDLE=true",
+        "OPA_CHECK_V0_COMPATIBLE=true",  # an invalid one was valid
+        "OPA_VERSION_CHECK=neither",
+    ],
+)
+@pytest.mark.parametrize(
+    ("policy", "code"),
+    [(ALWAYS_FAILS, 0), (OLD_SYNTAX, 1)],
+    ids=["valid", "invalid"],
+)
+def test_no_opa_variable_changes_what_is_valid(
+    tmp_path, user_policy, monkeypatch, capsys, variable, policy, code
+):
+    user_policy.write_text(policy, encoding="utf-8")
+    _set(monkeypatch, tmp_path, variable)
+
+    with patch.object(sys, "argv", ["jmo", "policy", "validate", "zero-secrets"]):
+        assert jmo.cmd_policy(jmo.parse_args()) == code
+
+    # Why it is invalid, too: OPA_CHECK_SCHEMA gave exit 1 for its own reason.
+    assert ("rego_parse_error" in capsys.readouterr().out) is (code == 1)

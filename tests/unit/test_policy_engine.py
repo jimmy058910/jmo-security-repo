@@ -431,9 +431,11 @@ class TestOpaIsGivenACopyAndNeverAPath:
     @pytest.fixture
     def opa(self, monkeypatch):
         """Stands in for OPA. Records its arguments and what it could read."""
-        seen: dict[str, Any] = {}
+        seen: dict[str, Any] = {"environments": []}
 
         def run(argv, **kwargs):
+            env = kwargs.get("env")  # None: the child gets all of JMo's own
+            seen["environments"].append(dict(os.environ if env is None else env))
             if argv[1:] == ["version"]:
                 return MagicMock(returncode=0, stdout="Version: 1.21.4", stderr="")
             folder = Path(kwargs.get("cwd") or Path.cwd())
@@ -484,6 +486,30 @@ class TestOpaIsGivenACopyAndNeverAPath:
         self.CALLS[call](PolicyEngine(), policy)
 
         assert opa["argv"][0] == os.path.abspath(Path("tools") / "opa")
+
+    @pytest.mark.parametrize("call", CALLS)
+    def test_no_opa_variable_reaches_any_command(self, call, policy, opa, monkeypatch):
+        """OPA takes `OPA_<COMMAND>_<FLAG>` as a flag, so one could pass a
+        failing policy (#1779). The last name is no flag OPA has today: a list
+        of known ones would let it through."""
+        for name in (
+            "OPA_EVAL_BUNDLE",
+            "OPA_CHECK_SCHEMA",
+            "OPA_VERSION_CHECK",
+            "OPA_A_LATER_FLAG",
+        ):
+            monkeypatch.setenv(name, "true")
+        # The control: OPA still gets the rest, which Windows cannot run
+        # without, and which a policy may read.
+        monkeypatch.setenv("NOT_OPA_EVAL_BUNDLE", "kept")
+
+        self.CALLS[call](PolicyEngine(), policy)
+
+        assert len(opa["environments"]) == 2, "`opa version`, then the command"
+        for env in opa["environments"]:
+            assert [name for name in env if name.startswith("OPA_")] == []
+            assert env["NOT_OPA_EVAL_BUNDLE"] == "kept"
+            assert env["PATH"] == os.environ["PATH"]
 
     @pytest.mark.skipif(os.name == "nt", reason="needs a symlink")
     @pytest.mark.parametrize("call", CALLS)
