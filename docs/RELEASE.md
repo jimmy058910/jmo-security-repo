@@ -50,8 +50,8 @@ Before you tag, read these for that commit:
    `acceptance-release-j14`. They run on GitHub's runners.
 3. **J15's sub-row for the full install (#1697):** it also needs a GitHub runner, and a
    check of its own once it is written.
-4. **J17, the Kubernetes row:** no check covers it. Run it on the gate host, which starts a
-   throwaway `kind` cluster.
+4. **J17, the Kubernetes row:** no check covers it. Run it on the gate host, which is the
+   maintainer's Linux machine with Docker and `kind`. It starts a throwaway cluster.
 
 A check can be green while some rows in it are `not_run`, as J03 always is in the first one.
 So read the scorecard in each check's artifact, and J17's. Between them, every row must be
@@ -68,7 +68,8 @@ them is a verdict on the product:
 
 - **Issues that should close.** Before `main` is fast-forwarded to `dev`, run
   `python scripts/dev/phase_audit.py closers --check`. An issue without a closing keyword
-  stays open, and the scorecard cannot see that.
+  stays open, and the scorecard cannot see that. Do this before you read the scorecard: a
+  commit that adds a missing keyword is a new commit, and needs a scorecard of its own.
 - **The push to `main`.** GitHub applies `main`'s required checks to it.
 - **The publish.** After the tag is pushed, `release.yml` stops if the tag does not match
   the version. Until it is changed, it also stops if `jmo validate --tier quick` is not
