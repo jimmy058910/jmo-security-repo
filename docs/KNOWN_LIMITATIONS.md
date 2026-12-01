@@ -848,6 +848,112 @@ gh issue list --repo jimmy058910/jmo-security-repo --state open --label user-rea
 
 ---
 
+## Defects shipping in v2.0.0
+
+Like the section above, this one lists open defects that you can hit and that are hard
+to make sense of without knowing the cause. Their fixes are planned for after v2.0.0, so
+they will be in it unless one is fixed sooner. Each entry links to the issue that will
+close it. Each was checked on 2026-12-01 on Linux, with the
+code that v2.0.0 was being built from at the time.
+
+One more defect of this kind is above: a folder under `vendor/`, `node_modules/`,
+`venv/` or `.venv/` inside a git repository gives opengrep 0 files to read
+([opengrep also skips tests, build output and vendored code](#opengrep-also-skips-tests-build-output-and-vendored-code)).
+[#1729](https://github.com/jimmy058910/jmo-security-repo/issues/1729) tracks it.
+
+### Trivy stops after five minutes, whatever JMo's timeout is
+
+Trivy has a time limit of its own, 5 minutes by default, and JMo does not change it. The
+`timeout` settings in `jmo.yml`, `per_tool.trivy.timeout` included, only set how long
+JMo waits for Trivy. They do not give Trivy more time. So a Trivy run that needs more
+than 5 minutes fails. Its row reads `failed:no output`, not `timed out`, and its
+findings are missing from the scan.
+
+With `per_tool.trivy.timeout: 900`, JMo's command for Trivy had no `--timeout` in it, so
+Trivy's default applied. `trivy fs --help` gives that default as `5m0s` (Trivy 0.74.0). To
+see the failure without a long scan, Trivy's limit was set to 1 ms through
+`per_tool.trivy.flags`. The row then read `failed:no output`, and Trivy's error said
+`context deadline exceeded`. The same scan without that flag ran. The issue measured the
+5-minute limit itself, at 300.1 seconds.
+
+**What to do:** give Trivy more time than JMo, so that JMo's limit comes first and the
+row says `timed out`:
+
+```yaml
+per_tool:
+  trivy:
+    timeout: 900          # JMo's limit, in seconds
+    flags:
+      - --no-progress     # keep any flags you already have
+      - --timeout
+      - 16m               # Trivy's own limit, longer than JMo's
+```
+
+Trivy then gets the new limit, and JMo logs no warning about it. Tracked in
+[#1727](https://github.com/jimmy058910/jmo-security-repo/issues/1727).
+
+### In Docker mode, the wizard shows defaults that the scan does not use
+
+`jmo wizard` shows the thread and timeout defaults from the `jmo.yml` in the folder where
+you start it. In Docker mode, it does not pass that file to the container. If you keep the
+defaults, it does not pass their values either. The container reads `jmo.yml` from
+`/scan` instead:
+
+- **A repository, or a folder of repositories:** the wizard mounts your folder at `/scan`.
+  So the container reads the `jmo.yml` at the top of that folder. If there is none, JMo's
+  built-in defaults apply, with no `per_tool` settings.
+- **Any other target, a TSV file of repositories included:** the container reads the
+  `jmo.yml` in the image.
+
+So unless the file beside the wizard is also the one at `/scan`, the scan uses none of
+its settings, `per_tool` included.
+
+Beside a `jmo.yml` with `threads: 3` and `timeout: 123`, the code behind the wizard's
+defaults gives 3 and 123. The Docker command it wrote for a repository had no
+`--threads`, `--timeout` or `--config` in it. When 3 and 123 were set as typed values, it
+added `--threads 3 --timeout 123`. No container was run. What the container reads comes
+from the command and the `Dockerfile`.
+
+**What to do:** type the thread and timeout values in the wizard instead of keeping the
+defaults, and they are added to the command. For any other setting, put a `jmo.yml` at
+the top of the repository, or the folder of repositories, that you scan. Or run the
+wizard without Docker. Tracked in
+[#1738](https://github.com/jimmy058910/jmo-security-repo/issues/1738).
+
+### The wizard does not offer your own policies
+
+The wizard's policy step lists only the five built-in policies. A policy of your own in
+`~/.jmo/policies` is not in that list, although `jmo policy list` shows it. There is one
+exception. If your policy has the same name as a built-in one and you choose that name,
+the wizard uses yours.
+
+With two policies in `~/.jmo/policies`, the wizard's list had neither of them, and `jmo
+policy list` showed both. A `zero-secrets` policy there that always fails made the
+wizard's `zero-secrets` fail. Without it, the built-in one passed.
+
+**What to do:** after the scan, run your policy on its results:
+
+```bash
+jmo report results --policy my-policy
+```
+
+Tracked in [#1740](https://github.com/jimmy058910/jmo-security-repo/issues/1740).
+
+### When OPA cannot evaluate a policy, JMo does not say why
+
+If OPA cannot evaluate a policy, for example because the policy has a syntax error, JMo's
+message stops at `Policy evaluation error:` and gives no reason.
+
+This was measured with OPA 1.23.0 and a policy with a syntax error. When the policy was
+enforced, `jmo report` exited 2, so it did not pass. `jmo policy test` gave the same
+message and exited 1, which is also its exit code for a policy that failed.
+
+**What to do:** run `jmo policy validate NAME`. For the policy with the syntax error, it
+showed OPA's own message, with the file and the line. Tracked in
+[#1780](https://github.com/jimmy058910/jmo-security-repo/issues/1780).
+
+---
+
 ## Reporting something not listed here
 
 Open an issue with the `bug` label. If it is a limitation rather than a defect —
