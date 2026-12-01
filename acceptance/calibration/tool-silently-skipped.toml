@@ -1,0 +1,14 @@
+row = "J02"
+problem = "not-installed"
+breaks = "`jmo tools install` skips hadolint and says nothing"
+
+[[change]]
+file = "scripts/cli/tool_commands.py"
+find = '''
+            status = manager.check_tool(t)
+            # needs_install: also yara-x, whose engine'''
+replace = '''
+            if t == "hadolint":
+                continue
+            status = manager.check_tool(t)
+            # needs_install: also yara-x, whose engine'''

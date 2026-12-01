@@ -1,0 +1,8 @@
+row = "J11"
+problem = "ci-exit"
+breaks = "An enforced policy exits 1 when OPA is missing, as docs/CLI_REFERENCE.md used to say"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''policy_exit_code = max(policy_exit_code, 2)'''
+replace = '''policy_exit_code = max(policy_exit_code, 1)'''

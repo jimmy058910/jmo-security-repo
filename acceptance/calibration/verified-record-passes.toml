@@ -1,0 +1,8 @@
+row = "J12"
+problem = "verified-exit"
+breaks = "zero-secrets passes however many verified secrets there are"
+
+[[change]]
+file = "policies/builtin/zero-secrets.rego"
+find = '''count(verified_secrets) == 0'''
+replace = '''count(verified_secrets) >= 0'''

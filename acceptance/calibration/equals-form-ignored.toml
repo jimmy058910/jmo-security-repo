@@ -1,0 +1,13 @@
+row = "J12.1774"
+problem = "equals-control"
+breaks = "A file given as --config=FILE is not read"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''    if not path:'''
+replace = '''
+    import sys
+
+    if any(word.startswith("--config=") for word in sys.argv):
+        return Config()
+    if not path:'''

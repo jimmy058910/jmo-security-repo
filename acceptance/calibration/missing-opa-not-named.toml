@@ -1,0 +1,8 @@
+row = "J11"
+problem = "ci-unnamed"
+breaks = "With OPA missing, the gate exits 2 and its errors do not say what is missing"
+
+[[change]]
+file = "scripts/core/exceptions.py"
+find = '''"OPA not installed. Install via: jmo tools install opa "'''
+replace = '''"A program is not installed. Install all of them, "'''

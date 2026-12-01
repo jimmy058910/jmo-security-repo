@@ -1,0 +1,8 @@
+row = "J12.1803"
+problem = "low-control"
+breaks = "`fail_on` in jmo.yml does nothing"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''cfg.fail_on = data["fail_on"].upper()'''
+replace = '''cfg.fail_on = ""'''

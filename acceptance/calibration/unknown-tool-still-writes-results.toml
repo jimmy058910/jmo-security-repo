@@ -1,0 +1,23 @@
+row = "J08"
+problem = "bad-tool-wrote-results"
+breaks = "An unknown name in --tools is found late: JMo exits 2, and a results file is already there"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''
+            names = parse_tool_names(values or [])
+'''
+replace = '''
+            names = [str(value) for value in values or []]
+'''
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''
+    except UnknownToolError as exc:
+        _log('''
+replace = '''
+    except UnknownToolError as exc:
+        Path(args.results_dir).mkdir(parents=True, exist_ok=True)
+        (Path(args.results_dir) / "scan.log").write_bytes(b"refused")
+        _log('''

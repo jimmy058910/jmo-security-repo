@@ -11,7 +11,15 @@ A red row alone proves nothing, since it may have been red already or be red
 for another reason, such as a change that stops JMo from starting. So the same
 rows are judged on the unbroken commit first. A broken version counts as caught
 only when its row is `fail` with its own problem, and the unbroken row was run
-and did not have that problem.
+and did not have that problem. A version that takes away something a row needs
+says `status = "blocked"`, and its row must then be `blocked` instead.
+
+A row that is red on the unbroken commit, because of an open issue, can only be
+checked through a problem it does not have yet, such as one of its controls. Or
+a version can be a partial fix of that issue, one that must not turn the row
+green. It lists in `leaves` every problem it must leave, and the unbroken commit
+must have those and others. It is caught only when the row is left with exactly
+those. Remove it when the issue is fixed: there is then nothing left to fix.
 
 Exit 0: every broken version was caught. 1: at least one was not. 2: it could
 not be decided, for one because a change no longer matches the source.
@@ -33,6 +41,7 @@ from .process import CALLER, inherited, run
 from .repository import UnsafeTree, export, resolve
 
 KEYS = {"row", "problem", "breaks", "change"}
+OPTIONAL = {"status", "leaves"}
 
 
 @dataclass(frozen=True)
@@ -42,6 +51,8 @@ class Broken:
     problem: str
     breaks: str
     change: list[dict[str, str]]
+    status: str = "fail"
+    leaves: tuple[str, ...] = ()
 
 
 def load() -> list[Broken]:
@@ -51,9 +62,16 @@ def load() -> list[Broken]:
             entry = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise GateFault(f"{path.name} cannot be read: {exc}") from exc
-        if set(entry) != KEYS:
-            raise GateFault(f"{path.name} must have exactly {sorted(KEYS)}")
-        found.append(Broken(path.stem, **entry))
+        if set(entry) - OPTIONAL != KEYS:
+            raise GateFault(
+                f"{path.name} must have {sorted(KEYS)}, and may have {sorted(OPTIONAL)}"
+            )
+        if entry.get("status", "fail") not in scorecard.RED:
+            raise GateFault(f"{path.name}: status must be one of {scorecard.RED}")
+        leaves = entry.setdefault("leaves", [])
+        if leaves and entry["problem"] not in leaves:
+            raise GateFault(f"{path.name}: `leaves` must hold its problem")
+        found.append(Broken(path.stem, **{**entry, "leaves": tuple(leaves)}))
     missing = set(scorecard.local_ids(scorecard.load_rows())) - {b.row for b in found}
     if missing:
         raise GateFault(f"no broken version for {', '.join(sorted(missing))}")
@@ -120,13 +138,18 @@ def judge(repo: Path, commit: str, out: Path, rows: set[str]) -> dict[str, dict]
 
 
 def decide(broken: Broken, before: dict, after: dict) -> tuple[bool, str]:
-    if broken.problem in before["problems"]:
+    if broken.leaves and not set(broken.leaves) < set(before["problems"]):
+        return False, "the unbroken commit lacks some of `leaves`, or has no others"
+    if not broken.leaves and broken.problem in before["problems"]:
         return False, f"the unbroken commit already has `{broken.problem}`"
-    if after["status"] != "fail":
-        return False, f"{broken.row} is {after['status']}"
+    if after["status"] != broken.status:
+        return False, f"{broken.row} is {after['status']}, not {broken.status}"
     if broken.problem not in after["problems"]:
         got = ", ".join(after["problems"])
-        return False, f"{broken.row} failed for another reason: {got}"
+        return False, f"{broken.row} is {broken.status} for another reason: {got}"
+    if broken.leaves and set(after["problems"]) != set(broken.leaves):
+        got = ", ".join(sorted(set(after["problems"]) ^ set(broken.leaves)))
+        return False, f"{broken.row} differs from `leaves` in: {got}"
     return True, after["reason"]
 
 

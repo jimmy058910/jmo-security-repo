@@ -164,14 +164,7 @@ def test_zizmor_reports_its_own_snapshots(
     jmo: Callable[..., Command],
     need_ran: Callable[[str, str], None],
 ) -> None:
-    version = run.tools.versions.get("zizmor")
-    if version is None:
-        raise Blocked(
-            "scanner-missing",
-            "zizmor is not installed",
-            detail="zizmor",
-            commands=[run.tools.install],
-        )
+    version = run.need_tool("zizmor")
     graded = run.inputs.pins["zizmor"]["version"]
     if version != graded:
         raise Blocked(

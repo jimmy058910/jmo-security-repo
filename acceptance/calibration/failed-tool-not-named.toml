@@ -1,0 +1,10 @@
+row = "J09"
+problem = "partial-unnamed"
+breaks = "The line of a target with a missing tool counts the failed tools and does not name them"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''
+                    f"{len(failed_tools)} failed tool(s): "
+                    f"{', '.join(failed_tools)}"'''
+replace = '''                    f"{len(failed_tools)} failed tool(s)"'''

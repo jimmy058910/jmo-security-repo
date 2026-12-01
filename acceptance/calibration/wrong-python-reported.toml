@@ -1,0 +1,22 @@
+row = "J01"
+problem = "python"
+breaks = "The wheel ships a sitecustomize module, so the Python JMo runs on says it is 3.11. The install command fixes the real version, so no likelier defect reaches this check"
+
+[[change]]
+file = "pyproject.toml"
+find = '''
+include-package-data = true
+'''
+replace = '''
+include-package-data = true
+py-modules = ["sitecustomize"]
+'''
+
+[[change]]
+file = "sitecustomize.py"
+find = ''''''
+replace = '''
+import sys
+
+sys.version_info = (3, 11, 0, "final", 0)
+'''

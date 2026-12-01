@@ -1,0 +1,8 @@
+row = "J12"
+problem = "unverified-control"
+breaks = "zero-secrets also fails on a secret that is not verified"
+
+[[change]]
+file = "policies/builtin/zero-secrets.rego"
+find = '''count(verified_secrets) == 0'''
+replace = '''count(secret_candidates) == 0'''

@@ -1,0 +1,8 @@
+row = "J10"
+problem = "dashboard-missing"
+breaks = "The dashboard is no longer a default output"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''            "html",'''
+replace = '''            # no dashboard'''

@@ -1,0 +1,20 @@
+row = "J12.1779"
+problem = "report-other"
+leaves = [
+  "report-other",
+  "ci-other",
+  "test-passing-other",
+  "validate-other",
+]
+breaks = "A partial fix for #1779: it removes the two variables this row tried first, and not every OPA_* one"
+
+[[change]]
+file = "scripts/core/policy_engine.py"
+find = '''                cwd=folder,'''
+replace = '''
+                cwd=folder,
+                env={
+                    name: value
+                    for name, value in os.environ.items()
+                    if name not in ("OPA_EVAL_BUNDLE", "OPA_CHECK_SCHEMA")
+                },'''
