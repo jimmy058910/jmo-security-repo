@@ -2,14 +2,21 @@ row = "J08"
 problem = "dry-run-unknown-tool-unnamed"
 breaks = "A dry run refuses an unknown name, as #1743 asks, but does not say which name"
 
+# At the function's start, so it also works on a commit that fixes #1743.
 [[change]]
 file = "scripts/cli/tool_commands.py"
 find = '''
-    print_script = getattr(args, "print_script", False)
-    yes = '''
+def cmd_tools_install(args: argparse.Namespace) -> int:
+'''
 replace = '''
-    if dry_run and any(manager.registry.get_tool(t) is None for t in tools_arg):
+def cmd_tools_install(args: argparse.Namespace) -> int:
+    named = getattr(args, "tools", None) or []
+    known = ToolManager().registry.get_tool
+    if getattr(args, "dry_run", False) and any(known(t) is None for t in named):
         print("a name is not known")
         return 2
-    print_script = getattr(args, "print_script", False)
-    yes = '''
+    return _install_tools(args)
+
+
+def _install_tools(args: argparse.Namespace) -> int:
+'''
