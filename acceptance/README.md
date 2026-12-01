@@ -263,7 +263,9 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
 - **J12.1778 looks for a word for the value's type** (such as `string` or `str`) on
   a line that also names the policy. A message that says it in other words fails.
 - **J12.1779 does not judge `jmo policy show`.** No `OPA_*` variable that was tried
-  changed what it prints.
+  changed what it prints. OPA needs the folders it is given as absolute paths, so
+  this row's `command` and `reason` name folders that are gone after the run. The
+  evidence has the files that were in them. The signature has no path in it.
 - **J12.1799 runs with the PyYAML that was installed and with 6.0.4**, where the
   issue was measured. The issue asks for every version JMo allows.
 - **Every J12 row is `blocked` without OPA.** J12.1803 is too, though it does not

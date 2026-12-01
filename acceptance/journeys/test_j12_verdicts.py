@@ -71,7 +71,7 @@ def test_the_flag_does_not_pass_with_no_policy_evaluated(
 @pytest.mark.row("J12.1778")
 def test_only_true_passes_and_only_false_fails(row: RowRecord, bench: Bench) -> None:
     def judge(key: str, value: str) -> Command:
-        bench.own_policy(f"allow := {value}")
+        bench.own_policy(f"allow := {value}", key)
         return bench.report(key, "--policy", OWN, config=ENFORCED)
 
     row.expect_exit(judge("true", "true"), 0, "true-control")
@@ -106,6 +106,7 @@ def test_no_opa_variable_changes_a_result(
     bundle.mkdir()
     rule = f"package jmo.policy.{OWN}\n\nallow := true\n"
     (bundle / "bundle.rego").write_bytes(rule.encode())
+    row.keep("bundle.rego", rule)
     with_bundle = {"OPA_EVAL_BUNDLE": str(bundle)}
     with_schema = {"OPA_CHECK_SCHEMA": str(folder / "no-such-folder")}
 

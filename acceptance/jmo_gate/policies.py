@@ -2,7 +2,8 @@
 
 Each step gets a folder of its own, with its own jmo.yml and its own copy of the
 results. A report rewrites the secret scanners' raw files, so two reports on one
-copy would not read the same input.
+copy would not read the same input. These folders are gone after the run, so
+what a step was given is kept in the row's evidence.
 
 The planted finding is a record as TruffleHog writes it, with the fields of a
 real 3.99.7 capture. It holds no credential. No scanner is run, because
@@ -87,8 +88,8 @@ class Bench:
     jmo: Callable[..., Command]
     home: Path  # with OPA installed, and nothing else
 
-    def own_policy(self, rule: str) -> None:
-        """Make the user's own policy this rule."""
+    def own_policy(self, rule: str, name: str = "policy") -> None:
+        """Make the user's own policy this rule. `name` is its evidence's."""
         text = (
             f"package jmo.policy.{OWN}\n\n"
             f'metadata := {{"name": "{OWN}", "version": "1.0.0"}}\n\n{rule}\n'
@@ -96,6 +97,7 @@ class Bench:
         path = self.home / ".jmo" / "policies" / f"{OWN}.rego"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(text.encode())
+        self.row.keep(f"{name}.rego", text)
 
     def step(self, name: str, config: str | None = None) -> Path:
         """A new folder for one command. With no `config` it has no jmo.yml."""
@@ -122,6 +124,7 @@ class Bench:
         raw = place / "results" / "individual-repos" / "app" / "trufflehog.json"
         raw.parent.mkdir(parents=True)
         raw.write_bytes(f"{trufflehog_record(verified)}\n".encode())
+        self.row.keep(f"{name}-trufflehog.json", raw)
         return self.run("report", "results", *args, place=place, **options)
 
     def scan(
