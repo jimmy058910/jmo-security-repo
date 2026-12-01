@@ -1,0 +1,16 @@
+row = "J12.1799"
+problem = "strict-first-6.0.3"
+breaks = "A fix for #1799 that reverses each << list on every PyYAML, which suits 6.0.4 and breaks 6.0.3"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''    data = yaml.safe_load(text) or {}'''
+replace = '''
+    class Reversed(yaml.SafeLoader):
+        def flatten_mapping(self, node):
+            for key, value in node.value:
+                if key.tag == "tag:yaml.org,2002:merge" and value.id == "sequence":
+                    value.value.reverse()
+            super().flatten_mapping(node)
+
+    data = yaml.load(text, Loader=Reversed) or {}'''

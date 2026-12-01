@@ -1,5 +1,5 @@
 row = "J12.1799"
-problem = "strict-control"
+problem = "strict-control-6.0.4"
 breaks = "JMo does not apply `<<` at all"
 
 [[change]]

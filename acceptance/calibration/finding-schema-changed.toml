@@ -1,0 +1,9 @@
+row = "J10"
+problem = "schema-changed"
+status = "blocked"
+breaks = "The published schema of a finding is not the one the gate pins"
+
+[[change]]
+file = "docs/schemas/common_finding.v1.json"
+find = '''"title": "CommonFinding",'''
+replace = '''"title": "AnyFinding",'''

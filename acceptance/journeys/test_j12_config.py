@@ -8,8 +8,10 @@ gives the documented result when the config is right.
 Issues #1772 and #1803 say the mistake must be named, and leave open whether JMo
 exits 2 or only warns. They suggest 2. So each case has two problems:
 
-  -unnamed  the output does not name the mistake. This holds either way
-  -exit     the exit code is not 2. This holds only for the suggestion
+  -unnamed  no warning or error names the mistake. This holds either way
+  -exit     the exit code is not the one rows.toml chooses with `on_mistake`:
+            2 for "refuse", and for "warn" what the issue measured, since a
+            warning does not change the exit code
 """
 
 from __future__ import annotations
@@ -18,7 +20,13 @@ import os
 from pathlib import Path
 
 import pytest
-from jmo_gate.policies import ENFORCED, ZERO_SECRETS, Bench, expect_named
+from jmo_gate.policies import (
+    ENFORCED,
+    ZERO_SECRETS,
+    Bench,
+    decided_exit,
+    expect_named,
+)
 from jmo_gate.process import Command
 from jmo_gate.product import Run
 from jmo_gate.record import Blocked, RowRecord
@@ -58,8 +66,9 @@ MISSPELLED = {
     ),
 }
 
-# The PyYAML in which #1799 was measured.
-REVERSES = "6.0.4"
+# Where #1799 was measured: 6.0.3 follows YAML's rule, and 6.0.4 reverses it. A
+# fix that only undoes 6.0.4's order would reverse 6.0.3's.
+PYYAML = ("6.0.3", "6.0.4")
 ANCHORS = """\
 strict: &strict {fail_on_violation: true}
 loose: &loose {fail_on_violation: false}
@@ -88,53 +97,75 @@ MERGES = {
 }
 
 
-def expect_refused(row: RowRecord, done: Command, key: str, word: str) -> None:
-    row.expect_exit(done, 2, f"{key}-exit")
-    expect_named(row, done, word, f"{key}-unnamed")
-
-
 @pytest.mark.row("J12.1772")
-def test_a_misspelled_policy_key_is_named(row: RowRecord, bench: Bench) -> None:
+def test_a_misspelled_policy_key_is_named(
+    run: Run, row: RowRecord, bench: Bench
+) -> None:
+    expected = decided_exit(run.inputs.rows, row, warned=0)
     documented = bench.report("documented", config=DOCUMENTED)
     row.expect_exit(documented, 1, "documented-keys-control")
     for key, (config, word, by_name) in MISSPELLED.items():
         done = bench.report(key, *(ASKED if by_name else ()), config=config)
-        expect_refused(row, done, key, word)
+        row.expect_exit(done, expected, f"{key}-exit")
+        expect_named(row, done, word, f"{key}-unnamed", documented)
 
 
 @pytest.mark.row("J12.1774")
 def test_a_config_file_that_cannot_be_used_is_refused(
     row: RowRecord, bench: Bench
 ) -> None:
+    """`--config X` and `--config=X` are one option, so both are tried: a fix
+    that looks for the word `--config` on the command line misses the second."""
     given = bench.report("given", "--config", "jmo.yml", *ASKED, config=ENFORCED)
     row.expect_exit(given, 1, "given-control")
+    place = bench.step("equals")
+    (place / "settings.yml").write_bytes(ENFORCED.encode())
+    equals = bench.report("equals", "--config=settings.yml", *ASKED, place=place)
+    row.expect_exit(equals, 1, "equals-control")
+    default = bench.report("default", *ASKED, config=ENFORCED)
+    row.expect_exit(default, 1, "default-control")
     row.expect_exit(bench.report("none", *ASKED), 0, "no-config-control")
     row.expect_exit(bench.report("empty", *ASKED, config=""), 0, "empty-file-control")
 
-    absent = ("--config", "absent.yml")
-    done = bench.report("absent", *absent, *ASKED, config=ENFORCED)
-    expect_refused(row, done, "absent", "absent.yml")
-    done = bench.report("empty-option", "--config", "", *ASKED, config=ENFORCED)
-    expect_refused(row, done, "empty-option", "--config")
+    def refused(done: Command, key: str, word: str, control: Command = given) -> None:
+        row.expect_exit(done, 2, f"{key}-exit")
+        expect_named(row, done, word, f"{key}-unnamed", control)
+
+    absent = {"": ("--config", "absent.yml"), "-equals": ("--config=absent.yml",)}
+    empty = {"": ("--config", ""), "-equals": ("--config=",)}
+    for form in ("", "-equals"):
+        for name, option, word in (
+            ("absent", absent[form], "absent.yml"),
+            ("empty-option", empty[form], "--config"),
+        ):
+            key = f"{name}{form}"
+            done = bench.report(key, *option, *ASKED, config=ENFORCED)
+            refused(done, key, word)
     done = bench.report("list", *ASKED, config="- policy\n- fail_on_violation\n")
-    expect_refused(row, done, "list", "jmo.yml")
+    refused(done, "list", "jmo.yml")
 
     place = bench.step("dangling")
     (place / "jmo.yml").symlink_to("gone.yml")
-    done = bench.report("dangling", *ASKED, place=place)
-    expect_refused(row, done, "dangling", "jmo.yml")
+    refused(bench.report("dangling", *ASKED, place=place), "dangling", "jmo.yml")
 
     for command in ("scan", "ci"):
         control = bench.scan(command, f"{command}-control")
         row.expect_exit(control, 0, f"{command}-control")
-        done = bench.scan(command, command, *absent)
-        expect_refused(row, done, command, "absent.yml")
+        for form, option in absent.items():
+            key = f"{command}{form}"
+            refused(bench.scan(command, key, *option), key, "absent.yml", control)
 
     if os.geteuid() == 0:
         raise Blocked(
             "runs-as-root",
-            "root can read a folder with mode 000, so that case cannot be tried",
+            "root can read a file or a folder with mode 000, so those cases "
+            "cannot be tried",
         )
+    place = bench.step("unreadable", ENFORCED)
+    (place / "jmo.yml").chmod(0)
+    done = bench.report("unreadable", *ASKED, place=place)
+    refused(done, "unreadable", "jmo.yml", default)
+
     place = bench.step("locked")
     folder = place / "locked"
     folder.mkdir()
@@ -145,7 +176,7 @@ def test_a_config_file_that_cannot_be_used_is_refused(
         done = bench.report("locked", *option, *ASKED, place=place)
     finally:
         folder.chmod(0o700)  # or the gate could not remove it
-    expect_refused(row, done, "locked", "settings.yml")
+    refused(done, "locked", "settings.yml")
 
 
 @pytest.mark.row("J12.1799")
@@ -153,27 +184,35 @@ def test_the_earlier_mapping_in_a_merge_list_wins(
     run: Run, row: RowRecord, bench: Bench
 ) -> None:
     """The result must be the same with each PyYAML, so it is judged with the
-    one a user gets today and with the one that reverses the order."""
+    one a user gets today and with `PYYAML`. Each problem's key has the version,
+    so a failure that moves to another version has another signature."""
     installed = run.installed_pyyaml()
     row.keep("pyyaml-installed.txt", f"{installed}\n")
-    for version in sorted({installed, REVERSES}):
+    for version in sorted({installed, *PYYAML}):
         bin_dir: Path = run.install_with_pyyaml(version)
-        for key, (config, expected) in MERGES.items():
-            name = f"{key}-{version}"
-            done = bench.report(name, *ASKED, config=config, bin_dir=bin_dir)
+        for name, (config, expected) in MERGES.items():
+            key = f"{name}-{version}"
+            done = bench.report(key, *ASKED, config=config, bin_dir=bin_dir)
             row.expect_exit(done, expected, key)
 
 
 @pytest.mark.row("J12.1803")
-def test_a_repeated_fail_on_is_named(row: RowRecord, bench: Bench) -> None:
-    """The planted secret is HIGH, so LOW fails on it and CRITICAL does not."""
-    for level, expected in (("LOW", 1), ("CRITICAL", 0)):
+def test_a_repeated_fail_on_is_named(run: Run, row: RowRecord, bench: Bench) -> None:
+    """The planted secret is HIGH, so LOW fails on it and CRITICAL does not. The
+    issue measured that the last `fail_on` is used, which is what a warning
+    would leave."""
+    codes = {"LOW": 1, "CRITICAL": 0}
+    controls = {}
+    for level, code in codes.items():
         done = bench.report(level, config=f"fail_on: {level}\n", verified=False)
-        row.expect_exit(done, expected, f"{level.lower()}-control")
-    for key, first, second in (
+        row.expect_exit(done, code, f"{level.lower()}-control")
+        controls[level] = done
+    for key, first, last in (
         ("loosened", "LOW", "CRITICAL"),
         ("tightened", "CRITICAL", "LOW"),
     ):
-        config = f"fail_on: {first}\nfail_on: {second}\n"
+        config = f"fail_on: {first}\nfail_on: {last}\n"
         done = bench.report(key, config=config, verified=False)
-        expect_refused(row, done, key, "fail_on")
+        expected = decided_exit(run.inputs.rows, row, warned=codes[last])
+        row.expect_exit(done, expected, f"{key}-exit")
+        expect_named(row, done, "fail_on", f"{key}-unnamed", controls[last])

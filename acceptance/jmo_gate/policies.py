@@ -15,12 +15,14 @@ from __future__ import annotations
 import json
 import re
 import shlex
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import NamedTuple
 
 from .process import Command
 from .record import RowRecord
+from .scorecard import Row
 
 ZERO_SECRETS = "zero-secrets"
 # A policy of the user's own, which docs/POLICY_AS_CODE.md says goes in
@@ -50,17 +52,41 @@ def trufflehog_record(verified: bool) -> str:
     )
 
 
-def said(command: Command) -> list[str]:
+# A plain line that is a warning or an error, such as argparse's. It must start
+# the line: a traceback's frames are indented, and name their exception first.
+_PLAIN = re.compile(r"^(?:[\w./ -]+: )?(?:error|warning):|^(?:ERROR|WARN|WARNING)\b")
+
+
+class Line(NamedTuple):
+    text: str
+    complains: bool  # whether it is a warning or an error
+
+
+def said(command: Command) -> list[Line]:
     """What a command printed, one message each. JMo logs JSON lines by default,
     which escape some characters, so those lines are read and not searched."""
     lines = []
     for line in (command.stdout + "\n" + command.stderr).splitlines():
         try:
             entry = json.loads(line)
-            lines.append(f"{entry['level']}: {entry['msg']}")
+            level, text = str(entry["level"]).upper(), str(entry["msg"])
+            complains = level in ("WARN", "WARNING", "ERROR", "CRITICAL")
+            lines.append(Line(text, complains))
         except (ValueError, LookupError, TypeError):
-            lines.append(line)
+            lines.append(Line(line, _PLAIN.match(line) is not None))
     return lines
+
+
+def complaints(command: Command, control: Command | None = None) -> list[str]:
+    """Its warnings and errors, without any that `control` gave too. Those are
+    routine: an enforced policy that fails says `fail_on_violation=True` in an
+    error, so a key of that name must be named by some other line."""
+    routine = {line.text for line in said(control)} if control else set()
+    return [
+        line.text
+        for line in said(command)
+        if line.complains and line.text not in routine
+    ]
 
 
 def names(text: str, word: str) -> bool:
@@ -69,14 +95,29 @@ def names(text: str, word: str) -> bool:
     return re.search(found, text, re.IGNORECASE) is not None
 
 
-def expect_named(row: RowRecord, command: Command, word: str, key: str) -> None:
-    if not any(names(line, word) for line in said(command)):
+def expect_named(
+    row: RowRecord,
+    command: Command,
+    word: str,
+    key: str,
+    control: Command | None = None,
+) -> None:
+    """A warning or an error must name `word`, and one that `control` did not
+    give: see `complaints`."""
+    if not any(names(text, word) for text in complaints(command, control)):
         row.problem(
             key,
-            f"{key}: `{shlex.join(command.argv)}` does not name {word}",
+            f"{key}: no warning or error of `{shlex.join(command.argv)}` names {word}",
             detail=word,
             command=command,
         )
+
+
+def decided_exit(rows: Iterable[Row], row: RowRecord, warned: int) -> int:
+    """The exit code for a mistake whose outcome is not decided yet, by the row's
+    `on_mistake` in rows.toml. `warned` is the code if JMo only warns."""
+    (choice,) = [one.on_mistake for one in rows if one.id == row.row_id]
+    return {"refuse": 2, "warn": warned}[choice]
 
 
 @dataclass(frozen=True)

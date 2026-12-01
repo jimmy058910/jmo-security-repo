@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import ACCEPTANCE, git
 from jmo_gate import GateFault, calibrate, inputs, keys, process, repository, scorecard
-from jmo_gate.policies import names, said
+from jmo_gate.policies import complaints, decided_exit, names, said
 from jmo_gate.process import Command, inherited
 from jmo_gate.product import Context, Run, Tools
 from jmo_gate.record import Blocked, Problem, RowRecord, error_line, signature
@@ -142,12 +142,71 @@ def test_jmos_log_lines_are_read_before_a_name_is_looked_for() -> None:
     log = json.dumps({"level": "ERROR", "msg": "unknown key \u201cfail_on\u201d"})
     assert "\\u201cfail_on" in log
     lines = said(Command(("jmo",), "/w", 2, "plain text\n", f"{log}\n"))
-    assert "plain text" in lines and "ERROR: unknown key \u201cfail_on\u201d" in lines
-    assert any(names(line, "fail_on") for line in lines)
+    assert ("plain text", False) in lines
+    assert ("unknown key \u201cfail_on\u201d", True) in lines
+    assert any(names(line.text, "fail_on") for line in lines)
     assert not names("fail_on_violation=True", "fail_on")
     assert not names("--fail-on-violation", "fail-on")
     assert not names("default_policies", "default_policy")
     assert names("--config was given no file", "--config")
+
+
+def printed(*lines: str) -> Command:
+    return Command(("jmo",), "/w", 2, "", "\n".join(lines) + "\n")
+
+
+@pytest.mark.parametrize(
+    ("line", "complains"),
+    [
+        ('{"level": "ERROR", "msg": "x"}', True),
+        ('{"level": "WARN", "msg": "x"}', True),
+        ('{"level": "WARNING", "msg": "x"}', True),
+        ('{"level": "INFO", "msg": "ERROR: an INFO line that says ERROR"}', False),
+        ('{"level": "INFO", "msg": "error: the same"}', False),
+        ("jmo report: error: argument --config: expected one argument", True),
+        ("error: unknown tool 'x'", True),
+        ("ERROR  Policy not found: x", True),
+        ("PermissionError: [Errno 13] Permission denied: 'jmo.yml'", False),
+        ('    _log(args, "ERROR", "jmo.yml is missing")', False),
+        ("no error: all is well", False),
+    ],
+)
+def test_only_a_warning_or_an_error_is_a_complaint(line: str, complains: bool) -> None:
+    """Not a lower level that has the word, and not a traceback, whose frames
+    quote the source and whose last line names the file that failed."""
+    assert bool(complaints(printed(line))) is complains
+
+
+def test_a_line_the_control_gave_too_is_not_a_complaint() -> None:
+    """Measured: a JMo that silently honours `fail_on_violation` in the wrong
+    place says this in an error, as it does when the key is in the right one."""
+    routine = '{"level": "ERROR", "msg": "Exiting due to fail_on_violation=True"}'
+    named = '{"level": "ERROR", "msg": "\'fail_on_violation\' is not a setting"}'
+    control = printed(routine)
+    assert complaints(printed(routine)) and not complaints(printed(routine), control)
+    assert complaints(printed(routine, named), control) == [
+        "'fail_on_violation' is not a setting"
+    ]
+
+
+def test_one_setting_decides_the_exit_code_of_each_undecided_row(
+    tmp_path: Path,
+) -> None:
+    rows = scorecard.load_rows()
+    undecided = {row.id: row.on_mistake for row in rows if row.on_mistake}
+    assert undecided == dict.fromkeys(("J12.1772", "J12.1773", "J12.1803"), "refuse")
+
+    text = (ACCEPTANCE / "rows.toml").read_text()
+    changed = tmp_path / "rows.toml"
+    changed.write_text(text.replace('on_mistake = "refuse"', 'on_mistake = "warn"'))
+    warn = scorecard.load_rows(changed)
+    record = RowRecord("J12.1803", tmp_path / "evidence", tmp_path)
+    assert decided_exit(rows, record, warned=1) == 2
+    assert decided_exit(warn, record, warned=1) == 1
+
+    changed.write_text(text.replace('on_mistake = "refuse"', 'on_mistake = "ignore"'))
+    with pytest.raises(GateFault, match="ignore"):
+        scorecard.load_rows(changed)
 
 
 # --- what a row needs -------------------------------------------------------------------
@@ -502,6 +561,24 @@ def test_a_version_that_expects_blocked_is_not_caught_by_a_failure() -> None:
     assert not caught([], "fail", ["scanner-missing"])
     assert not caught([], "blocked", ["no-wheel"])
     assert not caught([], "pass", [])
+
+
+def test_a_partial_fix_must_leave_exactly_the_problems_it_names() -> None:
+    leaves = ("equals-exit", "equals-unnamed")
+    broken = calibrate.Broken("b", "J12.1774", leaves[0], "", [], leaves=leaves)
+    before = ["absent-exit", *leaves]
+
+    def caught(before: list[str], status: str, after: list[str]) -> bool:
+        now = {"status": status, "problems": after, "reason": "why"}
+        return calibrate.decide(broken, {"problems": before}, now)[0]
+
+    assert caught(before, "fail", list(leaves))
+    assert not caught(before, "pass", [])  # the row is green on a partial fix
+    assert not caught(before, "fail", before)  # it fixed nothing
+    assert not caught(before, "fail", [leaves[0]])  # it fixed more
+    assert not caught(before, "fail", [*leaves, "given-control"])  # and broke more
+    assert not caught(list(leaves), "fail", list(leaves))  # nothing else was red
+    assert not caught([], "fail", list(leaves))  # the issue is already fixed
 
 
 def test_a_change_that_no_longer_matches_is_refused(tmp_path: Path) -> None:

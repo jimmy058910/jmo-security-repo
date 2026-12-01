@@ -1,0 +1,13 @@
+row = "J12.1774"
+problem = "default-control"
+breaks = "jmo.yml is read only when --config names it"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''    if not path:'''
+replace = '''
+    import sys
+
+    if path == "jmo.yml" and "--config" not in sys.argv:
+        return Config()
+    if not path:'''

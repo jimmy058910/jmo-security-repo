@@ -27,6 +27,12 @@ PIN_KEYS = {"commit", "url", "files"}
 # https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json
 SARIF_SCHEMA = "schemas/sarif-2.1.0.json"
 SARIF_SHA256 = "c3b4bb2d6093897483348925aaa73af03b3e3f4bd4ca38cef26dcb4212a2682e"
+# docs/schemas/common_finding.v1.json, as reviewed. J10 uses the candidate's copy
+# only when it has this hash, so the candidate cannot choose its own schema. When
+# the schema changes, review the change and then update this.
+FINDING_SCHEMA_SHA256 = (
+    "a05467e1bb37a93dc625b963e56f252b1a8b24044f06e0e1c6fff9687fedc46e"
+)
 
 
 @dataclass(frozen=True)

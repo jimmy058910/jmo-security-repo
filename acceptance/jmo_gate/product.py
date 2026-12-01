@@ -39,8 +39,9 @@ TOOLS = {
     "opengrep": "--version",
     "opa": "version",
 }
-# Where J01, J02 and J10 take what they expect. These files are read before the
-# build, because the candidate's `setup.py` runs in the folder that holds them.
+# Where J01 and J02 take what they expect, and the schema J10 uses if it has the
+# pinned hash. They are read before the build, because the candidate's `setup.py`
+# runs in the folder that holds them.
 FINDING_SCHEMA = "docs/schemas/common_finding.v1.json"
 DECLARED = ("pyproject.toml", "versions.yaml", FINDING_SCHEMA)
 _VERSION = re.compile(r"\d+\.\d+\.\d+")

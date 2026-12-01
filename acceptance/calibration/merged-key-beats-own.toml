@@ -1,0 +1,15 @@
+row = "J12.1799"
+problem = "own-key-control-6.0.4"
+breaks = "A key that << brings in replaces the mapping's own"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''    data = yaml.safe_load(text) or {}'''
+replace = '''
+    class MergedLast(yaml.SafeLoader):
+        def flatten_mapping(self, node):
+            own = [p for p in node.value if p[0].tag != "tag:yaml.org,2002:merge"]
+            super().flatten_mapping(node)
+            node.value = own + [p for p in node.value if p not in own]
+
+    data = yaml.load(text, Loader=MergedLast) or {}'''

@@ -11,7 +11,10 @@ workflow. Exit 1 has other causes, so the same scan is also run with the tool
 installed, and must exit 0.
 
 On a project the built-in checks do read, only what the scan says is judged: the
-missing tool's row, and its name in the output.
+missing tool's row, and its name. docs/TOOLS.md says that the line of such a
+partial target "names what failed". So one line must name the target and the
+tool. The line that says which tools were requested names no target. The
+documents give no log level, so none is required.
 
 This row needs the scanners to be missing. If this host has one in /usr/bin or
 /bin, where `jmo` would find it, the row is `blocked`.
@@ -24,7 +27,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from jmo_gate.policies import expect_named
+from jmo_gate.policies import names, said
 from jmo_gate.process import Command
 from jmo_gate.product import Run
 from jmo_gate.record import RowRecord
@@ -58,8 +61,9 @@ def test_a_missing_tool_is_visible(
         (place / "project" / "Dockerfile").write_bytes(b"FROM scratch\n")
         return place
 
-    def expect_recorded(place: Path, command: Command) -> None:
-        """zizmor is missing, and the scan says so in its record and its output."""
+    def expect_recorded(place: Path, command: Command, *beside: str) -> None:
+        """zizmor is missing, and the scan says so in its record, and in a line
+        of its output that also has the words in `beside`."""
         key = place.name
         metadata = place / "results" / ".scan_metadata.json"
         row.keep(f"{key}-scan-metadata.json", metadata)
@@ -73,7 +77,14 @@ def test_a_missing_tool_is_visible(
                 detail=got,
                 command=command,
             )
-        expect_named(row, command, "zizmor", f"{key}-unnamed")
+        words = ("zizmor", *beside)
+        if not any(all(names(one.text, w) for w in words) for one in said(command)):
+            row.problem(
+                f"{key}-unnamed",
+                f"{key}: no line of the scan's output names {' and '.join(words)}",
+                detail=list(words),
+                command=command,
+            )
 
     scans = {
         "named": ("scan", "--repo", "project", "--tools", "zizmor"),
@@ -90,7 +101,7 @@ def test_a_missing_tool_is_visible(
     (place / "project" / "app.ts").write_bytes(b"export const answer = 42;\n")
     args = ("scan", "--repo", "project", "--tools", "zizmor,jmo-native")
     done = jmo(*args, *OUTPUT, cwd=place, home=folder / "empty-home")
-    expect_recorded(place, done)
+    expect_recorded(place, done, "project")  # the target's name
 
     run.need_tool("zizmor")
     control = jmo(*scans["named"], *OUTPUT, cwd=project("control"), home=run.tools.home)
