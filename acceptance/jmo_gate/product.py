@@ -14,6 +14,7 @@ import hashlib
 import os
 import re
 import shutil
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -22,23 +23,21 @@ from typing import Any
 
 import yaml
 
-from . import keys
+from . import GateFault, keys
 from .inputs import Inputs
-from .process import CALLER, NETWORK, Command, inherited, run
+from .process import CALLER, NETWORK, SYSTEM, WINDOWS, Command, inherited, run
+from .promised import HOST_TOOLS, PROGRAMS
 from .record import Blocked, Problem, RowRecord, error_line, signature
 from .repository import Commit, UnsafeTree, export
 
 PYTHON = "3.12"
 
-# The light set, and how each tool is asked for its own version.
-TOOLS = {
-    "zizmor": "--version",
-    "gitleaks": "version",
-    "shellcheck": "--version",
-    "hadolint": "--version",
-    "opengrep": "--version",
-    "opa": "version",
-}
+# Where a Linux host keeps its own programs.
+HOST_FOLDERS = ("/usr/bin", "/bin")
+# The light set that J02 installs.
+TOOLS = ("zizmor", "gitleaks", "shellcheck", "hadolint", "opengrep", "opa")
+# Where a virtual environment keeps its programs, and what they end in.
+SCRIPTS, EXE = ("Scripts", ".exe") if WINDOWS else ("bin", "")
 # Where J01 and J02 take what they expect, and the schema J10 uses if it has the
 # pinned hash. They are read before the build, because the candidate's `setup.py`
 # runs in the folder that holds them.
@@ -61,6 +60,7 @@ class Context:
     keys: str
     started: str
     selected: list[str]
+    runners: list[str] = field(default_factory=list)  # see scorecard.RUNNERS
 
 
 @dataclass
@@ -120,26 +120,97 @@ class Run:
         caller's PATH is left out: a scanner on it would stand in for one JMo
         did not install. `bin_dir` holds another install of `jmo`."""
         home.mkdir(parents=True, exist_ok=True)
-        return inherited(NETWORK) | {
+        path = os.pathsep.join([str(bin_dir or self.bin), self.host_path])
+        env = inherited((*NETWORK, *SYSTEM)) | {
             "HOME": str(home),
             "USERPROFILE": str(home),
             "LANG": "C.UTF-8",
-            "PATH": f"{bin_dir or self.bin}:/usr/bin:/bin",
+            "PATH": path,
             "TMPDIR": str(self.tmp),
         }
+        if WINDOWS:
+            for name, folder in (("APPDATA", "Roaming"), ("LOCALAPPDATA", "Local")):
+                place = home / "AppData" / folder
+                place.mkdir(parents=True, exist_ok=True)
+                env[name] = str(place)
+            env |= {"TEMP": str(self.tmp), "TMP": str(self.tmp)}
+        return env
 
-    def need_absent(self, *tools: str) -> None:
-        """Raise `Blocked` if this host has one of these tools where `jmo` can
-        see it: a row about a missing tool could not be tried then."""
-        path = self.env(self.work / "home")["PATH"]
-        found = sorted(tool for tool in tools if shutil.which(tool, path=path))
-        if found:
-            raise Blocked(
-                "tool-on-host",
-                f"this host has {', '.join(found)} in /usr/bin or /bin, so it "
-                "cannot be missing here",
-                detail=found,
+    def clean_profile(self, home: Path) -> dict[str, str]:
+        """A machine with uv and nothing it has installed: no Python, no cache
+        and no tool. uv's folders are its usual ones, in this new profile."""
+        uv = shutil.which("uv")
+        if uv is None:
+            raise GateFault("uv is not on PATH")
+        # uv alone, in a folder of its own. Measured: the folder it was in had a
+        # ShellCheck too, and the clean machine's scan ran that.
+        only_uv = self.work / "uv-only" / f"uv{EXE}"
+        if not only_uv.exists():
+            only_uv.parent.mkdir()
+            if WINDOWS:
+                shutil.copyfile(uv, only_uv)
+            else:
+                only_uv.symlink_to(uv)
+        bin_dir = home / ".local" / "bin"
+        env = self.env(home, bin_dir)
+        data = Path(env["APPDATA"]) if WINDOWS else home / ".local" / "share"
+        cache = Path(env["LOCALAPPDATA"]) if WINDOWS else home / ".cache"
+        return env | {
+            "PATH": os.pathsep.join([env["PATH"], str(only_uv.parent)]),
+            "UV_TOOL_BIN_DIR": str(bin_dir),
+            "UV_TOOL_DIR": str(data / "uv" / "tools"),
+            "UV_PYTHON_INSTALL_DIR": str(data / "uv" / "python"),
+            "UV_CACHE_DIR": str(cache / "uv" / "cache"),
+            "UV_PYTHON_PREFERENCE": "only-managed",
+            "UV_NO_CONFIG": "1",
+            "UV_NO_PROGRESS": "1",
+        }
+
+    @cached_property
+    def host_path(self) -> str:
+        """The host's own programs, as a PATH, without any tool JMo installs.
+
+        A tool the host has stands in for the one JMo would install. Measured:
+        with ShellCheck 0.9.0 on the PATH, which GitHub's Ubuntu image has,
+        `jmo tools install shellcheck` installs nothing. On Linux this is a
+        folder of links to /usr/bin and /bin. On Windows it is the system's own
+        folders, and git's."""
+        if WINDOWS:
+            root = Path(os.environ["SYSTEMROOT"])
+            system = root / "System32"
+            folders = [system, root, system / "WindowsPowerShell" / "v1.0"]
+            git = shutil.which("git")
+            return os.pathsep.join(
+                map(str, [*folders, *([Path(git).parent] if git else [])])
             )
+        view = self.work / "host-bin"
+        view.mkdir()
+        for folder in HOST_FOLDERS:
+            for entry in os.scandir(folder):
+                link = view / entry.name
+                if entry.name not in HOST_TOOLS and not link.is_symlink():
+                    link.symlink_to(entry.path)
+        return str(view)
+
+    def need_platform(self, platform: str, name: str) -> None:
+        if not sys.platform.startswith(platform):
+            raise Blocked(
+                "wrong-host",
+                f"this row needs {name}, and this host is {sys.platform}",
+                detail={"needs": platform},
+            )
+
+    def source_copy(self, target: Path) -> Path:
+        """The commit's files once more, which no build has run in."""
+        commit = Commit(
+            self.context.git_dir, self.context.commit, self.context.commit_time
+        )
+        try:
+            export(commit, target, self.work)
+        except UnsafeTree as exc:
+            text = f"needs the commit's files (J01): {exc}"
+            raise Blocked("no-source", text, detail=str(exc)) from exc
+        return target
 
     @cached_property
     def build(self) -> Build:
@@ -201,7 +272,7 @@ class Run:
             "the wheel does not install",
         ):
             return build
-        if not (self.bin / "jmo").exists():
+        if not (self.bin / f"jmo{EXE}").exists():
             text = "the installed wheel has no `jmo` command"
             build.problem = Problem("no-jmo-command", text, None, build.commands[-1])
         return build
@@ -220,7 +291,8 @@ class Run:
 
     def product_python(self, code: str) -> Command:
         """Ask the Python that JMo is installed in, from outside any checkout."""
-        python = self.work / "uv-tools" / "jmo-security" / "bin" / "python"
+        tool = self.work / "uv-tools" / "jmo-security"
+        python = tool / SCRIPTS / f"python{EXE}"
         return run(
             [str(python), "-I", "-c", code],
             cwd=self.work,
@@ -240,30 +312,52 @@ class Run:
             pass
         return None
 
-    @cached_property
-    def tools(self) -> Tools:
+    def _install(self, name: str, *named: str, timeout: float) -> Tools:
+        """Install these tools, or all of them, in a home folder of their own."""
         self.need_jmo()
-        home = self.work / "tools-home"
+        home = self.work / f"{name}-home"
         env = self.env(home)
         install = run(
-            ["jmo", "tools", "install", "--yes", *TOOLS],
-            cwd=self.folder("tools"),
+            ["jmo", "tools", "install", "--yes", *named],
+            cwd=self.folder(name),
             env=env,
-            timeout=600,
+            timeout=timeout,
             scratch=self.tmp,
         )
         versions = {}
-        for tool, ask in TOOLS.items():
-            # The file JMo installed, never one found on PATH.
+        for tool in named or PROGRAMS:
+            # The file JMo installed, where docs/TOOLS.md says it goes, and
+            # never one found on PATH.
             binary = home / ".jmo" / "bin" / tool
+            if tool == "checkov":
+                binary = home / ".jmo" / "tools" / "venvs" / tool / SCRIPTS / tool
             if not binary.is_file():
                 continue
             said = run(
-                [str(binary), ask], cwd=home, env=env, timeout=60, scratch=self.tmp
+                [str(binary), PROGRAMS[tool]],
+                cwd=home,
+                env=env,
+                timeout=120,
+                scratch=self.tmp,
             )
-            match = _VERSION.search(said.stdout + said.stderr)
-            versions[tool] = match.group() if match and said.exit_code == 0 else "none"
+            versions[tool] = said_version(said)
         return Tools(home, install, versions)
+
+    @cached_property
+    def tools(self) -> Tools:
+        return self._install("tools", *TOOLS, timeout=600)
+
+    @cached_property
+    def full_tools(self) -> Tools:
+        """Every tool, as `jmo tools install` installs them. ZAP is asked by the
+        name of its jar, because to run it needs Java, and docs/TOOLS.md says
+        JMo does not install that."""
+        tools = self._install("full", timeout=1800)
+        jars = sorted((tools.home / ".jmo" / "bin" / "zap").glob("zap-*.jar"))
+        if jars:
+            match = _VERSION.search(jars[0].name)
+            tools.versions["zap"] = match.group() if match else "none"
+        return tools
 
     def need_tool(self, tool: str) -> str:
         """The version of a tool JMo installed. Raise `Blocked` without one."""
@@ -338,8 +432,27 @@ class Run:
                 "import platform as p; print(p.python_version())"
             )
             python = said.stdout.strip() or python
-        tools = self.tools.versions if "tools" in self.__dict__ else {}
+        tools: dict[str, str] = {}
+        for name in ("tools", "full_tools"):
+            if name in self.__dict__:
+                tools |= self.__dict__[name].versions
         return {"python": python, "tools": dict(sorted(tools.items()))}
+
+
+def said_version(said: Command) -> str:
+    """The version a tool gives for itself, or "none" if it gives none."""
+    match = _VERSION.search(said.stdout + said.stderr)
+    return match.group() if match and said.exit_code == 0 else "none"
+
+
+def declared_yara(build: Build) -> str | None:
+    """The version of YARA-X that pyproject.toml's `yara` extra pins."""
+    declared = tomllib.loads(build.committed["pyproject.toml"])
+    for need in declared["project"]["optional-dependencies"]["yara"]:
+        name, _, version = str(need).replace(" ", "").partition("==")
+        if name == "yara-x" and version:
+            return version
+    return None
 
 
 def declared_version(build: Build) -> str:

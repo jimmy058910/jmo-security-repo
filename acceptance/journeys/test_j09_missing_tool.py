@@ -16,8 +16,8 @@ partial target "names what failed". So one line must name the target and the
 tool. The line that says which tools were requested names no target. The
 documents give no log level, so none is required.
 
-This row needs the scanners to be missing. If this host has one in /usr/bin or
-/bin, where `jmo` would find it, the row is `blocked`.
+This row needs the scanners to be missing. `jmo` cannot see any the host has:
+see `Run.host_path`.
 """
 
 from __future__ import annotations
@@ -32,9 +32,6 @@ from jmo_gate.process import Command
 from jmo_gate.product import Run
 from jmo_gate.record import RowRecord
 
-# The scanners README.md lists that could be on a host and read this project.
-SCANNERS = ("trufflehog", "gitleaks", "opengrep", "syft", "trivy", "osv-scanner")
-SCANNERS += ("checkov", "hadolint", "zizmor")
 WORKFLOW = """\
 on: push
 permissions: {}
@@ -51,8 +48,6 @@ OUTPUT = ("--results-dir", "results", "--no-store-history")
 def test_a_missing_tool_is_visible(
     run: Run, row: RowRecord, folder: Path, jmo: Callable[..., Command]
 ) -> None:
-    run.need_absent(*SCANNERS)
-
     def project(name: str) -> Path:
         place = folder / name
         workflows = place / "project" / ".github" / "workflows"

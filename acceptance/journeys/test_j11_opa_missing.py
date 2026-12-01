@@ -11,8 +11,7 @@ Both homes have a ~/.jmo/bin, so OPA is the only difference.
 The same document, Troubleshooting, says the error is "OPA binary not found". JMo
 words it differently, but both name OPA, so an error or a warning must name it.
 
-If this host has OPA in /usr/bin or /bin, where `jmo` would find it, the row is
-`blocked`.
+`jmo` cannot see an OPA the host has: see `Run.host_path`.
 """
 
 from __future__ import annotations
@@ -31,8 +30,6 @@ from jmo_gate.record import RowRecord
 def test_an_enforced_policy_without_opa_exits_2(
     run: Run, row: RowRecord, folder: Path, jmo: Callable[..., Command]
 ) -> None:
-    run.need_absent("opa")
-
     def judge(bench: Bench, expected: int, key: str) -> None:
         config = f"{ENFORCED}  default_policies: [{ZERO_SECRETS}]\n"
         report = bench.report(f"report-{key}", config=config, verified=False)

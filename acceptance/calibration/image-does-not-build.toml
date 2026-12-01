@@ -1,0 +1,15 @@
+row = "J13"
+problem = "image-build"
+breaks = "A step of the Dockerfile fails"
+
+[[change]]
+file = "Dockerfile"
+find = '''
+
+WORKDIR /scan
+'''
+replace = '''
+
+RUN false
+WORKDIR /scan
+'''

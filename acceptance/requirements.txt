@@ -1,6 +1,7 @@
 # The gate's own Python packages, every one pinned. They never enter the
 # environment JMo is installed in, and they are not part of uv.lock.
 attrs==26.1.0
+colorama==0.4.6 ; sys_platform == "win32"
 iniconfig==2.3.1
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1

@@ -30,6 +30,8 @@ _VOLATILE = (
         "<time>",
     ),
     # An absolute path keeps only its last name: the folders hold the run's own.
+    # Windows first, or its drive would be left in front.
+    (re.compile(r"(?<!\w)[A-Za-z]:[\\/]+(?:[^\s\\/'\"`:]+[\\/]+)*"), "<dir>/"),
     (re.compile(r"(?<![\w.<>])/(?:[^\s/'\"`:]+/)+"), "<dir>/"),
     (re.compile(r"\.?\btmp[-_]?[A-Za-z0-9_]{6,}"), "<tmp>"),
     (re.compile(r"\b0x[0-9a-fA-F]+\b"), "<address>"),

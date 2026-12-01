@@ -12,6 +12,7 @@ from collections.abc import Callable
 import pytest
 from jmo_gate.process import Command
 from jmo_gate.product import TOOLS, Run
+from jmo_gate.promised import expect_pinned
 from jmo_gate.record import RowRecord
 
 
@@ -23,20 +24,7 @@ def test_the_light_set_installs_at_its_pinned_versions(
     row.ran(tools.install)
     row.expect_exit(tools.install, 0, "install-exit")
 
-    pins = {tool: run.pinned(tool) for tool in TOOLS}
-    for tool, pin in pins.items():
-        got = tools.versions.get(tool)
-        detail = {"tool": tool, "expected": pin, "got": got}
-        if pin is None:
-            row.problem("no-pin", f"versions.yaml does not pin {tool}", detail=detail)
-        elif got is None:
-            row.problem("not-installed", f"{tool} was not installed", detail=detail)
-        elif got != pin:
-            row.problem(
-                "wrong-version",
-                f"{tool} is {got}, and versions.yaml pins {pin}",
-                detail=detail,
-            )
+    expect_pinned(row, {tool: run.pinned(tool) for tool in TOOLS}, tools.versions)
 
     check = jmo("tools", "check", "--json", *TOOLS, home=tools.home)
     if not row.expect_exit(check, 0, "check-exit"):

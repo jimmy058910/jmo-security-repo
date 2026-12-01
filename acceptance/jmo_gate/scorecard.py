@@ -30,7 +30,9 @@ ROW_KEYS = (
     "evidence",
     "issues",
 )
-NOT_HERE = {"runner": "runs on a GitHub runner, not in this gate"}
+# The kinds of host that `--runner` can name. A row's `where` is one of these, or
+# "local" when any host can decide it.
+RUNNERS = ("linux", "docker", "windows")
 LEFT_OUT = "left out by --rows"
 ON_MISTAKE = ("", "refuse", "warn")
 
@@ -61,7 +63,7 @@ def load_rows(path: Path = ACCEPTANCE / "rows.toml") -> list[Row]:
     except (OSError, ValueError, LookupError, TypeError) as exc:
         raise GateFault(f"{path.name} cannot be read: {exc}") from exc
     ids = [row.id for row in rows]
-    unknown = {row.where for row in rows} - {"local", *NOT_HERE}
+    unknown = {row.where for row in rows} - {"local", *RUNNERS}
     unknown |= {row.on_mistake for row in rows} - set(ON_MISTAKE)
     if not ids or len(set(ids)) != len(ids) or unknown:
         raise GateFault(
@@ -71,13 +73,29 @@ def load_rows(path: Path = ACCEPTANCE / "rows.toml") -> list[Row]:
     return rows
 
 
-def local_ids(rows: Iterable[Row]) -> list[str]:
-    return [row.id for row in rows if row.where == "local"]
+def ids_here(rows: Iterable[Row], runners: Iterable[str] = ()) -> list[str]:
+    """The rows a host can decide: the local ones, and those of its kinds."""
+    kinds = {"local", *runners}
+    return [row.id for row in rows if row.where in kinds]
 
 
-def select(rows: list[Row], asked: str | None) -> list[str]:
+def runner_kinds(asked: str | None) -> list[str]:
+    """What `--runner` says this host is. No `--runner` means a local host."""
+    if asked is None:
+        return []
+    kinds = [kind.strip() for kind in asked.split(",")]
+    unknown = [kind for kind in kinds if kind not in RUNNERS]
+    if unknown:
+        raise GateFault(
+            f"--runner: no such kind: {', '.join(map(repr, unknown))}. "
+            f"The kinds are {', '.join(RUNNERS)}"
+        )
+    return kinds
+
+
+def select(rows: list[Row], asked: str | None, runners: Iterable[str]) -> list[str]:
     """The ids of the rows this run decides, in the list's order."""
-    here = local_ids(rows)
+    here = ids_here(rows, runners)
     if asked is None:
         return here
     names = [name.strip() for name in asked.split(",")]
@@ -87,18 +105,29 @@ def select(rows: list[Row], asked: str | None) -> list[str]:
     chosen = [row_id for row_id in here if row_id in names]
     if not chosen:
         # Nothing would run, and a run of nothing must not read as a pass.
-        raise GateFault(f"--rows {asked}: this gate runs none of these rows")
+        kinds = {row.where for row in rows if row.id in names}
+        raise GateFault(
+            f"--rows {asked}: this host runs none of these rows. They need "
+            f"--runner {','.join(sorted(kinds))}"
+        )
     return chosen
 
 
 def compose(
-    rows: list[Row], outcomes: Mapping[str, Outcome], about: Mapping[str, Any]
+    rows: list[Row],
+    outcomes: Mapping[str, Outcome],
+    about: Mapping[str, Any],
+    runners: Iterable[str] = (),
 ) -> dict[str, Any]:
+    here = ids_here(rows, runners)
     cards = []
     for row in rows:
-        done = outcomes.get(row.id) or Outcome(
-            "not_run", (), None, NOT_HERE.get(row.where, LEFT_OUT), ""
+        why = (
+            LEFT_OUT
+            if row.id in here
+            else f"needs a GitHub runner of the kind {row.where}: see --runner"
         )
+        done = outcomes.get(row.id) or Outcome("not_run", (), None, why, "")
         cards.append(
             {
                 "id": row.id,

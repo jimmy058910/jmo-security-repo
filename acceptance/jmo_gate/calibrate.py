@@ -1,6 +1,6 @@
 """Check that the gate can see a broken JMo.
 
-    ./gate-calibrate --repo CLONE --commit COMMIT --out FOLDER
+    ./gate-calibrate --repo CLONE --commit COMMIT --out FOLDER [--runner linux]
 
 calibration/ holds deliberately broken versions: each is a small change to
 JMo's source, the row that must go red, and the problem that row must report.
@@ -21,8 +21,13 @@ green. It lists in `leaves` every problem it must leave, and the unbroken commit
 must have those and others. It is caught only when the row is left with exactly
 those. Remove it when the issue is fixed: there is then nothing left to fix.
 
-Exit 0: every broken version was caught. 1: at least one was not. 2: it could
-not be decided, for one because a change no longer matches the source.
+A row that needs a runner is judged only with `--runner KIND`, as in the gate.
+Without it, its versions are listed as not judged and never as caught. Their
+changes are still checked against the source.
+
+Exit 0: every broken version that was judged was caught. 1: at least one was not.
+2: it could not be decided, for one because a change no longer matches the
+source.
 """
 
 from __future__ import annotations
@@ -37,7 +42,8 @@ from pathlib import Path
 
 from . import ACCEPTANCE, GateFault, scorecard
 from .gate import PASSED, RED, make_work, prepare_out
-from .process import CALLER, inherited, run
+from .image import DOCKER
+from .process import CALLER, inherited, run, sh_command
 from .repository import UnsafeTree, export, resolve
 
 KEYS = {"row", "problem", "breaks", "change"}
@@ -72,7 +78,7 @@ def load() -> list[Broken]:
         if leaves and entry["problem"] not in leaves:
             raise GateFault(f"{path.name}: `leaves` must hold its problem")
         found.append(Broken(path.stem, **{**entry, "leaves": tuple(leaves)}))
-    missing = set(scorecard.local_ids(scorecard.load_rows())) - {b.row for b in found}
+    missing = {row.id for row in scorecard.load_rows()} - {b.row for b in found}
     if missing:
         raise GateFault(f"no broken version for {', '.join(sorted(missing))}")
     return found
@@ -113,14 +119,17 @@ def commit_broken(broken: Broken, source: Path, target: Path) -> None:
             raise GateFault(f"{broken.name}: git {args[0]} failed: {done.stderr}")
 
 
-def judge(repo: Path, commit: str, out: Path, rows: set[str]) -> dict[str, dict]:
+def judge(
+    repo: Path, commit: str, out: Path, rows: set[str], runners: list[str]
+) -> dict[str, dict]:
     """Run the real gate. Returns each row, with its problems' keys."""
     done = run(
-        [str(ACCEPTANCE / "gate"), "--repo", str(repo), "--commit", commit]
-        + ["--out", str(out), "--rows", ",".join(sorted(rows))],
+        [*sh_command(ACCEPTANCE / "gate"), "--repo", str(repo), "--commit", commit]
+        + ["--out", str(out), "--rows", ",".join(sorted(rows))]
+        + (["--runner", ",".join(runners)] if runners else []),
         cwd=out.parent,
-        env=inherited((*CALLER, "JMO_ANSWER_KEYS_DIR", "TMPDIR")),
-        timeout=3600,
+        env=inherited((*CALLER, *DOCKER, "JMO_ANSWER_KEYS_DIR", "TMPDIR")),
+        timeout=7200,
         scratch=out.parent,
     )
     if done.exit_code not in (0, 1):
@@ -153,8 +162,18 @@ def decide(broken: Broken, before: dict, after: dict) -> tuple[bool, str]:
     return True, after["reason"]
 
 
-def report(results: list[dict], sha: str, out: Path) -> None:
-    body = {"schema": 1, "commit": sha, "broken_versions": results}
+def report(
+    results: list[dict], sha: str, out: Path, skipped: list[tuple[Broken, str]]
+) -> None:
+    body = {
+        "schema": 1,
+        "commit": sha,
+        "broken_versions": results,
+        "not_judged": [
+            {"name": broken.name, "row": broken.row, "needs": kind}
+            for broken, kind in skipped
+        ],
+    }
     scorecard.write(body, out / "calibration.json")
     lines = [
         f"# Calibration on `{sha}`",
@@ -166,11 +185,24 @@ def report(results: list[dict], sha: str, out: Path) -> None:
         cells = [r["name"], r["breaks"], r["row"], r["unbroken"], r["broken"]]
         cells += ["yes" if r["caught"] else "**no**", r["why"]]
         lines.append("| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |")
+    if skipped:
+        lines += ["", "Not judged here, so not caught:", ""]
+        lines += [
+            f"- {broken.name} ({broken.row}) needs `--runner {kind}`"
+            for broken, kind in skipped
+        ]
     (out / "calibration.md").write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
 
 
-def calibrate(repo: Path, commit: str, out: Path, work: Path) -> bool:
-    versions = load()
+def calibrate(
+    repo: Path, commit: str, out: Path, work: Path, runners: list[str]
+) -> bool:
+    every = load()
+    rows = scorecard.load_rows()
+    here = set(scorecard.ids_here(rows, runners))
+    kinds = {row.id: row.where for row in rows}
+    versions = [broken for broken in every if broken.row in here]
+    skipped = [(b, kinds[b.row]) for b in every if b.row not in here]
     unbroken = resolve(repo, commit, work)
     sha = unbroken.sha
     source = work / "source"
@@ -179,10 +211,10 @@ def calibrate(repo: Path, commit: str, out: Path, work: Path) -> bool:
     except UnsafeTree as exc:
         raise GateFault(f"{sha} cannot be written out safely: {exc}") from exc
     # All of them before any run, so a stale change stops this at once.
-    for broken in versions:
+    for broken in every:
         commit_broken(broken, source, work / broken.name)
 
-    base = judge(repo, sha, out / "unbroken", {b.row for b in versions})
+    base = judge(repo, sha, out / "unbroken", {b.row for b in versions}, runners)
     for row in base.values():
         if row["status"] == "blocked":
             raise GateFault(
@@ -191,7 +223,9 @@ def calibrate(repo: Path, commit: str, out: Path, work: Path) -> bool:
     results = []
     for broken in versions:
         before = base[broken.row]
-        after = judge(work / broken.name, "HEAD", out / broken.name, {broken.row})
+        after = judge(
+            work / broken.name, "HEAD", out / broken.name, {broken.row}, runners
+        )
         after = after[broken.row]
         caught, why = decide(broken, before, after)
         results.append(
@@ -209,7 +243,9 @@ def calibrate(repo: Path, commit: str, out: Path, work: Path) -> bool:
         )
         word = "caught" if caught else "NOT CAUGHT"
         print(f"{word:10}  {broken.row}  {broken.name}: {why}", flush=True)
-    report(results, sha, out)
+    for broken, kind in skipped:
+        print(f"not judged  {broken.row}  {broken.name}: needs --runner {kind}")
+    report(results, sha, out, skipped)
     return all(r["caught"] for r in results)
 
 
@@ -222,16 +258,19 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--repo", required=True, help="a git clone of JMo")
     parser.add_argument("--commit", required=True, help="a commit to break")
     parser.add_argument("--out", required=True, help="where the results go")
+    parser.add_argument("--runner", help="what kind of runner this host is")
     args = parser.parse_args(argv)
     out = Path(args.out).resolve()
     work = None
     try:
+        runners = scorecard.runner_kinds(args.runner)
         prepare_out(out)
         (out / "evidence").rmdir()  # each run of the gate has its own
         (out / "calibration.json").unlink(missing_ok=True)
         (out / "calibration.md").unlink(missing_ok=True)
         work = make_work(out)
-        caught = calibrate(Path(args.repo).resolve(), args.commit, out, work)
+        repo = Path(args.repo).resolve()
+        caught = calibrate(repo, args.commit, out, work, runners)
         return PASSED if caught else RED
     except GateFault as fault:
         print(f"gate-calibrate: could not decide: {fault}", file=sys.stderr)

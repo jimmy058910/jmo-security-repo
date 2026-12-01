@@ -1,7 +1,11 @@
 # The finish line. Every scorecard lists exactly these rows, in this order.
 #
-# where = "local"   a journey in journeys/ decides it
-#         "runner"  it runs on a GitHub runner, never in this gate
+# Every row has a journey in journeys/. where says which host can run it:
+#
+#         "local"    any host
+#         "linux"    these three need a GitHub runner of that kind, because they
+#         "docker"   install or build a lot, or need Windows. The gate runs them
+#         "windows"  only with `--runner KIND`. Otherwise they are `not_run`
 #
 # A dotted id, such as J12.1772, is a row of its own. It has its own journey, and
 # its `issues` holds its own issue only, so fixing one closes no other.
@@ -32,8 +36,8 @@ issues = []
 [[row]]
 id = "J03"
 promise = "The full tool install works"
-where = "runner"
-expected_source = "README.md: 14 scanners plus OPA"
+where = "linux"
+expected_source = "README.md, Security Tools: 14 scanners plus OPA. versions.yaml at the candidate commit, and pyproject.toml's yara extra, pin their versions, and each tool is asked for its own. docs/TOOLS.md says where each one goes, YARA-X's rules included"
 issues = [1696]
 
 [[row]]
@@ -154,13 +158,13 @@ issues = [1803]
 [[row]]
 id = "J13"
 promise = "One Docker image does the job"
-where = "runner"
-expected_source = "README.md: 14 tools, exit 0"
+where = "docker"
+expected_source = "README.md, Docker and Security Tools: the image builds from the commit's Dockerfile, and holds the 14 scanners and OPA at their pinned versions. Its docker run command finishes a scan (see J14). docs/DOCKER_README.md says OSV-Scanner's databases are not in the image, so the project has no lockfile"
 issues = []
 
 [[row]]
 id = "J14"
 promise = "A clean Windows machine finishes a scan in two commands"
-where = "runner"
-expected_source = "The v2.0.0 design spec, section 11"
+where = "windows"
+expected_source = "The v2.0.0 design spec, sections 11 and 12: with uv already there, README.md's install command and one scan. A scan is finished when it exits 0, writes what README.md says to open, and no scanner failed: each one README.md promises either ran, or had nothing to read and was skipped (docs/TOOLS.md, What a scan records)"
 issues = []
