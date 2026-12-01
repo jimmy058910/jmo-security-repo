@@ -30,10 +30,7 @@ ROW_KEYS = (
     "evidence",
     "issues",
 )
-NOT_HERE = {
-    "runner": "runs on a GitHub runner, not in this gate",
-    "unwritten": "the journey is not written yet (WP2)",
-}
+NOT_HERE = {"runner": "runs on a GitHub runner, not in this gate"}
 LEFT_OUT = "left out by --rows"
 
 

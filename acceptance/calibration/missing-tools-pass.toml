@@ -1,0 +1,13 @@
+row = "J09"
+problem = "named-exit"
+breaks = "A scan exits 0 when its only tool is not installed"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''
+        if classify_target_outcome(rows) == TARGET_FAILED
+'''
+replace = '''
+        if classify_target_outcome(rows) == TARGET_FAILED
+        and any(r.reason is not Reason.NOT_INSTALLED for r in rows.values())
+'''

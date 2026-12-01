@@ -12,8 +12,11 @@ from pathlib import Path
 import pytest
 from conftest import JOURNEYS_COMMIT, git
 
-ROWS = [f"J{n:02d}" for n in range(1, 15)]
-LOCAL = ["J01", "J02", "J04", "J05", "J06", "J07", "J08"]
+# One for each open policy issue, after J12.
+ISSUES = [f"J12.{n}" for n in (1772, 1773, 1774, 1778, 1779, 1799, 1803)]
+TOP = [f"J{n:02d}" for n in range(1, 15)]
+ROWS = [*TOP[:12], *ISSUES, *TOP[12:]]
+LOCAL = [row_id for row_id in ROWS if row_id not in ("J03", "J13", "J14")]
 
 
 def run_gate(gate: Path, *args: object) -> subprocess.CompletedProcess[str]:
@@ -37,7 +40,7 @@ def statuses(out: Path) -> dict[str, str]:
 # --- 0 and 1: the gate ran ----------------------------------------------------
 
 
-def test_every_row_passing_is_0_and_the_scorecard_lists_fourteen(
+def test_every_row_passing_is_0_and_the_scorecard_lists_every_row(
     exported: Path, fake_repo: Path, stub_journeys: Callable[..., None], tmp_path: Path
 ) -> None:
     stub_journeys()
@@ -68,8 +71,27 @@ def test_rows_left_out_are_not_run_and_say_why(
     assert rows["J01"]["reason"] == "left out by --rows"
     for row_id in ("J03", "J13", "J14"):
         assert "GitHub runner" in rows[row_id]["reason"]
-    for row_id in ("J09", "J10", "J11", "J12"):
-        assert "not written yet" in rows[row_id]["reason"]
+
+
+def test_a_dotted_id_is_a_row_of_its_own(
+    exported: Path, fake_repo: Path, stub_journeys: Callable[..., None], tmp_path: Path
+) -> None:
+    """The caller closes a row's `issues` when it passes, so J12 must not hold
+    its sub-rows' issues, and choosing one must not choose the others."""
+    stub_journeys(**{"J12.1774": "row.problem('absent-exit', 'it exited 0')"})
+    out = tmp_path / "out"
+    args = ("--repo", fake_repo, "--commit", "HEAD", "--out", out)
+    assert run_gate(exported, *args, "--rows", "J12").returncode == 0
+    ran = [r for r, status in statuses(out).items() if status != "not_run"]
+    assert ran == ["J12"]
+    assert run_gate(exported, *args, "--rows", "J12.1774").returncode == 1
+    rows = {row["id"]: row for row in scorecard(out)["rows"]}
+    assert rows["J12"]["status"] == "not_run" and rows["J12"]["issues"] == []
+    red = rows["J12.1774"]
+    assert red["status"] == "fail" and red["issues"] == [1774]
+    assert red["signature"].startswith("J12.1774:fail:absent-exit:")
+    assert red["evidence"] == "evidence/J12.1774/" and (out / red["evidence"]).is_dir()
+    assert all(rows[f"J12.{n}"]["issues"] == [n] for n in (1772, 1799, 1803))
 
 
 def test_a_failing_row_and_a_blocked_row_are_1_and_stay_apart(

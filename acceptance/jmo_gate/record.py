@@ -13,6 +13,7 @@ import contextlib
 import hashlib
 import json
 import re
+import shlex
 import shutil
 import subprocess
 from collections.abc import Iterator, Mapping, Sequence
@@ -221,11 +222,12 @@ class RowRecord:
         Python exits 1 on a crash, and so may a check that worked."""
         got = command.exit_code
         died = crash(command)
+        # The key says which case this is: several can run the same command.
+        shown = f"{key}: `{shlex.join(command.argv)}`"
         if got == expected and died:
             self.problem(
                 "traceback",
-                f"`{' '.join(command.argv)}` exited {got}, as expected, but it "
-                f"crashed ({died})",
+                f"{shown} exited {got}, as expected, but it crashed ({died})",
                 detail={"step": key, "exit": got, "crash": died},
                 command=command,
             )
@@ -241,7 +243,7 @@ class RowRecord:
         )
         self.problem(
             key,
-            f"`{' '.join(command.argv)}` {outcome}, expected exit {expected}"
+            f"{shown} {outcome}, expected exit {expected}"
             + (f" ({died})" if died else ""),
             detail={
                 "expected": expected,

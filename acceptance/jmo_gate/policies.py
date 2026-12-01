@@ -1,0 +1,157 @@
+"""What the policy journeys (J11 and the J12 rows) share.
+
+Each step gets a folder of its own, with its own jmo.yml and its own copy of the
+results. A report rewrites the secret scanners' raw files, so two reports on one
+copy would not read the same input.
+
+The planted finding is a record as TruffleHog writes it, with the fields of a
+real 3.99.7 capture. It holds no credential. No scanner is run, because
+TruffleHog verifies a secret by using it.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from .process import Command
+from .record import RowRecord
+
+ZERO_SECRETS = "zero-secrets"
+# A policy of the user's own, which docs/POLICY_AS_CODE.md says goes in
+# ~/.jmo/policies. Its name is in no other text JMo prints.
+OWN = "gatecheck"
+ENFORCED = "policy:\n  fail_on_violation: true\n"
+
+
+def trufflehog_record(verified: bool) -> str:
+    return json.dumps(
+        {
+            "SourceMetadata": {"Data": {"Filesystem": {"file": "app.py", "line": 1}}},
+            "SourceID": 1,
+            "SourceType": 15,
+            "SourceName": "trufflehog - filesystem",
+            "DetectorType": 2,
+            "DetectorName": "AWS",
+            "DecoderName": "PLAIN",
+            "Verified": verified,
+            "VerificationFromCache": False,
+            "Raw": "not-a-real-secret",
+            "RawV2": "",
+            "Redacted": "",
+            "ExtraData": None,
+            "StructuredData": None,
+        }
+    )
+
+
+def said(command: Command) -> list[str]:
+    """What a command printed, one message each. JMo logs JSON lines by default,
+    which escape some characters, so those lines are read and not searched."""
+    lines = []
+    for line in (command.stdout + "\n" + command.stderr).splitlines():
+        try:
+            entry = json.loads(line)
+            lines.append(f"{entry['level']}: {entry['msg']}")
+        except (ValueError, LookupError, TypeError):
+            lines.append(line)
+    return lines
+
+
+def names(text: str, word: str) -> bool:
+    """Whether `text` has `word`, and not just a longer word that holds it."""
+    found = rf"(?<![\w-]){re.escape(word)}(?![\w-])"
+    return re.search(found, text, re.IGNORECASE) is not None
+
+
+def expect_named(row: RowRecord, command: Command, word: str, key: str) -> None:
+    if not any(names(line, word) for line in said(command)):
+        row.problem(
+            key,
+            f"{key}: `{shlex.join(command.argv)}` does not name {word}",
+            detail=word,
+            command=command,
+        )
+
+
+@dataclass(frozen=True)
+class Bench:
+    """Runs `jmo` for the policy journeys."""
+
+    row: RowRecord
+    folder: Path
+    jmo: Callable[..., Command]
+    home: Path  # with OPA installed, and nothing else
+
+    def own_policy(self, rule: str) -> None:
+        """Make the user's own policy this rule."""
+        text = (
+            f"package jmo.policy.{OWN}\n\n"
+            f'metadata := {{"name": "{OWN}", "version": "1.0.0"}}\n\n{rule}\n'
+        )
+        path = self.home / ".jmo" / "policies" / f"{OWN}.rego"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode())
+
+    def step(self, name: str, config: str | None = None) -> Path:
+        """A new folder for one command. With no `config` it has no jmo.yml."""
+        place = self.folder / name
+        (place / "project").mkdir(parents=True)
+        # The built-in checks read this file and find nothing in it.
+        (place / "project" / "app.ts").write_bytes(b"export const answer = 42;\n")
+        if config is not None:
+            (place / "jmo.yml").write_bytes(config.encode())
+            self.row.keep(f"{name}-jmo.yml", config)
+        return place
+
+    def report(
+        self,
+        name: str,
+        *args: str,
+        config: str | None = None,
+        verified: bool = True,
+        place: Path | None = None,
+        **options: object,
+    ) -> Command:
+        """`jmo report` on one secret, verified or not."""
+        place = place or self.step(name, config)
+        raw = place / "results" / "individual-repos" / "app" / "trufflehog.json"
+        raw.parent.mkdir(parents=True)
+        raw.write_bytes(f"{trufflehog_record(verified)}\n".encode())
+        return self.run("report", "results", *args, place=place, **options)
+
+    def scan(
+        self,
+        command: str,
+        name: str,
+        *args: str,
+        config: str | None = None,
+        **options: object,
+    ) -> Command:
+        """`jmo scan` or `jmo ci`, on a project in which nothing is found."""
+        return self.run(
+            *(command, "--repo", "project", "--tools", "jmo-native", *args),
+            *("--results-dir", "results", "--no-store-history"),
+            place=self.step(name, config),
+            **options,
+        )
+
+    def run(
+        self,
+        *args: str,
+        place: Path,
+        home: Path | None = None,
+        setting: Mapping[str, str] | None = None,
+        bin_dir: Path | None = None,
+    ) -> Command:
+        return self.jmo(
+            *args,
+            home=home or self.home,
+            cwd=place,
+            setting=setting,
+            bin_dir=bin_dir,
+        )

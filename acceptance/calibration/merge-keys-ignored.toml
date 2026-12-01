@@ -1,0 +1,8 @@
+row = "J12.1799"
+problem = "strict-control"
+breaks = "JMo does not apply `<<` at all"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''    data = yaml.safe_load(text) or {}'''
+replace = '''    data = yaml.safe_load(text.replace("<<:", "merged:")) or {}'''

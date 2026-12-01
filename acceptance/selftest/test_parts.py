@@ -16,7 +16,9 @@ from types import SimpleNamespace
 import pytest
 from conftest import ACCEPTANCE, git
 from jmo_gate import GateFault, calibrate, inputs, keys, process, repository, scorecard
+from jmo_gate.policies import names, said
 from jmo_gate.process import Command, inherited
+from jmo_gate.product import Context, Run, Tools
 from jmo_gate.record import Blocked, Problem, RowRecord, error_line, signature
 
 
@@ -134,6 +136,56 @@ def test_output_in_the_wrong_shape_is_a_problem_and_not_a_fault(
     assert [p.key for p in row.problems] == ["unreadable-output"] * 4
 
 
+def test_jmos_log_lines_are_read_before_a_name_is_looked_for() -> None:
+    """An escaped character beside a name must not hide it, and a longer name
+    that holds it must not stand in for it."""
+    log = json.dumps({"level": "ERROR", "msg": "unknown key \u201cfail_on\u201d"})
+    assert "\\u201cfail_on" in log
+    lines = said(Command(("jmo",), "/w", 2, "plain text\n", f"{log}\n"))
+    assert "plain text" in lines and "ERROR: unknown key \u201cfail_on\u201d" in lines
+    assert any(names(line, "fail_on") for line in lines)
+    assert not names("fail_on_violation=True", "fail_on")
+    assert not names("--fail-on-violation", "fail-on")
+    assert not names("default_policies", "default_policy")
+    assert names("--config was given no file", "--config")
+
+
+# --- what a row needs -------------------------------------------------------------------
+
+
+def make_run(tmp_path: Path) -> Run:
+    work = tmp_path / "work"
+    work.mkdir()
+    context = Context("", "c", 0, "j", str(tmp_path), str(work), "", "", [])
+    return Run(context, inputs.load())
+
+
+def test_a_missing_tool_blocks_the_row_that_needs_it(tmp_path: Path) -> None:
+    run = make_run(tmp_path)
+    home = tmp_path / "tools-home"
+    (home / ".jmo" / "bin").mkdir(parents=True)
+    (home / ".jmo" / "bin" / "opa").write_text("opa")
+    install = Command(("jmo", "tools", "install"), "/w", 0, "", "")
+    # "none" is a tool that is there and cannot say its version.
+    run.__dict__["tools"] = Tools(home, install, {"opa": "1.2.3", "zizmor": "none"})
+    for tool in ("zizmor", "gitleaks"):
+        with pytest.raises(Blocked) as blocked:
+            run.home_with(tmp_path / tool, tool)
+        assert blocked.value.problem.key == "scanner-missing"
+        assert blocked.value.problem.detail == tool
+    made = run.home_with(tmp_path / "row-home", "opa")
+    assert (made / ".jmo" / "bin" / "opa").read_text() == "opa"
+
+
+def test_a_tool_on_the_host_blocks_a_row_about_a_missing_one(tmp_path: Path) -> None:
+    run = make_run(tmp_path)
+    run.need_absent("no-such-scanner")
+    with pytest.raises(Blocked) as blocked:
+        run.need_absent("no-such-scanner", "sh")
+    assert blocked.value.problem.key == "tool-on-host"
+    assert blocked.value.problem.detail == ["sh"]
+
+
 # --- the scorecard ------------------------------------------------------------------
 
 
@@ -177,7 +229,7 @@ def test_the_markdown_has_one_line_for_each_row(tmp_path: Path) -> None:
         [*command, str(path)], capture_output=True, text=True, timeout=60
     )
     table = [x for x in done.stdout.splitlines() if x.startswith("| J")]
-    assert len(table) == len(rows) == 14
+    assert len(table) == len(rows) == 21
     assert "| J08 | **fail** | Usage errors exit 2 | a \\| b c | #1743 |" in table
     path.write_text("[]")
     broken = subprocess.run([*command, str(path)], capture_output=True, timeout=60)
@@ -246,15 +298,23 @@ def test_the_gates_inputs_load_and_a_broken_one_is_a_fault(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     given = inputs.load()
-    assert len(given.rows) == 14 and given.exceptions
+    assert len(given.rows) == 21 and given.exceptions
     assert {"vibeproof", "zizmor"} <= set(given.pins)
-    for name in ("exceptions.toml", "answer_keys.json"):
+    assert given.sarif_schema["title"].endswith("Version 2.1.0 JSON Schema")
+    (tmp_path / "schemas").mkdir()
+    files = ("exceptions.toml", "answer_keys.json", inputs.SARIF_SCHEMA)
+    for name in files:
         (tmp_path / name).write_bytes((ACCEPTANCE / name).read_bytes())
     monkeypatch.setattr(inputs, "ACCEPTANCE", tmp_path)
     inputs.load()
-    (tmp_path / "answer_keys.json").write_text("{}")
-    with pytest.raises(GateFault):
-        inputs.load()
+    # A schema that accepts everything is a fault, and so is an empty key list.
+    for name in (inputs.SARIF_SCHEMA, "answer_keys.json"):
+        kept = (tmp_path / name).read_bytes()
+        (tmp_path / name).write_text("{}")
+        with pytest.raises(GateFault):
+            inputs.load()
+        (tmp_path / name).write_bytes(kept)
+    inputs.load()
 
 
 # --- the commit's files -----------------------------------------------------------------
@@ -428,6 +488,19 @@ def test_only_a_new_problem_of_the_named_kind_counts_as_caught() -> None:
     assert not caught(["bad-repo"], "fail", ["bad-repo"])  # red before, for this
     assert not caught([], "fail", ["other"])  # red for another reason
     assert not caught([], "blocked", ["bad-repo"])
+    assert not caught([], "pass", [])
+
+
+def test_a_version_that_expects_blocked_is_not_caught_by_a_failure() -> None:
+    broken = calibrate.Broken("b", "J12", "scanner-missing", "", [], "blocked")
+
+    def caught(before: list[str], status: str, after: list[str]) -> bool:
+        now = {"status": status, "problems": after, "reason": "why"}
+        return calibrate.decide(broken, {"problems": before}, now)[0]
+
+    assert caught([], "blocked", ["scanner-missing"])
+    assert not caught([], "fail", ["scanner-missing"])
+    assert not caught([], "blocked", ["no-wheel"])
     assert not caught([], "pass", [])
 
 

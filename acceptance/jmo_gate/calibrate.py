@@ -11,7 +11,11 @@ A red row alone proves nothing, since it may have been red already or be red
 for another reason, such as a change that stops JMo from starting. So the same
 rows are judged on the unbroken commit first. A broken version counts as caught
 only when its row is `fail` with its own problem, and the unbroken row was run
-and did not have that problem.
+and did not have that problem. A version that takes away something a row needs
+says `status = "blocked"`, and its row must then be `blocked` instead.
+
+A row that is red on the unbroken commit, because of an open issue, can only be
+checked through a problem it does not have yet, such as one of its controls.
 
 Exit 0: every broken version was caught. 1: at least one was not. 2: it could
 not be decided, for one because a change no longer matches the source.
@@ -33,6 +37,7 @@ from .process import CALLER, inherited, run
 from .repository import UnsafeTree, export, resolve
 
 KEYS = {"row", "problem", "breaks", "change"}
+OPTIONAL = {"status"}
 
 
 @dataclass(frozen=True)
@@ -42,6 +47,7 @@ class Broken:
     problem: str
     breaks: str
     change: list[dict[str, str]]
+    status: str = "fail"
 
 
 def load() -> list[Broken]:
@@ -51,8 +57,12 @@ def load() -> list[Broken]:
             entry = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise GateFault(f"{path.name} cannot be read: {exc}") from exc
-        if set(entry) != KEYS:
-            raise GateFault(f"{path.name} must have exactly {sorted(KEYS)}")
+        if set(entry) - OPTIONAL != KEYS:
+            raise GateFault(
+                f"{path.name} must have {sorted(KEYS)}, and may have {sorted(OPTIONAL)}"
+            )
+        if entry.get("status", "fail") not in scorecard.RED:
+            raise GateFault(f"{path.name}: status must be one of {scorecard.RED}")
         found.append(Broken(path.stem, **entry))
     missing = set(scorecard.local_ids(scorecard.load_rows())) - {b.row for b in found}
     if missing:
@@ -122,11 +132,11 @@ def judge(repo: Path, commit: str, out: Path, rows: set[str]) -> dict[str, dict]
 def decide(broken: Broken, before: dict, after: dict) -> tuple[bool, str]:
     if broken.problem in before["problems"]:
         return False, f"the unbroken commit already has `{broken.problem}`"
-    if after["status"] != "fail":
-        return False, f"{broken.row} is {after['status']}"
+    if after["status"] != broken.status:
+        return False, f"{broken.row} is {after['status']}, not {broken.status}"
     if broken.problem not in after["problems"]:
         got = ", ".join(after["problems"])
-        return False, f"{broken.row} failed for another reason: {got}"
+        return False, f"{broken.row} is {broken.status} for another reason: {got}"
     return True, after["reason"]
 
 

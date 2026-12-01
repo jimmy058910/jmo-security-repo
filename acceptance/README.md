@@ -23,7 +23,7 @@ From a checkout, as CI would: `acceptance/gate --repo . --commit HEAD --out <fol
 |---|---|
 | `--repo`, `--commit` | The code to judge. `--repo` may be bare. The build gets the commit's own files, without its `acceptance/`. The working tree is never read. |
 | `--out` | Receives `scorecard.json` and `evidence/`, with one folder per row. The gate owns these two names, and removes what an earlier run left there before it does anything else. |
-| `--rows` | Run only these rows. The others are `not_run`. An unknown row, or a choice that leaves nothing to run, is exit 2. |
+| `--rows` | Run only these rows. The others are `not_run`. An unknown row, or a choice that leaves nothing to run, is exit 2. A dotted id is a row of its own, so `J12` does not run `J12.1772`. |
 
 | Exit code | Meaning |
 |---|---|
@@ -62,10 +62,15 @@ python3 render_scorecard.py <out>/scorecard.json > scorecard.md
 - **`git`** and **`uv`** on `PATH`. CI pins uv 0.13.1, but the gate has only been
   run with 0.13.8. uv provides Python 3.12 and downloads it if there is none. The
   Markdown script needs any Python 3.
-- **Network.** Every run that includes J02 or J06 downloads the six scanners from
-  GitHub, because installing them is what J02 tests. Other downloads come from a
-  cache when they are there: Python 3.12, the gate's packages, setuptools, JMo's
-  dependencies, and the answer keys.
+- **Network.** Every run that includes J02, J06, J09, J11 or a J12 row downloads
+  the six tools from GitHub, because installing them is what J02 tests. Other
+  downloads come from a cache when they are there: Python 3.12, the gate's
+  packages, setuptools, JMo's dependencies, PyYAML 6.0.4, and the answer keys.
+- **No scanner in `/usr/bin` or `/bin`**, for J09 and J11. `jmo` would find it
+  there, so it could not be missing, and the row is `blocked`. J09 looks for the
+  scanners that could read its project, and J11 for OPA.
+- **A user other than root**, for J12.1774. Root can read a folder with mode 000,
+  so the row is `blocked`, unless another of its cases has already failed.
 - **About 1 GB of free disk** for the working folder. It is a temporary folder in
   `--out`, and is removed at the end. A run ended with SIGKILL leaves its
   `gate-work-*` folder behind. If `--out` is inside a checkout, the working folder
@@ -78,7 +83,7 @@ and Python folders, and the answer keys' cache. That cache is
 `scripts/dev/fetch_answer_keys.py` uses, so one download serves both. `jmo` always
 runs with a scratch home, so the real `~/.jmo` is never read or written.
 
-A full run took about 20 s on the host it was written on, with warm caches.
+A full run took about 45 s on the host it was written on, with warm caches.
 
 ## The scorecard
 
@@ -86,11 +91,12 @@ A full run took about 20 s on the host it was written on, with warm caches.
 order. Where the contract leaves a value open:
 
 - **`status`**: `fail` means JMo differs from what is expected. `blocked` means
-  the row could not be tried: there is no wheel, the scanner is missing, the
-  answer key is incomplete or is for another version of the scanner, or J07 has
-  no threshold above its findings. A row that had already found a difference is
-  `fail`. `not_run` means it was not executed, and `reason` says why. Only `pass`
-  is green.
+  the row could not be tried: there is no wheel, the scanner or OPA is missing,
+  the answer key is incomplete or is for another version of the scanner, J07 has
+  no threshold above its findings, the wheel does not install with PyYAML 6.0.4,
+  or the host is not right for the row (see above). A row that had already found
+  a difference is `fail`. `not_run` means it was not executed, and `reason` says
+  why. Only `pass` is green.
 - **`command` and `exit_code`** are for the command the first problem is about. In
   a row that passed, they are for the last command it ran. If no command ran, they
   are `[]` and `null`. `jmo` runs by name in the row's folder, so this is the
@@ -110,7 +116,8 @@ order. Where the contract leaves a value open:
   git, and adds `-dirty` when this folder has changes that are not committed. If
   neither works, it stops with exit 2.
 - **`issues`** is the row's fixed list from rows.toml. A row can be red for a
-  reason that none of those issues describe.
+  reason that none of those issues describe. J12 has no issue: each open policy
+  issue is a row of its own, such as J12.1772, so fixing one closes no other.
 
 `evidence/<row>/problems.json` lists each problem's key, text and details. Each
 command's arguments, output and exit code are beside it.
@@ -129,14 +136,26 @@ They come from JMo's documents or from upstream, and never from JMo's output.
 - [exceptions.toml](exceptions.toml) records where JMo is known to differ from a
   key, with the reason. J05 allows exactly those findings. J07's clean project
   leaves those files out.
-- **Two rows read what they expect from the candidate commit.** J01 takes the
-  version from its `pyproject.toml`, and J02 takes the pins from its
-  `versions.yaml`. A commit that changes either also changes what its row expects,
-  so review such a change by hand. Both are read before the build starts. Every
-  other row's expected results are in this folder, or in files it pins.
+- **Three rows read what they expect from the candidate commit.** J01 takes the
+  version from its `pyproject.toml`, J02 takes the pins from its `versions.yaml`,
+  and J10 takes the schema of a finding from its
+  `docs/schemas/common_finding.v1.json`. A commit that changes one of them also
+  changes what its row expects, so review such a change by hand. All three are
+  read before the build starts. Every other row's expected results are in this
+  folder, or in files it pins.
+- [schemas/sarif-2.1.0.json](schemas/sarif-2.1.0.json) is the SARIF 2.1.0 schema
+  as OASIS published it. The gate checks its sha256 before it uses it.
+- **The J12 rows with a dotted id take what they expect from their issue.**
+  #1772, #1773 and #1803 leave open whether JMo exits 2 or only warns, and suggest
+  2. There, a problem that ends in `-exit` holds only for the suggestion. One that
+  ends in `-unnamed` or `-silent` holds whatever is decided. If the decision is to
+  warn, change the `-exit` checks.
+- **J12's verified secret is a record in TruffleHog's format.** The gate does not
+  run TruffleHog, which verifies a secret by using it. The record holds none.
 
-`rows.toml`, `exceptions.toml` and `answer_keys.json` are read once, before
-anything of the candidate is built or run. `jmo_gate/inputs.py` says why.
+`rows.toml`, `exceptions.toml`, `answer_keys.json` and the SARIF schema are read
+once, before anything of the candidate is built or run. `jmo_gate/inputs.py` says
+why.
 
 ## Add a journey
 
@@ -148,12 +167,19 @@ anything of the candidate is built or run. `jmo_gate/inputs.py` says why.
    one. Use `row.reading` around any output JMo wrote. `detail` must be the same on
    every run, so keep times and folders out of it. One exit code can have several
    causes, so add a control that differs only in the cause, as J07 and J08 do.
-3. Raise `Blocked` when something the row needs is missing. Take the gate's own
-   inputs from `run.inputs` and answer-key files from `Key.read`. Do not open
-   either yourself: candidate code may have changed the file by then.
+   Give each control a key of its own. Calibration needs one for a row that is
+   red because of an open issue.
+3. Raise `Blocked` when something the row needs is missing. `run.need_tool` and
+   `run.need_absent` do that for a tool. Take the gate's own inputs from
+   `run.inputs` and answer-key files from `Key.read`. Do not open either yourself:
+   candidate code may have changed the file by then. Never write to
+   `run.tools.home`, which all rows share: `run.home_with` makes a row its own.
 4. Do not use `assert`, `pytest.skip` or `xfail`. They are faults in the gate, and
    give exit 2.
 5. Add a broken version for the row in `calibration/`.
+
+A command gets none of the variables that change what JMo does. Pass one that a
+journey is about as the `jmo` fixture's `setting`, and the scorecard shows it.
 
 `row.run` stops everything a command started when its time is up.
 `row.run_script` uses pytest-console-scripts, which stops only the one process.
@@ -165,20 +191,28 @@ Use it only for commands that start no scanner.
 ./gate-calibrate --repo <clone> --commit <commit> --out <folder>
 ```
 
-`calibration/` holds thirteen deliberately broken versions, with at least one for
-each local row. Each names the text to change in JMo's source, the row that must go
+`calibration/` holds 41 deliberately broken versions, with at least one for each
+local row. Each names the text to change in JMo's source, the row that must go
 red, and the problem that row must report. The command commits each one to a
-scratch repository and runs the real `./gate` on it.
+scratch repository and runs the real `./gate` on it. Some source files have CRLF
+line endings, so in those use a text that fits on one line. Keep
+`secret` out of a file's name: `.gitignore` drops such a file, and then the
+exported gate does not have it.
 
 It also judges the unbroken commit. A broken version is caught only when its row
 is `fail` with the named problem, and the unbroken commit did not have that
 problem. So a row that was already red, or is red for another reason, proves
-nothing.
+nothing. A version with `status = "blocked"` takes away something its row needs,
+and its row must be `blocked` instead.
+
+**A row that is red because of an open issue is checked through its controls.**
+The issue itself shows that the row can go red. Nothing here shows that it can go
+green, so try a fix.
 
 It writes `calibration.json` and `calibration.md`, and keeps each gate run's
 output. Exit 0: all were caught. 1: at least one was not. 2: it could not be
 decided. A change whose text is not in the source exactly once is exit 2, so
-update its file when the source moves. Thirteen versions took about 100 s.
+update its file when the source moves. It takes about 10 s for each version.
 
 ## Test the gate itself
 
@@ -218,3 +252,22 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
 - **J07 cannot see every error.** It finds one that comes with having findings, and
   any that prints a traceback. An error only when the gate would fail, which JMo
   catches and turns into exit 1, still passes.
+- **J09 judges the exit code only where no tool could run.** Where JMo's built-in
+  checks have something to read, the documents let a scan exit 0 with every other
+  tool missing. There, J09 judges only that the missing tool is recorded and named.
+- **J10 checks the dashboard only for being there and not empty.** It does not open
+  it in a browser. A commit that loosens the published schema also loosens what
+  J10 expects of `findings.json`.
+- **J12.1773 does not judge `fail_on_violation: true` in jmo.yml with no policy to
+  evaluate.** The issue leaves that open and suggests no answer.
+- **J12.1778 looks for a word for the value's type** (such as `string` or `str`) on
+  a line that also names the policy. A message that says it in other words fails.
+- **J12.1779 does not judge `jmo policy show`.** No `OPA_*` variable that was tried
+  changed what it prints.
+- **J12.1799 runs with the PyYAML that was installed and with 6.0.4**, where the
+  issue was measured. The issue asks for every version JMo allows.
+- **Every J12 row is `blocked` without OPA.** J12.1803 is too, though it does not
+  use OPA.
+- **Some checks have no broken version:** that J09's output names the missing tool,
+  that J10's schema is usable, and every `-exit`, `-unnamed` and `-silent` check
+  that already fails because of an open issue.

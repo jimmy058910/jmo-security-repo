@@ -1,0 +1,8 @@
+row = "J12"
+problem = "unenforced-control"
+breaks = "A failed policy exits 1 when nothing enforces it"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''if failed > 0 and enforce:'''
+replace = '''if failed > 0:'''

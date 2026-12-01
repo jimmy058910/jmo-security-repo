@@ -1,0 +1,14 @@
+row = "J12.1779"
+problem = "validate-control"
+breaks = "`jmo policy validate` refuses a valid policy"
+
+[[change]]
+file = "scripts/core/policy_engine.py"
+find = '''
+        result = self._run_opa(policy_path, "check", _POLICY_COPY, timeout=10)
+
+        if result.returncode != 0:'''
+replace = '''
+        result = self._run_opa(policy_path, "check", _POLICY_COPY, timeout=10)
+
+        if result.returncode == 0:'''
