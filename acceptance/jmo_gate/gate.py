@@ -141,7 +141,7 @@ def judge(args: argparse.Namespace, out: Path, work: Path, started: str) -> int:
     # pytest gets a process of its own, in a folder outside every checkout, with
     # none of the caller's settings. Its exit code is not the gate's.
     journeys = run(
-        [sys.executable, "-I", "-B"]
+        [sys.executable, "-I", "-B", "-X", "utf8"]
         + [str(ACCEPTANCE / "launch.py"), "journeys", str(context_file)],
         cwd=work,
         env=inherited((*CALLER, *DOCKER)) | {"LANG": "C.UTF-8", "TMPDIR": str(work)},

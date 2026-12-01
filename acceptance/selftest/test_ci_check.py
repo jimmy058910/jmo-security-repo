@@ -261,6 +261,54 @@ def test_a_release_and_a_gate_that_cannot_run(
     assert "On the base, the gate could not run (exit 2)." in done.stdout
 
 
+def test_the_gate_is_exported_with_its_own_line_endings(
+    clone: Callable[..., str], fake_repo: Path, tmp_path: Path
+) -> None:
+    """Git for Windows usually has this setting, and `git archive` obeys it."""
+    clone()
+    git(fake_repo, "config", "core.autocrlf", "true")
+    # The control: the setting does change an export. In bytes, because text
+    # would turn each CRLF back into LF.
+    archive = ["git", "-C", str(fake_repo), "archive", "HEAD", "acceptance/gate"]
+    done = subprocess.run(archive, check=True, capture_output=True, timeout=60)
+    assert b"#!/bin/sh\r\n" in done.stdout
+    out = tmp_path / "out"
+    done = check(fake_repo, out, "release")
+    assert done.returncode == 0, done.stdout + done.stderr
+    exported = out / "journeys" / "acceptance"
+    for name in ("gate", "launch.sh", "schemas/sarif-2.1.0.json"):
+        assert (exported / name).read_bytes() == (ACCEPTANCE / name).read_bytes()
+
+
+def test_output_that_a_windows_code_page_cannot_hold_does_not_stop_it(
+    clone: Callable[..., str], fake_repo: Path, tmp_path: Path
+) -> None:
+    """Without UTF-8, printing this would crash the gate and then this script.
+    cp1252 is what Python uses on Windows when its output is not a console."""
+    journey = fake_repo / "acceptance" / "journeys" / "test_stub.py"
+    text = journey.read_text(encoding="utf-8")
+    assert "'red'" in text
+    journey.write_text(text.replace("'red'", "'red \u2717'"), encoding="utf-8")
+    clone("J04")
+    done = subprocess.run(
+        [sys.executable, "-X", "utf8=0", "acceptance/ci_check.py", "release"]
+        + ["--out", str(tmp_path / "out"), "--rows", "J04"],
+        cwd=fake_repo,
+        env=os.environ | {"PYTHONIOENCODING": "cp1252"},
+        capture_output=True,
+        timeout=300,
+    )
+    assert done.returncode == 1, done.stderr.decode("utf-8", "replace")
+    assert "red \u2717" in done.stdout.decode("utf-8")
+
+
+def test_every_python_of_the_gate_itself_prints_utf8() -> None:
+    launch = (ACCEPTANCE / "launch.sh").read_text(encoding="utf-8")
+    assert 'python -I -B -X utf8 "$here/launch.py"' in launch
+    gate = (ACCEPTANCE / "jmo_gate" / "gate.py").read_text(encoding="utf-8")
+    assert '[sys.executable, "-I", "-B", "-X", "utf8"]' in gate
+
+
 def test_what_cannot_be_checked_is_2(
     clone: Callable[..., str], fake_repo: Path, tmp_path: Path
 ) -> None:

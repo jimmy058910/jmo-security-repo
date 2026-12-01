@@ -69,10 +69,10 @@ def git(*args: str) -> bytes:
     try:
         done = subprocess.run(["git", *args], capture_output=True, timeout=300)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise CannotRun(f"git {args[0]} did not finish: {exc}") from exc
+        raise CannotRun(f"git {' '.join(args)} did not finish: {exc}") from exc
     if done.returncode != 0:
         said = done.stderr.decode("utf-8", "replace").strip()
-        raise CannotRun(f"git {args[0]} failed: {said}")
+        raise CannotRun(f"git {' '.join(args)} failed: {said}")
     return done.stdout
 
 
@@ -81,8 +81,12 @@ def commit_id(name: str) -> str:
 
 
 def export_journeys(commit: str, target: Path) -> Path:
-    """The commit's `acceptance/`, as the contract exports it."""
-    archive = git("archive", "--format=tar", commit, "acceptance")
+    """The commit's `acceptance/`, as the contract exports it, with its own line
+    endings. Git for Windows usually sets core.autocrlf, and `git archive` obeys
+    it. Measured: `sh` then refuses the gate, and its SARIF schema has another
+    hash."""
+    as_committed = ("-c", "core.autocrlf=false", "-c", "core.eol=lf")
+    archive = git(*as_committed, "archive", "--format=tar", commit, "acceptance")
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         tar.extractall(target, filter="data")
     return target / "acceptance"
@@ -223,6 +227,11 @@ def run_gate(
 
 
 def main(argv: list[str]) -> int:
+    # On Windows, Python would print to a pipe in a code page that cannot hold
+    # all of the gate's output, and crash.
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
         prog="ci_check", description="Run the gate for a CI job.", allow_abbrev=False
     )
