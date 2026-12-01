@@ -1,0 +1,8 @@
+row = "J08"
+problem = "bad-repo-control"
+breaks = "`jmo scan` no longer accepts --no-store-history, so every scan that uses it exits 2"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''"--no-store-history",'''
+replace = '''"--skip-history-store",'''

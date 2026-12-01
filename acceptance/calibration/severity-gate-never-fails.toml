@@ -1,0 +1,8 @@
+row = "J07"
+problem = "vulnerable-exit"
+breaks = "`--fail-on` never fails, whatever was found"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''    return 1 if any(counts.get(s, 0) > 0 for s in severities) else 0'''
+replace = '''    return 0'''

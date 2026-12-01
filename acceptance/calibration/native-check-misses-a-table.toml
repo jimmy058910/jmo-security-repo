@@ -1,0 +1,8 @@
+row = "J04"
+problem = "missing-site"
+breaks = "The row level security check skips one of the two unprotected tables"
+
+[[change]]
+file = "scripts/core/native_checks.py"
+find = '''        if not table.rls:'''
+replace = '''        if not table.rls and name != "invoices":'''

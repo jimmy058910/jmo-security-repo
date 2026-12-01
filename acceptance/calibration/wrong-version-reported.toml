@@ -1,0 +1,8 @@
+row = "J01"
+problem = "version"
+breaks = "`jmo --version` names a version that was never released"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''version=f"JMo Security v{__version__}",'''
+replace = '''version="JMo Security v0.0.1",'''

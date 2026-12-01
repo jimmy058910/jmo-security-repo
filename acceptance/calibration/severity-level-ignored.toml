@@ -1,0 +1,8 @@
+row = "J07"
+problem = "below-threshold-exit"
+breaks = "Any finding makes `--fail-on` exit 1, whatever level it names, and nothing crashes"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''    code = fail_code(threshold, counts)'''
+replace = '''    code = 1 if threshold and any(counts.values()) else 0'''

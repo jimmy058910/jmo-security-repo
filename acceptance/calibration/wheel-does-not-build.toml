@@ -1,0 +1,11 @@
+row = "J01"
+problem = "wheel-build"
+breaks = "The sdist leaves out versions.yaml, so no wheel can be built from it"
+
+[[change]]
+file = "MANIFEST.in"
+find = '''
+include versions.yaml
+'''
+replace = '''
+'''
