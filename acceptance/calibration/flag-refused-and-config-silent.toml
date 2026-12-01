@@ -1,0 +1,14 @@
+row = "J12.1773"
+problem = "unflagged-silent"
+leaves = [
+  "unflagged-silent",
+]
+breaks = "A partial fix for #1773: the flag exits 2 with no policy to evaluate, and `fail_on_violation: true` in jmo.yml still says nothing"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''    if policy_names:'''
+replace = '''    if getattr(args, "fail_on_policy_violation", False) and not policy_names:
+        _log_fn(args, "ERROR", "there is no policy to evaluate")
+        policy_exit_code = 2
+    if policy_names:'''

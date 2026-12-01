@@ -1,0 +1,13 @@
+row = "J01.1147"
+problem = "attest-exit"
+leaves = [
+  "attest-exit",
+]
+breaks = "A partial fix for #1147: the reports have the right version, and `jmo attest` still crashes"
+
+[[change]]
+file = "scripts/core/reporters/basic_reporter.py"
+find = '''        return "1.0.0"'''
+replace = '''        from scripts.core.jmo_version import get_jmo_version
+
+        return get_jmo_version()'''

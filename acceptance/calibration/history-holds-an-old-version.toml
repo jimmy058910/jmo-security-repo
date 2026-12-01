@@ -1,0 +1,8 @@
+row = "J01.1147"
+problem = "history.db-version"
+breaks = "The history database is given a version that is written in the code"
+
+[[change]]
+file = "scripts/core/history_db.py"
+find = '''        jmo_version = get_jmo_version()'''
+replace = '''        jmo_version = "1.0.0"'''

@@ -1,0 +1,13 @@
+row = "J15.1698"
+problem = "repo-unpinned"
+leaves = [
+  "repo-unpinned",
+  "repo-no-hint",
+]
+breaks = "A partial fix for #1698: the hints that pipe a script to a shell are gone, and those that use pip, apt or wget are not"
+
+[[change]]
+file = "scripts/cli/tool_manager.py"
+find = '''    remediation = REMEDIATION_COMMANDS.get(tool_name)'''
+replace = '''    piped = ("trufflehog", "syft", "trivy", "nuclei", "zap")
+    remediation = None if tool_name in piped else REMEDIATION_COMMANDS.get(tool_name)'''

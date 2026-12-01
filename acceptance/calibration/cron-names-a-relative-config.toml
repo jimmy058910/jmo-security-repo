@@ -1,0 +1,21 @@
+row = "J12.1776"
+problem = "cron-exit"
+leaves = [
+  "cron-exit",
+]
+breaks = "A partial fix for #1776: the cron line names its config file, but not by its full path. The Docker command is right"
+
+[[change]]
+file = "scripts/core/cron_installer.py"
+find = '''        jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d)"'''
+replace = '''        jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d) --config jmo.yml"'''
+
+[[change]]
+file = "scripts/cli/wizard_flows/command_builder.py"
+find = '''        cmd_parts.append(JMO_DOCKER_IMAGE_FULL)'''
+replace = '''        import os
+
+        for name in sorted(os.environ):
+            if name.startswith("JMO_POLICY_"):
+                cmd_parts.extend(["-e", name])
+        cmd_parts.append(JMO_DOCKER_IMAGE_FULL)'''

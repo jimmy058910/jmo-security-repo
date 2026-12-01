@@ -34,7 +34,7 @@ ROW_KEYS = (
 # "local" when any host can decide it.
 RUNNERS = ("linux", "docker", "windows")
 LEFT_OUT = "left out by --rows"
-ON_MISTAKE = ("", "refuse", "warn")
+ON_MISTAKE = ("", "refuse", "fail", "warn")
 
 
 @dataclass(frozen=True)

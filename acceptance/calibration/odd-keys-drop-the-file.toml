@@ -1,0 +1,10 @@
+row = "J12.1804"
+problem = "boolean-report-exit"
+breaks = "A partial fix for #1804: no crash, but the rest of the file is dropped with the odd key, so nothing is enforced"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''    unknown = sorted(set(data) - RECOGNISED_CONFIG_KEYS)'''
+replace = '''    if not all(isinstance(key, str) for key in data):
+        data.clear()
+    unknown = sorted(set(data) - RECOGNISED_CONFIG_KEYS)'''

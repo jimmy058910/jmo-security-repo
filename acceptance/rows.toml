@@ -10,10 +10,11 @@
 # A dotted id, such as J12.1772, is a row of its own. It has its own journey, and
 # its `issues` holds its own issue only, so fixing one closes no other.
 #
-# on_mistake is only for the three rows whose issue leaves open what JMo does
-# about the mistake. It is the one thing to change when that is decided:
+# on_mistake is only for a row where it is not decided yet what JMo does about a
+# mistake. It is the one thing to change when that is decided:
 #
-#         "refuse"  JMo exits 2, as each issue suggests
+#         "refuse"  JMo exits 2
+#         "fail"    JMo exits 1
 #         "warn"    JMo says so, and exits as it does today
 #
 # expected_source says where the expected result comes from: JMo's documents or
@@ -27,6 +28,13 @@ expected_source = "pyproject.toml's version and README.md's install command, at 
 issues = []
 
 [[row]]
+id = "J01.1147"
+promise = "Every version that the installed jmo writes is its own"
+where = "local"
+expected_source = "pyproject.toml's version at the candidate commit. Issue #1147: the reports' metadata, the history database and the jmo diff footer have it, and so does the statement that jmo attest writes, which exits 0"
+issues = [1147]
+
+[[row]]
 id = "J02"
 promise = "A named subset of tools installs at pinned versions"
 where = "local"
@@ -38,6 +46,13 @@ id = "J03"
 promise = "The full tool install works"
 where = "linux"
 expected_source = "README.md, Security Tools: 14 scanners plus OPA. versions.yaml at the candidate commit, and pyproject.toml's yara extra, pin their versions, and each tool is asked for its own. docs/TOOLS.md says where each one goes, YARA-X's rules included"
+issues = [1696]
+
+[[row]]
+id = "J03.1696"
+promise = "After the full install, jmo tools check says YARA-X is ready"
+where = "linux"
+expected_source = "Issue #1696: after a bare jmo tools install --yes, jmo tools check says that yara-x is ready. The rules are looked for in ~/.jmo/yara-rules too, where docs/TOOLS.md says they go"
 issues = [1696]
 
 [[row]]
@@ -83,6 +98,28 @@ expected_source = "docs/CLI_REFERENCE.md, Exit Codes: 1 when no tool ran on a ta
 issues = []
 
 [[row]]
+id = "J09.1730"
+promise = "The name of the results folder hides no findings"
+where = "local"
+expected_source = "docs/TOOLS.md, What a scan skips: the results folder is not scanned. Issue #1730: the special characters in its name are escaped. A mistake planted in another folder is reported, and an old file in the results folder is not"
+issues = [1730]
+
+# Not decided yet: the exit code, which is on_mistake here, and whether this is the
+# right row. The issue is not filed. Its draft is one of D3 to D6 in the software
+# factory's wp2/issue-drafts.md. When it is filed, put its number in `issues`. The
+# id stays as it is, because the signature starts with it.
+[[row]]
+id = "J09.encrypt"
+promise = "jmo scan --encrypt-findings does not pass without storing the scan"
+where = "local"
+expected_source = "docs/CLI_REFERENCE.md, --encrypt-findings: it encrypts the findings in the history database. When JMo cannot do that, with no cryptography package or no JMO_ENCRYPTION_KEY, it exits as on_mistake says, and stores nothing in plain text. Exit 0 with the scan stored and encrypted is right too. The same scan without the flag exits 0 and stores its finding. Exit 2 is the factory's suggestion, and it is not decided yet"
+on_mistake = "refuse"
+issues = []
+
+# TO DO: J10.1572. A hard-coded secret's finding names PCI DSS controls, and each
+# must be the right one, with the standard's own words. The answer key is the text
+# of PCI DSS v4.0.1, which is not here yet. Do not write this check from memory.
+[[row]]
 id = "J10"
 promise = "With no jmo.yml, JSON, SARIF and the dashboard are all written and valid"
 where = "local"
@@ -97,6 +134,13 @@ expected_source = "docs/POLICY_AS_CODE.md: an enforced policy that could not be 
 issues = []
 
 [[row]]
+id = "J11.1792"
+promise = "An OPA that hangs exits 2, with no traceback"
+where = "local"
+expected_source = "docs/CLI_REFERENCE.md, Exit Codes, and issue #1792: 2 when nothing could be checked. The triage names jmo policy validate and jmo ci --fail-on-policy-violation. Both exit 0 with the real OPA"
+issues = [1792]
+
+[[row]]
 id = "J12"
 promise = "The policy gate holds: a verified secret fails it"
 where = "local"
@@ -107,16 +151,14 @@ issues = []
 id = "J12.1772"
 promise = "A misspelled key inside policy: does not turn the policy gate off"
 where = "local"
-expected_source = "Issue #1772: the key is named, a key in the wrong place included, and every documented key is accepted. Exit 2 is what the issue suggests, and it is not decided yet"
-on_mistake = "refuse"
+expected_source = "Issue #1772, and its decision of 2026-12-01: JMo exits 2 and names the key, a policy key in the wrong place included. Every documented key is accepted. Other unknown keys under opa: are not decided, so they are not judged"
 issues = [1772]
 
 [[row]]
 id = "J12.1773"
 promise = "jmo ci --fail-on-policy-violation does not pass without evaluating a policy"
 where = "local"
-expected_source = "Issue #1773: no exit 0 with no policy evaluated, unless an error or warning says so. Exit 2 is what the issue suggests, and it is not decided yet"
-on_mistake = "refuse"
+expected_source = "Issue #1773, and its decision of 2026-12-01: with the flag and no policy to evaluate, JMo exits 2. fail_on_violation: true in jmo.yml with none only warns"
 issues = [1773]
 
 [[row]]
@@ -151,9 +193,30 @@ issues = [1799]
 id = "J12.1803"
 promise = "A second fail_on does not loosen the severity gate"
 where = "local"
-expected_source = "Issue #1803: a repeated fail_on is named. Exit 2 is what the issue suggests, and it is not decided yet. docs/USER_GUIDE.md gives the severity order its controls use"
-on_mistake = "refuse"
+expected_source = "Issue #1803, and its decision of 2026-12-01: JMo exits 2 and names the repeated fail_on. Other repeated keys are not decided. docs/USER_GUIDE.md gives the severity order its controls use"
 issues = [1803]
+
+
+[[row]]
+id = "J12.1776"
+promise = "A scheduled scan and the Docker wizard use the same policy settings"
+where = "local"
+expected_source = "Issue #1776 and docs/POLICY_AS_CODE.md: the line that jmo schedule install writes for cron, run from the home folder, gives the exit code of the same scan by hand from the project. Each docker run of the wizard passes each JMO_POLICY_* variable that is set"
+issues = [1776]
+
+[[row]]
+id = "J12.1791"
+promise = "Each policy.opa setting changes what JMo does, or is refused"
+where = "local"
+expected_source = "Issue #1791 and the policy.opa settings in the jmo.yml that JMo ships: binary, timeout and version each do what their comments there say. Or JMo refuses one, with exit 2 and its name, and no longer ships it"
+issues = [1791]
+
+[[row]]
+id = "J12.1804"
+promise = "A jmo.yml key that YAML does not read as text gives a warning, not a crash"
+where = "local"
+expected_source = "Issue #1804: jmo report and jmo scan warn about the keys, with no traceback, and the rest of the file still counts. The same file without the odd key gives the same exit code"
+issues = [1804]
 
 [[row]]
 id = "J13"
@@ -163,8 +226,76 @@ expected_source = "README.md, Docker and Security Tools: the image builds from t
 issues = []
 
 [[row]]
+id = "J13.1341"
+promise = "The Docker image's version label is the version of the jmo in it"
+where = "docker"
+expected_source = "Issue #1341: in an image built from the commit's Dockerfile, the org.opencontainers.image.version label equals jmo --version, run inside it"
+issues = [1341]
+
+[[row]]
 id = "J14"
 promise = "A clean Windows machine finishes a scan in two commands"
 where = "windows"
 expected_source = "The v2.0.0 design spec, sections 11 and 12: with uv already there, README.md's install command and one scan. A scan is finished when it exits 0, writes what README.md says to open, and no scanner failed: each one README.md promises either ran, or had nothing to read and was skipped (docs/TOOLS.md, What a scan records)"
-issues = []
+issues = [1712]
+
+# One more issue belongs here: the rejected commands that no open issue covers.
+# Its draft is one of D3 to D6 in the software factory's wp2/issue-drafts.md. When
+# it is filed, add its number to `issues`, and put it in place of "no-issue" in
+# journeys/test_j16_guides.py.
+
+[[row]]
+id = "J15.1697"
+promise = "jmo wizard --yes --auto-fix asks nothing and installs every tool"
+where = "linux"
+expected_source = "docs/CLI_REFERENCE.md, jmo wizard: --auto-fix installs missing tools without prompting. docs/TOOLS.md says which tools each kind of target needs. Run for a repository and for a URL, with nothing to read from and no Java. A real terminal is not judged"
+issues = [1697]
+
+[[row]]
+id = "J15.1698"
+promise = "The wizard's hint for each missing tool is jmo tools install"
+where = "local"
+expected_source = "Issue #1698 and docs/CLI_REFERENCE.md, jmo wizard: the hint for each missing tool is jmo tools install, and no hint installs whatever version is newest. One that says how to install Java may, because JMo installs no Java by default"
+issues = [1698]
+
+[[row]]
+id = "J15.1760"
+promise = "After a scan that scanned nothing, the wizard reports no findings"
+where = "local"
+expected_source = "Issue #1760: a run whose target does not exist exits 2, says that nothing was scanned, and does not count an earlier run's findings as its own. That earlier run counts them. What happens after Ctrl-C is not judged"
+issues = [1760]
+
+[[row]]
+id = "J15.1775"
+promise = "jmo wizard --policy evaluates that policy, or is refused"
+where = "local"
+expected_source = "docs/POLICY_AS_CODE.md and issue #1775: with --yes, the policy is evaluated, and a name that is no policy's is reported. Or --policy exits 2, and no guide teaches it. The same policy named by JMO_POLICY_DEFAULT_POLICIES is evaluated. A real terminal is not judged"
+issues = [1775]
+
+[[row]]
+id = "J16.a"
+promise = "Every jmo command in the user guides is accepted by the installed jmo"
+where = "local"
+expected_source = "The fenced commands in README.md, QUICKSTART.md and docs/, at the candidate commit, without plans, internal documents and the release guide. Accepted means that the installed jmo parses the arguments. Nothing is run"
+issues = [1050, 1638, 1790, 1795]
+
+[[row]]
+id = "J16.b"
+promise = "No document teaches an install route that v2 removed"
+where = "local"
+expected_source = "Issue #1632's list of removed routes, looked for in every Markdown file but CHANGELOG.md and the dated plans. The commands of `jmo tools install --print-script` are `jmo tools install`, or name a tool and the version that versions.yaml pins"
+issues = [1632]
+
+[[row]]
+id = "J16.c"
+promise = "The history commands decrypt findings, or HISTORY_GUIDE.md does not say so"
+where = "local"
+expected_source = "docs/HISTORY_GUIDE.md, Decryption on retrieval, and issue #1800: where the guide says findings are decrypted, its commands return, with the key, the text that a scan without encryption stores"
+issues = [1800]
+
+[[row]]
+id = "J17"
+promise = "A Kubernetes scan reports what is in the cluster"
+where = "local"
+expected_source = "Trivy's own output for the same throwaway cluster, from the Trivy that JMo installs, with JMo's flags and not read through JMo. README.md says JMo scans Kubernetes clusters with Trivy, and gives the command"
+issues = [1705]

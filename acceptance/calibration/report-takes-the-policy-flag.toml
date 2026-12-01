@@ -1,0 +1,22 @@
+row = "J16.a"
+problem = "rejected-no-issue"
+leaves = [
+  "rejected-1638",
+  "rejected-1795",
+  "rejected-1050",
+  "rejected-no-issue",
+]
+breaks = "A partial fix of J16.a: each command that #1790 covers is accepted, and the other rejected commands stay"
+
+[[change]]
+file = "docs/examples/custom-policy-examples.md"
+find = '''jmo scan --repo /path/to/test-repo --tools trufflehog semgrep trivy'''
+replace = '''jmo scan --repo /path/to/test-repo --tools trufflehog opengrep trivy'''
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    rp.add_argument(
+        "--policy",'''
+replace = '''    rp.add_argument("--fail-on-policy-violation", action="store_true")
+    rp.add_argument(
+        "--policy",'''

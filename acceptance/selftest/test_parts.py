@@ -206,15 +206,16 @@ def test_one_setting_decides_the_exit_code_of_each_undecided_row(
 ) -> None:
     rows = scorecard.load_rows()
     undecided = {row.id: row.on_mistake for row in rows if row.on_mistake}
-    assert undecided == dict.fromkeys(("J12.1772", "J12.1773", "J12.1803"), "refuse")
+    assert undecided == {"J09.encrypt": "refuse"}
 
     text = (ACCEPTANCE / "rows.toml").read_text()
     changed = tmp_path / "rows.toml"
-    changed.write_text(text.replace('on_mistake = "refuse"', 'on_mistake = "warn"'))
-    warn = scorecard.load_rows(changed)
-    record = RowRecord("J12.1803", tmp_path / "evidence", tmp_path)
-    assert decided_exit(rows, record, warned=1) == 2
-    assert decided_exit(warn, record, warned=1) == 1
+    record = RowRecord("J09.encrypt", tmp_path / "evidence", tmp_path)
+    for choice, code in (("refuse", 2), ("fail", 1), ("warn", 0)):
+        setting = f'on_mistake = "{choice}"'
+        changed.write_text(text.replace('on_mistake = "refuse"', setting))
+        rows = scorecard.load_rows(changed)
+        assert decided_exit(rows, record, warned=0) == code
 
     changed.write_text(text.replace('on_mistake = "refuse"', 'on_mistake = "ignore"'))
     with pytest.raises(GateFault, match="ignore"):
@@ -260,14 +261,19 @@ def test_jmo_sees_the_hosts_programs_but_none_of_its_scanners(
     """GitHub's Ubuntu image has a ShellCheck, and JMo would use that one."""
     folders = [tmp_path / "usr-bin", tmp_path / "bin"]
     for folder in folders:
-        for name in ("git", "shellcheck", "opa", "zap.sh"):
+        for name in ("git", "shellcheck", "opa", "zap.sh", "crontab", "docker"):
             executable(folder / name)
     executable(folders[1] / "only-in-bin")
     monkeypatch.setattr(product, "HOST_FOLDERS", folders)
-    path = make_run(tmp_path).env(tmp_path / "home")["PATH"]
+    run = make_run(tmp_path)
+    path = run.env(tmp_path / "home")["PATH"]
     assert shutil.which("git", path=path) and shutil.which("only-in-bin", path=path)
-    for tool in promised.HOST_TOOLS:
+    # Nor the user's crontab or Docker: a journey that is about one has a stand-in.
+    for tool in (*promised.HOST_TOOLS, "crontab", "docker"):
         assert shutil.which(tool, path=path) is None, tool
+    fewer = run.host_without("only-in-bin")
+    assert shutil.which("git", path=fewer)
+    assert shutil.which("only-in-bin", path=fewer) is None
 
 
 def test_a_clean_profile_gets_uv_and_nothing_that_is_beside_it(
@@ -396,12 +402,17 @@ with (here / "calls.jsonl").open("a") as log:
 plan = json.loads((here / "plan.json").read_text())
 if args[0] in plan["fails"]:
     sys.exit("docker: " + args[0] + " failed")
+if args[:2] == ["image", "inspect"]:
+    print(plan["label"])
 if args[0] != "run":
     sys.exit(0)
 if "--entrypoint" in args:
     tool = args[args.index("--entrypoint") + 1]
     print(plan["versions"].get(tool, "")) if tool != "chmod" else None
     sys.exit(0 if tool in plan["versions"] or tool == "chmod" else 127)
+if args[-1] == "--version":
+    print("JMo Security v" + plan["inside"])
+    sys.exit(0)
 project = pathlib.Path(args[args.index("--volume") + 1].partition(":")[0])
 summaries = project / "results" / "summaries"
 summaries.mkdir(parents=True)
@@ -411,6 +422,57 @@ text = json.dumps({{"tool_runs": plan["tool_runs"]}})
 (project / "results" / ".scan_metadata.json").write_text(text)
 sys.exit(plan["scan"])
 """
+
+
+def judge_with_docker(
+    row_id: str,
+    plan: dict,
+    exported: Path,
+    fake_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[dict, list[list[str]], subprocess.CompletedProcess[str]]:
+    """Run the real gate on one row, with a `docker` that follows `plan`. Returns
+    the row, the calls of `docker`, and the gate."""
+    fake = tmp_path / "fake-docker"
+    executable(fake / "docker")
+    (fake / "docker").write_text(FAKE_DOCKER.format(python=sys.executable))
+    (fake / "plan.json").write_text(json.dumps(plan))
+    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+    out = tmp_path / "out"
+    done = subprocess.run(
+        [str(exported / "gate"), "--repo", str(fake_repo), "--commit", "HEAD"]
+        + ["--out", str(out), "--rows", row_id, "--runner", "docker"],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    card = json.loads((out / "scorecard.json").read_text())
+    row = next(one for one in card["rows"] if one["id"] == row_id)
+    calls = [json.loads(x) for x in (fake / "calls.jsonl").read_text().splitlines()]
+    built = [c[2] for c in calls if c[0] == "build"]
+    assert built == [c[3] for c in calls if c[:3] == ["image", "rm", "--force"]]
+    assert not list(out.glob("gate-work-*"))
+    return row, calls, done
+
+
+@pytest.mark.parametrize(
+    ("label", "status"), [("9.9.9", "pass"), ("1.0.2", "fail"), ("", "fail")]
+)
+def test_j13_1341_compares_the_images_label_with_the_jmo_in_it(
+    label: str,
+    status: str,
+    exported: Path,
+    fake_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan = {"fails": [], "label": label, "inside": "9.9.9"}
+    row, _, done = judge_with_docker(
+        "J13.1341", plan, exported, fake_repo, tmp_path, monkeypatch
+    )
+    assert row["status"] == status, (row["reason"], done.stderr)
+    assert ("version-label" in row["signature"]) == (status == "fail")
 
 
 @pytest.mark.parametrize(
@@ -452,34 +514,18 @@ def test_j13_judges_the_image_and_always_removes_what_it_made(
     said = pins | {"zap": f"Found Java 17.0.1\n{pins['zap']}", "python3": "7.8.9"}
     plan["versions"] = said | change.get("versions", {})
     plan["versions"].pop(change.get("drop"), None)
-    fake = tmp_path / "fake-docker"
-    executable(fake / "docker")
-    (fake / "docker").write_text(FAKE_DOCKER.format(python=sys.executable))
-    (fake / "plan.json").write_text(json.dumps(plan))
-    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
-    out = tmp_path / "out"
-    done = subprocess.run(
-        [str(exported / "gate"), "--repo", str(fake_repo), "--commit", "HEAD"]
-        + ["--out", str(out), "--rows", "J13", "--runner", "docker"],
-        capture_output=True,
-        text=True,
-        timeout=300,
+    row, calls, done = judge_with_docker(
+        "J13", plan, exported, fake_repo, tmp_path, monkeypatch
     )
-    card = json.loads((out / "scorecard.json").read_text())
-    row = next(one for one in card["rows"] if one["id"] == "J13")
     # The fake wheel cannot install its pinned extra, and J13 does not need it.
     assert row["status"] == status, (row["reason"], done.stderr)
     assert key in row["signature"]
     assert done.returncode == (0 if status == "pass" else 1)
 
-    calls = [json.loads(x) for x in (fake / "calls.jsonl").read_text().splitlines()]
     started = [c[c.index("--name") + 1] for c in calls if c[0] == "run"]
     removed = [c[2] for c in calls if c[:2] == ["rm", "--force"]]
     assert sorted(started) == sorted(removed)
     assert all("--pull=never" in c for c in calls if c[0] == "run")
-    built = [c[2] for c in calls if c[0] == "build"]
-    assert built == [c[3] for c in calls if c[:3] == ["image", "rm", "--force"]]
-    assert not list(out.glob("gate-work-*"))
 
 
 def test_j13_without_docker_is_blocked(
@@ -534,7 +580,7 @@ def test_the_markdown_has_one_line_for_each_row(tmp_path: Path) -> None:
         [*command, str(path)], capture_output=True, text=True, timeout=60
     )
     table = [x for x in done.stdout.splitlines() if x.startswith("| J")]
-    assert len(table) == len(rows) == 21
+    assert len(table) == len(rows) == 38
     assert "| J08 | **fail** | Usage errors exit 2 | a \\| b c | #1743 |" in table
     path.write_text("[]")
     broken = subprocess.run([*command, str(path)], capture_output=True, timeout=60)
@@ -603,7 +649,7 @@ def test_the_gates_inputs_load_and_a_broken_one_is_a_fault(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     given = inputs.load()
-    assert len(given.rows) == 21 and given.exceptions
+    assert len(given.rows) == 38 and given.exceptions
     assert {"vibeproof", "zizmor"} <= set(given.pins)
     assert given.sarif_schema["title"].endswith("Version 2.1.0 JSON Schema")
     (tmp_path / "schemas").mkdir()

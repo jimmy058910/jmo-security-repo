@@ -25,9 +25,52 @@ from pathlib import Path
 
 import pytest
 from jmo_gate.image import Docker
+from jmo_gate.process import Command
 from jmo_gate.product import Run, declared_yara, said_version
 from jmo_gate.promised import PROGRAMS, expect_finished, expect_pinned, lay_out
 from jmo_gate.record import RowRecord, error_line
+
+VERSION_LABEL = "org.opencontainers.image.version"
+
+
+def need_image(row: RowRecord, build: Command) -> None:
+    if build.exit_code == 0:
+        return
+    said = error_line(build.stderr)
+    row.stop(
+        "image-build",
+        f"the image does not build: {said or 'no output'}",
+        detail={
+            "exit": build.exit_code,
+            "timed_out": build.timed_out,
+            "error": said,
+        },
+    )
+
+
+@pytest.mark.row("J13.1341")
+def test_the_images_version_label_is_what_it_holds(
+    run: Run, row: RowRecord, folder: Path
+) -> None:
+    """Issue #1341: the label equals `jmo --version`, run inside the image. The
+    image is built with Docker alone, from the commit's Dockerfile. So a label that
+    only the release workflow sets is not seen. Docker's build cache makes this
+    second build a short one."""
+    docker = Docker(row, folder)
+    with docker.built(run.source_copy(folder / "source")) as build:
+        need_image(row, build)
+        version = docker.run("--version")
+        row.expect_exit(version, 0, "version-exit")
+        label = docker.label(VERSION_LABEL)
+        inside, said = said_version(version), label.stdout.strip()
+        if label.exit_code != 0 or said != inside:
+            row.problem(
+                "version-label",
+                f"the image's version label is {said or 'empty'}, and the jmo in "
+                f"it is {inside}",
+                detail={"label": said, "inside": inside},
+                command=label,
+            )
 
 
 @pytest.mark.row("J13")
@@ -37,18 +80,7 @@ def test_the_image_holds_every_tool_and_finishes_a_scan(
     docker = Docker(row, folder)
     source = run.source_copy(folder / "source")
     with docker.built(source) as build:
-        if build.exit_code != 0:
-            said = error_line(build.stderr)
-            row.stop(
-                "image-build",
-                f"the image does not build: {said or 'no output'}",
-                detail={
-                    "exit": build.exit_code,
-                    "timed_out": build.timed_out,
-                    "error": said,
-                },
-            )
-
+        need_image(row, build)
         versions = {}
         for tool, ask in PROGRAMS.items():
             said = docker.run(ask, options=["--entrypoint", tool])

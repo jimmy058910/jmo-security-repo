@@ -40,14 +40,15 @@ changes during the run.
 
 ### Rows that need a runner
 
-Three rows need a host that most are not. `where` in [rows.toml](rows.toml) says
+Six rows need a host that most are not. `where` in [rows.toml](rows.toml) says
 which. A host never counts as one unless `--runner` says so. Without it, these
 rows are `not_run`, and `--rows J03` alone is exit 2, because nothing would run.
 
 | Row | Kind | What it needs |
 |---|---|---|
-| J03 | `linux` | Linux. It installs every tool: about 2 GB and a minute |
-| J13 | `docker` | A Docker that answers. It builds the image, which takes many minutes and several GB, and runs it |
+| J03, J03.1696 | `linux` | Linux. They share one install of every tool: about 2 GB and a minute |
+| J15.1697 | `linux` | Linux. The wizard must install every tool, in two more homes: about 2 GB and a minute or two |
+| J13, J13.1341 | `docker` | A Docker that answers. Each builds the image, which takes many minutes and several GB, and runs it. The second build takes its layers from Docker's cache |
 | J14 | `windows` | Windows, with the `sh` of Git for Windows |
 
 `--runner` adds rows and takes none away. To run only one of them, give both:
@@ -83,34 +84,62 @@ python3 render_scorecard.py <out>/scorecard.json > scorecard.md
 - **`git`** and **`uv`** on `PATH`. The local rows gave the same results with uv
   0.13.1, which CI pins, and with 0.13.8. uv provides Python 3.12 and downloads it
   if there is none. The Markdown script needs any Python 3.
-- **Network.** Every run that includes J02, J06, J09, J11 or a J12 row downloads
-  the six tools from GitHub, because installing them is what J02 tests. Other
-  downloads come from a cache when they are there: Python 3.12, the gate's
-  packages, setuptools, JMo's dependencies, PyYAML 6.0.3 and 6.0.4, and the
-  answer keys.
+- **Network.** A run with a row that needs one of J02's six tools downloads all
+  six from GitHub, because installing them is what J02 tests. J17 downloads
+  Trivy, its database, the images in its cluster, and the node image if Docker
+  does not have it. Other downloads come from a cache when they are there: Python
+  3.12, the gate's packages, setuptools, JMo's dependencies, PyYAML 6.0.3 and
+  6.0.4, `cryptography`, and the answer keys.
 - **The scanners and the OPA that a host has do not matter.** `jmo` cannot see
   them. If it could, it would use a scanner it finds and install none of its own.
   Measured: with ShellCheck 0.9.0 on the `PATH`, `jmo tools install shellcheck`
   installs nothing. GitHub's Ubuntu image has that version in `/usr/bin`. On Linux,
   `jmo` gets a folder of links to everything in `/usr/bin` and `/bin`, except the
-  tools it installs.
+  tools it installs, `crontab` and `docker`. So no row can change the user's
+  crontab, or start a container through `jmo`. J12.1776 gives it a stand-in for
+  each.
+- **Docker, `kind` and `kubectl`, on the `PATH`, for J17.** Without one of them,
+  the row is `blocked`. Measured with kind 0.33.0 and kubectl 1.37.2, which
+  GitHub's Ubuntu 24.04 image has. `jmo_gate/cluster.py` pins the node image by
+  its digest. It takes about two minutes. See "The cluster" below.
 - **A user other than root**, for J12.1774. Root can read a file or a folder with
   mode 000, so the row is `blocked`, unless another of its cases has already
   failed.
-- **About 1 GB of free disk** for the working folder. It is a temporary folder in
-  `--out`, and is removed at the end. A run ended with SIGKILL leaves its
+- **About 3 GB of free disk** for the working folder, most of it for Trivy's
+  database. Docker needs more for J17's node image. The working folder is in
+  `--out`, and it is removed at the end. A run ended with SIGKILL leaves its
   `gate-work-*` folder behind. If `--out` is inside a checkout, the working folder
   goes in `$TMPDIR` (or the system's default), so the journeys still run outside
   every checkout. If that is in a checkout too, the gate stops with exit 2.
 
-The gate writes to three places: `--out` (or `$TMPDIR`, as above), uv's own cache
-and Python folders, and the answer keys' cache. That cache is
+### The cluster
+
+J17 makes one throwaway Kubernetes cluster, and always removes it. It has its own
+name, its own Docker network and its own kubeconfig, in the row's home. So no other
+cluster on the host is touched, nor `~/.kube`.
+
+A `finally` is not enough for that. The containers are Docker's, and a caller that
+stops a late gate kills the whole group. So before the cluster is made, the gate
+starts `jmo_gate/janitor.py`, which leaves both the gate's process group and its
+tree. It waits for the gate to close a pipe, which also happens when the gate is
+killed. Then it removes the cluster's containers with their volumes, the network,
+and the node image if this run downloaded it. It asks nothing but Docker, because
+the working folder may be gone by then. If something is left, J17 is `blocked`, and
+says what. This is the only clean-up, so each run tests it. It was also tested with
+real clusters: SIGTERM and then SIGKILL to the group, while the cluster was made and
+during a scan, and SIGKILL alone. Each time, everything was gone about four seconds
+later. It cannot help if the janitor itself is killed, or Docker stops.
+
+The gate writes to four places: `--out` (or `$TMPDIR`, as above), uv's own cache
+and Python folders, the answer keys' cache, and Docker, for J13, J13.1341 and J17.
+The answer keys' cache is
 `$JMO_ANSWER_KEYS_DIR`, or `~/.cache/jmo-answer-keys`. It has the layout
 `scripts/dev/fetch_answer_keys.py` uses, so one download serves both. `jmo` always
 runs with a scratch home, so the real `~/.jmo` is never read or written.
 
-A full run of the local rows took about 56 s on the host it was written on, with
-warm caches.
+A full run of the local rows took about five minutes on the host it was written on,
+with warm caches. J17 took about two of them. Two rows wait for JMo's own time
+limits: J11.1792 for about 40 s, and J12.1791 for about 35 s.
 
 ## The scorecard
 
@@ -121,10 +150,11 @@ order. Where the contract leaves a value open:
   the row could not be tried: there is no wheel, the scanner or OPA is missing,
   the answer key is incomplete or is for another version of the scanner, J07 has
   no threshold above its findings, J10's finding schema is not the one the gate
-  pins, the wheel does not install with one of J12.1799's PyYAML versions, Docker
-  is missing or does not answer, or the host is not the kind that the row needs. A
-  row that had already found a
-  difference is `fail`. `not_run` means it was not executed, and `reason` says
+  pins, the wheel does not install with one of J12.1799's PyYAML versions, or with
+  `cryptography`, Docker, `kind` or `kubectl` is missing, Docker does not answer,
+  J17's cluster cannot be made or removed, Trivy alone does not find what J17
+  planted, J16.a cannot ask `jmo` without running it, or the host is not the kind
+  that the row needs. A row that had already found a difference is `fail`. `not_run` means it was not executed, and `reason` says
   why. Only `pass` is green.
 - **`command` and `exit_code`** are for the command the first problem is about. In
   a row that passed, they are for the last command it ran. If no command ran, they
@@ -145,8 +175,15 @@ order. Where the contract leaves a value open:
   git, and adds `-dirty` when this folder has changes that are not committed. If
   neither works, it stops with exit 2.
 - **`issues`** is the row's fixed list from rows.toml. A row can be red for a
-  reason that none of those issues describe. J12 has no issue: each open policy
-  issue is a row of its own, such as J12.1772, so fixing one closes no other.
+  reason that none of those issues describe. An issue that is about one promise is
+  a row of its own, such as J12.1772, so fixing one closes no other. J16.a is the
+  exception: it has four issues, because one check covers them all. J03 and J03.1696
+  share #1696.
+- **A row with no issue yet says so in a comment in rows.toml**: J09.encrypt, and
+  J16.a for the commands that no issue covers. When one is filed, put its number in
+  `issues`, and for J16.a also in place of `"no-issue"` in
+  `journeys/test_j16_guides.py`. Do not change a row's id: its signature starts
+  with it.
 
 `evidence/<row>/problems.json` lists each problem's key, text and details. Each
 command's arguments, output and exit code are beside it.
@@ -165,25 +202,50 @@ They come from JMo's documents or from upstream, and never from JMo's output.
 - [exceptions.toml](exceptions.toml) records where JMo is known to differ from a
   key, with the reason. J05 allows exactly those findings. J07's clean project
   leaves those files out.
-- **Two rows read what they expect from the candidate commit.** J01 takes the
-  version from its `pyproject.toml`, and J02 takes the pins from its
-  `versions.yaml`. A commit that changes either also changes what its row expects,
-  so review such a change by hand. Both are read before the build starts. Every
-  other row's expected results are in this folder, or in files it pins.
+- **Some rows read what they expect from the candidate commit**: its version in
+  `pyproject.toml` (J01 and J01.1147), its pins in `versions.yaml` (J02, J03, J13,
+  J16.b), the `policy.opa` settings in the jmo.yml it ships (J12.1772, J12.1791),
+  and its documents (J15.1775 and the J16 rows). A commit that changes one of them
+  also changes what its row expects, so review such a change by hand. Each is read
+  from the commit, and never from the folder the build ran in. Every other row's
+  expected results are in this folder, or in files it pins.
+- **J16.a takes the guides' word for what `jmo` should accept.** A command is
+  accepted when the installed `jmo` can parse its arguments. It is never run.
+  `jmo_gate/parse_only.py` starts the real console script in the Python that JMo is
+  installed in, and ends the process as soon as argparse returns. Each command has
+  a process of its own, an empty folder, a scratch home and an empty `PATH`. Two
+  harmless commands are asked first, and a third checks that `jmo scan` still
+  refuses an option it does not have. If `jmo` gets past its arguments any other
+  way, it stops there, and the row is `blocked`. `jmo_gate/guides.py` says which
+  files are guides, and what counts as a command in them.
+- **J17 compares JMo with Trivy itself.** The Trivy that JMo installed is run on
+  the same cluster with the flags JMo gives it, and its own output is read. Both
+  runs use one database. The database changes every day, so the signature holds
+  only which classes of finding are missing, and whether all of them or some.
 - **J10's schema of a finding is pinned by its sha256.** The gate uses the
   candidate's `docs/schemas/common_finding.v1.json` only if it has the hash in
   `jmo_gate/inputs.py`. Otherwise J10 is `blocked` before anything else is
   judged. When the schema changes, review the change and then update the hash.
 - [schemas/sarif-2.1.0.json](schemas/sarif-2.1.0.json) is the SARIF 2.1.0 schema
   as OASIS published it. The gate checks its sha256 before it uses it.
-- **The J12 rows with a dotted id take what they expect from their issue.**
-- **J12.1772, J12.1773 and J12.1803 depend on a decision that is not made yet.**
-  Their issues leave open whether JMo exits 2 or only warns, and suggest 2. Each
-  of these rows has one setting in `rows.toml`, `on_mistake`. Change it from
-  `"refuse"` to `"warn"` if that is the decision. Nothing else needs to change.
-  The setting chooses the exit code that the problems ending in `-exit` expect:
-  2, or for `"warn"` the code the issue measured. The ones that end in `-unnamed`
-  or `-silent` hold either way. No other row depends on the decision.
+- **The rows with a dotted id take what they expect from their issue**, and from
+  the documents it names.
+- **J12.1772, J12.1773 and J12.1803 follow decisions of 2026-12-01**, which are on
+  their issues. Each mistake exits 2 and is named. These are not decided, so they
+  are not judged: other unknown keys under `opa:`, and other repeated keys.
+  `fail_on_violation: true` in jmo.yml with no policy to evaluate only warns, and
+  J12.1773 judges that too.
+- **J09.encrypt depends on a decision that is not made yet:** the exit code when
+  `--encrypt-findings` cannot encrypt, and whether that belongs under J09. The row
+  has one setting in `rows.toml`, `on_mistake`: `"refuse"` is exit 2, `"fail"` is
+  exit 1, and `"warn"` is exit 0 with a warning or an error that names what is
+  missing. Nothing else needs to change. No other row depends on it. Whatever the
+  setting, storing the scan encrypted with exit 0 passes, and storing it in plain
+  text fails.
+- **J12.1791 and J15.1775 accept either of two fixes**, because their issues do.
+  J12.1791: each setting works, or is refused and no longer shipped. J15.1775:
+  `--policy` works, or is refused and no longer taught. J16.c accepts commands that
+  decrypt, or a guide that does not say they do.
 - **A mistake must be named in a warning or an error**, and in one that the row's
   control does not print too. The level alone is not enough. A policy that fails
   when enforced says `fail_on_violation=True` in an error, so a misplaced key that
@@ -209,7 +271,9 @@ why.
    every run, so keep times and folders out of it. One exit code can have several
    causes, so add a control that differs only in the cause, as J07 and J08 do.
    Give each control a key of its own. Calibration needs one for a row that is
-   red because of an open issue.
+   red because of an open issue. Give each thing that a partial fix could leave a
+   key of its own too. For a program that must not really run, such as `crontab`,
+   use `policies.stand_in`, and give its folder to `jmo` as `bin_dir`.
 3. Raise `Blocked` when something the row needs is missing. `run.need_tool` does
    that for a tool. Take the gate's own inputs from
    `run.inputs` and answer-key files from `Key.read`. Do not open either yourself:
@@ -232,7 +296,7 @@ Use it only for commands that start no scanner.
 ./gate-calibrate --repo <clone> --commit <commit> --out <folder> [--runner linux]
 ```
 
-`calibration/` holds 83 deliberately broken versions, with at least one for each
+`calibration/` holds 114 deliberately broken versions, with at least one for each
 row. Each names the text to change in JMo's source, the row that must go
 red, and the problem that row must report. The command commits each one to a
 scratch repository and runs the real `./gate` on it. Some source files have CRLF
@@ -259,16 +323,20 @@ and its row must be `blocked` instead.
 Nothing here shows that the whole row can go green, so try a full fix.
 
 **The versions for rows that need a runner are judged only with `--runner`**, as in
-the gate: 5 for J03, 4 for J13 and 2 for J14. The others are listed as not judged,
-and never as caught. Their changes are still checked against the source. J03's
-were caught on Linux. No Docker host has judged J13's. No Windows host has judged
-J14's, but they were caught when J14's steps ran on Linux, with its check for
-Windows taken out.
+the gate: 8 for `linux`, 5 for `docker` and 2 for `windows`. Without it they are
+listed as not judged, and never as caught. Their changes are still checked against
+the source. Those for `linux` were caught. No Docker host has judged those for
+J13 and J13.1341. No Windows host has judged J14's, but they were caught when J14's
+steps ran on Linux, with its check for Windows taken out.
+
+Calibration needs what J17 needs: Docker, `kind` and `kubectl`. A row that is
+`blocked` on the unbroken commit is exit 2, because nothing about it can be decided.
 
 It writes `calibration.json` and `calibration.md`, and keeps each gate run's
 output. Exit 0: all were caught. 1: at least one was not. 2: it could not be
 decided. A change whose text is not in the source exactly once is exit 2, so
-update its file when the source moves. It takes about 10 s for each version.
+update its file when the source moves. It takes about 10 s for each version, about
+a minute for one that has to wait for JMo's own limits, and two minutes for J17's.
 
 ## In CI
 
@@ -283,7 +351,10 @@ rules in full. There are two, and their checks have different names:
 
 Both also fail if the gate could not run. Both use the journeys of the commit they
 judge. The checks without a suffix run every local row, because a regression must
-be judged on all of them (see Limits). `acceptance-selftest` runs the tests below.
+be judged on all of them (see Limits). That includes J17, with the `kind` and
+`kubectl` of GitHub's Ubuntu image. `-j03` runs the three rows that install every
+tool, and `-j13` the two that build the image. `acceptance-selftest` runs the tests
+below.
 
 Each job puts its result in the job summary. It also uploads an artifact with
 `summary.md`, and each commit's scorecard, Markdown, evidence and gate output. On
@@ -369,8 +440,42 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
 - **J12.1774 tries `--config FILE` and `--config=FILE`.** It does not try a
   shortened option such as `--conf`, which JMo accepts today. The documents do not
   offer it.
-- **J12.1773 does not judge `fail_on_violation: true` in jmo.yml with no policy to
-  evaluate.** The issue leaves that open and suggests no answer.
+- **J10 does not judge the PCI DSS controls that a hard-coded secret's finding
+  names (#1572).** It will be a row of its own, J10.1572. Its answer key is the text
+  of PCI DSS v4.0.1, which is not here yet, and must not be written from memory.
+- **J16.a reads only fenced code blocks in Markdown.** It does not read inline code,
+  or the YAML files in `docs/examples/`. A command that is accepted can still fail
+  when it runs. The signed triage says that two more things in the guides are not
+  graded, so they are only in the evidence, as `abbreviated.txt` (#1050) and
+  `root-mounts.txt` (#1638). **So J16.a can be green while those two issues are not
+  done.** Check both files before closing either issue.
+- **J16.a needs `os.fork`**, so it is `blocked` on Windows. J09.1730, J11.1792,
+  J12.1776 and J12.1791 need Linux, for their stand-ins or folder names.
+- **J16.b finds removed routes by their words**, in every Markdown file but the
+  changelog and the dated plans. One that is written in other words is missed. In
+  `--print-script`, a command may be `jmo tools install`, or name one of JMo's tools
+  and the version that versions.yaml pins.
+- **J16.c finds each claim by its words in the guide.** A false claim in other words
+  is missed. It does not judge what `jmo` says with a wrong key, only that it does
+  not crash.
+- **The J15 rows never use a terminal.** Nothing judges whether the wizard waits
+  for an answer in one (#1697), uses `--policy` when it asks its questions
+  (#1775), or counts old findings after Ctrl-C (#1760).
+- **J15.1697 looks for the words of a question**, and then for the tools. It does
+  not run a tool.
+- **J12.1776 judges the cron line by running it** from the home folder, with the
+  `PATH` that a user has. Cron's own `PATH` is usually only `/usr/bin:/bin`, and the
+  line calls plain `jmo`. That is not judged. Nor is the wizard's GitHub workflow,
+  which has no `docker run`.
+- **J12.1791 wants only a warning for `version`.** The issue does not say that JMo
+  must stop.
+- **J11.1792 judges `jmo policy validate` and `jmo ci`**, as the triage says. With
+  a hung OPA, `jmo policy test` exits 1, which means that the policy failed.
+- **J13.1341 builds with Docker alone.** A label that only the release workflow
+  sets is not seen, so the Dockerfile itself must give the right one.
+- **J17 checks ids, and not how often each is found.** In the planted namespace,
+  each misconfiguration and secret must also name its resource. A vulnerability is
+  matched by its id alone, so one in two images can be reported once.
 - **J12.1778 looks for a word for the value's type** (such as `string` or `str`) on
   a line that also names the policy. A message that says it in other words fails.
 - **J12.1779 tries two unrelated `OPA_*` variables on each command**, not all of
@@ -392,6 +497,6 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   use OPA.
 - **Some checks have no broken version:** that J09's output names the missing tool
   when no tool ran, J12.1773's and J12.1803's `-exit`, `-unnamed` and `-silent`
-  checks, and the same checks in the other issue rows where no partial fix leaves
+  checks but for `unflagged`, and the same checks in the other issue rows where no partial fix leaves
   them. Those already fail because of an open issue. J12.1779's `report`, `ci` and
   `test` controls share one version.

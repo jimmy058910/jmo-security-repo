@@ -21,21 +21,29 @@ from .record import Blocked, RowRecord
 DOCKER = ("DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")
 
 
+def need_docker(row: RowRecord, cwd: Path) -> dict[str, str]:
+    """The environment for `docker`. Raise `Blocked` unless Docker answers."""
+    env = inherited((*CALLER, *DOCKER)) | {"LANG": "C.UTF-8"}
+    if shutil.which("docker", path=env.get("PATH")) is None:
+        raise Blocked("docker-missing", "docker is not installed on this host")
+    running = run(
+        ["docker", "version"], cwd=cwd, env=env, timeout=60, scratch=row.scratch
+    )
+    if running.exit_code != 0:
+        raise Blocked(
+            "docker-not-running",
+            "this host's Docker does not answer",
+            commands=[running],
+        )
+    return env
+
+
 class Docker:
     def __init__(self, row: RowRecord, cwd: Path) -> None:
         self.row = row
         self.cwd = cwd
-        self.env = inherited((*CALLER, *DOCKER)) | {"LANG": "C.UTF-8"}
         self.image = f"jmo-gate-{uuid.uuid4().hex[:12]}"
-        if shutil.which("docker", path=self.env.get("PATH")) is None:
-            raise Blocked("docker-missing", "docker is not installed on this host")
-        running = self._quiet("version", timeout=60)
-        if running.exit_code != 0:
-            raise Blocked(
-                "docker-not-running",
-                "this host's Docker does not answer",
-                commands=[running],
-            )
+        self.env = need_docker(row, cwd)
 
     def _quiet(self, *args: str, timeout: float = 300) -> Command:
         return run(
@@ -58,6 +66,15 @@ class Docker:
             )
         finally:
             self._quiet("image", "rm", "--force", self.image)
+
+    def label(self, name: str) -> Command:
+        """The value of one of the image's labels, as its own output."""
+        return self.row.save(
+            self._quiet(
+                *("image", "inspect", "--format"),
+                *(f'{{{{index .Config.Labels "{name}"}}}}', self.image),
+            )
+        )
 
     def open_up(self, folder: Path) -> None:
         """Let the gate remove what a container wrote to `folder`. The image's

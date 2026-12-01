@@ -16,6 +16,7 @@ import re
 import shutil
 import sys
 import tomllib
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -34,15 +35,27 @@ PYTHON = "3.12"
 
 # Where a Linux host keeps its own programs.
 HOST_FOLDERS = ("/usr/bin", "/bin")
+# What no `jmo` may reach: the user's own crontab, and Docker. A row that is
+# about one of them gives `jmo` a stand-in.
+OFF_LIMITS = {"crontab", "docker"}
 # The light set that J02 installs.
 TOOLS = ("zizmor", "gitleaks", "shellcheck", "hadolint", "opengrep", "opa")
 # Where a virtual environment keeps its programs, and what they end in.
 SCRIPTS, EXE = ("Scripts", ".exe") if WINDOWS else ("bin", "")
-# Where J01 and J02 take what they expect, and the schema J10 uses if it has the
-# pinned hash. They are read before the build, because the candidate's `setup.py`
-# runs in the folder that holds them.
+# Where J01 and J02 take what they expect, the schema J10 uses if it has the
+# pinned hash, and documents that rows compare with what JMo does. They are read
+# before the build, because the candidate's `setup.py` runs in the folder that
+# holds them.
 FINDING_SCHEMA = "docs/schemas/common_finding.v1.json"
-DECLARED = ("pyproject.toml", "versions.yaml", FINDING_SCHEMA)
+DECLARED = (
+    "pyproject.toml",
+    "versions.yaml",
+    FINDING_SCHEMA,
+    "jmo.yml",
+    "docs/HISTORY_GUIDE.md",
+    "docs/POLICY_AS_CODE.md",
+    "docs/CLI_REFERENCE.md",
+)
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
@@ -175,6 +188,10 @@ class Run:
         `jmo tools install shellcheck` installs nothing. On Linux this is a
         folder of links to /usr/bin and /bin. On Windows it is the system's own
         folders, and git's."""
+        return self.host_without()
+
+    def host_without(self, *hidden: str) -> str:
+        """The same, without these programs too."""
         if WINDOWS:
             root = Path(os.environ["SYSTEMROOT"])
             system = root / "System32"
@@ -183,12 +200,13 @@ class Run:
             return os.pathsep.join(
                 map(str, [*folders, *([Path(git).parent] if git else [])])
             )
-        view = self.work / "host-bin"
+        view = self.work / "-".join(("host-bin", *hidden))
         view.mkdir()
+        absent = HOST_TOOLS | OFF_LIMITS | set(hidden)
         for folder in HOST_FOLDERS:
             for entry in os.scandir(folder):
                 link = view / entry.name
-                if entry.name not in HOST_TOOLS and not link.is_symlink():
+                if entry.name not in absent and not link.is_symlink():
                     link.symlink_to(entry.path)
         return str(view)
 
@@ -289,12 +307,14 @@ class Run:
                 commands=self.build.commands,
             )
 
+    def product_program(self) -> Path:
+        """The Python that JMo is installed in."""
+        return self.work / "uv-tools" / "jmo-security" / SCRIPTS / f"python{EXE}"
+
     def product_python(self, code: str) -> Command:
         """Ask the Python that JMo is installed in, from outside any checkout."""
-        tool = self.work / "uv-tools" / "jmo-security"
-        python = tool / SCRIPTS / f"python{EXE}"
         return run(
-            [str(python), "-I", "-c", code],
+            [str(self.product_program()), "-I", "-c", code],
             cwd=self.work,
             env=self.env(self.work / "home"),
             timeout=60,
@@ -324,8 +344,13 @@ class Run:
             timeout=timeout,
             scratch=self.tmp,
         )
+        return Tools(home, install, self.installed(home, named or PROGRAMS))
+
+    def installed(self, home: Path, tools: Iterable[str]) -> dict[str, str]:
+        """What each of these programs that JMo installed in `home` says it is."""
+        env = self.env(home)
         versions = {}
-        for tool in named or PROGRAMS:
+        for tool in tools:
             # The file JMo installed, where docs/TOOLS.md says it goes, and
             # never one found on PATH.
             binary = home / ".jmo" / "bin" / tool
@@ -341,7 +366,7 @@ class Run:
                 scratch=self.tmp,
             )
             versions[tool] = said_version(said)
-        return Tools(home, install, versions)
+        return versions
 
     @cached_property
     def tools(self) -> Tools:
@@ -358,6 +383,11 @@ class Run:
             match = _VERSION.search(jars[0].name)
             tools.versions["zap"] = match.group() if match else "none"
         return tools
+
+    @cached_property
+    def cluster_tools(self) -> Tools:
+        """Trivy, for J17, which is not one of J02's tools. J17 owns this home."""
+        return self._install("cluster", "trivy", timeout=600)
 
     def need_tool(self, tool: str) -> str:
         """The version of a tool JMo installed. Raise `Blocked` without one."""
@@ -385,16 +415,20 @@ class Run:
         return said.stdout.strip()
 
     def install_with_pyyaml(self, version: str) -> Path:
-        """Install the same wheel again, with this PyYAML. Returns the folder
+        return self.install_with(f"pyyaml=={version}")
+
+    def install_with(self, package: str) -> Path:
+        """Install the same wheel again, with this package. Returns the folder
         that holds its `jmo`."""
-        root = self.work / f"pyyaml-{version}"
+        name, _, version = package.partition("==")
+        root = self.work / "-".join(filter(None, (name, version)))
         env = self.uv_env() | {
             "UV_TOOL_DIR": str(root / "tools"),
             "UV_TOOL_BIN_DIR": str(root / "bin"),
         }
         done = run(
             ["uv", "tool", "install", "--python", PYTHON]
-            + ["--with", f"pyyaml=={version}", self.build.wheel],
+            + ["--with", package, self.build.wheel],
             cwd=self.work,
             env=env,
             timeout=300,
@@ -402,10 +436,10 @@ class Run:
         )
         if done.exit_code != 0:
             raise Blocked(
-                "pyyaml-install",
-                f"the wheel does not install with PyYAML {version}: "
+                f"{name}-install",
+                f"the wheel does not install with {package}: "
                 f"{error_line(done.stderr) or 'no output'}",
-                detail={"pyyaml": version, "exit": done.exit_code},
+                detail={name: version, "exit": done.exit_code},
                 commands=[done],
             )
         return root / "bin"
@@ -433,7 +467,7 @@ class Run:
             )
             python = said.stdout.strip() or python
         tools: dict[str, str] = {}
-        for name in ("tools", "full_tools"):
+        for name in ("tools", "full_tools", "cluster_tools"):
             if name in self.__dict__:
                 tools |= self.__dict__[name].versions
         return {"python": python, "tools": dict(sorted(tools.items()))}
@@ -453,6 +487,14 @@ def declared_yara(build: Build) -> str | None:
         if name == "yara-x" and version:
             return version
     return None
+
+
+def shipped_opa(build: Build) -> dict[str, Any]:
+    """The `policy.opa` settings in the jmo.yml that JMo ships, if it has any."""
+    try:
+        return dict(yaml.safe_load(build.committed["jmo.yml"])["policy"]["opa"])
+    except (LookupError, TypeError, ValueError, yaml.YAMLError):
+        return {}
 
 
 def declared_version(build: Build) -> str:

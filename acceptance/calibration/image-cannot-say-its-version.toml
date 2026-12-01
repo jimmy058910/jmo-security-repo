@@ -1,0 +1,8 @@
+row = "J13.1341"
+problem = "version-exit"
+breaks = "The jmo in the image cannot be started"
+
+[[change]]
+file = "Dockerfile"
+find = '''ENTRYPOINT ["jmo"]'''
+replace = '''ENTRYPOINT ["false"]'''

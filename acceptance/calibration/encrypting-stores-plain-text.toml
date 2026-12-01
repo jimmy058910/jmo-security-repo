@@ -1,0 +1,8 @@
+row = "J09.encrypt"
+problem = "no-package-plain"
+breaks = "--encrypt-findings is accepted, and the findings are stored as they are"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''            encrypt_findings = getattr(args, "encrypt_findings", False)'''
+replace = '''            encrypt_findings = False'''

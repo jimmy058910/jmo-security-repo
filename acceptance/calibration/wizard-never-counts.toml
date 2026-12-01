@@ -1,0 +1,8 @@
+row = "J15.1760"
+problem = "first-uncounted"
+breaks = "A partial fix for #1760: the wizard never says how many findings there are, not even its own"
+
+[[change]]
+file = "scripts/cli/wizard.py"
+find = '''    if findings_file.exists():'''
+replace = '''    if False:'''

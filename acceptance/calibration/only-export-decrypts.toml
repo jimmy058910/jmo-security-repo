@@ -1,0 +1,22 @@
+row = "J16.c"
+problem = "query-not-decrypted"
+leaves = [
+  "show-not-decrypted",
+  "query-not-decrypted",
+]
+breaks = "A partial fix for #1800: `jmo history export` decrypts, and `show` and `query` do not"
+
+[[change]]
+file = "scripts/cli/history_commands.py"
+find = '''            sys.stdout.write(json.dumps(export_data, indent=2) + "\n")'''
+replace = '''            from scripts.core.history_db import decrypt_raw_finding
+
+            for scan_dict in export_data:
+                for finding in scan_dict["findings"]:
+                    try:
+                        finding["raw_finding"] = decrypt_raw_finding(
+                            finding["raw_finding"]
+                        )
+                    except Exception:
+                        logger.error("a finding could not be decrypted")
+            sys.stdout.write(json.dumps(export_data, indent=2) + "\n")'''

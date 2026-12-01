@@ -12,11 +12,48 @@ from pathlib import Path
 import pytest
 from conftest import JOURNEYS_COMMIT, git
 
-# One for each open policy issue, after J12.
-ISSUES = [f"J12.{n}" for n in (1772, 1773, 1774, 1778, 1779, 1799, 1803)]
-TOP = [f"J{n:02d}" for n in range(1, 15)]
-ROWS = [*TOP[:12], *ISSUES, *TOP[12:]]
-LOCAL = [row_id for row_id in ROWS if row_id not in ("J03", "J13", "J14")]
+ROWS = [
+    "J01",
+    "J01.1147",
+    "J02",
+    "J03",
+    "J03.1696",
+    "J04",
+    "J05",
+    "J06",
+    "J07",
+    "J08",
+    "J09",
+    "J09.1730",
+    "J09.encrypt",
+    "J10",
+    "J11",
+    "J11.1792",
+    "J12",
+    "J12.1772",
+    "J12.1773",
+    "J12.1774",
+    "J12.1778",
+    "J12.1779",
+    "J12.1799",
+    "J12.1803",
+    "J12.1776",
+    "J12.1791",
+    "J12.1804",
+    "J13",
+    "J13.1341",
+    "J14",
+    "J15.1697",
+    "J15.1698",
+    "J15.1760",
+    "J15.1775",
+    "J16.a",
+    "J16.b",
+    "J16.c",
+    "J17",
+]
+RUNNER = ("J03", "J03.1696", "J13", "J13.1341", "J14", "J15.1697")
+LOCAL = [row_id for row_id in ROWS if row_id not in RUNNER]
 
 
 def run_gate(gate: Path, *args: object) -> subprocess.CompletedProcess[str]:

@@ -1,0 +1,29 @@
+row = "J17"
+problem = "one-secrets"
+leaves = [
+  "all-misconfigurations",
+  "all-secrets",
+  "one-secrets",
+]
+breaks = "A partial fix for #1705: each rule is reported once, whatever else it applies to in the cluster"
+
+[[change]]
+file = "scripts/core/adapters/trivy_adapter.py"
+find = '''        redact_image_metadata(data)
+
+        results = data.get("Results")'''
+replace = '''        redact_image_metadata(data)
+
+        results = data.get("Results")
+        if isinstance(data.get("Resources"), list):
+            results = [
+                {**one, "Target": f"{res.get('Kind')}/{res.get('Name')}"}
+                for res in data["Resources"]
+                for one in res.get("Results") or []
+            ]'''
+
+[[change]]
+file = "scripts/core/adapters/trivy_adapter.py"
+find = '''                    findings.append(finding)'''
+replace = '''                    if all(one.ruleId != finding.ruleId for one in findings):
+                        findings.append(finding)'''
