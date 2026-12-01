@@ -244,7 +244,8 @@ args, state = sys.argv[1:], json.loads(state_file.read_text())
 if state.get("down"):
     sys.exit(1)
 if args[0] == "ps":
-    print("\\n".join(state["containers"]))
+    users = state.get("others", []) if "ancestor=" in args[-1] else []
+    print("\\n".join([*state["containers"], *users]))
 elif args[:2] == ["network", "ls"]:
     print("\\n".join(["bridge", *state["networks"]]))
 elif args[0] == "images":
@@ -372,6 +373,18 @@ def test_the_cluster_is_removed_after_the_gates_own_time_limit(
     )
     assert late.timed_out and late.stdout == "started\n"
     expect_removed(docker)
+
+
+def test_an_image_that_another_run_uses_is_kept(docker: Path, tmp_path: Path) -> None:
+    """Two gates can run on one host. This one pulled the image, and the other
+    one's cluster still needs it. That is not a failed clean-up."""
+    docker.write_text(json.dumps(EMPTY | {"others": ["another-runs-node"]}))
+    for name in ("kind", "kubectl"):
+        program(tmp_path, name, "#!/bin/sh\n")
+    row = RowRecord("J17", tmp_path / "evidence", tmp_path)
+    with cluster.cluster(row, tmp_path, tmp_path / "home", MANIFEST):
+        pass
+    assert json.loads(docker.read_text())["images"] == [cluster.NODE_STORED]
 
 
 def test_the_clean_up_waits_for_two_empty_looks_and_says_what_is_left(

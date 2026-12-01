@@ -14,7 +14,8 @@ list, and ends. That is the only clean-up, so each run tests it.
 
 It asks nothing but Docker. The gate's working folder, with the kubeconfig in
 it, may be gone by then. The Docker network has the cluster's name. IMAGE is
-given only when this run pulled it.
+given only when this run pulled it. It is kept while a container uses it, which
+after the first look can only be another run's.
 """
 
 from __future__ import annotations
@@ -59,7 +60,12 @@ def left(cluster: str, image: str) -> list[str] | None:
         )
         if images_code:
             return None
-        if image in images.split():
+        users_code, users = docker(
+            "ps", "--all", "--quiet", "--filter", f"ancestor={image}"
+        )
+        if users_code:
+            return None
+        if image in images.split() and not users.split():
             found.append(f"image {image}")
     return found
 

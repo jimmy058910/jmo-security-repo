@@ -123,8 +123,9 @@ stops a late gate kills the whole group. So before the cluster is made, the gate
 starts `jmo_gate/janitor.py`, which leaves both the gate's process group and its
 tree. It waits for the gate to close a pipe, which also happens when the gate is
 killed. Then it removes the cluster's containers with their volumes, the network,
-and the node image if this run downloaded it. It asks nothing but Docker, because
-the working folder may be gone by then. If something is left, J17 is `blocked`, and
+and the node image if this run downloaded it and no container uses it. So when two
+runs overlap, the image can stay. It asks nothing but Docker, because the working
+folder may be gone by then. If something is left, J17 is `blocked`, and
 says what. This is the only clean-up, so each run tests it. It was also tested with
 real clusters: SIGTERM and then SIGKILL to the group, while the cluster was made and
 during a scan, and SIGKILL alone. Each time, everything was gone about four seconds
