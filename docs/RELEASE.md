@@ -35,10 +35,10 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 
 ### v2.0.0: what blocks the tag
 
-**Only a failing scorecard row blocks the `v2.0.0` tag** (decided 2026-11-30). The scorecard
+**Only a failing scorecard row blocks the `v2.0.0` tag** (decided 2026-12-01). The scorecard
 comes from the acceptance gate, which is in `acceptance/`. The gate builds the wheel from one
 commit, installs it, and judges what the installed `jmo` does. Every row and sub-row of J01
-to J17 must be `pass` **on the commit being tagged**. One that is `fail`, `blocked`,
+to J18 must be `pass` **on the commit being tagged**. One that is `fail`, `blocked`,
 `not_run` or not written yet counts as failing. The
 [v2.0.0 plan](superpowers/plans/2026-09-12-v2.0.0-program.md#what-blocks-the-tag) lists the
 rows and the issues under each one.
@@ -48,13 +48,18 @@ Before you tag, read these for that commit:
 1. **The local rows:** the `acceptance-release` check.
 2. **J03, J13 and J14:** `acceptance-release-j03`, `acceptance-release-j13` and
    `acceptance-release-j14`. They run on GitHub's runners.
-3. **J15's sub-row for the full install (#1697):** it also needs a GitHub runner, and a
-   check of its own once it is written.
-4. **J17, the Kubernetes row:** no check covers it. Run it on the gate host, which is the
-   maintainer's Linux machine with Docker and `kind`. It starts a throwaway cluster.
+3. **J15's sub-row for the full install (#1697):** it also needs a GitHub runner, so one of
+   those checks must include it once it is written.
+4. **J17, the Kubernetes row:** run it on the gate host, which is the maintainer's Linux
+   machine with Docker and `kind`. It starts a throwaway cluster. Keep its result for the
+   GitHub release notes, with the commit it is for. If J17 is part of a GitHub check by
+   then, that check is the record instead.
+5. **J18, a secret in a deleted commit:** in `acceptance-release` if any host can run it.
+   Otherwise, it is in a check on GitHub's runners. That is settled when the row is written.
 
 A check can be green while some rows in it are `not_run`, as J03 always is in the first one.
-So read the scorecard in each check's artifact, and J17's. Between them, every row must be
+So read the scorecard in each check's artifact, and J17's if it ran on the gate host.
+Between them, every row must be
 `pass`.
 
 **Required checks.** `acceptance-release` becomes a required check on `main` once every
