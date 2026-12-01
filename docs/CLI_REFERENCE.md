@@ -62,7 +62,7 @@ and `jmo ci` do when it stops a scan, or is pressed at the install prompt.
 | Code | Meaning | Examples |
 |-----:|---------|----------|
 | `0` | Success. The command ran and the answer is affirmative. | Scan completed; `validate` verdict GO; policy passed; `--help`; `--version` |
-| `1` | The command ran, and the answer is negative — **or** it hit a runtime error. | Findings at or above `--fail-on`; `validate` verdict NO-GO; a policy FAILED; verification failed |
+| `1` | The command ran, and the answer is negative — **or** it hit a runtime error. | Findings at or above `--fail-on`; `validate` verdict NO-GO; a policy FAILED; verification failed; `opa` not installed, for a `jmo policy` subcommand that needs it |
 | `2` | **Usage error, or nothing to check.** The command was invoked incorrectly, or had nothing to check, and did not run. | Unknown flag or subcommand; missing required argument; mutually exclusive flags; an unknown name or a path that does not exist; a scan left with no tool (`--skip-tools` naming every one, or `tools: []`); a [policy setting](POLICY_AS_CODE.md#accepted-values) JMo cannot read; `opa` not installed when `jmo report` or `jmo ci` must fail on a policy violation; a scan with no usable target, and two more cases (below) |
 
 The distinction that matters is **1 vs 2**. `1` means the check ran and
