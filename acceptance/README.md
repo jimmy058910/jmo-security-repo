@@ -191,7 +191,7 @@ Use it only for commands that start no scanner.
 ./gate-calibrate --repo <clone> --commit <commit> --out <folder>
 ```
 
-`calibration/` holds 41 deliberately broken versions, with at least one for each
+`calibration/` holds 53 deliberately broken versions, with at least one for each
 local row. Each names the text to change in JMo's source, the row that must go
 red, and the problem that row must report. The command commits each one to a
 scratch repository and runs the real `./gate` on it. Some source files have CRLF

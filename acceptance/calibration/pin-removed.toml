@@ -1,0 +1,14 @@
+row = "J02"
+problem = "no-pin"
+breaks = "versions.yaml no longer pins shellcheck"
+
+[[change]]
+file = "versions.yaml"
+find = '''
+
+  shellcheck:
+'''
+replace = '''
+
+  shellcheck-renamed:
+'''

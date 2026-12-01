@@ -1,0 +1,18 @@
+row = "J08"
+problem = "bad-repo-wrote-results"
+breaks = "A scan whose only --repo does not exist exits 2 and still writes a results file"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''
+                "GitLab, or K8s resources).",
+            )
+        return 2
+'''
+replace = '''
+                "GitLab, or K8s resources).",
+            )
+        Path(args.results_dir).mkdir(parents=True, exist_ok=True)
+        (Path(args.results_dir) / "scan.log").write_bytes(b"refused")
+        return 2
+'''

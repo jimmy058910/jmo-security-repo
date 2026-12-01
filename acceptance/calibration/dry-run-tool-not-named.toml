@@ -1,0 +1,15 @@
+row = "J08"
+problem = "dry-run-unknown-tool-unnamed"
+breaks = "A dry run refuses an unknown name, as #1743 asks, but does not say which name"
+
+[[change]]
+file = "scripts/cli/tool_commands.py"
+find = '''
+    print_script = getattr(args, "print_script", False)
+    yes = '''
+replace = '''
+    if dry_run and any(manager.registry.get_tool(t) is None for t in tools_arg):
+        print("a name is not known")
+        return 2
+    print_script = getattr(args, "print_script", False)
+    yes = '''
