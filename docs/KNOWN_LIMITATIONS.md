@@ -889,7 +889,10 @@ per_tool:
       - 16m               # Trivy's own limit, longer than JMo's
 ```
 
-Trivy then gets the new limit, and JMo logs no warning about it. Tracked in
+With these settings, Trivy got the new limit and JMo logged no warning about it. To
+check which limit comes first without a long scan, JMo's was set to 1 and to 2 seconds,
+with Trivy's at 16 minutes. The row read `failed:timed out` each time. Only repository
+scans were checked. Tracked in
 [#1727](https://github.com/jimmy058910/jmo-security-repo/issues/1727).
 
 ### In Docker mode, the wizard shows defaults that the scan does not use
@@ -910,14 +913,17 @@ its settings, `per_tool` included.
 
 Beside a `jmo.yml` with `threads: 3` and `timeout: 123`, the code behind the wizard's
 defaults gives 3 and 123. The Docker command it wrote for a repository had no
-`--threads`, `--timeout` or `--config` in it. When 3 and 123 were set as typed values, it
-added `--threads 3 --timeout 123`. No container was run. What the container reads comes
-from the command and the `Dockerfile`.
+`--threads`, `--timeout` or `--config` in it. With 3 and 123 set in the wizard's
+configuration, the command had `--threads 3 --timeout 123`. The code of the wizard's
+prompts stores a number you type there, even when it is the default. No container was
+run, and the prompts were not used in a terminal. What the container reads comes from
+the command and the `Dockerfile`.
 
-**What to do:** type the thread and timeout values in the wizard instead of keeping the
-defaults, and they are added to the command. For any other setting, put a `jmo.yml` at
-the top of the repository, or the folder of repositories, that you scan. Or run the
-wizard without Docker. Tracked in
+**What to do:** answer yes to "Customize advanced settings?" and type the thread and
+timeout values. They are then added to the command. The wizard changes a thread count
+above twice your number of CPU cores, or a timeout under 60 seconds, to that limit. For
+any other setting, put a `jmo.yml` at the top of the repository, or the folder of
+repositories, that you scan. Or run the wizard without Docker. Tracked in
 [#1738](https://github.com/jimmy058910/jmo-security-repo/issues/1738).
 
 ### The wizard does not offer your own policies
