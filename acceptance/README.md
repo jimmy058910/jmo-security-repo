@@ -78,7 +78,7 @@ and Python folders, and the answer keys' cache. That cache is
 `scripts/dev/fetch_answer_keys.py` uses, so one download serves both. `jmo` always
 runs with a scratch home, so the real `~/.jmo` is never read or written.
 
-A full run took 17.5 s on the host it was written on, with warm caches.
+A full run took about 20 s on the host it was written on, with warm caches.
 
 ## The scorecard
 
@@ -193,9 +193,10 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
 
 ## Limits
 
-- **Judge a regression on a full run, never on a `--rows` subset.** J05, and the
-  clean run in J07, pass when nothing is found. A scanner that reads no files
-  passes both. Only J04 catches that, and only when it runs too.
+- **Judge a regression on a full run, never on a `--rows` subset.** J05 passes when
+  nothing is found, so a scanner that reads no files passes it. So does the clean
+  run in J07, but J07's vulnerable run then fails the row. J04 fails too. Both catch
+  this only when they run.
 - **JMo's dependencies are not locked.** They are the newest PyPI has that the
   wheel allows, as for a user. A new release can change a result for the same
   commit.
