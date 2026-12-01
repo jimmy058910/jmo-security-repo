@@ -1,0 +1,16 @@
+row = "J08"
+problem = "bad-repo"
+breaks = "A --repo that does not exist exits 1, as it did before v2.0.0"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''
+                "GitLab, or K8s resources).",
+            )
+        return 2
+'''
+replace = '''
+                "GitLab, or K8s resources).",
+            )
+        return 1
+'''

@@ -1,0 +1,214 @@
+"""Check that the gate can see a broken JMo.
+
+    ./gate-calibrate --repo CLONE --commit COMMIT --out FOLDER
+
+calibration/ holds deliberately broken versions: each is a small change to
+JMo's source, the row that must go red, and the problem that row must report.
+Each one becomes a real commit in a scratch repository, and the real `gate`
+judges it there.
+
+A red row alone proves nothing, since it may have been red already or be red
+for another reason, such as a change that stops JMo from starting. So the same
+rows are judged on the unbroken commit first. A broken version counts as caught
+only when its row is `fail` with its own problem, and the unbroken row was run
+and did not have that problem.
+
+Exit 0: every broken version was caught. 1: at least one was not. 2: it could
+not be decided, for one because a change no longer matches the source.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import ACCEPTANCE, GateFault, scorecard
+from .gate import PASSED, RED, make_work, prepare_out, resolve_candidate
+from .process import CALLER, inherited, run
+from .product import export
+
+KEYS = {"row", "problem", "breaks", "change"}
+
+
+@dataclass(frozen=True)
+class Broken:
+    name: str
+    row: str
+    problem: str
+    breaks: str
+    change: list[dict[str, str]]
+
+
+def load() -> list[Broken]:
+    found = []
+    for path in sorted((ACCEPTANCE / "calibration").glob("*.toml")):
+        try:
+            entry = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise GateFault(f"{path.name} cannot be read: {exc}") from exc
+        if set(entry) != KEYS:
+            raise GateFault(f"{path.name} must have exactly {sorted(KEYS)}")
+        found.append(Broken(path.stem, **entry))
+    missing = set(scorecard.local_ids(scorecard.load_rows())) - {b.row for b in found}
+    if missing:
+        raise GateFault(f"no broken version for {', '.join(sorted(missing))}")
+    return found
+
+
+def commit_broken(broken: Broken, source: Path, target: Path) -> None:
+    """Commit the changed tree in a repository of its own. A change whose text
+    is not there exactly once is refused, so it cannot silently do nothing."""
+    shutil.copytree(source, target, symlinks=True)
+    for change in broken.change:
+        path = target / change["file"]
+        # Bytes in and out: no line ending changes.
+        body = path.read_bytes().decode("utf-8") if path.is_file() else ""
+        if body.count(change["find"]) != 1:
+            raise GateFault(
+                f"{broken.name}: {change['file']} holds its text "
+                f"{body.count(change['find'])} times, not once. Update "
+                f"calibration/{broken.name}.toml to the current source"
+            )
+        path.write_bytes(
+            body.replace(change["find"], change["replace"]).encode("utf-8")
+        )
+    env = inherited(CALLER) | {
+        "HOME": str(target.parent),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+    }
+    who = ["-c", "user.name=gate-calibrate", "-c", "user.email=gate@example.invalid"]
+    for args in (
+        ["init", "--quiet"],
+        ["add", "--all", "--force"],
+        [*who, "commit", "--quiet", "--no-verify", "--message", broken.name],
+    ):
+        done = run(
+            ["git", *args], cwd=target, env=env, timeout=120, scratch=target.parent
+        )
+        if done.exit_code != 0:
+            raise GateFault(f"{broken.name}: git {args[0]} failed: {done.stderr}")
+
+
+def judge(repo: Path, commit: str, out: Path, rows: set[str]) -> dict[str, dict]:
+    """Run the real gate. Returns each row, with its problems' keys."""
+    done = run(
+        [str(ACCEPTANCE / "gate"), "--repo", str(repo), "--commit", commit]
+        + ["--out", str(out), "--rows", ",".join(sorted(rows))],
+        cwd=out.parent,
+        env=inherited((*CALLER, "JMO_ANSWER_KEYS_DIR", "TMPDIR")),
+        timeout=3600,
+        scratch=out.parent,
+    )
+    if done.exit_code not in (0, 1):
+        raise GateFault(
+            f"the gate exited {done.exit_code} on {out.name}:\n{done.stderr}"
+        )
+    card = json.loads((out / "scorecard.json").read_text(encoding="utf-8"))
+    found = {}
+    for row in card["rows"]:
+        if row["id"] in rows:
+            problems = out / row["evidence"] / "problems.json"
+            listed = json.loads(problems.read_text(encoding="utf-8"))
+            found[row["id"]] = {**row, "problems": [p["key"] for p in listed]}
+    return found
+
+
+def decide(broken: Broken, before: dict, after: dict) -> tuple[bool, str]:
+    if broken.problem in before["problems"]:
+        return False, f"the unbroken commit already has `{broken.problem}`"
+    if after["status"] != "fail":
+        return False, f"{broken.row} is {after['status']}"
+    if broken.problem not in after["problems"]:
+        got = ", ".join(after["problems"])
+        return False, f"{broken.row} failed for another reason: {got}"
+    return True, after["reason"]
+
+
+def report(results: list[dict], sha: str, out: Path) -> None:
+    body = {"schema": 1, "commit": sha, "broken_versions": results}
+    scorecard.write(body, out / "calibration.json")
+    lines = [
+        f"# Calibration on `{sha}`",
+        "",
+        "| Broken version | What it breaks | Row | Unbroken | Broken | Caught | Why |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for r in results:
+        cells = [r["name"], r["breaks"], r["row"], r["unbroken"], r["broken"]]
+        cells += ["yes" if r["caught"] else "**no**", r["why"]]
+        lines.append("| " + " | ".join(c.replace("|", "\\|") for c in cells) + " |")
+    (out / "calibration.md").write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+
+
+def calibrate(repo: Path, commit: str, out: Path, work: Path) -> bool:
+    versions = load()
+    git_dir, sha, _ = resolve_candidate(repo, commit, work)
+    source = work / "source"
+    export(git_dir, sha, source, work)
+    # All of them before any run, so a stale change stops this at once.
+    for broken in versions:
+        commit_broken(broken, source, work / broken.name)
+
+    base = judge(repo, sha, out / "unbroken", {b.row for b in versions})
+    for row in base.values():
+        if row["status"] == "blocked":
+            raise GateFault(
+                f"{row['id']} is blocked on the unbroken commit: {row['reason']}"
+            )
+    results = []
+    for broken in versions:
+        before = base[broken.row]
+        after = judge(work / broken.name, "HEAD", out / broken.name, {broken.row})
+        after = after[broken.row]
+        caught, why = decide(broken, before, after)
+        results.append(
+            {
+                "name": broken.name,
+                "breaks": broken.breaks,
+                "row": broken.row,
+                "problem": broken.problem,
+                "unbroken": before["status"],
+                "broken": after["status"],
+                "caught": caught,
+                "why": why,
+                "signature": after["signature"],
+            }
+        )
+        word = "caught" if caught else "NOT CAUGHT"
+        print(f"{word:10}  {broken.row}  {broken.name}: {why}", flush=True)
+    report(results, sha, out)
+    return all(r["caught"] for r in results)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="gate-calibrate",
+        description="Check that the gate sees each deliberately broken JMo.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("--repo", required=True, help="a git clone of JMo")
+    parser.add_argument("--commit", required=True, help="a commit to break")
+    parser.add_argument("--out", required=True, help="where the results go")
+    args = parser.parse_args(argv)
+    out = Path(args.out).resolve()
+    work = None
+    try:
+        prepare_out(out)
+        (out / "evidence").rmdir()  # each run of the gate has its own
+        (out / "calibration.json").unlink(missing_ok=True)
+        (out / "calibration.md").unlink(missing_ok=True)
+        work = make_work(out)
+        caught = calibrate(Path(args.repo).resolve(), args.commit, out, work)
+        return PASSED if caught else RED
+    except GateFault as fault:
+        print(f"gate-calibrate: could not decide: {fault}", file=sys.stderr)
+        return 2
+    finally:
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)

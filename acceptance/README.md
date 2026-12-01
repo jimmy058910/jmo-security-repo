@@ -1,0 +1,179 @@
+# The acceptance gate
+
+One command builds JMo's wheel from one commit, installs it the way
+[README.md](../README.md) says to, runs user journeys against the installed
+`jmo`, and writes a scorecard with one row per promise.
+
+Nothing here imports the repository. The pytest shards never collect this
+folder: `--ignore=acceptance` in `pyproject.toml` keeps it out of them.
+
+## Run it
+
+From an export, with no checkout around it:
+
+```bash
+git -C <clone> archive <journeys commit> acceptance | tar -x -C <run folder>/journeys
+cd <run folder>/journeys/acceptance
+./gate --repo <clone> --commit <candidate commit> --out <run folder>/out [--rows J04,J07]
+```
+
+From a checkout, as CI would: `acceptance/gate --repo . --commit HEAD --out <folder>`.
+
+| Option | Meaning |
+|---|---|
+| `--repo`, `--commit` | The code to judge. It is built from `git archive` of that commit, without that commit's own `acceptance/`. The working tree is never read. |
+| `--out` | Receives `scorecard.json` and `evidence/`, with one folder per row. The gate owns these two names, and removes what an earlier run left there before it does anything else. |
+| `--rows` | Run only these rows. The others are `not_run`. An unknown row, or a choice that leaves nothing to run, is exit 2. |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The gate ran, and every row that ran passed |
+| 1 | The gate ran, and at least one row is `fail` or `blocked` |
+| 2 | The gate could not run, and left no scorecard. Trust no scorecard after exit 2 |
+
+Exit 0 and 1 are only given for a scorecard that the gate has read back and
+checked. Every other ending is exit 2, including a Python crash, an error from
+uv, a skipped journey and a missing part of this folder.
+
+To read a scorecard as a Markdown table:
+
+```bash
+python3 render_scorecard.py <out>/scorecard.json > scorecard.md
+```
+
+## What the host needs
+
+- **Linux x86_64**, where it was measured. It needs a POSIX `sh`. `/proc` is what
+  lets a time limit stop everything a command started. Windows is not supported.
+- **`git`** and **`uv`** on `PATH`. CI pins uv 0.13.1, but the gate has only been
+  run with 0.13.8. uv provides Python 3.12 and downloads it if there is none. The
+  Markdown script needs any Python 3.
+- **Network.** Every run that includes J02 or J06 downloads the six scanners from
+  GitHub, because installing them is what J02 tests. Other downloads come from a
+  cache when they are there: Python 3.12, the gate's packages, setuptools, JMo's
+  dependencies, and the answer keys.
+- **About 1 GB of free disk** for the working folder. It is a temporary folder in
+  `--out`, and is removed at the end. A run ended with SIGKILL leaves its
+  `gate-work-*` folder behind. If `--out` is inside a checkout, the working folder
+  goes in `$TMPDIR` (or the system's default), so the journeys still run outside
+  every checkout. If that is in a checkout too, the gate stops with exit 2.
+
+The gate writes to three places: `--out` (or `$TMPDIR`, as above), uv's own cache
+and Python folders, and the answer keys' cache. That cache is
+`$JMO_ANSWER_KEYS_DIR`, or `~/.cache/jmo-answer-keys`. It has the layout
+`scripts/dev/fetch_answer_keys.py` uses, so one download serves both. `jmo` always
+runs with a scratch home, so the real `~/.jmo` is never read or written.
+
+A full run took 17.5 s on the host it was written on, with warm caches.
+
+## The scorecard
+
+`scorecard.json` always lists all the rows of [rows.toml](rows.toml), in that
+order. Where the contract leaves a value open:
+
+- **`status`**: `fail` means JMo differs from what is expected. `blocked` means
+  the row could not be tried: there is no wheel, the scanner is missing, or the
+  answer key is incomplete or is for another version of the scanner. `not_run`
+  means it was not executed, and `reason` says why. Only `pass` is green.
+- **`command` and `exit_code`** are for the command the first problem is about. In
+  a row that passed, they are for the last command it ran. If no command ran, they
+  are `[]` and `null`. `jmo` runs by name in the row's folder, so this is the
+  command a user would type. The evidence has every command.
+- **`candidate.wheel_sha256`** is `""` when no wheel was built. The build uses the
+  commit's time, so the same commit gives the same hash with the same build tools.
+- **`signature`** is `<row>:<status>:<problem keys>:<hash>`, and is empty unless
+  the row is red. The hash covers structured details, such as the expected and
+  actual exit code or the missing findings. It never covers the text in `reason`.
+  Text from a failed build or a crash first loses its times, folders, line
+  numbers, addresses and amounts.
+- **`journeys.commit`** comes from [journeys-commit.txt](journeys-commit.txt).
+  [.gitattributes](.gitattributes) marks that file `export-subst`, so
+  `git archive <commit>` writes the commit into it. In a checkout the gate asks
+  git, and adds `-dirty` when this folder has changes that are not committed. If
+  neither works, it stops with exit 2.
+- **`issues`** is the row's fixed list from rows.toml. A row can be red for a
+  reason that none of those issues describe.
+
+`evidence/<row>/problems.json` lists each problem's key, text and details. Each
+command's arguments, output and exit code are beside it.
+
+## Expected results
+
+They come from JMo's documents or from upstream, and never from JMo's output.
+
+- [answer_keys.json](answer_keys.json) pins Vibeproof's two projects and zizmor's
+  snapshots, by commit and by each file's sha256. Every file is checked on every
+  run, and journeys work on copies. The pins are the gate's own, so the code under
+  test cannot choose its key. They repeat the pins in
+  `scripts/dev/fetch_answer_keys.py`. When zizmor's pin in `versions.yaml` moves,
+  update the key in both places, and the two counts in
+  `journeys/test_j06_zizmor.py`. Until then J06 is `blocked`, and says so.
+- [exceptions.toml](exceptions.toml) records where JMo is known to differ from a
+  key, with the reason. J05 allows exactly those findings. J07's clean project
+  leaves those files out.
+
+## Add a journey
+
+1. Set the row to `where = "local"` in `rows.toml`. Each local row has exactly one
+   journey, marked `@pytest.mark.row("J09")`. A row without one is exit 2.
+2. Report a difference with `row.problem(key, text, detail=...)` and carry on, or
+   with `row.stop(...)` when nothing after it can be judged. Use `row.expect_exit`
+   for exit codes, and `row.reading` around any output JMo wrote. `detail` must be
+   the same on every run, so keep times and folders out of it.
+3. Raise `Blocked` when something the row needs is missing.
+4. Do not use `assert`, `pytest.skip` or `xfail`. They are faults in the gate, and
+   give exit 2.
+5. Add a broken version for the row in `calibration/`.
+
+`row.run` stops everything a command started when its time is up.
+`row.run_script` uses pytest-console-scripts, which stops only the one process.
+Use it only for commands that start no scanner.
+
+## Calibration
+
+```bash
+./gate-calibrate --repo <clone> --commit <commit> --out <folder>
+```
+
+`calibration/` holds ten deliberately broken versions, with at least one for each
+local row. Each names the text to change in JMo's source, the row that must go
+red, and the problem that row must report. The command commits each one to a
+scratch repository and runs the real `./gate` on it.
+
+It also judges the unbroken commit. A broken version is caught only when its row
+is `fail` with the named problem, and the unbroken commit did not have that
+problem. So a row that was already red, or is red for another reason, proves
+nothing.
+
+It writes `calibration.json` and `calibration.md`, and keeps each gate run's
+output. Exit 0: all were caught. 1: at least one was not. 2: it could not be
+decided. A change whose text is not in the source exactly once is exit 2, so
+update its file when the source moves. Ten versions took 78 s.
+
+## Test the gate itself
+
+Run this from the repository root. `<folder>` must be outside every checkout, and
+on a disk with room. pytest deletes and recreates it.
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.12 \
+  --with-requirements acceptance/requirements.txt \
+  -- python -m pytest -c acceptance/pytest.ini --basetemp <folder> acceptance/selftest
+```
+
+## Limits
+
+- **JMo's dependencies are not locked.** They are the newest PyPI has that the
+  wheel allows, as for a user. A new release can change a result for the same
+  commit.
+- **A network failure can look like JMo's.** During the build, the install or the
+  scanner downloads it makes J01 or J02 `fail`. If it leaves no wheel, the other
+  rows are `blocked`. The gate does not retry these steps. The evidence has the
+  error.
+- **`jmo` can see the programs in `/usr/bin` and `/bin`**, but nothing else on the
+  caller's `PATH`. J02 reads only the files in the scratch `~/.jmo/bin`. A scanner
+  the host has in `/usr/bin` could still change what `jmo tools install` does.
+- **J04 grades what must be found, not what else is.** Other findings on the
+  vulnerable project stay in the evidence. J05 is the row for false alarms.
+- **The candidate's code runs as the caller**, in its build and as `jmo`. A scratch
+  home is not a sandbox.

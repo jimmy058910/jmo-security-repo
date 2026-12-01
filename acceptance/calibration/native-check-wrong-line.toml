@@ -1,0 +1,8 @@
+row = "J04"
+problem = "missing-site"
+breaks = "The row level security check reports the line after the table"
+
+[[change]]
+file = "scripts/core/native_checks.py"
+find = '''tables[key] = _Table(rel, line, col)'''
+replace = '''tables[key] = _Table(rel, line + 1, col)'''

@@ -1,0 +1,106 @@
+# The finish line. Every scorecard lists exactly these rows, in this order.
+#
+# where = "local"      a journey in journeys/ decides it
+#         "runner"     it runs on a GitHub runner, never in this gate
+#         "unwritten"  its journey is not written yet (WP2)
+#
+# expected_source says where the expected result comes from: JMo's documents or
+# an upstream answer key, never JMo's own output.
+
+[[row]]
+id = "J01"
+promise = "The wheel builds, installs and reports its version"
+where = "local"
+expected_source = "pyproject.toml's version and README.md's install command, at the candidate commit"
+issues = []
+
+[[row]]
+id = "J02"
+promise = "A named subset of tools installs at pinned versions"
+where = "local"
+expected_source = "versions.yaml at the candidate commit; each tool is asked for its own version"
+issues = []
+
+[[row]]
+id = "J03"
+promise = "The full tool install works"
+where = "runner"
+expected_source = "README.md: 14 scanners plus OPA"
+issues = [1696]
+
+[[row]]
+id = "J04"
+promise = "Native checks find the planted issues in the vulnerable project"
+where = "local"
+expected_source = "Vibeproof's vulnerable fixture: four of its rule ids, at six (file, line) sites read from the fixture"
+issues = []
+
+[[row]]
+id = "J05"
+promise = "The clean project stays clean"
+where = "local"
+expected_source = "Vibeproof's clean fixture: no findings, except what exceptions.toml records"
+issues = []
+
+[[row]]
+id = "J06"
+promise = "zizmor results match zizmor's own snapshots"
+where = "local"
+expected_source = "zizmor 1.33.1's own integration-test snapshots"
+issues = []
+
+[[row]]
+id = "J07"
+promise = "The severity gate fails on findings and passes when clean"
+where = "local"
+expected_source = "docs/CLI_REFERENCE.md, Exit Codes: 1, then 0. The clean project is Vibeproof's, without the files exceptions.toml names"
+issues = []
+
+[[row]]
+id = "J08"
+promise = "Usage errors exit 2"
+where = "local"
+expected_source = "docs/CLI_REFERENCE.md, Exit Codes: an unknown name, or a path that does not exist, exits 2"
+issues = [1743]
+
+[[row]]
+id = "J09"
+promise = "A missing tool is visible, not a silent pass"
+where = "unwritten"
+expected_source = "docs/CLI_REFERENCE.md, Exit Codes"
+issues = []
+
+[[row]]
+id = "J10"
+promise = "With no jmo.yml, JSON, SARIF and the dashboard are all written and valid"
+where = "unwritten"
+expected_source = "README.md, docs/schemas/common_finding.v1.json and SARIF 2.1.0"
+issues = []
+
+[[row]]
+id = "J11"
+promise = "Policy on and OPA missing fails closed"
+where = "unwritten"
+expected_source = "docs/POLICY_AS_CODE.md: exit 2"
+issues = []
+
+[[row]]
+id = "J12"
+promise = "The policy gate holds"
+where = "unwritten"
+expected_source = "docs/POLICY_AS_CODE.md"
+issues = [1772, 1773, 1774, 1778, 1779, 1799, 1803]
+
+[[row]]
+id = "J13"
+promise = "One Docker image does the job"
+where = "runner"
+expected_source = "README.md: 14 tools, exit 0"
+issues = []
+
+[[row]]
+id = "J14"
+promise = "A clean Windows machine finishes a scan in two commands"
+where = "runner"
+expected_source = "The v2.0.0 design spec, section 11"
+issues = []

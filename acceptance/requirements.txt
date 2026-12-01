@@ -1,0 +1,9 @@
+# The gate's own Python packages, every one pinned. They never enter the
+# environment JMo is installed in, and they are not part of uv.lock.
+iniconfig==2.3.1
+packaging==26.4
+pluggy==1.7.0
+pygments==2.21.0
+pytest==9.2.0
+pytest-console-scripts==1.4.1
+pyyaml==6.0.4

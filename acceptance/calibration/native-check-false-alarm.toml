@@ -1,0 +1,8 @@
+row = "J05"
+problem = "unexpected-finding"
+breaks = "A table with row level security and one policy is reported as unprotected"
+
+[[change]]
+file = "scripts/core/native_checks.py"
+find = '''        if not table.rls:'''
+replace = '''        if not table.rls or len(table.policies) == 1:'''

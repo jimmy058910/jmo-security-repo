@@ -1,0 +1,11 @@
+# Where JMo is known to differ from an answer key, and why that is accepted.
+# J05 allows exactly these findings on Vibeproof's clean project. J07 removes
+# the files named here from its copy of that project, so that one accepted
+# difference does not turn two rows red.
+
+[[exception]]
+project = "clean"
+rule = "jmo.supabase.service-role-key-in-client-code"
+file = "src/lib/server.ts"
+line = 3
+reason = "Vibeproof accepts a service-role client in a file named server.ts. JMo accepts only Next.js's own server markers, so it reads this file as client code. Adding import 'server-only' to the file would satisfy both. The same difference is recorded as RECORDED_CLEAN in tests/integration/test_native_answer_key.py."
