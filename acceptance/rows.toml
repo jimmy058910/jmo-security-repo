@@ -53,14 +53,14 @@ issues = []
 id = "J07"
 promise = "The severity gate fails on findings and passes when clean"
 where = "local"
-expected_source = "docs/CLI_REFERENCE.md, Exit Codes: 1, then 0. The clean project is Vibeproof's, without the files exceptions.toml names"
+expected_source = "docs/CLI_REFERENCE.md, Exit Codes, and docs/USER_GUIDE.md on severity order: 1 with findings at the threshold, 0 with a threshold above them all, and 0 with none. The clean project is Vibeproof's, without the files exceptions.toml names"
 issues = []
 
 [[row]]
 id = "J08"
 promise = "Usage errors exit 2"
 where = "local"
-expected_source = "docs/CLI_REFERENCE.md, Exit Codes: an unknown name, or a path that does not exist, exits 2"
+expected_source = "docs/CLI_REFERENCE.md, Exit Codes: an unknown name, or a path that does not exist, exits 2, and nothing is scanned. The same command with a value that exists exits 0"
 issues = [1743]
 
 [[row]]

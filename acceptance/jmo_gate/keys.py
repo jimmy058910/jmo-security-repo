@@ -5,8 +5,9 @@ would let the code under test choose what it is graded against.
 
 The files are never committed: they hold planted secrets and deliberately
 vulnerable projects. They are kept where scripts/dev/fetch_answer_keys.py keeps
-them, in the same layout, so one download serves both. Every file is checked on
-every run, and a journey only ever works on a copy.
+them, in the same layout, so one download serves both. Candidate code could
+rewrite that cache, so a check made when a file is fetched says nothing about
+its bytes when they are used. `Key.read` hashes the very bytes it returns.
 """
 
 from __future__ import annotations
@@ -23,19 +24,35 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import ACCEPTANCE, GateFault
+from . import GateFault
 from .record import Blocked
 
 
-def pins(name: str) -> dict[str, Any]:
-    try:
-        text = (ACCEPTANCE / "answer_keys.json").read_text(encoding="utf-8")
-        return json.loads(text)[name]
-    except (OSError, ValueError, LookupError) as exc:
-        raise GateFault(f"answer_keys.json has no usable {name!r}: {exc}") from exc
+@dataclass(frozen=True)
+class Key:
+    name: str
+    folder: Path
+    files: dict[str, str]  # each file's pinned sha256
+
+    def read(self, path: str) -> bytes:
+        """One file's bytes, checked against its pin as they are used. Every
+        file was right when the key was completed, so one that is not right now
+        was changed during this run. Then no result of the run can be trusted,
+        and that is a gate fault (exit 2)."""
+        try:
+            data = (self.folder / path).read_bytes()
+        except OSError as exc:
+            kind = type(exc).__name__
+            raise GateFault(
+                f"{self.name}'s {path} went missing during this run ({kind})"
+            ) from exc
+        if hashlib.sha256(data).hexdigest() != self.files[path]:
+            raise GateFault(f"{self.name}'s {path} was changed during this run")
+        return data
 
 
 def cache_root() -> Path:
@@ -81,11 +98,10 @@ def _fetch(target: Path, url: str, expected: str) -> str | None:
     return None
 
 
-def ensure(name: str, root: Path) -> Path:
-    """The folder of a key whose every file matches its pin, fetching what is
-    missing. Raises `Blocked` when it cannot be completed."""
-    key = pins(name)
-    folder = root / name / key["commit"]
+def ensure(name: str, pin: dict[str, Any], root: Path) -> Key:
+    """A key whose every file matches its pin, after fetching what is missing.
+    Raises `Blocked` when it cannot be completed."""
+    folder = root / name / pin["commit"]
     # After one file fails the rest are not fetched. With no network, waiting
     # for each of 105 files would outlast any caller's patience.
     failed = threading.Event()
@@ -94,14 +110,14 @@ def ensure(name: str, root: Path) -> Path:
         path, expected = item
         if failed.is_set():
             return None
-        url = key["url"].format(commit=key["commit"], path=path)
+        url = pin["url"].format(commit=pin["commit"], path=path)
         problem = _fetch(folder / path, url, expected)
         if problem:
             failed.set()
         return problem
 
     with ThreadPoolExecutor(max_workers=8) as pool:
-        problems = {p for p in pool.map(fetch, key["files"].items()) if p}
+        problems = {p for p in pool.map(fetch, pin["files"].items()) if p}
     if problems:
         why = " and ".join(sorted(problems))
         raise Blocked(
@@ -109,7 +125,7 @@ def ensure(name: str, root: Path) -> Path:
             f"the {name} answer key is not complete: at least one file is {why}",
             detail={"key": name, "problems": sorted(problems)},
         )
-    return folder
+    return Key(name, folder, pin["files"])
 
 
 # --- Vibeproof's two projects -------------------------------------------------
@@ -145,18 +161,17 @@ def _values() -> dict[str, str]:
     }
 
 
-def vibeproof_project(key: Path, name: str, target: Path) -> Path:
+def vibeproof_project(key: Key, name: str, target: Path) -> Path:
     """Copy one of Vibeproof's projects to `target`, as its own runner does."""
     template, built = _TEMPLATES[name]
-    source = key / "test" / "fixtures" / name
     # Only the pinned files: anything else in the cache was never checked.
     prefix = f"test/fixtures/{name}/"
-    for path in pins("vibeproof")["files"]:
+    for path in key.files:
         if path.startswith(prefix):
-            rel = path.removeprefix(prefix)
-            (target / rel).parent.mkdir(parents=True, exist_ok=True)
-            (target / rel).write_bytes((source / rel).read_bytes())
-    body = (target / template).read_bytes()
+            copy = target / path.removeprefix(prefix)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(key.read(path))
+    body = key.read(prefix + template)
     for token, value in _values().items():
         body = body.replace(token.encode(), value.encode())
     left = sorted(set(re.findall(rb"__[A-Z_]+__", body)))

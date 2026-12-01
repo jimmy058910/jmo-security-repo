@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import json
-import tomllib
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
-from jmo_gate import ACCEPTANCE
 from jmo_gate.hooks import RECORD, RUN
 from jmo_gate.keys import vibeproof_project
 from jmo_gate.process import Command
@@ -44,10 +42,10 @@ def jmo(run: Run, row: RowRecord, folder: Path) -> Callable[..., Command]:
     return call
 
 
-@pytest.fixture(scope="session")
-def exceptions() -> list[dict[str, Any]]:
-    text = (ACCEPTANCE / "exceptions.toml").read_text(encoding="utf-8")
-    return tomllib.loads(text)["exception"]
+@pytest.fixture
+def exceptions(run: Run) -> list[dict[str, Any]]:
+    """exceptions.toml, as it was before the candidate ran."""
+    return run.inputs.exceptions
 
 
 @pytest.fixture
@@ -78,17 +76,30 @@ def need_ran(row: RowRecord, folder: Path) -> Callable[[str, str], None]:
 
 
 @pytest.fixture
-def findings(
+def report(
     row: RowRecord, folder: Path, need_ran: Callable[[str, str], None]
-) -> Callable[[str, str], set[Finding]]:
-    """What JMo reported for a scan whose tool ran."""
+) -> Callable[[str, str], list[dict[str, Any]]]:
+    """The findings JMo reported, as it wrote them, for a scan whose tool ran."""
 
-    def read(results: str, tool: str) -> set[Finding]:
+    def read(results: str, tool: str) -> list[dict[str, Any]]:
         need_ran(results, tool)
         summary = folder / results / "summaries" / "findings.json"
         row.keep(f"{results}-findings.json", summary)
         with row.reading(f"{results}/summaries/findings.json"):
-            reported = json.loads(summary.read_text(encoding="utf-8"))["findings"]
+            return list(json.loads(summary.read_text(encoding="utf-8"))["findings"])
+
+    return read
+
+
+@pytest.fixture
+def findings(
+    row: RowRecord, report: Callable[[str, str], list[dict[str, Any]]]
+) -> Callable[[str, str], set[Finding]]:
+    """The same findings, as an answer key names them."""
+
+    def read(results: str, tool: str) -> set[Finding]:
+        reported = report(results, tool)
+        with row.reading(f"{results}/summaries/findings.json"):
             return {
                 Finding(
                     str(f["ruleId"]),

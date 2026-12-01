@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from . import ACCEPTANCE, scorecard
+from . import ACCEPTANCE, inputs, scorecard
 from .product import Context, Run
 from .record import Blocked, RowFailed, RowRecord, signature
 
@@ -29,7 +29,7 @@ RECORD = pytest.StashKey[RowRecord]()
 class Hooks:
     def __init__(self, run: Run) -> None:
         self.run = run
-        self.rows = scorecard.load_rows()
+        self.rows = run.inputs.rows
         self.outcomes: dict[str, scorecard.Outcome] = {}
         self.faults: list[str] = []
 
@@ -88,8 +88,11 @@ class Hooks:
         elif isinstance(error, Blocked):
             for command in error.commands:
                 record.save(command)
+            # A difference already found is a result: what is missing as well
+            # must not hide it.
+            status = "fail" if record.problems else "blocked"
             record.problems.append(error.problem)
-            self._decide(record, "blocked")
+            self._decide(record, status)
         elif isinstance(error, RowFailed):
             self._decide(record, "fail")
         elif call.when == "call":
@@ -160,6 +163,7 @@ class Hooks:
 
 def run_journeys(context_file: str) -> int:
     """Run the journeys in this process. The caller reads the scorecard."""
+    given = inputs.load()  # first, before anything of the candidate runs
     context = Context(**json.loads(Path(context_file).read_text(encoding="utf-8")))
     return int(
         pytest.main(
@@ -174,6 +178,6 @@ def run_journeys(context_file: str) -> int:
                 "--tb=short",
                 str(ACCEPTANCE / "journeys"),
             ],
-            plugins=[Hooks(Run(context))],
+            plugins=[Hooks(Run(context, given))],
         )
     )

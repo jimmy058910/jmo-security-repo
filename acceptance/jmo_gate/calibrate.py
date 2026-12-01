@@ -23,15 +23,14 @@ import argparse
 import json
 import shutil
 import sys
-import tarfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import ACCEPTANCE, GateFault, scorecard
-from .gate import PASSED, RED, make_work, prepare_out, resolve_candidate
+from .gate import PASSED, RED, make_work, prepare_out
 from .process import CALLER, inherited, run
-from .product import export
+from .repository import UnsafeTree, export, resolve
 
 KEYS = {"row", "problem", "breaks", "change"}
 
@@ -149,12 +148,13 @@ def report(results: list[dict], sha: str, out: Path) -> None:
 
 def calibrate(repo: Path, commit: str, out: Path, work: Path) -> bool:
     versions = load()
-    git_dir, sha, _ = resolve_candidate(repo, commit, work)
+    unbroken = resolve(repo, commit, work)
+    sha = unbroken.sha
     source = work / "source"
     try:
-        export(git_dir, sha, source, work)
-    except tarfile.TarError as exc:
-        raise GateFault(f"{sha} cannot be unpacked safely: {exc}") from exc
+        export(unbroken, source, work)
+    except UnsafeTree as exc:
+        raise GateFault(f"{sha} cannot be written out safely: {exc}") from exc
     # All of them before any run, so a stale change stops this at once.
     for broken in versions:
         commit_broken(broken, source, work / broken.name)

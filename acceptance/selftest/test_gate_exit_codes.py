@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import tarfile
 from collections.abc import Callable
 from pathlib import Path
 
@@ -89,6 +90,105 @@ def test_a_failing_row_and_a_blocked_row_are_1_and_stay_apart(
     assert rows["J06"]["signature"].startswith("J06:blocked:scanner-missing:")
 
 
+def test_a_missing_input_does_not_hide_a_difference_already_found(
+    exported: Path, fake_repo: Path, stub_journeys: Callable[..., None], tmp_path: Path
+) -> None:
+    stub_journeys(
+        J07="row.problem('vulnerable-exit', 'it exited 0'); "
+        "raise Blocked('no-higher-threshold', 'no threshold is above them')"
+    )
+    out = tmp_path / "out"
+    args = ("--repo", fake_repo, "--commit", "HEAD", "--out", out, "--rows", "J07")
+    assert run_gate(exported, *args).returncode == 1
+    assert statuses(out)["J07"] == "fail"
+
+
+@pytest.mark.parametrize("bare", [False, True])
+def test_the_build_gets_the_committed_files_whatever_the_repository_says(
+    bare: bool,
+    exported: Path,
+    fake_repo: Path,
+    stub_journeys: Callable[..., None],
+    tmp_path: Path,
+) -> None:
+    """A replace ref, an `export-ignore` line and a filter each change what
+    `git archive` exports, and leave the commit's id alone."""
+    (fake_repo / "kept.txt").write_text("committed\n")
+    git(fake_repo, "add", "--all")
+    git(fake_repo, "commit", "--quiet", "--message", "more")
+    committed = git(fake_repo, "rev-parse", "HEAD")
+    repo, git_dir = fake_repo, fake_repo / ".git"
+    if bare:
+        repo = git_dir = tmp_path / "bare.git"
+        git(tmp_path, "clone", "--quiet", "--bare", str(fake_repo), str(repo))
+
+    other = tmp_path / "other.py"
+    other.write_text("raise SystemExit('swapped in by a replace ref')\n")
+    blob = git(repo, "rev-parse", "HEAD:fake_jmo.py")
+    git(repo, "replace", blob, git(repo, "hash-object", "-w", str(other)))
+    # The commit too: both its files and its time would be another commit's.
+    first = git(repo, "rev-parse", "HEAD~1")
+    git(repo, "replace", committed, first)
+    (git_dir / "info").mkdir(exist_ok=True)
+    (git_dir / "info" / "attributes").write_text(
+        "kept.txt export-ignore\npyproject.toml filter=swap\n"
+    )
+    git(repo, "config", "filter.swap.smudge", "sed s/9.9.9/6.6.6/")
+    # The control: `git archive` is fooled by this repository.
+    archived = tmp_path / "archived.tar"
+    git(repo, "archive", f"--output={archived}", committed)
+    with tarfile.open(archived) as tar:
+        assert "kept.txt" not in tar.getnames()
+        swapped = tar.extractfile("pyproject.toml")
+        assert swapped is not None and b"6.6.6" in swapped.read()
+
+    stub_journeys(
+        J01="import subprocess; source = run.build.source; "
+        "assert (source / 'kept.txt').read_text() == 'committed\\n'; "
+        "assert 'swapped' not in (source / 'fake_jmo.py').read_text(); "
+        "assert '9.9.9' in run.build.committed['pyproject.toml']; "
+        "assert run.build.problem is None"
+    )
+    out = tmp_path / "out"
+    args = ("--repo", repo, "--commit", committed, "--out", out, "--rows", "J01")
+    done = run_gate(exported, *args)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert scorecard(out)["candidate"]["commit"] == committed
+
+
+def test_the_candidate_cannot_change_what_the_gate_expects(
+    exported: Path, fake_repo: Path, stub_journeys: Callable[..., None], tmp_path: Path
+) -> None:
+    """Its `setup.py` runs in J01, before the other rows ask for their inputs.
+    It rewrites the gate's inputs, and its own files that J01 and J02 read."""
+    (fake_repo / "versions.yaml").write_text("binary_tools: {}\n")
+    (fake_repo / "setup.py").write_text(
+        "import pathlib, setuptools\n"
+        f"gate = pathlib.Path({str(exported)!r})\n"
+        "for name in ('exceptions.toml', 'answer_keys.json', 'rows.toml'):\n"
+        "    (gate / name).write_text('rewritten by setup.py')\n"
+        f"pathlib.Path({str(tmp_path / 'ran')!r}).write_text('yes')\n"
+        "for name in ('versions.yaml',):\n"
+        "    if pathlib.Path(name).exists():\n"
+        "        pathlib.Path(name).write_text('rewritten by setup.py')\n"
+        "setuptools.setup()\n"
+    )
+    git(fake_repo, "add", "--all")
+    git(fake_repo, "commit", "--quiet", "--message", "a setup.py that rewrites")
+    stub_journeys(
+        J01="assert run.build.problem is None, run.build.problem",
+        J02="assert run.build.committed['versions.yaml'] == 'binary_tools: {}\\n'",
+        J05="listed = request.getfixturevalue('exceptions'); "
+        "assert [e['file'] for e in listed] == ['src/lib/server.ts']",
+        J06="assert len(run.inputs.pins['zizmor']['files']) == 105",
+    )
+    out = tmp_path / "out"
+    done = run_gate(exported, "--repo", fake_repo, "--commit", "HEAD", "--out", out)
+    assert (tmp_path / "ran").exists()
+    assert (exported / "exceptions.toml").read_text() == "rewritten by setup.py"
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
 def test_a_wheel_that_does_not_build_fails_j01_and_blocks_the_rest(
     exported: Path, fake_repo: Path, tmp_path: Path
 ) -> None:
@@ -120,7 +220,7 @@ def test_the_working_tree_and_its_acceptance_folder_are_never_read(
     (fake_repo / "setup.py").write_text("raise SystemExit('the working tree')\n")
     stub_journeys(
         J01="assert not (run.build.source / 'acceptance').exists(); "
-        "assert 'working tree' not in run.build.read('fake_jmo.py')"
+        "assert 'working tree' not in (run.build.source / 'fake_jmo.py').read_text()"
     )
     out = tmp_path / "out"
     # From a folder inside the repository, where a plain `git archive` would

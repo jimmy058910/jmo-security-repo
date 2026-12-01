@@ -56,19 +56,23 @@ def normalise(text: str) -> str:
     return text
 
 
-def error_lines(text: str, limit: int = 3) -> list[str]:
-    """The last lines that say what went wrong, the same on every run."""
+def error_line(text: str) -> str:
+    """The one line that says what went wrong: the last that is not noise. A
+    build prints warnings before its error, and those come and go with the
+    version of setuptools, so no other line may reach a signature."""
     lines = [normalise(line).strip() for line in text.splitlines()]
     lines = [line for line in lines if line]
-    return ([line for line in lines if not _NOISE.match(line)] or lines)[-limit:]
+    said = [line for line in lines if not _NOISE.match(line)] or lines
+    return said[-1] if said else ""
 
 
 def crash(command: Command) -> str:
     """The exception a Python command died of, or an empty string."""
-    if "Traceback (most recent call last)" not in command.stderr:
-        return ""
-    raised = [x for x in command.stderr.splitlines() if _EXCEPTION.match(x)]
-    return normalise(raised[-1]) if raised else "an unnamed exception"
+    for text in (command.stderr, command.stdout):
+        if "Traceback (most recent call last)" in text:
+            raised = [line for line in text.splitlines() if _EXCEPTION.match(line)]
+            return normalise(raised[-1]) if raised else "an unnamed exception"
+    return ""
 
 
 class Blocked(Exception):
@@ -213,10 +217,21 @@ class RowRecord:
         raise RowFailed(text)
 
     def expect_exit(self, command: Command, expected: int, key: str) -> bool:
+        """Whether the command exited as expected, and did not crash to do it:
+        Python exits 1 on a crash, and so may a check that worked."""
         got = command.exit_code
+        died = crash(command)
+        if got == expected and died:
+            self.problem(
+                "traceback",
+                f"`{' '.join(command.argv)}` exited {got}, as expected, but it "
+                f"crashed ({died})",
+                detail={"step": key, "exit": got, "crash": died},
+                command=command,
+            )
+            return False
         if got == expected:
             return True
-        died = crash(command)
         outcome = (
             "hit its time limit"
             if command.timed_out

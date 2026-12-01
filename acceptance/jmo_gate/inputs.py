@@ -1,0 +1,48 @@
+"""The gate's own inputs, all read before anything of the candidate runs.
+
+The candidate's code runs as the gate's user, first in the wheel's build and
+then as `jmo`. A file read after that may be one it rewrote. Measured with the
+first version, which read exceptions.toml when J05 ran: a `setup.py` that added
+to it turned a false alarm into a pass.
+
+So all of them are loaded here, once, when the journeys' process starts. Do not
+read them from a fixture or a cached function: those run when a row first asks,
+which is after J01 has built the wheel.
+"""
+
+from __future__ import annotations
+
+import json
+import tomllib
+from dataclasses import dataclass
+from typing import Any
+
+from . import ACCEPTANCE, GateFault
+from .scorecard import Row, load_rows
+
+EXCEPTION_KEYS = {"project", "rule", "file", "line", "reason"}
+PIN_KEYS = {"commit", "url", "files"}
+
+
+@dataclass(frozen=True)
+class Inputs:
+    rows: list[Row]
+    exceptions: list[dict[str, Any]]
+    pins: dict[str, dict[str, Any]]
+
+
+def load() -> Inputs:
+    try:
+        text = (ACCEPTANCE / "exceptions.toml").read_text(encoding="utf-8")
+        exceptions = tomllib.loads(text)["exception"]
+        pins = json.loads((ACCEPTANCE / "answer_keys.json").read_text(encoding="utf-8"))
+        usable = all(set(e) == EXCEPTION_KEYS for e in exceptions) and all(
+            set(pins[name]) >= PIN_KEYS for name in ("vibeproof", "zizmor")
+        )
+    except (OSError, ValueError, LookupError, TypeError, AttributeError) as exc:
+        raise GateFault(
+            f"exceptions.toml or answer_keys.json cannot be read: {exc!r}"
+        ) from exc
+    if not usable:
+        raise GateFault("exceptions.toml or answer_keys.json lacks a required key")
+    return Inputs(load_rows(), exceptions, pins)

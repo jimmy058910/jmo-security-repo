@@ -16,14 +16,13 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 import pytest
 from jmo_gate import GateFault
-from jmo_gate.keys import pins
+from jmo_gate.keys import Key
 from jmo_gate.process import Command
 from jmo_gate.product import Run
 from jmo_gate.record import Blocked, RowRecord
@@ -112,12 +111,12 @@ def placement(name: str) -> str:
     return f".github/workflows/{flat}"
 
 
-def lay_out(key: Path, repo: Path) -> dict[str, Counter[Site]]:
+def lay_out(key: Key, repo: Path) -> dict[str, Counter[Site]]:
     """Put every comparable input in `repo`, and say what each must report."""
-    files = sorted(path for path in pins("zizmor")["files"])
+    files = sorted(key.files)
     expected: dict[str, Counter[Site]] = {}
     for source in (f for f in files if f.startswith(f"{INTEGRATION}/audit/")):
-        text = (key / source).read_bytes().decode("utf-8")
+        text = key.read(source).decode("utf-8")
         for name, sites in comparable(text):
             base = f"{INTEGRATION}/test-data/{name}".rstrip("/")
             # Only pinned files. A folder is one input, and holds one file.
@@ -128,7 +127,7 @@ def lay_out(key: Path, repo: Path) -> dict[str, Counter[Site]]:
             if where in expected:
                 raise GateFault(f"two zizmor inputs belong at {where}")
             (repo / where).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(key / held[0], repo / where)
+            (repo / where).write_bytes(key.read(held[0]))
             expected[where] = sites
     total = sum(sum(sites.values()) for sites in expected.values())
     if (len(expected), total) != (INPUTS, FINDINGS):
@@ -173,7 +172,7 @@ def test_zizmor_reports_its_own_snapshots(
             detail="zizmor",
             commands=[run.tools.install],
         )
-    graded = pins("zizmor")["version"]
+    graded = run.inputs.pins["zizmor"]["version"]
     if version != graded:
         raise Blocked(
             "answer-key-version",

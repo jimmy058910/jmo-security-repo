@@ -1,0 +1,10 @@
+row = "J07"
+problem = "traceback"
+breaks = "The report step crashes after the findings are written, but only when the gate would fail"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''    code = fail_code(threshold, counts)'''
+replace = '''    code = fail_code(threshold, counts)
+    if code:
+        raise RuntimeError("the report step crashed")'''

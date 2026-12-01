@@ -21,7 +21,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import ACCEPTANCE, GateFault, keys, scorecard
+from . import ACCEPTANCE, GateFault, keys, repository, scorecard
 from .process import CALLER, Command, inherited, run
 from .product import Context
 
@@ -29,11 +29,12 @@ from .product import Context
 PASSED = 10
 RED = 11
 
-_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _ROW_FOLDER = re.compile(r"J\d\d(?:\.\w+)?")
 
 
 def git(args: list[str], scratch: Path) -> Command:
+    """Only for the checkout these journeys may be in. repository.py reads the
+    candidate's repository, and trusts less."""
     return run(
         ["git", *args], cwd=scratch, env=inherited(CALLER), timeout=60, scratch=scratch
     )
@@ -90,29 +91,6 @@ def make_work(out: Path) -> Path:
         raise GateFault(f"no working folder in {parents[0]}: {exc}") from exc
 
 
-def resolve_candidate(repo: Path, commit: str, scratch: Path) -> tuple[str, str, str]:
-    """The git directory, the full sha and the commit's time."""
-    found = git(["-C", str(repo), "rev-parse", "--absolute-git-dir"], scratch)
-    if found.exit_code != 0:
-        raise GateFault(f"--repo {repo} is not a git repository")
-    git_dir = found.stdout.strip()
-    at = f"--git-dir={git_dir}"
-    named = git(
-        [
-            *(at, "rev-parse", "--verify", "--quiet"),
-            *("--end-of-options", f"{commit}^{{commit}}"),
-        ],
-        scratch,
-    )
-    sha = named.stdout.strip()
-    if named.exit_code != 0 or not _SHA.fullmatch(sha):
-        raise GateFault(f"--commit {commit!r} is not a commit in {repo}")
-    shown = git([at, "show", "--no-patch", "--format=%ct", sha], scratch)
-    if shown.exit_code != 0:
-        raise GateFault(f"git cannot read commit {sha}")
-    return git_dir, sha, shown.stdout.strip()
-
-
 def journeys_commit(scratch: Path) -> str:
     """Which commit these journeys are from.
 
@@ -124,7 +102,7 @@ def journeys_commit(scratch: Path) -> str:
         text = (ACCEPTANCE / "journeys-commit.txt").read_text(encoding="utf-8").strip()
     except OSError as exc:
         raise GateFault(f"journeys-commit.txt cannot be read: {exc}") from exc
-    if _SHA.fullmatch(text):
+    if repository.SHA.fullmatch(text):
         return text
     here = ["-C", str(ACCEPTANCE)]
     tracked = git([*here, "ls-files", "--error-unmatch", "gate"], scratch)
@@ -141,12 +119,11 @@ def journeys_commit(scratch: Path) -> str:
 def judge(args: argparse.Namespace, out: Path, work: Path, started: str) -> int:
     rows = scorecard.load_rows()
     selected = scorecard.select(rows, args.rows)
-    repo = Path(args.repo).resolve()
-    git_dir, sha, commit_time = resolve_candidate(repo, args.commit, work)
+    candidate = repository.resolve(Path(args.repo).resolve(), args.commit, work)
     context = Context(
-        git_dir=git_dir,
-        commit=sha,
-        commit_time=commit_time,
+        git_dir=candidate.git_dir,
+        commit=candidate.sha,
+        commit_time=candidate.time,
         journeys_commit=journeys_commit(work),
         out=str(out),
         work=str(work),
@@ -173,7 +150,7 @@ def judge(args: argparse.Namespace, out: Path, work: Path, started: str) -> int:
     if not path.is_file():
         raise GateFault("the journeys wrote no scorecard")
     card = json.loads(path.read_text(encoding="utf-8"))
-    passed = scorecard.verdict(card, rows, selected, sha)
+    passed = scorecard.verdict(card, rows, selected, candidate.sha)
     if journeys.exit_code != (0 if passed else 1):
         raise GateFault(
             f"pytest exited {journeys.exit_code}, against the scorecard's rows"

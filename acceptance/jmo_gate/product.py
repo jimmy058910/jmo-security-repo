@@ -2,16 +2,16 @@
 
 Adapted from tests/integration/test_wheel_install.py: the sdist first and the
 wheel from it, which is the release's route, then an install that holds only
-the wheel and its dependencies. The differences are that the sources come from
-`git archive` of the candidate, never a working tree, and that the install is
-the one README.md documents: `uv tool install --python 3.12 "...[yara]"`.
+the wheel and its dependencies. The differences are that the sources are the
+candidate commit's own files (repository.py), never a working tree, and that the
+install is the one README.md documents:
+`uv tool install --python 3.12 "...[yara]"`.
 """
 
 from __future__ import annotations
 
 import hashlib
 import re
-import tarfile
 import tomllib
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -20,9 +20,11 @@ from typing import Any
 
 import yaml
 
-from . import GateFault, keys
+from . import keys
+from .inputs import Inputs
 from .process import CALLER, NETWORK, Command, inherited, run
-from .record import Blocked, Problem, RowRecord, error_lines, signature
+from .record import Blocked, Problem, RowRecord, error_line, signature
+from .repository import Commit, UnsafeTree, export
 
 PYTHON = "3.12"
 
@@ -35,6 +37,9 @@ TOOLS = {
     "opengrep": "--version",
     "opa": "version",
 }
+# Where J01 and J02 take what they expect. Both files are read before the build,
+# because the candidate's `setup.py` runs in the folder that holds them.
+DECLARED = ("pyproject.toml", "versions.yaml")
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
@@ -45,7 +50,7 @@ class Context:
 
     git_dir: str
     commit: str
-    commit_time: str
+    commit_time: int
     journeys_commit: str
     out: str
     work: str
@@ -59,11 +64,10 @@ class Build:
     source: Path
     wheel_sha256: str = ""
     commands: list[Command] = field(default_factory=list)
+    # The text of each `DECLARED` file, as committed.
+    committed: dict[str, str] = field(default_factory=dict)
     # Why there is no installed `jmo`, if there is none.
     problem: Problem | None = None
-
-    def read(self, name: str) -> str:
-        return (self.source / name).read_text(encoding="utf-8")
 
 
 @dataclass
@@ -73,41 +77,17 @@ class Tools:
     versions: dict[str, str]  # what each installed tool says it is
 
 
-def export(git_dir: str, commit: str, target: Path, work: Path) -> None:
-    """The candidate's tracked files, without its own `acceptance/`. Raises
-    `tarfile.TarError` for a tree that cannot be unpacked safely, such as one
-    with a link that leaves it."""
-    tar = target.with_suffix(".tar")
-    # An explicit git directory: from a folder inside a checkout, `git archive`
-    # exports that folder alone.
-    made = run(
-        ["git", f"--git-dir={git_dir}", "archive", "--format=tar"]
-        + [f"--output={tar}", commit],
-        cwd=work,
-        env=inherited(CALLER),
-        timeout=120,
-        scratch=work,
-    )
-    if made.exit_code != 0:
-        raise GateFault(f"git archive of {commit} failed: {made.stderr.strip()}")
-    with tarfile.open(tar) as archive:
-        members = [
-            m for m in archive if m.name.rstrip("/").split("/")[0] != "acceptance"
-        ]
-        archive.extractall(target, members=members, filter="data")
-    tar.unlink()
-
-
 class Run:
     """What the journeys share. Each part is made once, when a row needs it."""
 
-    def __init__(self, context: Context) -> None:
+    def __init__(self, context: Context, inputs: Inputs) -> None:
         self.context = context
+        self.inputs = inputs
         self.work = Path(context.work)
         self.tmp = self.work / "tmp"
         self.tmp.mkdir(exist_ok=True)
         self.bin = self.work / "bin"
-        self._keys: dict[str, Path | Blocked] = {}
+        self._keys: dict[str, keys.Key | Blocked] = {}
 
     def record(self, row_id: str) -> RowRecord:
         return RowRecord(row_id, Path(self.context.out) / "evidence" / row_id, self.tmp)
@@ -127,7 +107,7 @@ class Run:
             "UV_TOOL_DIR": str(self.work / "uv-tools"),
             "UV_TOOL_BIN_DIR": str(self.bin),
             # The same commit builds the same bytes, so the hash can be compared.
-            "SOURCE_DATE_EPOCH": self.context.commit_time,
+            "SOURCE_DATE_EPOCH": str(self.context.commit_time),
         }
 
     def env(self, home: Path) -> dict[str, str]:
@@ -148,13 +128,19 @@ class Run:
         folder = self.work / "build"
         folder.mkdir()
         build = Build(source=folder / "src")
+        commit = Commit(
+            self.context.git_dir, self.context.commit, self.context.commit_time
+        )
         try:
-            export(self.context.git_dir, self.context.commit, build.source, self.work)
-        except tarfile.TarError as exc:
-            kind = type(exc).__name__
-            text = f"the commit's files cannot be unpacked safely ({kind})"
-            build.problem = Problem("source-export", text, kind)
+            export(commit, build.source, self.work)
+        except UnsafeTree as exc:
+            text = f"the commit's files cannot be written out safely: {exc}"
+            build.problem = Problem("source-export", text, str(exc))
             return build
+        for name in DECLARED:
+            path = build.source / name
+            if path.is_file():
+                build.committed[name] = path.read_bytes().decode("utf-8", "replace")
 
         def step(argv: list[str], key: str, what: str) -> bool:
             done = run(
@@ -165,11 +151,11 @@ class Run:
                 return True
             build.problem = Problem(
                 key,
-                f"{what}: " + (" ".join(error_lines(done.stderr, 1)) or "no output"),
+                f"{what}: {error_line(done.stderr) or 'no output'}",
                 {
                     "exit": done.exit_code,
                     "timed_out": done.timed_out,
-                    "errors": error_lines(done.stderr),
+                    "error": error_line(done.stderr),
                 },
                 done,
             )
@@ -227,7 +213,7 @@ class Run:
     def pinned(self, tool: str) -> str | None:
         """The version versions.yaml pins at the candidate commit."""
         try:
-            sections = yaml.safe_load(self.build.read("versions.yaml"))
+            sections = yaml.safe_load(self.build.committed["versions.yaml"])
             for name in ("binary_tools", "special_tools", "python_tools"):
                 if tool in sections[name]:
                     return str(sections[name][tool]["version"])
@@ -260,12 +246,14 @@ class Run:
             versions[tool] = match.group() if match and said.exit_code == 0 else "none"
         return Tools(home, install, versions)
 
-    def key(self, name: str) -> Path:
+    def key(self, name: str) -> keys.Key:
         """An answer key's folder. A key that could not be completed is not
         tried again for the next row: with no network, each try is slow."""
         if name not in self._keys:
             try:
-                self._keys[name] = keys.ensure(name, Path(self.context.keys))
+                self._keys[name] = keys.ensure(
+                    name, self.inputs.pins[name], Path(self.context.keys)
+                )
             except Blocked as blocked:
                 self._keys[name] = blocked
         found = self._keys[name]
@@ -285,4 +273,5 @@ class Run:
 
 
 def declared_version(build: Build) -> str:
-    return str(tomllib.loads(build.read("pyproject.toml"))["project"]["version"])
+    declared = tomllib.loads(build.committed["pyproject.toml"])
+    return str(declared["project"]["version"])
