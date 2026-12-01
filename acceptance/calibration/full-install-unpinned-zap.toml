@@ -1,0 +1,14 @@
+row = "J03"
+problem = "no-pin"
+breaks = "versions.yaml no longer pins ZAP"
+
+[[change]]
+file = "versions.yaml"
+find = '''
+
+  zap:
+'''
+replace = '''
+
+  zap-renamed:
+'''

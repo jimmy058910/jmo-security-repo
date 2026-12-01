@@ -52,7 +52,7 @@ class Hooks:
                     f"row has one journey (here: {row_id})"
                 )
             journeys[row_id] = item
-        expected = scorecard.local_ids(self.rows)
+        expected = [row.id for row in self.rows]  # on every host
         if sorted(journeys) != sorted(expected):
             raise pytest.UsageError(
                 f"rows.toml wants journeys for {sorted(expected)}, "
@@ -151,6 +151,7 @@ class Hooks:
                 "started": context.started,
                 "finished": datetime.now(UTC).isoformat(timespec="seconds"),
             },
+            context.runners,
         )
         out = Path(context.out)
         for row in card["rows"]:  # one evidence folder a row, run or not

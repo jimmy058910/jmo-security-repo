@@ -1,0 +1,13 @@
+row = "J03"
+problem = "not-installed"
+breaks = "`jmo tools install` with no names leaves out trivy and says nothing"
+
+[[change]]
+file = "scripts/cli/tool_commands.py"
+find = '''        missing = manager.get_missing_tools([*TOOL_MATRIX, POLICY_ENGINE])'''
+replace = '''
+        missing = [
+            status
+            for status in manager.get_missing_tools([*TOOL_MATRIX, POLICY_ENGINE])
+            if status.name != "trivy"
+        ]'''

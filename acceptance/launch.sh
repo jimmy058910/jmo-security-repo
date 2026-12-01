@@ -14,9 +14,11 @@ done
 unset PYTHONPATH PYTHONHOME PYTHONUTF8 VIRTUAL_ENV
 # --isolated: with --no-project alone, uv adds the packages of a .venv it finds
 # where the gate was called. In a checkout that is the editable install of JMo.
+# -X utf8: for the gate's own output, which a Windows code page cannot all hold.
+# No `jmo` gets it: a user's does not have it.
 uv run --quiet --isolated --no-project --no-config --python 3.12 \
   --with-requirements "$here/requirements.txt" \
-  -- python -I -B "$here/launch.py" "$@"
+  -- python -I -B -X utf8 "$here/launch.py" "$@"
 case $? in
 10) exit 0 ;;
 11) exit 1 ;;

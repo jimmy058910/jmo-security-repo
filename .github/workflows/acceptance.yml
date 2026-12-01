@@ -1,0 +1,146 @@
+---
+name: Acceptance
+
+# The acceptance gate (acceptance/README.md) on GitHub's runners. It builds JMo's
+# wheel from a commit, installs it clean, and judges what the installed `jmo`
+# does. acceptance/ci_check.py runs it, and decides whether a job fails.
+#
+# TWO RULES, AND EACH HAS CHECK NAMES OF ITS OWN
+#
+#   acceptance-pr*       a pull request, unless it is into `main`. The job fails
+#                        if a row that passes where the branch left its base does
+#                        not pass on the branch's last commit. A row that is red
+#                        on both is reported in the summary.
+#   acceptance-release*  a push to `dev` or `main`, a pull request into `main`,
+#                        or a manual run. The job fails if any row is red.
+#
+# With no suffix, the rows are the ones any host can run. `-j03` (the full tool
+# install), `-j13` (the Docker image) and `-j14` (Windows) are one row each.
+# `acceptance-selftest` runs the gate's own tests.
+#
+# `acceptance-release` is meant to become a required check on `main`. GitHub
+# only offers a check once it has run there. Please keep these three properties:
+#
+#   - The two rules never share a name. A branch that lands on `dev` by
+#     fast-forward keeps its commit, so that commit has the pull request's checks
+#     and the push's. With one name, the first could stand in for the second.
+#   - No job has an `if:`. A required check that is skipped counts as passed. The
+#     rule is chosen inside the job, and in its name.
+#   - A pull request into `main` uses the release rule. With another name, a
+#     hotfix would wait for `acceptance-release` forever.
+#
+# WHY THIS IS NOT IN ci.yml: a new commit on a branch cancels that workflow's
+# older run. `main` is fast-forwarded to a commit of `dev`, so every commit on
+# `dev` needs a result of its own. Here only a pull request's runs are cancelled.
+#
+# DO NOT add continue-on-error, a path filter or a rerun. cli-smoke in ci.yml
+# says why. Each action is pinned to a commit, and its version is beside it.
+on:
+  pull_request:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: acceptance-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rows:
+    # The same test as in MODE and BASE below. Change all three together.
+    name: >-
+      acceptance-${{
+      github.event_name == 'pull_request' && github.base_ref != 'main'
+      && 'pr' || 'release' }}${{ matrix.suffix }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: local, suffix: "", os: ubuntu-latest, minutes: 45, rows: "", kind: ""}
+          - {id: j03, suffix: "-j03", os: ubuntu-latest, minutes: 45, rows: J03, kind: linux}
+          # On a pull request this builds two images, and each can take 45 minutes.
+          - {id: j13, suffix: "-j13", os: ubuntu-latest, minutes: 180, rows: J13, kind: docker}
+          - {id: j14, suffix: "-j14", os: windows-2022, minutes: 90, rows: J14, kind: windows}
+    steps:
+      - name: Check out the commit to judge, with its history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          # A pull request's own last commit, and not GitHub's merge of it: the
+          # gate names the commit it judged. The history is for the merge base.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Run the gate, and decide
+        # Git Bash on Windows, which also has the `sh` that the gate needs.
+        shell: bash
+        env:
+          MODE: >-
+            ${{ github.event_name == 'pull_request' && github.base_ref != 'main'
+            && 'pr' || 'release' }}
+          BASE: >-
+            ${{ github.event_name == 'pull_request' && github.base_ref != 'main'
+            && github.event.pull_request.base.sha || '' }}
+          ROWS: ${{ matrix.rows }}
+          KIND: ${{ matrix.kind }}
+        run: |
+          uv run --isolated --no-project --no-config --python 3.12 \
+            python acceptance/ci_check.py "$MODE" --base "$BASE" \
+            --rows "$ROWS" --runner "$KIND" --out "$RUNNER_TEMP/acceptance"
+
+      - name: Upload the scorecards, their Markdown and the evidence
+        # Also after a failure, which is when they are needed.
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: acceptance-${{ matrix.id }}
+          path: ${{ runner.temp }}/acceptance/artifact
+          if-no-files-found: error
+          retention-days: 30
+
+  selftest:
+    name: acceptance-selftest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
+        with:
+          version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
+          python-version: '3.12'
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Run the gate's own tests
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          uv run --isolated --no-project --no-config --python 3.12 \
+            --with-requirements acceptance/requirements.txt \
+            -- python -m pytest -c acceptance/pytest.ini \
+            --basetemp "$RUNNER_TEMP/selftest" \
+            --junitxml "$RUNNER_TEMP/selftest.xml" acceptance/selftest
+
+      - name: Fail unless the tests ran
+        # pytest exits 0 for a run of skips. None of these tests may skip here.
+        run: |
+          python3 scripts/dev/require_passed.py "$RUNNER_TEMP/selftest.xml" \
+            --min 140 --max-skipped 0

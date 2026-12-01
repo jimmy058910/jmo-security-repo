@@ -45,7 +45,7 @@ def git(
     args: list[str], cwd: Path, stdin: bytes = b""
 ) -> subprocess.CompletedProcess[bytes]:
     env = inherited(CALLER) | {
-        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_ATTR_NOSYSTEM": "1",
     }

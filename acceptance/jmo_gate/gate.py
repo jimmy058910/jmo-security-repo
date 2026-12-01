@@ -1,6 +1,7 @@
 """The gate: build one commit of JMo, install it clean, and judge each row.
 
     ./gate --repo CLONE --commit COMMIT --out FOLDER [--rows J04,J07]
+           [--runner linux]
 
 README.md beside this folder holds the contract. Here, `main` returns `PASSED`
 or `RED` only when a scorecard it has checked says so. Anything else, a crash
@@ -22,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import ACCEPTANCE, GateFault, keys, repository, scorecard
+from .image import DOCKER
 from .process import CALLER, Command, inherited, run
 from .product import Context
 
@@ -118,7 +120,8 @@ def journeys_commit(scratch: Path) -> str:
 
 def judge(args: argparse.Namespace, out: Path, work: Path, started: str) -> int:
     rows = scorecard.load_rows()
-    selected = scorecard.select(rows, args.rows)
+    runners = scorecard.runner_kinds(args.runner)
+    selected = scorecard.select(rows, args.rows, runners)
     candidate = repository.resolve(Path(args.repo).resolve(), args.commit, work)
     context = Context(
         git_dir=candidate.git_dir,
@@ -130,6 +133,7 @@ def judge(args: argparse.Namespace, out: Path, work: Path, started: str) -> int:
         keys=str(keys.cache_root().absolute()),
         started=started,
         selected=selected,
+        runners=runners,
     )
     context_file = work / "context.json"
     context_file.write_text(json.dumps(asdict(context)), encoding="utf-8")
@@ -137,11 +141,11 @@ def judge(args: argparse.Namespace, out: Path, work: Path, started: str) -> int:
     # pytest gets a process of its own, in a folder outside every checkout, with
     # none of the caller's settings. Its exit code is not the gate's.
     journeys = run(
-        [sys.executable, "-I", "-B"]
+        [sys.executable, "-I", "-B", "-X", "utf8"]
         + [str(ACCEPTANCE / "launch.py"), "journeys", str(context_file)],
         cwd=work,
-        env=inherited(CALLER) | {"LANG": "C.UTF-8", "TMPDIR": str(work)},
-        timeout=3600,
+        env=inherited((*CALLER, *DOCKER)) | {"LANG": "C.UTF-8", "TMPDIR": str(work)},
+        timeout=7200,  # J13 alone may need 45 minutes to build its image
         scratch=work,
     )
     print(journeys.stdout, end="")
@@ -172,6 +176,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--commit", required=True, help="the commit to judge")
     parser.add_argument("--out", required=True, help="where the results go")
     parser.add_argument("--rows", help="only these rows, such as J04,J07")
+    parser.add_argument(
+        "--runner",
+        help="this host is this kind of runner, so it also runs the rows that "
+        f"need one: {', '.join(scorecard.RUNNERS)}",
+    )
     args = parser.parse_args(argv)
 
     started = datetime.now(UTC).isoformat(timespec="seconds")

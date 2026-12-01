@@ -1,0 +1,15 @@
+row = "J13"
+problem = "scan-exit"
+breaks = "A scan in the image finishes and still exits 1"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''
+    if failed_targets:
+        _log(
+'''
+replace = '''
+    failed_targets = failed_targets or ["every target"]
+    if failed_targets:
+        _log(
+'''

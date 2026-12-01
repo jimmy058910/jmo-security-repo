@@ -1,0 +1,8 @@
+row = "J14"
+problem = "no-SUMMARY.md"
+breaks = "A scan writes no SUMMARY.md, which README.md says to open"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''            "md",'''
+replace = '''            # no summary'''
