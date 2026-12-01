@@ -74,7 +74,9 @@ class Tools:
 
 
 def export(git_dir: str, commit: str, target: Path, work: Path) -> None:
-    """The candidate's tracked files, without its own `acceptance/`."""
+    """The candidate's tracked files, without its own `acceptance/`. Raises
+    `tarfile.TarError` for a tree that cannot be unpacked safely, such as one
+    with a link that leaves it."""
     tar = target.with_suffix(".tar")
     # An explicit git directory: from a folder inside a checkout, `git archive`
     # exports that folder alone.
@@ -105,6 +107,7 @@ class Run:
         self.tmp = self.work / "tmp"
         self.tmp.mkdir(exist_ok=True)
         self.bin = self.work / "bin"
+        self._keys: dict[str, Path | Blocked] = {}
 
     def record(self, row_id: str) -> RowRecord:
         return RowRecord(row_id, Path(self.context.out) / "evidence" / row_id, self.tmp)
@@ -145,7 +148,13 @@ class Run:
         folder = self.work / "build"
         folder.mkdir()
         build = Build(source=folder / "src")
-        export(self.context.git_dir, self.context.commit, build.source, self.work)
+        try:
+            export(self.context.git_dir, self.context.commit, build.source, self.work)
+        except tarfile.TarError as exc:
+            kind = type(exc).__name__
+            text = f"the commit's files cannot be unpacked safely ({kind})"
+            build.problem = Problem("source-export", text, kind)
+            return build
 
         def step(argv: list[str], key: str, what: str) -> bool:
             done = run(
@@ -252,7 +261,17 @@ class Run:
         return Tools(home, install, versions)
 
     def key(self, name: str) -> Path:
-        return keys.ensure(name, Path(self.context.keys))
+        """An answer key's folder. A key that could not be completed is not
+        tried again for the next row: with no network, each try is slow."""
+        if name not in self._keys:
+            try:
+                self._keys[name] = keys.ensure(name, Path(self.context.keys))
+            except Blocked as blocked:
+                self._keys[name] = blocked
+        found = self._keys[name]
+        if isinstance(found, Blocked):
+            raise found
+        return found
 
     def environment(self, python: str) -> dict[str, Any]:
         """The scorecard's `python` is the one JMo ran on, when it ran."""

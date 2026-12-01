@@ -195,6 +195,45 @@ def test_bad_arguments_are_2(
     assert not (tmp_path / "out" / "scorecard.json").exists()
 
 
+@pytest.mark.parametrize("name", ["report.md", "research", "J1", "J04-notes"])
+def test_an_evidence_folder_that_is_not_the_gates_is_left_alone(
+    name: str, exported: Path, fake_repo: Path, tmp_path: Path
+) -> None:
+    out = tmp_path / "out"
+    (out / "evidence" / "J01").mkdir(parents=True)
+    mine = out / "evidence" / name
+    mine.write_text("work") if name.endswith(".md") else mine.mkdir()
+    done = run_gate(exported, "--repo", fake_repo, "--commit", "HEAD", "--out", out)
+    assert done.returncode == 2
+    assert "left alone" in done.stderr
+    assert mine.exists() and (out / "evidence" / "J01").is_dir()
+
+
+def test_a_second_run_replaces_the_first_ones_evidence(
+    exported: Path, fake_repo: Path, stub_journeys: Callable[..., None], tmp_path: Path
+) -> None:
+    stub_journeys()
+    out = tmp_path / "out"
+    args = ("--repo", fake_repo, "--commit", "HEAD", "--out", out, "--rows", "J01")
+    assert run_gate(exported, *args).returncode == 0
+    (out / "evidence" / "J01" / "old.txt").write_text("from the first run")
+    assert run_gate(exported, *args).returncode == 0
+    assert not (out / "evidence" / "J01" / "old.txt").exists()
+
+
+def test_a_tree_that_cannot_be_unpacked_fails_j01_and_is_not_a_gate_fault(
+    exported: Path, fake_repo: Path, tmp_path: Path
+) -> None:
+    (fake_repo / "link").symlink_to("/etc/passwd")
+    git(fake_repo, "add", "--all")
+    git(fake_repo, "commit", "--quiet", "--message", "a link that leaves the tree")
+    out = tmp_path / "out"
+    done = run_gate(exported, "--repo", fake_repo, "--commit", "HEAD", "--out", out)
+    assert done.returncode == 1, done.stderr
+    assert statuses(out)["J01"] == "fail"
+    assert statuses(out)["J04"] == "blocked"
+
+
 def test_a_fault_removes_an_earlier_runs_scorecard(
     exported: Path, fake_repo: Path, tmp_path: Path
 ) -> None:

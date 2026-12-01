@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import shutil
 import signal
@@ -31,6 +30,7 @@ PASSED = 10
 RED = 11
 
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_ROW_FOLDER = re.compile(r"J\d\d(?:\.\w+)?")
 
 
 def git(args: list[str], scratch: Path) -> Command:
@@ -45,13 +45,28 @@ def in_checkout(path: Path) -> bool:
 
 def prepare_out(out: Path) -> None:
     """Make `out` usable, without an earlier run's scorecard or evidence. This
-    comes first, so a run that then fails leaves no scorecard behind."""
+    comes first, so a run that then fails leaves no scorecard behind.
+
+    `evidence` is a common name, so a folder of that name is only removed when
+    it holds nothing but row folders. Anything else in it is somebody's work."""
+    evidence = out / "evidence"
     try:
         out.mkdir(parents=True, exist_ok=True)
         (out / "scorecard.json").unlink(missing_ok=True)
-        if (out / "evidence").exists():
-            shutil.rmtree(out / "evidence")
-        (out / "evidence").mkdir()
+        if evidence.is_symlink() or evidence.exists():
+            foreign = evidence.is_symlink() or any(
+                entry.is_symlink()
+                or not entry.is_dir()
+                or not _ROW_FOLDER.fullmatch(entry.name)
+                for entry in evidence.iterdir()
+            )
+            if foreign:
+                raise GateFault(
+                    f"{evidence} holds something this gate did not write, so it "
+                    "was left alone: choose another --out"
+                )
+            shutil.rmtree(evidence)
+        evidence.mkdir()
     except OSError as exc:
         raise GateFault(f"--out {out} cannot be used: {exc}") from exc
 
@@ -188,8 +203,10 @@ def main(argv: list[str]) -> int:
     out = Path(args.out).resolve()
     work = None
     result = None
+    prepared = False
     try:
         prepare_out(out)
+        prepared = True
         work = make_work(out)
         result = judge(args, out, work, started)
         return result
@@ -197,7 +214,7 @@ def main(argv: list[str]) -> int:
         print(f"gate: could not run: {fault}", file=sys.stderr)
         return 2
     finally:
-        if result is None and os.access(out, os.W_OK):
+        if result is None and prepared:
             (out / "scorecard.json").unlink(missing_ok=True)
         if work is not None:
             shutil.rmtree(work, ignore_errors=True)

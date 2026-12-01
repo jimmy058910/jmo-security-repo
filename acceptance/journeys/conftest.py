@@ -61,22 +61,32 @@ def project(run: Run, folder: Path) -> Callable[[str], Path]:
 
 
 @pytest.fixture
-def findings(row: RowRecord, folder: Path) -> Callable[[str, str], set[Finding]]:
-    """What a finished scan reported, once its tool is known to have run.
+def need_ran(row: RowRecord, folder: Path) -> Callable[[str, str], None]:
+    """Stop the row unless the scan's tool ran. Without this check, a scan that
+    ran nothing would read as a clean one."""
 
-    Without that check, a scan that ran nothing would read as a clean one.
-    """
-
-    def read(results: str, tool: str) -> set[Finding]:
-        summary = folder / results / "summaries" / "findings.json"
+    def check(results: str, tool: str) -> None:
         metadata = folder / results / ".scan_metadata.json"
-        row.keep(f"{results}-findings.json", summary)
         row.keep(f"{results}-scan-metadata.json", metadata)
         with row.reading(f"{results}/.scan_metadata.json"):
             runs = json.loads(metadata.read_text(encoding="utf-8"))["tool_runs"]
             states = sorted(str(r["state"]) for r in runs if r["tool"] == tool)
         if states != ["ran"]:
             row.stop("tool-did-not-run", f"{tool} did not run: {states}", detail=states)
+
+    return check
+
+
+@pytest.fixture
+def findings(
+    row: RowRecord, folder: Path, need_ran: Callable[[str, str], None]
+) -> Callable[[str, str], set[Finding]]:
+    """What JMo reported for a scan whose tool ran."""
+
+    def read(results: str, tool: str) -> set[Finding]:
+        need_ran(results, tool)
+        summary = folder / results / "summaries" / "findings.json"
+        row.keep(f"{results}-findings.json", summary)
         with row.reading(f"{results}/summaries/findings.json"):
             reported = json.loads(summary.read_text(encoding="utf-8"))["findings"]
             return {

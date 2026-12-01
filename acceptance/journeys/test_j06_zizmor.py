@@ -26,7 +26,7 @@ from jmo_gate import GateFault
 from jmo_gate.keys import pins
 from jmo_gate.process import Command
 from jmo_gate.product import Run
-from jmo_gate.record import Blocked, Finding, RowRecord
+from jmo_gate.record import Blocked, RowRecord
 
 INTEGRATION = "crates/zizmor/tests/integration"
 # What the pinned key holds. The key cannot change without its pins, so any
@@ -163,7 +163,7 @@ def test_zizmor_reports_its_own_snapshots(
     row: RowRecord,
     folder: Path,
     jmo: Callable[..., Command],
-    findings: Callable[[str, str], set[Finding]],
+    need_ran: Callable[[str, str], None],
 ) -> None:
     version = run.tools.versions.get("zizmor")
     if version is None:
@@ -191,7 +191,7 @@ def test_zizmor_reports_its_own_snapshots(
     )
     if not row.expect_exit(scan, 0, "scan-exit"):
         return
-    findings("results", "zizmor")  # stops the row unless zizmor ran
+    need_ran("results", "zizmor")
     sarif = folder / "results" / "individual-repos" / "repo" / "zizmor.json"
     row.keep("zizmor.json", sarif)
     with row.reading("zizmor.json"):

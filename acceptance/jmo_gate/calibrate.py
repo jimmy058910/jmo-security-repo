@@ -23,6 +23,7 @@ import argparse
 import json
 import shutil
 import sys
+import tarfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -150,7 +151,10 @@ def calibrate(repo: Path, commit: str, out: Path, work: Path) -> bool:
     versions = load()
     git_dir, sha, _ = resolve_candidate(repo, commit, work)
     source = work / "source"
-    export(git_dir, sha, source, work)
+    try:
+        export(git_dir, sha, source, work)
+    except tarfile.TarError as exc:
+        raise GateFault(f"{sha} cannot be unpacked safely: {exc}") from exc
     # All of them before any run, so a stale change stops this at once.
     for broken in versions:
         commit_broken(broken, source, work / broken.name)

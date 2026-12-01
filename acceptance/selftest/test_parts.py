@@ -179,6 +179,27 @@ def test_a_key_file_is_used_only_when_it_matches_its_pin(
         keys.ensure("k", tmp_path / "empty")
 
 
+def test_one_failed_download_stops_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[str] = []
+    monkeypatch.setattr(keys, "_download", asked.append)  # returns None: no network
+    pin = {
+        "commit": "c",
+        "url": "u/{path}",
+        "files": dict.fromkeys(map(str, range(99)), ""),
+    }
+    monkeypatch.setattr(keys, "pins", lambda name: pin)
+    with pytest.raises(Blocked, match="unavailable"):
+        keys.ensure("k", tmp_path)
+    assert 1 <= len(asked) <= 16  # at most what the 8 threads had begun
+
+
+def test_j06_does_not_read_what_jmo_made_of_zizmors_output() -> None:
+    source = (ACCEPTANCE / "journeys" / "test_j06_zizmor.py").read_text()
+    assert "findings(" not in source and "findings.json" not in source
+
+
 # --- commands -------------------------------------------------------------------------
 
 

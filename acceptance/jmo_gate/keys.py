@@ -18,6 +18,7 @@ import json
 import os
 import re
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -85,11 +86,19 @@ def ensure(name: str, root: Path) -> Path:
     missing. Raises `Blocked` when it cannot be completed."""
     key = pins(name)
     folder = root / name / key["commit"]
+    # After one file fails the rest are not fetched. With no network, waiting
+    # for each of 105 files would outlast any caller's patience.
+    failed = threading.Event()
 
     def fetch(item: tuple[str, str]) -> str | None:
         path, expected = item
+        if failed.is_set():
+            return None
         url = key["url"].format(commit=key["commit"], path=path)
-        return _fetch(folder / path, url, expected)
+        problem = _fetch(folder / path, url, expected)
+        if problem:
+            failed.set()
+        return problem
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         problems = {p for p in pool.map(fetch, key["files"].items()) if p}
