@@ -29,9 +29,50 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 ### Release gotchas (hard-won, v1.0.6 manual cycle)
 
 1. **`verify_badges.sh` is chicken-and-egg on a version bump.** It compares `pyproject.toml` against **live PyPI**, so a bumped-but-unpublished version *fails* the `quick-checks` badge step by design (it prints "Action needed: Tag and release"). It auto-skips when: the latest commit subject starts with `release: v`, HEAD is a `vX.Y.Z` tag, or the branch prefix is allowlisted (`dev|feature|refactor|hotfix|dependabot|chore|release|release-prep` — `scripts/dev/verify_badges.sh:100`). **Manual-release tips:** put release-prep work on a `release-prep/…` or `chore/…` branch (skips on the PR), and after the release publishes, **rerun the pre-tag `main` CI run** (`gh run rerun <id>`) so the badge check re-reads PyPI and turns green. Until then `main` shows red on *only* the badge check — expected, not broken.
-2. **The tag-push gate is `jmo validate --tier quick` (`release.yml`), which exits non-zero → aborts the release.** Run it locally *before* tagging — but **`uv sync --group dev` first** (it needs the pinned `ruff` + `jsonschema`), or it false-fails the ruff checks and reports a bogus `NO-GO`. A clean pass reads `Verdict: GO`. (The "quick" tier is offline/structural; it does *not* hard-check tool currency, so a slightly-stale tool backlog won't block a tag.)
+2. **The tag-push gate is `jmo validate --tier quick` (`release.yml`), which exits non-zero → aborts the release.** Run it locally *before* tagging — but **`uv sync --group dev` first** (it needs the pinned `ruff` + `jsonschema`), or it false-fails the ruff checks and reports a bogus `NO-GO`. A clean pass reads `Verdict: GO`. (The "quick" tier is offline/structural; it does *not* hard-check tool currency, so a slightly-stale tool backlog won't block a tag.) **For v2.0.0**, its verdict is not a condition for the tag (see [below](#v200-what-blocks-the-tag)). But until `release.yml` is changed, a `NO-GO` still stops the publish after the tag is pushed, so run it first.
 3. **`update_versions.py --update-all --level=minor` skips `0.x` tools.** It classifies any bump to a `0.y.z` tool (e.g. `ruff`, `trivy`) as "major" and skips it alongside the true majors. Always run **`--validate`** after `--sync` to confirm every bumped tool's download URL resolves *before* tagging — a bad URL passes PR CI but breaks the **Docker build on release** (images build only on the `v*` tag, not on PRs). Distinguish *new* failures from baseline noise: run `--validate` on `main` too, and treat only failures `main` does not have as yours.
 4. **Resync `dev` after every squash-merge.** `dev` mirrors `main`. Normal case fast-forwards: `git push origin origin/main:dev`. After promoting a *dev-ahead* branch, the two diverge — resync with a lease guard: `git push --force-with-lease=dev:<old-sha> origin origin/main:dev`.
+
+### v2.0.0: what blocks the tag
+
+**Only a failing scorecard row blocks the `v2.0.0` tag** (decided 2026-11-30). The scorecard
+comes from the acceptance gate, which is in `acceptance/`. The gate builds the wheel from one
+commit, installs it, and judges what the installed `jmo` does. Every row and sub-row of J01
+to J17 must be `pass` **on the commit being tagged**. One that is `fail`, `blocked`,
+`not_run` or not written yet counts as failing. The
+[v2.0.0 plan](superpowers/plans/2026-09-12-v2.0.0-program.md#what-blocks-the-tag) lists the
+rows and the issues under each one.
+
+Before you tag, read these for that commit:
+
+1. **The local rows:** the `acceptance-release` check.
+2. **J03, J13 and J14:** `acceptance-release-j03`, `acceptance-release-j13` and
+   `acceptance-release-j14`. They run on GitHub's runners.
+3. **J15's sub-row for the full install (#1697):** it also needs a GitHub runner, and a
+   check of its own once it is written.
+4. **J17, the Kubernetes row:** no check covers it. Run it on the gate host, which starts a
+   throwaway `kind` cluster.
+
+A check can be green while some rows in it are `not_run`, as J03 always is in the first one.
+So read the scorecard in each check's artifact, and J17's. Between them, every row must be
+`pass`.
+
+**Required checks.** `acceptance-release` becomes a required check on `main` once every
+local row passes on `dev` and the check has run on `main`. The J03, J13 and J14 checks
+follow as each one turns green. Until a check is required, GitHub does not enforce it.
+
+**What does not block the v2.0.0 tag.** The [Pre-Release Checklist](#pre-release-checklist)
+below is preparation, even where it says mandatory, critical or enforced by CI. The same is
+true of `jmo validate` and the WSL and macOS checks. Three things still apply, and none of
+them is a verdict on the product:
+
+- **Issues that should close.** Before `main` is fast-forwarded to `dev`, run
+  `python scripts/dev/phase_audit.py closers --check`. An issue without a closing keyword
+  stays open, and the scorecard cannot see that.
+- **The push to `main`.** GitHub applies `main`'s required checks to it.
+- **The publish.** After the tag is pushed, `release.yml` stops if the tag does not match
+  the version. Until it is changed, it also stops if `jmo validate --tier quick` is not
+  `GO`.
 
 ---
 
@@ -205,6 +246,9 @@ Remember to update CHANGELOG.md with user-facing changes.
 - Update `CHANGELOG.md` with all user-facing changes from the "Unreleased" section.
 
 ## Pre-Release Checklist
+
+**For v2.0.0**, this checklist does not block the tag. Only a failing scorecard row does:
+see [v2.0.0: what blocks the tag](#v200-what-blocks-the-tag).
 
 > **📋 Comprehensive Testing:** For full manual verification across all platforms (Windows, WSL, Linux, macOS, Docker), see the [Manual Testing Checklist](internal/MANUAL_TESTING_CHECKLIST.md).
 
@@ -848,6 +892,54 @@ docker run --rm --platform linux/amd64 jmogaming/jmo-security:latest --help
    - Watch GitHub issues for bug reports
    - Check PyPI download stats
    - Monitor Codecov for coverage trends
+
+### v2.0.0 release-day steps
+
+These act on what the tag publishes or replaces, so they come after it, in this order. None
+of them blocks the tag. Each issue stays open until its step is done.
+
+1. **Check what was published.** PyPI has 2.0.0. `:2.0.0`, `:2` and `:latest` can each be
+   pulled from GHCR, Docker Hub and ECR Public.
+
+2. **Run the released package's smoke tests (#1731).** No workflow runs them yet. The issue
+   asks for a job in `release.yml` that runs after the publish. Until it exists, run them by
+   hand, on a host with Docker, from a checkout of the tag with its `.venv` set up:
+
+   ```bash
+   uv tool install --force --python 3.12 "jmo-security[yara]==2.0.0"
+   export PATH="$(uv tool dir --bin):$PATH"
+   command -v jmo && jmo --version    # not the checkout's .venv, and 2.0.0
+   jmo tools install trufflehog       # one test scans with it, and fails without it
+   .venv/bin/python -m pytest tests/smoke -m smoke --junitxml=smoke.xml
+   python3 scripts/dev/require_passed.py smoke.xml --min 11 --max-skipped 0
+   ```
+
+   Do not use `uv run` or an activated `.venv` here. Both put the checkout's `jmo` first on
+   `PATH`, so the tests would not run the released one. PyPI can serve the old version for
+   some minutes after the publish, so if 2.0.0 is not found, wait and try again.
+
+3. **Delete the moving v1 image tags (#1295).** On all three registries these still serve
+   v1.1.1: `balanced`, `deep`, `slim` and `fast`, and their `1-*` and `1.1-*` forms. The
+   plan to delete them was decided on 2026-11-29, but **the maintainer approves each
+   deletion when it is time**. Before asking:
+
+   - Finish step 1.
+   - List the tags on all three registries again. Also decide about the old doubled names
+     that the issue lists, such as `deep-deep`.
+   - Check how much each moving tag is used, where a registry shows it. Record its digest,
+     so that it can be put back.
+
+   Keep the tags for an exact version, such as `1.1.1-deep`. Check that `UPGRADE.md`, the
+   CHANGELOG's breaking changes and the Docker docs say which tags are deleted, and which
+   tag replaces each one.
+
+4. **Update the public pages that still teach v1 (#1296).**
+
+   - The text of the pinned Discussion #28 matches the v2 README's quickstart.
+   - jmotools.com has no `--profile`.
+   - The blog's `dedup-methodology` post gives the figure measured in #855 (about 1%), or no
+     figure, in its title and its text. That claim is wrong for v1 too, so this part does
+     not have to wait for the tag.
 
 ---
 
