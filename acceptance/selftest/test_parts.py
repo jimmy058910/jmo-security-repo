@@ -875,6 +875,31 @@ def test_a_command_gets_none_of_the_settings_that_change_results(
 # --- calibration ------------------------------------------------------------------------
 
 
+def test_git_ignores_none_of_the_gates_files() -> None:
+    """The repository ignores any path with `secret` in it. A broken version of
+    that name ran from a working copy and never reached a commit."""
+    names = [
+        str(path.relative_to(ACCEPTANCE))
+        for pattern in (
+            "*.toml",
+            "calibration/*.toml",
+            "jmo_gate/*.py",
+            "journeys/*.py",
+        )
+        for path in sorted(ACCEPTANCE.glob(pattern))
+    ]
+    done = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--stdin"],
+        cwd=ACCEPTANCE,
+        input="\n".join(names),
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode in (0, 1), done.stderr
+    assert done.stdout.split() == []
+    assert len(names) > 100
+
+
 def test_every_row_has_a_broken_version() -> None:
     versions = calibrate.load()
     assert len(versions) >= 5

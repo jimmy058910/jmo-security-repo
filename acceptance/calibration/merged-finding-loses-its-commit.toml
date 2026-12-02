@@ -1,0 +1,13 @@
+row = "J18"
+problem = "both-no-commit"
+breaks = "Each scanner alone reports the commit, and the finding that merges both scanners' findings does not: it keeps neither the commit nor the other scanner's record"
+
+[[change]]
+file = "scripts/core/normalize_and_report.py"
+find = '''            consensus_findings.append(cluster.to_consensus_finding())'''
+replace = '''            merged = cluster.to_consensus_finding()
+            merged.pop("secretContext", None)
+            merged["message"] = str(merged.get("message", "")).split(" at commit ")[0]
+            if isinstance(merged.get("context"), dict):
+                merged["context"].pop("duplicates", None)
+            consensus_findings.append(merged)'''
