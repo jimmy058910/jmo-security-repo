@@ -64,7 +64,8 @@ Between them, every row must be
 
 **Required checks.** `acceptance-release` becomes a required check on `main` once every
 local row passes on `dev` and the check has run on `main`. The J03, J13 and J14 checks
-follow as each one turns green. Until a check is required, GitHub does not enforce it.
+follow as each one turns green and stays green. Until a check is required, GitHub does not
+enforce it.
 
 **What does not block the v2.0.0 tag.** The [Pre-Release Checklist](#pre-release-checklist)
 below is preparation, even where it says mandatory, critical or enforced by CI. The same is
