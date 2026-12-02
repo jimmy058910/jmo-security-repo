@@ -980,6 +980,41 @@ PCI Security Standards Council's own document.
 check its number and its words in the standard. Tracked in
 [#1572](https://github.com/jimmy058910/jmo-security-repo/issues/1572).
 
+### A scanner that is not installed is recorded as failed, even with nothing to read
+
+When a scanner is not installed, a scan records it as `failed:not installed`, and says that its
+findings are missing. It does that even if the target has nothing for that scanner to read.
+[What a scan records](TOOLS.md#what-a-scan-records) says that such a tool is skipped. So a
+scan of a project with no lockfile says that OSV-Scanner's findings are missing, though there
+was nothing for it to find.
+
+A default scan of a project with one JavaScript file and a `package.json` ran with no scanner
+installed. Every missing scanner was `failed:not installed`, including Hadolint, ShellCheck,
+zizmor and Checkov, which had nothing to read there.
+
+**What to do:** read `failed:not installed` as "not installed", and check whether the target
+has anything that the scanner reads ([when each tool runs](TOOLS.md#when-each-tool-runs)). To
+leave a scanner out, pass `--skip-tools NAME`, and it has no row at all.
+`--allow-missing-tools` records every missing scanner as `skipped:not installed` instead.
+Tracked in [#NEW-D2](https://github.com/jimmy058910/jmo-security-repo/issues/NEW-D2).
+
+### Ctrl-C at the resume or email question does not stop a scan
+
+`jmo scan` can ask two questions before it scans: whether to resume a scan that was stopped,
+and, the first time it runs, for an email address. Ctrl-C at either question does not stop
+the command, and the scan runs. At the resume question, it also deletes the saved scan, so
+everything is scanned again. Once the scan has started, Ctrl-C works as expected: the scan
+stops, exits 130 and keeps its checkpoint.
+
+The issue measured this on a real terminal on 2026-11-28. Ctrl-C at either question gave
+exit 0. On 2026-12-01, the code still handled Ctrl-C at both questions as it handles no
+input. Whether `jmo ci` does the same was not checked.
+
+**What to do:** to stop before the scan, answer the question, then press Ctrl-C once the scan
+has started. To avoid the resume question, pass `--resume` to continue the saved scan, or
+`--no-resume` to start again. Tracked in
+[#1759](https://github.com/jimmy058910/jmo-security-repo/issues/1759).
+
 ---
 
 ## Reporting something not listed here
