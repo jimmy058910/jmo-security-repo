@@ -65,15 +65,15 @@ def stub_journeys(exported: Path) -> Callable[..., None]:
     """Replace the journeys with one line each: `pass` unless it is given."""
 
     def replace(**bodies: str) -> None:
-        from jmo_gate.scorecard import load_rows, local_ids
+        from jmo_gate.scorecard import load_rows
 
         for path in (exported / "journeys").glob("test_*.py"):
             path.unlink()
         lines = ["import pytest", "from jmo_gate.record import Blocked", ""]
-        for row_id in local_ids(load_rows()):
+        for row_id in (row.id for row in load_rows()):
             lines += [
                 f"@pytest.mark.row({row_id!r})",
-                f"def test_{row_id}(row, run, request):",
+                f"def test_{row_id.replace('.', '_')}(row, run, request):",
                 f"    {bodies.get(row_id, 'pass')}",
                 "",
             ]

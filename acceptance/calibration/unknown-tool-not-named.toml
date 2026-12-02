@@ -1,0 +1,8 @@
+row = "J08"
+problem = "bad-tool-unnamed"
+breaks = "The error for an unknown name in --tools does not say which name"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''parser.error(f"{option_string}: {exc}")'''
+replace = '''parser.error(f"{option_string}: a name is not known")'''

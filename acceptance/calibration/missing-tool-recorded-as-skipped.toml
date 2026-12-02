@@ -1,0 +1,14 @@
+row = "J09"
+problem = "partial-not-recorded"
+breaks = "A tool that is not installed is recorded as skipped, as if it did not apply"
+
+[[change]]
+file = "scripts/cli/scan_jobs/tool_loop.py"
+find = '''
+                    State.FAILED,
+                    Reason.NOT_INSTALLED,
+'''
+replace = '''
+                    State.SKIPPED,
+                    Reason.NOT_INSTALLED,
+'''

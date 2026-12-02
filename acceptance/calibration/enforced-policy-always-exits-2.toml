@@ -1,0 +1,8 @@
+row = "J11"
+problem = "report-control"
+breaks = "An enforced policy always exits 2, so a 2 says nothing about OPA"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''        if missing and enforce:'''
+replace = '''        if enforce:'''

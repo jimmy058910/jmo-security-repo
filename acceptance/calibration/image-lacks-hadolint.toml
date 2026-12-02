@@ -1,0 +1,17 @@
+row = "J13"
+problem = "wrong-version"
+breaks = "The image does not hold hadolint, and its build does not check for it"
+
+[[change]]
+file = "Dockerfile"
+find = '''
+COPY --from=builder /usr/local/bin/hadolint /usr/local/bin/hadolint
+'''
+replace = ''''''
+
+[[change]]
+file = "Dockerfile"
+find = '''
+    hadolint --version && \
+'''
+replace = ''''''

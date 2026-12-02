@@ -1,0 +1,16 @@
+row = "J03"
+problem = "wrong-version"
+breaks = "The full install downloads shellcheck 0.10.0, whatever versions.yaml pins"
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''
+
+        url = url_template.format(
+            version=tool_info.version,
+'''
+replace = '''
+
+        url = url_template.format(
+            version="0.10.0" if tool_name == "shellcheck" else tool_info.version,
+'''

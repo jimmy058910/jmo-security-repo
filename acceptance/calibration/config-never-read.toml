@@ -1,0 +1,11 @@
+row = "J12.1774"
+problem = "given-control"
+breaks = "JMo never reads a config file, even one given with --config"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''    if not path:'''
+replace = '''
+    if path:
+        return Config()
+    if not path:'''

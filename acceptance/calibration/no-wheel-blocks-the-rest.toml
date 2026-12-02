@@ -1,0 +1,14 @@
+row = "J04"
+problem = "no-wheel"
+status = "blocked"
+breaks = "No wheel can be built, so a row that needs it cannot be tried"
+
+[[change]]
+file = "MANIFEST.in"
+find = '''
+
+include versions.yaml
+'''
+replace = '''
+
+'''

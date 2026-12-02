@@ -1,0 +1,11 @@
+row = "J11"
+problem = "ci-control"
+breaks = "`jmo ci --fail-on-policy-violation` always exits 2, so a 2 says nothing about OPA"
+
+[[change]]
+file = "scripts/cli/ci_orchestrator.py"
+find = '''    rc_report: int = int(cmd_report_fn(report_args, _log))'''
+replace = '''
+    rc_report: int = int(cmd_report_fn(report_args, _log))
+    if args.fail_on_policy_violation:
+        rc_report = 2'''

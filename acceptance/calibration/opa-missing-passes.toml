@@ -1,0 +1,8 @@
+row = "J11"
+problem = "report-exit"
+breaks = "An enforced policy passes when OPA is missing"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''        if missing and enforce:'''
+replace = '''        if missing and enforce and policy_results:'''

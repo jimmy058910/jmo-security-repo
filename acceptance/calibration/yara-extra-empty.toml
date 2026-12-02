@@ -1,0 +1,8 @@
+row = "J01"
+problem = "no-yara-extra"
+breaks = "The [yara] extra installs nothing"
+
+[[change]]
+file = "pyproject.toml"
+find = '''yara = ["yara-x==1.24.0"]'''
+replace = '''yara = []'''

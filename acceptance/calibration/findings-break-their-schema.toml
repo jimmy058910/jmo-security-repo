@@ -1,0 +1,12 @@
+row = "J10"
+problem = "json-invalid"
+breaks = "findings.json writes severities in lower case, which the schema does not allow"
+
+[[change]]
+file = "scripts/core/reporters/basic_reporter.py"
+find = '''output = {"meta": metadata, "findings": findings}'''
+replace = '''
+output = {
+        "meta": metadata,
+        "findings": [{**f, "severity": f["severity"].lower()} for f in findings],
+    }'''

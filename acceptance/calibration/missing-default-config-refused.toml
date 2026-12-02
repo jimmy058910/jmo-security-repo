@@ -1,0 +1,10 @@
+row = "J12.1774"
+problem = "no-config-control"
+breaks = "Having no jmo.yml is an error, though nobody asked for one"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''        if not p.exists():'''
+replace = '''
+        if not p.exists():
+            raise SystemExit(2)'''
