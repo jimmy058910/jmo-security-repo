@@ -214,11 +214,11 @@ issues = []
 id = "J13.1341"
 promise = "The Docker image's version label is the version of the jmo in it"
 where = "docker"
-expected_source = "Issue #1341, and its decision of 2026-12-01: in an image built from the commit's Dockerfile with a plain docker build, the org.opencontainers.image.version label equals jmo --version, run inside it"
+expected_source = "Issue #1341, and its decision of 2026-12-01: the Dockerfile takes the version as a build argument, documented in docs/DOCKER_README.md as --build-arg NAME=VERSION, and makes the org.opencontainers.image.version label from it. The literal goes. Built with that argument set to pyproject.toml's version, the label is that version, and so is jmo --version inside. Built without it, the label says plainly that no version was given, and holds no version number"
 issues = [1341]
-# A plain build, as decided. build_arg = "NAME" would build with
-# --build-arg NAME=<pyproject.toml's version> instead.
-build_arg = ""
+# "from-dockerfile", as decided: the argument's name is read from the
+# Dockerfile's version label. "" would be one plain build instead.
+build_arg = "from-dockerfile"
 
 [[row]]
 id = "J14"

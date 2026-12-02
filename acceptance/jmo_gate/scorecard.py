@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -65,14 +64,12 @@ def load_rows(path: Path = ACCEPTANCE / "rows.toml") -> list[Row]:
     ids = [row.id for row in rows]
     unknown = {row.where for row in rows} - {"local", *RUNNERS}
     unknown |= {
-        row.build_arg
-        for row in rows
-        if row.build_arg and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", row.build_arg)
+        row.build_arg for row in rows if row.build_arg not in ("", "from-dockerfile")
     }
     if not ids or len(set(ids)) != len(ids) or unknown:
         raise GateFault(
             f"{path.name}: the ids must be unique, each `where` known, and each "
-            "`build_arg` a name: "
+            "`build_arg` known: "
             f"{ids}, {sorted(unknown)}"
         )
     return rows

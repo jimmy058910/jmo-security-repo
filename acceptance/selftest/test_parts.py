@@ -382,7 +382,12 @@ plan = json.loads((here / "plan.json").read_text())
 if args[0] in plan["fails"]:
     sys.exit("docker: " + args[0] + " failed")
 if args[:2] == ["image", "inspect"]:
-    print(plan["label"])
+    # The label of the build of this image: the build argument it was given, in
+    # `arg_label`, or `label` for a build without one.
+    calls = [json.loads(x) for x in (here / "calls.jsonl").read_text().splitlines()]
+    built = [c for c in calls if c[0] == "build" and c[2] == args[-1]]
+    given = [w.partition("=")[2] for c in built for a, w in zip(c, c[1:]) if a == "--build-arg"]
+    print(plan.get("arg_label", "{{}}").format(*given) if given else plan["label"])
 if args[0] != "run":
     sys.exit(0)
 if "--entrypoint" in args:
@@ -435,41 +440,89 @@ def judge_with_docker(
     return row, calls, done
 
 
-@pytest.mark.parametrize(
-    ("label", "status"), [("9.9.9", "pass"), ("1.0.2", "fail"), ("", "fail")]
+DOCKERFILE = (
+    "FROM ubuntu:24.04 AS runtime\nARG JMO_VERSION=not-given\n"
+    'LABEL org.opencontainers.image.version="${JMO_VERSION}"\nENTRYPOINT ["jmo"]\n'
 )
-def test_j13_1341_compares_the_images_label_with_the_jmo_in_it(
-    label: str,
-    status: str,
+DOCUMENTED = "docker build --build-arg JMO_VERSION=2.0.0 -t jmo-security .\n"
+
+
+def commit_files(repo: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    git(repo, "add", "--all")
+    git(repo, "commit", "--quiet", "--message", "docker")
+
+
+@pytest.mark.parametrize(
+    ("files", "plan", "keys"),
+    [
+        # As decided: the version as a build argument, documented.
+        ({}, {}, []),
+        # A build without the argument carries a number, or nothing.
+        ({}, {"label": "9.9.9"}, ["plain-build-label"]),
+        ({}, {"label": ""}, ["plain-build-label"]),
+        # The argument is ignored, and a literal is the label.
+        ({}, {"arg_label": "1.0.2"}, ["version-label"]),
+        # Not documented where the row says.
+        ({"docs/DOCKER_README.md": "docker build .\n"}, {}, ["build-arg-undocumented"]),
+        # Still the literal: no argument to give, and one build.
+        (
+            {"Dockerfile": 'FROM x\nLABEL org.opencontainers.image.version="1.0.2"\n'},
+            {"label": "1.0.2"},
+            ["label-not-from-build-arg", "version-label"],
+        ),
+    ],
+)
+def test_j13_1341_builds_with_the_version_argument_and_without_it(
+    files: dict[str, str],
+    plan: dict,
+    keys: list[str],
     exported: Path,
     fake_repo: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    plan = {"fails": [], "label": label, "inside": "9.9.9"}
+    """The decision of 2026-12-01: the label comes from a build argument that the
+    Docker guide documents. pyproject.toml's version is 9.9.9 here."""
+    commit_files(
+        fake_repo,
+        {"Dockerfile": DOCKERFILE, "docs/DOCKER_README.md": DOCUMENTED} | files,
+    )
+    plan = {"fails": [], "label": "not-given", "inside": "9.9.9"} | plan
     row, calls, done = judge_with_docker(
         "J13.1341", plan, exported, fake_repo, tmp_path, monkeypatch
     )
-    assert row["status"] == status, (row["reason"], done.stderr)
-    assert ("version-label" in row["signature"]) == (status == "fail")
-    assert not [c for c in calls if c[0] == "build" and "--build-arg" in c]
+    assert row["status"] == ("fail" if keys else "pass"), (row["reason"], done.stderr)
+    assert row["signature"].split(":")[2:3] == (
+        ["+".join(sorted(keys))] if keys else []
+    )
+    builds = [c for c in calls if c[0] == "build"]
+    if "label-not-from-build-arg" in keys:
+        assert len(builds) == 1 and "--build-arg" not in builds[0]
+    else:
+        assert builds[0][3:5] == ["--build-arg", "JMO_VERSION=9.9.9"]
+        assert len(builds) == 2 and "--build-arg" not in builds[1]
 
 
-def test_j13_1341_gives_its_build_argument_the_version_only_when_set(
+def test_j13_1341_with_its_setting_off_builds_once_and_plainly(
     exported: Path, fake_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Decided: a plain build. The row's one setting changes only that."""
+    """The setting's other value: one plain build, whose label must be the jmo in
+    it. It needs no Dockerfile here, because the build is a stand-in."""
     rows = exported / "rows.toml"
     text = rows.read_text(encoding="utf-8")
-    assert text.count('build_arg = ""') == 1
-    rows.write_text(text.replace('build_arg = ""', 'build_arg = "JMO_VERSION"'))
-    plan = {"fails": [], "label": "9.9.9", "inside": "9.9.9"}
-    row, calls, done = judge_with_docker(
-        "J13.1341", plan, exported, fake_repo, tmp_path, monkeypatch
-    )
-    assert row["status"] == "pass", (row["reason"], done.stderr)
-    (build,) = [c for c in calls if c[0] == "build"]
-    assert build[3:5] == ["--build-arg", "JMO_VERSION=9.9.9"]
+    assert text.count('build_arg = "from-dockerfile"') == 1
+    rows.write_text(text.replace('build_arg = "from-dockerfile"', 'build_arg = ""'))
+    for label, status in (("9.9.9", "pass"), ("1.0.2", "fail")):
+        plan = {"fails": [], "label": label, "inside": "9.9.9"}
+        row, calls, done = judge_with_docker(
+            "J13.1341", plan, exported, fake_repo, tmp_path / label, monkeypatch
+        )
+        assert row["status"] == status, (row["reason"], done.stderr)
+        (build,) = [c for c in calls if c[0] == "build"]
+        assert "--build-arg" not in build
 
 
 @pytest.mark.parametrize(

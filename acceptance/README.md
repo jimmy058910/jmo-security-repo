@@ -269,9 +269,15 @@ order. Where the contract leaves a value open:
   the v2.0.0 tag.
 - **J11.1792, J12.1776 and J13.1341 follow decisions of the same day.** With a hung
   OPA, `jmo policy test` exits 2 too, because there 1 says that the policy failed.
-  A scheduled scan must start with cron's `PATH`. J13.1341's image is built with a
-  plain `docker build`. Its row in rows.toml has one setting, `build_arg`, which
-  would give a named build argument pyproject.toml's version instead.
+  A scheduled scan must start with cron's `PATH`. The Dockerfile takes the version
+  as a build argument, and makes the version label from it. J13.1341 reads the
+  argument's name from that label, and builds with it set to pyproject.toml's
+  version: the label must be that version, and so must `jmo --version` inside. The
+  argument must be shown as `--build-arg NAME=...` in docs/DOCKER_README.md. A
+  second build without it must carry a label that says plainly that no version was
+  given, with no version number in it. Docker's cache makes that build short when
+  the `ARG` comes late in the Dockerfile. The row's one setting in rows.toml,
+  `build_arg`, is `"from-dockerfile"`; `""` would be one plain build instead.
 - **J18 compares JMo with Gitleaks and TruffleHog themselves.** Each is run on a
   repository whose second of four commits added a made-up token, and whose third
   removed it. Its own output must name the second, or the row is `blocked`. JMo
@@ -513,7 +519,10 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   must stop.
 - **J11.1792 judges `jmo policy validate`, `jmo policy test` and `jmo ci`.**
 - **J13.1341 builds with Docker alone.** A label that only the release workflow
-  sets is not seen, so the Dockerfile itself must give the right one.
+  sets is not seen. It looks for the build argument only in the final stage's
+  `LABEL`, and for its documentation only in docs/DOCKER_README.md. "No version
+  number" means no two numbers joined by a dot, so `unknown` or `not-given` pass and
+  `0.0.0` does not.
 - **J18 has one secret of one kind**, in a full clone. It does not judge a shallow
   clone, a folder that is not the top of its repository, or a secret that is still
   in the files.
