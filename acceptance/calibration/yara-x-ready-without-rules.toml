@@ -1,0 +1,12 @@
+row = "J03.1696"
+problem = "no-yara-rules"
+leaves = [
+  "no-yara-rules",
+]
+breaks = "A partial fix for #1696: `jmo tools check` says that YARA-X is ready, and its rules are still not installed"
+
+[[change]]
+file = "scripts/cli/tool_manager.py"
+find = '''            from scripts.core.yara_rules import pinned_rules_installed'''
+replace = '''            def pinned_rules_installed(*_):
+                return True'''

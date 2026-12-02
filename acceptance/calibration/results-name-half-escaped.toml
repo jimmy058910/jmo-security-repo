@@ -1,0 +1,15 @@
+row = "J09.1730"
+problem = "star-lost"
+leaves = [
+  "question-lost",
+  "star-lost",
+  "exclamation-read-results",
+]
+breaks = "A partial fix for #1730: only [ and ] are escaped, so a results folder's name with ? or * still hides another folder"
+
+[[change]]
+file = "scripts/cli/scan_utils.py"
+find = '''        return [f"{flag}={d}" for d in dirs]'''
+replace = '''        return [
+            f"{flag}=" + d.replace("[", "\\[").replace("]", "\\]") for d in dirs
+        ]'''

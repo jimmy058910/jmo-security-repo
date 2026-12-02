@@ -37,6 +37,9 @@ _VOLATILE = (
     (re.compile(r"\b0x[0-9a-fA-F]+\b"), "<address>"),
     (re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{8,}\b"), "<hex>"),
     (re.compile(r"\bline \d+\b"), "line <n>"),
+    # Python names the two types in the order it compared them, which changes from
+    # run to run when it sorts a set.
+    (re.compile(r"between instances of '[\w.]+' and '[\w.]+'"), "between <types>"),
     (re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s|[KMG]i?B)\b"), "<amount>"),
 )
 # Lines that never say what went wrong. uv's progress depends on what its cache
@@ -49,7 +52,9 @@ _NOISE = re.compile(
     r"^hint: |^error: Failed to build |^cause: The build backend returned an error|"
     r"^cause: Call to `"
 )
-_EXCEPTION = re.compile(r"^[A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt)\b.*")
+_EXCEPTION = re.compile(
+    r"^[A-Za-z_][\w.]*(?:Error|Exception|Exit|Interrupt|Expired)\b.*"
+)
 
 
 def normalise(text: str) -> str:
@@ -253,6 +258,21 @@ class RowRecord:
                 "timed_out": command.timed_out,
                 "crash": died,
             },
+            command=command,
+        )
+        return False
+
+    def expect_no_crash(self, command: Command, key: str) -> bool:
+        """Whether it ended by itself and without a traceback, for a command
+        whose exit code nothing decides."""
+        died = crash(command)
+        if command.exit_code is not None and not died:
+            return True
+        how = died or "it did not end by itself"
+        self.problem(
+            key,
+            f"{key}: `{shlex.join(command.argv)}` crashed ({how})",
+            detail={"crash": died, "timed_out": command.timed_out},
             command=command,
         )
         return False

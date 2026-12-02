@@ -22,6 +22,7 @@ from . import ACCEPTANCE, GateFault
 from .scorecard import Row, load_rows
 
 EXCEPTION_KEYS = {"project", "rule", "file", "line", "reason"}
+GUIDE_KEYS = {"commands", "summaries", "red", "issues"}
 PIN_KEYS = {"commit", "url", "files"}
 # OASIS's own schema, unchanged:
 # https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json
@@ -41,6 +42,7 @@ class Inputs:
     exceptions: list[dict[str, Any]]
     pins: dict[str, dict[str, Any]]
     sarif_schema: dict[str, Any]
+    guides: dict[str, dict[str, Any]]  # guides.toml: the user guides as dev had them
 
 
 def load() -> Inputs:
@@ -49,14 +51,22 @@ def load() -> Inputs:
         exceptions = tomllib.loads(text)["exception"]
         pins = json.loads((ACCEPTANCE / "answer_keys.json").read_text(encoding="utf-8"))
         sarif = (ACCEPTANCE / SARIF_SCHEMA).read_bytes()
+        text = (ACCEPTANCE / "guides.toml").read_text(encoding="utf-8")
+        guides = tomllib.loads(text).get("guide", {})
         sarif_schema = json.loads(sarif)
-        usable = all(set(e) == EXCEPTION_KEYS for e in exceptions) and all(
-            set(pins[name]) >= PIN_KEYS for name in ("vibeproof", "zizmor")
+        usable = (
+            all(set(e) == EXCEPTION_KEYS for e in exceptions)
+            and all(set(pins[name]) >= PIN_KEYS for name in ("vibeproof", "zizmor"))
+            # An empty pin would let the J16 rows' reach check pass vacuously.
+            and bool(guides)
+            and all(set(pin) == GUIDE_KEYS for pin in guides.values())
         )
     except (OSError, ValueError, LookupError, TypeError, AttributeError) as exc:
         raise GateFault(f"one of the gate's inputs cannot be read: {exc!r}") from exc
     if not usable:
-        raise GateFault("exceptions.toml or answer_keys.json lacks a required key")
+        raise GateFault(
+            "exceptions.toml, answer_keys.json or guides.toml lacks a required key"
+        )
     if hashlib.sha256(sarif).hexdigest() != SARIF_SHA256:
         raise GateFault(f"{SARIF_SCHEMA} is not the schema OASIS published")
-    return Inputs(load_rows(), exceptions, pins, sarif_schema)
+    return Inputs(load_rows(), exceptions, pins, sarif_schema, guides)

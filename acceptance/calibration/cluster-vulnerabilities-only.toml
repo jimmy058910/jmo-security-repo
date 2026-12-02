@@ -1,0 +1,25 @@
+row = "J17"
+problem = "all-secrets"
+leaves = [
+  "all-misconfigurations",
+  "all-secrets",
+  "one-misconfigurations",
+  "one-secrets",
+]
+breaks = "A partial fix for #1705: only the vulnerabilities in a cluster are read"
+
+[[change]]
+file = "scripts/core/adapters/trivy_adapter.py"
+find = '''        redact_image_metadata(data)
+
+        results = data.get("Results")'''
+replace = '''        redact_image_metadata(data)
+
+        results = data.get("Results")
+        if isinstance(data.get("Resources"), list):
+            results = [
+                {**one, "Target": f"{res.get('Kind')}/{res.get('Name')}"}
+                for res in data["Resources"]
+                for one in res.get("Results") or []
+                if one.get("Vulnerabilities")
+            ]'''

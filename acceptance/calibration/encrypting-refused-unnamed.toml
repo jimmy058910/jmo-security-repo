@@ -1,0 +1,17 @@
+row = "J16.d"
+problem = "no-key-unnamed"
+breaks = "--encrypt-findings is refused before the scan, with exit 2, when the key or the package is missing, and the error does not say which"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    # Usage errors first, exit 2, before anything prompts or writes.'''
+replace = '''    if getattr(args, "encrypt_findings", False):
+        import importlib.util
+        import os as _os
+
+        if importlib.util.find_spec("cryptography") is None or not _os.environ.get(
+            "JMO_ENCRYPTION_KEY"
+        ):
+            _log(args, "ERROR", "findings cannot be encrypted here")
+            return 2
+    # Usage errors first, exit 2, before anything prompts or writes.'''

@@ -1,0 +1,8 @@
+row = "J18"
+problem = "gitleaks-lost"
+breaks = "Gitleaks reads the files, and not the git history"
+
+[[change]]
+file = "scripts/core/tool_descriptors.py"
+find = '''        modes.append(("git", ctx.history_output, ctx.history_flags))'''
+replace = '''        pass'''

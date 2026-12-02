@@ -1,0 +1,14 @@
+row = "J15.1697"
+problem = "url-asked"
+leaves = [
+  "url-asked",
+  "url-not-installed",
+]
+breaks = "A partial fix for #1697: the wizard asks about Java, and about nothing else"
+
+[[change]]
+file = "scripts/cli/wizard_flows/tool_checker.py"
+find = '''    missing_deps = _collect_missing_dependencies(fix_info)'''
+replace = '''    missing_deps = _collect_missing_dependencies(fix_info)
+    if "java" not in missing_deps:
+        missing_deps = {}'''

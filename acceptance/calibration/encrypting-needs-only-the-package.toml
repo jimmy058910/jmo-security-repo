@@ -1,0 +1,20 @@
+row = "J16.d"
+problem = "no-key-exit"
+leaves = [
+  "no-key-exit",
+  "no-key-started",
+  "ci-no-key-exit",
+  "ci-no-key-started",
+]
+breaks = "A partial fix: --encrypt-findings is refused without the cryptography package, and still passes without a key"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    # Usage errors first, exit 2, before anything prompts or writes.'''
+replace = '''    if getattr(args, "encrypt_findings", False):
+        import importlib.util
+
+        if importlib.util.find_spec("cryptography") is None:
+            _log(args, "ERROR", "--encrypt-findings needs the cryptography package")
+            return 2
+    # Usage errors first, exit 2, before anything prompts or writes.'''

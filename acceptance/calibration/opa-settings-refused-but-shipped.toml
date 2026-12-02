@@ -1,0 +1,16 @@
+row = "J12.1791"
+problem = "binary-refused-but-shipped"
+breaks = "A partial fix for #1791: JMo refuses the `policy.opa` settings, and its own jmo.yml still has them"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''    for problem in cfg.policy.invalid:'''
+replace = '''    import yaml
+
+    try:
+        raw = yaml.safe_load(Path(args.config or "jmo.yml").read_text())
+        found = list(raw["policy"]["opa"])
+    except (OSError, LookupError, TypeError):
+        found = []
+    cfg.policy.invalid += [f"policy.opa.{name} was removed" for name in found]
+    for problem in cfg.policy.invalid:'''

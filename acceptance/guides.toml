@@ -1,0 +1,269 @@
+# The user guides as dev had them at a020080b, for the J16 rows that check their
+# reach (jmo_gate/documented.py). For each guide: its jmo commands, its syntax
+# summaries, how many of its commands were wrong in some way, and the issues
+# that had commands in it. When the guides change on dev, write this again from
+# a J16 row's guides-now.json, after reading what changed.
+
+[guide."QUICKSTART.md"]
+commands = 23
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."README.md"]
+commands = 22
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/API_REFERENCE.md"]
+commands = 1
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/CLI_REFERENCE.md"]
+commands = 26
+summaries = 1
+red = 0
+issues = ["1810"]
+
+[guide."docs/DIFF_GUIDE.md"]
+commands = 16
+summaries = 1
+red = 1
+issues = ["1810"]
+
+[guide."docs/DOCKER_README.md"]
+commands = 47
+summaries = 0
+red = 11
+issues = ["1050", "1810"]
+
+[guide."docs/FAQ.md"]
+commands = 15
+summaries = 0
+red = 3
+issues = ["1050", "1810"]
+
+[guide."docs/HISTORY_GUIDE.md"]
+commands = 53
+summaries = 10
+red = 29
+issues = ["1795", "1810"]
+
+[guide."docs/KNOWN_LIMITATIONS.md"]
+commands = 2
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/MANUAL_INSTALLATION.md"]
+commands = 25
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/MCP_SETUP.md"]
+commands = 4
+summaries = 0
+red = 1
+issues = ["1810"]
+
+[guide."docs/METRICS.md"]
+commands = 0
+summaries = 0
+red = 0
+issues = []
+
+[guide."docs/PLATFORM_NOTES.md"]
+commands = 2
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/POLICY_AS_CODE.md"]
+commands = 13
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/QUICK_REFERENCE.md"]
+commands = 28
+summaries = 0
+red = 1
+issues = ["1810"]
+
+[guide."docs/RESULTS_GUIDE.md"]
+commands = 6
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/RESULTS_QUICK_REFERENCE.md"]
+commands = 2
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/RULE_BUNDLE.md"]
+commands = 0
+summaries = 0
+red = 0
+issues = []
+
+[guide."docs/SAMPLE_OUTPUTS.md"]
+commands = 1
+summaries = 0
+red = 1
+issues = ["1050", "1810"]
+
+[guide."docs/SCAN_OPTIMIZATION.md"]
+commands = 19
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/SCHEDULE_GUIDE.md"]
+commands = 15
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/SLSA_GUIDE.md"]
+commands = 29
+summaries = 0
+red = 21
+issues = ["1050", "1810"]
+
+[guide."docs/TELEMETRY.md"]
+commands = 0
+summaries = 0
+red = 0
+issues = []
+
+[guide."docs/TOOLS.md"]
+commands = 4
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/TOOL_REMOVAL_GUIDE.md"]
+commands = 0
+summaries = 0
+red = 0
+issues = []
+
+[guide."docs/TRENDS_GUIDE.md"]
+commands = 56
+summaries = 8
+red = 32
+issues = ["1810"]
+
+[guide."docs/TROUBLESHOOTING.md"]
+commands = 9
+summaries = 1
+red = 1
+issues = ["1810"]
+
+[guide."docs/USER_GUIDE.md"]
+commands = 129
+summaries = 0
+red = 11
+issues = ["1810"]
+
+[guide."docs/VERSION_MANAGEMENT.md"]
+commands = 17
+summaries = 0
+red = 1
+issues = ["1810"]
+
+[guide."docs/brand/IDENTITY.md"]
+commands = 0
+summaries = 0
+red = 0
+issues = []
+
+[guide."docs/brand/README.md"]
+commands = 0
+summaries = 0
+red = 0
+issues = []
+
+[guide."docs/examples/README.md"]
+commands = 0
+summaries = 0
+red = 0
+issues = []
+
+[guide."docs/examples/attestation-workflows.md"]
+commands = 22
+summaries = 0
+red = 22
+issues = ["1050", "1810"]
+
+[guide."docs/examples/ci-cd-trends.md"]
+commands = 35
+summaries = 0
+red = 33
+issues = ["1638"]
+
+[guide."docs/examples/custom-policy-examples.md"]
+commands = 11
+summaries = 0
+red = 4
+issues = ["1790"]
+
+[guide."docs/examples/diff-workflows.md"]
+commands = 24
+summaries = 0
+red = 6
+issues = ["1810"]
+
+[guide."docs/examples/monorepo-examples.md"]
+commands = 4
+summaries = 0
+red = 1
+issues = ["1810"]
+
+[guide."docs/examples/policy-workflows.md"]
+commands = 14
+summaries = 0
+red = 3
+issues = ["1810"]
+
+[guide."docs/examples/scan_from_tsv.md"]
+commands = 5
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/examples/slack-notifications.md"]
+commands = 4
+summaries = 0
+red = 0
+issues = ["1810"]
+
+[guide."docs/examples/wizard-examples.md"]
+commands = 59
+summaries = 0
+red = 13
+issues = ["1050", "1638", "1810"]
+
+[guide."docs/index.md"]
+commands = 0
+summaries = 0
+red = 0
+issues = []
+
+[guide."docs/integrations/CLAUDE_CODE.md"]
+commands = 15
+summaries = 0
+red = 1
+issues = ["1810"]
+
+[guide."docs/integrations/GITHUB_COPILOT.md"]
+commands = 13
+summaries = 0
+red = 1
+issues = ["1810"]

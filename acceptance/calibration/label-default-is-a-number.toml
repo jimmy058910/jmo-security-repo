@@ -1,0 +1,14 @@
+row = "J13.1341"
+problem = "plain-build-label"
+breaks = "A partial fix for #1341: the label is made from a documented build argument, whose default is a version number. So a build without the argument carries a wrong number"
+
+[[change]]
+file = "Dockerfile"
+find = '''LABEL org.opencontainers.image.version="1.0.2"'''
+replace = '''ARG JMO_VERSION=1.0.2
+LABEL org.opencontainers.image.version="${JMO_VERSION}"'''
+
+[[change]]
+file = "docs/DOCKER_README.md"
+find = '''DOCKER_BUILDKIT=1 docker build -t jmo-security:latest .'''
+replace = '''DOCKER_BUILDKIT=1 docker build --build-arg JMO_VERSION=1.1.1 -t jmo-security:latest .'''

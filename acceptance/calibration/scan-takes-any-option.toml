@@ -1,0 +1,18 @@
+row = "J16.1810"
+problem = "cannot-ask"
+status = "blocked"
+breaks = "`jmo scan` drops any option it does not know, so every documented scan would be accepted, whatever it says. The third canary, `jmo scan --repo . --no-such-option`, is accepted"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    _add_scan_config_args(sp)
+    _add_logging_args(sp)
+    return sp'''
+replace = '''    _add_scan_config_args(sp)
+    _add_logging_args(sp)
+
+    def lenient(args=None, namespace=None):
+        return argparse.ArgumentParser.parse_known_args(sp, args, namespace)[0], []
+
+    sp.parse_known_args = lenient
+    return sp'''

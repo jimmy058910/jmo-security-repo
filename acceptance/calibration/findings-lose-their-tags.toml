@@ -1,0 +1,8 @@
+row = "J10.notice"
+problem = "no-tags"
+breaks = "JMo no longer tags findings with frameworks, so no place shows them as the row expects"
+
+[[change]]
+file = "scripts/core/normalize_and_report.py"
+find = '''        deduped = enrich_findings_with_compliance(deduped)'''
+replace = '''        pass'''

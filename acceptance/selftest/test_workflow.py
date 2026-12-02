@@ -94,12 +94,18 @@ def test_there_is_a_job_for_each_row_and_the_local_rows_need_no_runner(
     entries = workflow["jobs"]["rows"]["strategy"]["matrix"]["include"]
     rows = scorecard.load_rows()
     for_runners = {row.id: row.where for row in rows if row.where != "local"}
-    jobs = {entry["rows"]: entry["kind"] for entry in entries if entry["rows"]}
-    assert jobs == for_runners
+    jobs = [
+        (row_id, entry["kind"])
+        for entry in entries
+        for row_id in filter(None, entry["rows"].split(","))
+    ]
+    assert dict(jobs) == for_runners and len(jobs) == len(for_runners)
     (local,) = [entry for entry in entries if not entry["rows"]]
     assert local["kind"] == local["suffix"] == ""
     for entry in entries:
         assert entry["suffix"] == ("" if entry is local else f"-{entry['id']}")
-        assert entry["rows"].lower() == ("" if entry is local else entry["id"])
+        # A job's name is the first of its rows, so a new row changes no name.
+        first = entry["rows"].partition(",")[0].lower()
+        assert first == ("" if entry is local else entry["id"])
         # Windows is the one kind that needs a host of its own.
         assert (entry["kind"] == "windows") == entry["os"].startswith("windows")

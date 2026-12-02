@@ -5,35 +5,37 @@ policy fails on the planted secret, or the severity gate does, so a config that
 turned the gate off would exit 0. Each row's controls show that the same command
 gives the documented result when the config is right.
 
-Issues #1772 and #1803 say the mistake must be named, and leave open whether JMo
-exits 2 or only warns. They suggest 2. So each case has two problems:
+For #1772 and #1803, it was decided on 2026-12-01, on the issues, that JMo
+refuses the mistake: it exits 2 and names it. Not decided, and so not judged:
+other unknown keys under `opa:`, and other repeated keys. Each case has two
+problems:
 
-  -unnamed  no warning or error names the mistake. This holds either way
-  -exit     the exit code is not the one rows.toml chooses with `on_mistake`:
-            2 for "refuse", and for "warn" what the issue measured, since a
-            warning does not change the exit code
+  -unnamed  no warning or error names the mistake
+  -exit     the exit code is not 2
 """
 
 from __future__ import annotations
 
+import json
 import os
+import re
 from pathlib import Path
 
 import pytest
 from jmo_gate.policies import (
     ENFORCED,
+    OWN,
     ZERO_SECRETS,
     Bench,
-    decided_exit,
+    complaints,
     expect_named,
 )
 from jmo_gate.process import Command
-from jmo_gate.product import Run
+from jmo_gate.product import Run, shipped_opa
 from jmo_gate.record import Blocked, RowRecord
 
 ASKED = ("--policy", ZERO_SECRETS)
-# Every key in docs/POLICY_AS_CODE.md's Configuration Reference, and the `opa:`
-# section of the jmo.yml that JMo ships.
+# Every key in docs/POLICY_AS_CODE.md's Configuration Reference.
 DOCUMENTED = """\
 policy:
   enabled: true
@@ -41,10 +43,6 @@ policy:
   default_policies:
     - zero-secrets
   fail_on_violation: true
-  opa:
-    binary: opa
-    version: ">=0.70.0"
-    timeout: 30
 """
 # case: (jmo.yml, the key to name, whether the policy is asked for by name)
 MISSPELLED = {
@@ -96,17 +94,33 @@ MERGES = {
     ),
 }
 
+# Each is a key that YAML does not read as text. case: (the key, a pattern for
+# it as a warning may show it)
+ODD_KEYS = {
+    "boolean": ("on", r"\bTrue\b|[`'\"]on[`'\"]"),
+    "number": ("2026", r"\b2026\b"),
+    "null": ("null", r"\bNone\b|\bnull\b"),
+    "date": ("2026-01-01", r"\b2026-01-01\b|date\(2026, 1, 1\)"),
+    "decimal": ("1.5", r"\b1\.5\b"),
+}
+
 
 @pytest.mark.row("J12.1772")
 def test_a_misspelled_policy_key_is_named(
     run: Run, row: RowRecord, bench: Bench
 ) -> None:
-    expected = decided_exit(run.inputs.rows, row, warned=0)
-    documented = bench.report("documented", config=DOCUMENTED)
+    # J12.1791 lets JMo take its `opa:` settings away. They are accepted for as
+    # long as the jmo.yml that JMo ships has them.
+    opa = "".join(
+        f"    {name}: {json.dumps(value)}\n"
+        for name, value in shipped_opa(run.build).items()
+    )
+    config = DOCUMENTED + (f"  opa:\n{opa}" if opa else "")
+    documented = bench.report("documented", config=config)
     row.expect_exit(documented, 1, "documented-keys-control")
     for key, (config, word, by_name) in MISSPELLED.items():
         done = bench.report(key, *(ASKED if by_name else ()), config=config)
-        row.expect_exit(done, expected, f"{key}-exit")
+        row.expect_exit(done, 2, f"{key}-exit")
         expect_named(row, done, word, f"{key}-unnamed", documented)
 
 
@@ -197,10 +211,8 @@ def test_the_earlier_mapping_in_a_merge_list_wins(
 
 
 @pytest.mark.row("J12.1803")
-def test_a_repeated_fail_on_is_named(run: Run, row: RowRecord, bench: Bench) -> None:
-    """The planted secret is HIGH, so LOW fails on it and CRITICAL does not. The
-    issue measured that the last `fail_on` is used, which is what a warning
-    would leave."""
+def test_a_repeated_fail_on_is_named(row: RowRecord, bench: Bench) -> None:
+    """The planted secret is HIGH, so LOW fails on it and CRITICAL does not."""
     codes = {"LOW": 1, "CRITICAL": 0}
     controls = {}
     for level, code in codes.items():
@@ -213,6 +225,41 @@ def test_a_repeated_fail_on_is_named(run: Run, row: RowRecord, bench: Bench) -> 
     ):
         config = f"fail_on: {first}\nfail_on: {last}\n"
         done = bench.report(key, config=config, verified=False)
-        expected = decided_exit(run.inputs.rows, row, warned=codes[last])
-        row.expect_exit(done, expected, f"{key}-exit")
+        row.expect_exit(done, 2, f"{key}-exit")
         expect_named(row, done, "fail_on", f"{key}-unnamed", controls[last])
+
+
+@pytest.mark.row("J12.1804")
+def test_a_key_that_is_not_text_does_not_crash_jmo(
+    row: RowRecord, bench: Bench
+) -> None:
+    """Each file enforces a policy that always fails. So the exit code is 1, as
+    with `team: 1` alone, and a fix that drops the whole file would exit 0. A
+    warning names both keys. The one with the odd key must be a line that the
+    control does not have: a policy that fails says `fail_on_violation=True`."""
+    bench.own_policy("allow := false")
+    enforced = f"{ENFORCED}  default_policies: [{OWN}]\nteam: 1\n"
+
+    def both(name: str, config: str) -> dict[str, Command]:
+        return {
+            "report": bench.report(f"{name}-report", config=config),
+            "scan": bench.scan("scan", f"{name}-scan", config=config),
+        }
+
+    controls = both("control", enforced)
+    for command, done in controls.items():
+        row.expect_exit(done, 1, f"{command}-control")
+        expect_named(row, done, "team", f"{command}-control-unnamed")
+    for name, (key, shown) in ODD_KEYS.items():
+        for command, done in both(name, f"{enforced}{key}: 1\n").items():
+            if not row.expect_exit(done, 1, f"{name}-{command}-exit"):
+                continue
+            said = complaints(done, controls[command])
+            if not any(re.search(shown, text) for text in said):
+                row.problem(
+                    f"{name}-{command}-unnamed",
+                    f"{name}: no warning of `jmo {command}` names the key {key}",
+                    detail=key,
+                    command=done,
+                )
+            expect_named(row, done, "team", f"{name}-{command}-team-unnamed")

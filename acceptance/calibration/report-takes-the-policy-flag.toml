@@ -1,0 +1,18 @@
+row = "J16.1790"
+problem = "fail-on-policy-violation-effect"
+breaks = "An option added only so that a command is accepted: `jmo report` takes --fail-on-policy-violation, which is in its --help, and stores it where nothing reads it. So a failing policy still exits 0, where the guide says the build is blocked"
+
+[[change]]
+file = "docs/examples/custom-policy-examples.md"
+find = '''jmo scan --repo /path/to/test-repo --tools trufflehog semgrep trivy'''
+replace = '''jmo scan --repo /path/to/test-repo --tools trufflehog opengrep trivy'''
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    rp.add_argument(
+        "--policy",'''
+replace = '''    rp.add_argument(
+        "--fail-on-policy-violation", dest="ignored", action="store_true"
+    )
+    rp.add_argument(
+        "--policy",'''

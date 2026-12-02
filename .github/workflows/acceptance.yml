@@ -14,8 +14,10 @@ name: Acceptance
 #   acceptance-release*  a push to `dev` or `main`, a pull request into `main`,
 #                        or a manual run. The job fails if any row is red.
 #
-# With no suffix, the rows are the ones any host can run. `-j03` (the full tool
-# install), `-j13` (the Docker image) and `-j14` (Windows) are one row each.
+# With no suffix, the rows are the ones any host can run. J17 is one of them: it
+# makes a small Kubernetes cluster with the kind and kubectl of GitHub's image,
+# and removes it. `-j03` has the rows that install every tool, `-j13` those that
+# build the Docker image, and `-j14` the one that needs Windows.
 # `acceptance-selftest` runs the gate's own tests.
 #
 # `acceptance-release` is meant to become a required check on `main`. GitHub
@@ -62,9 +64,10 @@ jobs:
       matrix:
         include:
           - {id: local, suffix: "", os: ubuntu-latest, minutes: 45, rows: "", kind: ""}
-          - {id: j03, suffix: "-j03", os: ubuntu-latest, minutes: 45, rows: J03, kind: linux}
+          - {id: j03, suffix: "-j03", os: ubuntu-latest, minutes: 45, rows: "J03,J03.1696,J15.1697", kind: linux}
           # On a pull request this builds two images, and each can take 45 minutes.
-          - {id: j13, suffix: "-j13", os: ubuntu-latest, minutes: 180, rows: J13, kind: docker}
+          # The second row's build of the same files takes its layers from the cache.
+          - {id: j13, suffix: "-j13", os: ubuntu-latest, minutes: 180, rows: "J13,J13.1341", kind: docker}
           - {id: j14, suffix: "-j14", os: windows-2022, minutes: 90, rows: J14, kind: windows}
     steps:
       - name: Check out the commit to judge, with its history

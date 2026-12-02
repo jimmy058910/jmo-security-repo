@@ -9,9 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from jmo_gate.policies import ENFORCED, OWN, Bench, complaints, decided_exit, names
+from jmo_gate.policies import ENFORCED, OWN, Bench, complaints, names
 from jmo_gate.process import Command
-from jmo_gate.product import Run
 from jmo_gate.record import RowRecord
 
 # case: (the settings in jmo.yml's policy section, environment variables)
@@ -38,15 +37,15 @@ NOT_A_VERDICT = {
 
 @pytest.mark.row("J12.1773")
 def test_the_flag_does_not_pass_with_no_policy_evaluated(
-    run: Run, row: RowRecord, bench: Bench
+    row: RowRecord, bench: Bench
 ) -> None:
-    """The issue accepts an exit 0 only if an error or a warning says that no
-    policy was evaluated, so `-silent` holds whatever is decided. It suggests
-    exit 2. `-exit` expects that unless rows.toml says JMo only warns, and then
-    the 0 the issue measured. Whether `fail_on_violation: true` in jmo.yml does
-    the same is open too, and the issue suggests no answer, so it is not
-    judged."""
-    expected = decided_exit(run.inputs.rows, row, warned=0)
+    """Decided on 2026-12-01, on the issue:
+
+    - With the flag and no policy to evaluate, JMo exits 2. If it exits 0 with no
+      error or warning about it, `-silent` says so as well.
+    - `fail_on_violation: true` in jmo.yml with no policy to evaluate only warns,
+      because projects that have no policy may share that file. `unflagged`
+      expects exit 0 and a warning."""
     bench.own_policy("allow := false")
     flag = "--fail-on-policy-violation"
     config = f"policy:\n  default_policies: [{OWN}]\n"
@@ -56,7 +55,7 @@ def test_the_flag_does_not_pass_with_no_policy_evaluated(
     for key, (settings, setting) in NOT_EVALUATED.items():
         config = f"policy:\n{settings}"
         done = bench.scan("ci", key, flag, config=config, setting=setting)
-        row.expect_exit(done, expected, f"{key}-exit")
+        row.expect_exit(done, 2, f"{key}-exit")
         warned = any("polic" in text.lower() for text in complaints(done, control))
         if done.exit_code == 0 and not warned:
             row.problem(
@@ -65,6 +64,19 @@ def test_the_flag_does_not_pass_with_no_policy_evaluated(
                 "error or warning about it",
                 command=done,
             )
+
+    none = bench.scan("ci", "no-policy-control")
+    row.expect_exit(none, 0, "no-policy-control")
+    config = f"{ENFORCED}  default_policies: []\n"
+    unflagged = bench.scan("ci", "unflagged", config=config)
+    row.expect_exit(unflagged, 0, "unflagged-exit")
+    if not any("polic" in text.lower() for text in complaints(unflagged, none)):
+        row.problem(
+            "unflagged-silent",
+            "with `fail_on_violation: true` in jmo.yml and no policy to evaluate, "
+            "`jmo ci` gave no error or warning about it",
+            command=unflagged,
+        )
 
 
 @pytest.mark.row("J12.1778")

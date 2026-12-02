@@ -1,0 +1,18 @@
+row = "J15.1775"
+problem = "unknown-unnamed"
+leaves = [
+  "unknown-unnamed",
+]
+breaks = "A partial fix for #1775: --policy is evaluated, and a name that is no policy's is dropped without a word"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    return run_wizard('''
+replace = '''    known = [
+        name
+        for name in getattr(args, "policies", None) or []
+        if (Path.home() / ".jmo" / "policies" / f"{name}.rego").is_file()
+    ]
+    if known:
+        os.environ["JMO_POLICY_DEFAULT_POLICIES"] = ",".join(known)
+    return run_wizard('''

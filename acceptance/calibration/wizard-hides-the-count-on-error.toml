@@ -1,0 +1,11 @@
+row = "J15.1760"
+problem = "nothing-unsaid"
+leaves = [
+  "nothing-unsaid",
+]
+breaks = "A partial fix for #1760: after a failed scan the wizard's summary no longer counts the earlier findings, and it does not say that nothing was scanned either. Only the scan's own log, on stderr, says so"
+
+[[change]]
+file = "scripts/cli/wizard.py"
+find = '''    if findings_file.exists():'''
+replace = '''    if findings_file.exists() and exit_code in (0, 1):'''

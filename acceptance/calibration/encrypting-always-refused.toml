@@ -1,0 +1,15 @@
+row = "J16.d"
+problem = "both-control"
+breaks = "--encrypt-findings is always refused with exit 2, even with the package and the key"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    # Usage errors first, exit 2, before anything prompts or writes.'''
+replace = '''    if getattr(args, "encrypt_findings", False):
+        _log(
+            args,
+            "ERROR",
+            "--encrypt-findings needs JMO_ENCRYPTION_KEY and the cryptography package",
+        )
+        return 2
+    # Usage errors first, exit 2, before anything prompts or writes.'''

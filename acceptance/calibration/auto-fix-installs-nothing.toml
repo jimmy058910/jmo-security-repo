@@ -1,0 +1,13 @@
+row = "J15.1697"
+problem = "repo-not-installed"
+leaves = [
+  "repo-not-installed",
+  "url-not-installed",
+]
+breaks = "A partial fix for #1697: the wizard asks nothing, and installs nothing"
+
+[[change]]
+file = "scripts/cli/wizard_flows/tool_checker.py"
+find = '''    missing_deps = _collect_missing_dependencies(fix_info)'''
+replace = '''    return True, available
+    missing_deps = _collect_missing_dependencies(fix_info)'''

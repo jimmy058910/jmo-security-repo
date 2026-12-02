@@ -1,0 +1,8 @@
+row = "J09.1730"
+problem = "plain-control-read-results"
+breaks = "The results folder is scanned when it is inside the project"
+
+[[change]]
+file = "scripts/cli/scan_utils.py"
+find = '''    dirs = excluded_dirs_for(tool, results_dir_name=results_dir_name)'''
+replace = '''    dirs = excluded_dirs_for(tool, results_dir_name=None)'''

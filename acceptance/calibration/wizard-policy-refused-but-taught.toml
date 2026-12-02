@@ -1,0 +1,12 @@
+row = "J15.1775"
+problem = "refused-but-taught"
+breaks = "A partial fix for #1775: the wizard refuses --policy, and the guides still teach it"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    # Policy evaluation
+    wizard_parser.add_argument(
+        "--policy",'''
+replace = '''    # Policy evaluation
+    wizard_parser.add_argument(
+        "--no-such-policy-option",'''

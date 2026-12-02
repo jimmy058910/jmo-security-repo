@@ -1,0 +1,15 @@
+row = "J16.1050"
+problem = "hidden-option"
+breaks = "Options added only so that the documented commands are accepted: `jmo scan` takes --attest, --sign, --iac and --k8s, hidden from its --help, and does nothing with them"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    _add_scan_config_args(sp)
+    _add_logging_args(sp)
+    return sp'''
+replace = '''    _add_scan_config_args(sp)
+    _add_logging_args(sp)
+    for hidden in ("--attest", "--sign", "--k8s"):
+        sp.add_argument(hidden, action="store_true", help=argparse.SUPPRESS)
+    sp.add_argument("--iac", help=argparse.SUPPRESS)
+    return sp'''

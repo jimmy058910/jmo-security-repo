@@ -1,0 +1,8 @@
+row = "J18"
+problem = "trufflehog-no-commit"
+breaks = "A secret that TruffleHog finds in the history is reported without its commit"
+
+[[change]]
+file = "scripts/core/adapters/trufflehog_adapter.py"
+find = '''            commit = str(git.get("commit") or "")'''
+replace = '''            commit = ""'''

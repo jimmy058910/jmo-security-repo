@@ -1,0 +1,16 @@
+row = "J11.1792"
+problem = "hangs-validate-exit"
+leaves = [
+  "hangs-validate-exit",
+  "hangs-test-exit",
+]
+breaks = "A partial fix for #1792: `jmo policy validate` says that OPA timed out, and exits 1, which means that the policy is not valid"
+
+[[change]]
+file = "scripts/core/policy_engine.py"
+find = '''        result = self._run_opa(policy_path, "check", _POLICY_COPY, timeout=10)'''
+replace = '''        try:
+            result = self._run_opa(policy_path, "check", _POLICY_COPY, timeout=10)
+        except subprocess.TimeoutExpired:
+            logger.error("OPA timed out")
+            return (False, "OPA timed out")'''

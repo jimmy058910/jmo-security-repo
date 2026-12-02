@@ -1,0 +1,11 @@
+row = "J12.1773"
+problem = "unflagged-exit"
+breaks = "`fail_on_violation: true` in jmo.yml exits 2 with no policy to evaluate, where it should only warn"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''    if policy_names:'''
+replace = '''    if cfg.policy.fail_on_violation and not policy_names:
+        _log_fn(args, "ERROR", "there is no policy to evaluate")
+        policy_exit_code = 2
+    if policy_names:'''

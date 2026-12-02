@@ -1,0 +1,8 @@
+row = "J16.c"
+problem = "not-encrypted"
+breaks = "--encrypt-findings stores the findings as they are, so reading them back looks right"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''            encrypt_findings = getattr(args, "encrypt_findings", False)'''
+replace = '''            encrypt_findings = False'''

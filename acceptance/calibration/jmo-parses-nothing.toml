@@ -1,0 +1,13 @@
+row = "J16.1810"
+problem = "cannot-ask"
+status = "blocked"
+breaks = "`jmo` runs its handler without argparse, so what it accepts cannot be asked without running it"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    args = parse_args()
+
+    # Handle empty'''
+replace = '''    args = argparse.Namespace(cmd="nothing")
+
+    # Handle empty'''

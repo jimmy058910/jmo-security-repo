@@ -1,0 +1,14 @@
+row = "J17"
+problem = "all-exit"
+breaks = "`jmo scan --k8s-context` exits 1 when it has scanned the cluster"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    if report_code != 0:
+        return report_code
+    return 1 if failed_targets else 0'''
+replace = '''    if report_code != 0:
+        return report_code
+    if getattr(args, "k8s_context", None):
+        return 1
+    return 1 if failed_targets else 0'''

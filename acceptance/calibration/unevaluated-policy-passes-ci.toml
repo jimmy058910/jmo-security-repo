@@ -1,0 +1,8 @@
+row = "J11.1792"
+problem = "hangs-ci-exit"
+breaks = "An enforced policy that could not be evaluated does not change the exit code"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''            policy_exit_code = max(policy_exit_code, 2)'''
+replace = '''            policy_exit_code = max(policy_exit_code, 0)'''

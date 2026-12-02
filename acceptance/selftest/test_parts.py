@@ -28,7 +28,7 @@ from jmo_gate import (
     repository,
     scorecard,
 )
-from jmo_gate.policies import complaints, decided_exit, names, said
+from jmo_gate.policies import complaints, names, said
 from jmo_gate.process import Command, inherited
 from jmo_gate.product import Context, Run, Tools
 from jmo_gate.record import Blocked, Problem, RowRecord, error_line, signature
@@ -201,26 +201,6 @@ def test_a_line_the_control_gave_too_is_not_a_complaint() -> None:
     ]
 
 
-def test_one_setting_decides_the_exit_code_of_each_undecided_row(
-    tmp_path: Path,
-) -> None:
-    rows = scorecard.load_rows()
-    undecided = {row.id: row.on_mistake for row in rows if row.on_mistake}
-    assert undecided == dict.fromkeys(("J12.1772", "J12.1773", "J12.1803"), "refuse")
-
-    text = (ACCEPTANCE / "rows.toml").read_text()
-    changed = tmp_path / "rows.toml"
-    changed.write_text(text.replace('on_mistake = "refuse"', 'on_mistake = "warn"'))
-    warn = scorecard.load_rows(changed)
-    record = RowRecord("J12.1803", tmp_path / "evidence", tmp_path)
-    assert decided_exit(rows, record, warned=1) == 2
-    assert decided_exit(warn, record, warned=1) == 1
-
-    changed.write_text(text.replace('on_mistake = "refuse"', 'on_mistake = "ignore"'))
-    with pytest.raises(GateFault, match="ignore"):
-        scorecard.load_rows(changed)
-
-
 # --- what a row needs -------------------------------------------------------------------
 
 
@@ -260,14 +240,19 @@ def test_jmo_sees_the_hosts_programs_but_none_of_its_scanners(
     """GitHub's Ubuntu image has a ShellCheck, and JMo would use that one."""
     folders = [tmp_path / "usr-bin", tmp_path / "bin"]
     for folder in folders:
-        for name in ("git", "shellcheck", "opa", "zap.sh"):
+        for name in ("git", "shellcheck", "opa", "zap.sh", "crontab", "docker"):
             executable(folder / name)
     executable(folders[1] / "only-in-bin")
     monkeypatch.setattr(product, "HOST_FOLDERS", folders)
-    path = make_run(tmp_path).env(tmp_path / "home")["PATH"]
+    run = make_run(tmp_path)
+    path = run.env(tmp_path / "home")["PATH"]
     assert shutil.which("git", path=path) and shutil.which("only-in-bin", path=path)
-    for tool in promised.HOST_TOOLS:
+    # Nor the user's crontab or Docker: a journey that is about one has a stand-in.
+    for tool in (*promised.HOST_TOOLS, "crontab", "docker"):
         assert shutil.which(tool, path=path) is None, tool
+    fewer = run.host_without("only-in-bin")
+    assert shutil.which("git", path=fewer)
+    assert shutil.which("only-in-bin", path=fewer) is None
 
 
 def test_a_clean_profile_gets_uv_and_nothing_that_is_beside_it(
@@ -396,12 +381,22 @@ with (here / "calls.jsonl").open("a") as log:
 plan = json.loads((here / "plan.json").read_text())
 if args[0] in plan["fails"]:
     sys.exit("docker: " + args[0] + " failed")
+if args[:2] == ["image", "inspect"]:
+    # The label of the build of this image: the build argument it was given, in
+    # `arg_label`, or `label` for a build without one.
+    calls = [json.loads(x) for x in (here / "calls.jsonl").read_text().splitlines()]
+    built = [c for c in calls if c[0] == "build" and c[2] == args[-1]]
+    given = [w.partition("=")[2] for c in built for a, w in zip(c, c[1:]) if a == "--build-arg"]
+    print(plan.get("arg_label", "{{}}").format(*given) if given else plan["label"])
 if args[0] != "run":
     sys.exit(0)
 if "--entrypoint" in args:
     tool = args[args.index("--entrypoint") + 1]
     print(plan["versions"].get(tool, "")) if tool != "chmod" else None
     sys.exit(0 if tool in plan["versions"] or tool == "chmod" else 127)
+if args[-1] == "--version":
+    print("JMo Security v" + plan["inside"])
+    sys.exit(0)
 project = pathlib.Path(args[args.index("--volume") + 1].partition(":")[0])
 summaries = project / "results" / "summaries"
 summaries.mkdir(parents=True)
@@ -411,6 +406,123 @@ text = json.dumps({{"tool_runs": plan["tool_runs"]}})
 (project / "results" / ".scan_metadata.json").write_text(text)
 sys.exit(plan["scan"])
 """
+
+
+def judge_with_docker(
+    row_id: str,
+    plan: dict,
+    exported: Path,
+    fake_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[dict, list[list[str]], subprocess.CompletedProcess[str]]:
+    """Run the real gate on one row, with a `docker` that follows `plan`. Returns
+    the row, the calls of `docker`, and the gate."""
+    fake = tmp_path / "fake-docker"
+    executable(fake / "docker")
+    (fake / "docker").write_text(FAKE_DOCKER.format(python=sys.executable))
+    (fake / "plan.json").write_text(json.dumps(plan))
+    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+    out = tmp_path / "out"
+    done = subprocess.run(
+        [str(exported / "gate"), "--repo", str(fake_repo), "--commit", "HEAD"]
+        + ["--out", str(out), "--rows", row_id, "--runner", "docker"],
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    card = json.loads((out / "scorecard.json").read_text())
+    row = next(one for one in card["rows"] if one["id"] == row_id)
+    calls = [json.loads(x) for x in (fake / "calls.jsonl").read_text().splitlines()]
+    built = [c[2] for c in calls if c[0] == "build"]
+    assert built == [c[3] for c in calls if c[:3] == ["image", "rm", "--force"]]
+    assert not list(out.glob("gate-work-*"))
+    return row, calls, done
+
+
+DOCKERFILE = (
+    "FROM ubuntu:24.04 AS runtime\nARG JMO_VERSION=not-given\n"
+    'LABEL org.opencontainers.image.version="${JMO_VERSION}"\nENTRYPOINT ["jmo"]\n'
+)
+DOCUMENTED = "docker build --build-arg JMO_VERSION=2.0.0 -t jmo-security .\n"
+
+
+def commit_files(repo: Path, files: dict[str, str]) -> None:
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    git(repo, "add", "--all")
+    git(repo, "commit", "--quiet", "--message", "docker")
+
+
+@pytest.mark.parametrize(
+    ("files", "plan", "keys"),
+    [
+        # As decided: the version as a build argument, documented.
+        ({}, {}, []),
+        # A build without the argument carries a number, or nothing.
+        ({}, {"label": "9.9.9"}, ["plain-build-label"]),
+        ({}, {"label": ""}, ["plain-build-label"]),
+        # The argument is ignored, and a literal is the label.
+        ({}, {"arg_label": "1.0.2"}, ["version-label"]),
+        # Not documented where the row says.
+        ({"docs/DOCKER_README.md": "docker build .\n"}, {}, ["build-arg-undocumented"]),
+        # Still the literal: no argument to give, and one build.
+        (
+            {"Dockerfile": 'FROM x\nLABEL org.opencontainers.image.version="1.0.2"\n'},
+            {"label": "1.0.2"},
+            ["label-not-from-build-arg", "version-label"],
+        ),
+    ],
+)
+def test_j13_1341_builds_with_the_version_argument_and_without_it(
+    files: dict[str, str],
+    plan: dict,
+    keys: list[str],
+    exported: Path,
+    fake_repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The decision of 2026-12-01: the label comes from a build argument that the
+    Docker guide documents. pyproject.toml's version is 9.9.9 here."""
+    commit_files(
+        fake_repo,
+        {"Dockerfile": DOCKERFILE, "docs/DOCKER_README.md": DOCUMENTED} | files,
+    )
+    plan = {"fails": [], "label": "not-given", "inside": "9.9.9"} | plan
+    row, calls, done = judge_with_docker(
+        "J13.1341", plan, exported, fake_repo, tmp_path, monkeypatch
+    )
+    assert row["status"] == ("fail" if keys else "pass"), (row["reason"], done.stderr)
+    assert row["signature"].split(":")[2:3] == (
+        ["+".join(sorted(keys))] if keys else []
+    )
+    builds = [c for c in calls if c[0] == "build"]
+    if "label-not-from-build-arg" in keys:
+        assert len(builds) == 1 and "--build-arg" not in builds[0]
+    else:
+        assert builds[0][3:5] == ["--build-arg", "JMO_VERSION=9.9.9"]
+        assert len(builds) == 2 and "--build-arg" not in builds[1]
+
+
+def test_j13_1341_with_its_setting_off_builds_once_and_plainly(
+    exported: Path, fake_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The setting's other value: one plain build, whose label must be the jmo in
+    it. It needs no Dockerfile here, because the build is a stand-in."""
+    rows = exported / "rows.toml"
+    text = rows.read_text(encoding="utf-8")
+    assert text.count('build_arg = "from-dockerfile"') == 1
+    rows.write_text(text.replace('build_arg = "from-dockerfile"', 'build_arg = ""'))
+    for label, status in (("9.9.9", "pass"), ("1.0.2", "fail")):
+        plan = {"fails": [], "label": label, "inside": "9.9.9"}
+        row, calls, done = judge_with_docker(
+            "J13.1341", plan, exported, fake_repo, tmp_path / label, monkeypatch
+        )
+        assert row["status"] == status, (row["reason"], done.stderr)
+        (build,) = [c for c in calls if c[0] == "build"]
+        assert "--build-arg" not in build
 
 
 @pytest.mark.parametrize(
@@ -452,34 +564,18 @@ def test_j13_judges_the_image_and_always_removes_what_it_made(
     said = pins | {"zap": f"Found Java 17.0.1\n{pins['zap']}", "python3": "7.8.9"}
     plan["versions"] = said | change.get("versions", {})
     plan["versions"].pop(change.get("drop"), None)
-    fake = tmp_path / "fake-docker"
-    executable(fake / "docker")
-    (fake / "docker").write_text(FAKE_DOCKER.format(python=sys.executable))
-    (fake / "plan.json").write_text(json.dumps(plan))
-    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
-    out = tmp_path / "out"
-    done = subprocess.run(
-        [str(exported / "gate"), "--repo", str(fake_repo), "--commit", "HEAD"]
-        + ["--out", str(out), "--rows", "J13", "--runner", "docker"],
-        capture_output=True,
-        text=True,
-        timeout=300,
+    row, calls, done = judge_with_docker(
+        "J13", plan, exported, fake_repo, tmp_path, monkeypatch
     )
-    card = json.loads((out / "scorecard.json").read_text())
-    row = next(one for one in card["rows"] if one["id"] == "J13")
     # The fake wheel cannot install its pinned extra, and J13 does not need it.
     assert row["status"] == status, (row["reason"], done.stderr)
     assert key in row["signature"]
     assert done.returncode == (0 if status == "pass" else 1)
 
-    calls = [json.loads(x) for x in (fake / "calls.jsonl").read_text().splitlines()]
     started = [c[c.index("--name") + 1] for c in calls if c[0] == "run"]
     removed = [c[2] for c in calls if c[:2] == ["rm", "--force"]]
     assert sorted(started) == sorted(removed)
     assert all("--pull=never" in c for c in calls if c[0] == "run")
-    built = [c[2] for c in calls if c[0] == "build"]
-    assert built == [c[3] for c in calls if c[:3] == ["image", "rm", "--force"]]
-    assert not list(out.glob("gate-work-*"))
 
 
 def test_j13_without_docker_is_blocked(
@@ -534,7 +630,7 @@ def test_the_markdown_has_one_line_for_each_row(tmp_path: Path) -> None:
         [*command, str(path)], capture_output=True, text=True, timeout=60
     )
     table = [x for x in done.stdout.splitlines() if x.startswith("| J")]
-    assert len(table) == len(rows) == 21
+    assert len(table) == len(rows) == 44
     assert "| J08 | **fail** | Usage errors exit 2 | a \\| b c | #1743 |" in table
     path.write_text("[]")
     broken = subprocess.run([*command, str(path)], capture_output=True, timeout=60)
@@ -603,19 +699,24 @@ def test_the_gates_inputs_load_and_a_broken_one_is_a_fault(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     given = inputs.load()
-    assert len(given.rows) == 21 and given.exceptions
+    assert len(given.rows) == 44 and given.exceptions
     assert {"vibeproof", "zizmor"} <= set(given.pins)
     assert given.sarif_schema["title"].endswith("Version 2.1.0 JSON Schema")
     (tmp_path / "schemas").mkdir()
-    files = ("exceptions.toml", "answer_keys.json", inputs.SARIF_SCHEMA)
+    files = ("exceptions.toml", "answer_keys.json", inputs.SARIF_SCHEMA, "guides.toml")
     for name in files:
         (tmp_path / name).write_bytes((ACCEPTANCE / name).read_bytes())
     monkeypatch.setattr(inputs, "ACCEPTANCE", tmp_path)
     inputs.load()
-    # A schema that accepts everything is a fault, and so is an empty key list.
-    for name in (inputs.SARIF_SCHEMA, "answer_keys.json"):
+    # A schema that accepts everything is a fault, and so are an empty key list
+    # and an empty pin of the guides.
+    for name, empty in (
+        (inputs.SARIF_SCHEMA, "{}"),
+        ("answer_keys.json", "{}"),
+        ("guides.toml", "# nothing\n"),
+    ):
         kept = (tmp_path / name).read_bytes()
-        (tmp_path / name).write_text("{}")
+        (tmp_path / name).write_text(empty)
         with pytest.raises(GateFault):
             inputs.load()
         (tmp_path / name).write_bytes(kept)
@@ -772,6 +873,31 @@ def test_a_command_gets_none_of_the_settings_that_change_results(
 
 
 # --- calibration ------------------------------------------------------------------------
+
+
+def test_git_ignores_none_of_the_gates_files() -> None:
+    """The repository ignores any path with `secret` in it. A broken version of
+    that name ran from a working copy and never reached a commit."""
+    names = [
+        str(path.relative_to(ACCEPTANCE))
+        for pattern in (
+            "*.toml",
+            "calibration/*.toml",
+            "jmo_gate/*.py",
+            "journeys/*.py",
+        )
+        for path in sorted(ACCEPTANCE.glob(pattern))
+    ]
+    done = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--stdin"],
+        cwd=ACCEPTANCE,
+        input="\n".join(names),
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode in (0, 1), done.stderr
+    assert done.stdout.split() == []
+    assert len(names) > 100
 
 
 def test_every_row_has_a_broken_version() -> None:

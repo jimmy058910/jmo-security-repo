@@ -15,7 +15,11 @@ has are hidden, as in every row: see `Run.host_path`.
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
+
 import pytest
+from jmo_gate.process import Command
 from jmo_gate.product import Run, declared_yara
 from jmo_gate.promised import PROGRAMS, expect_pinned
 from jmo_gate.record import RowRecord
@@ -49,4 +53,33 @@ def test_the_full_install_gives_each_promised_tool(run: Run, row: RowRecord) -> 
         row.problem(
             "no-yara-rules",
             "YARA-X has no rules in ~/.jmo/yara-rules, so it would find nothing",
+        )
+
+
+@pytest.mark.row("J03.1696")
+def test_the_full_install_leaves_yara_x_ready(
+    run: Run, row: RowRecord, jmo: Callable[..., Command]
+) -> None:
+    """Issue #1696: after a bare `jmo tools install --yes`, `jmo tools check` says
+    that YARA-X is ready. The rules are looked for too, so the check cannot say
+    so without them."""
+    run.need_platform("linux", "Linux")
+    home = run.full_tools.home
+    row.ran(run.full_tools.install)
+    check = jmo("tools", "check", "--json", home=home)
+    row.expect_no_crash(check, "check-crash")
+    with row.reading("`jmo tools check --json`"):
+        ready = json.loads(check.stdout)["tools"]["yara-x"]["execution_ready"]
+    if ready is not True:
+        row.problem(
+            "not-ready",
+            "after `jmo tools install --yes`, `jmo tools check` says that yara-x "
+            "is not ready",
+            command=check,
+        )
+    if not any((home / ".jmo" / "yara-rules").rglob("*.yar*")):
+        row.problem(
+            "no-yara-rules",
+            "`jmo tools install --yes` did not install YARA-X's rules",
+            command=check,
         )

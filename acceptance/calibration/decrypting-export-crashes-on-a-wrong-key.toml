@@ -1,0 +1,13 @@
+row = "J16.c"
+problem = "export-wrong-key"
+breaks = "`jmo history export` decrypts with the right key, and crashes with a traceback on a wrong one"
+
+[[change]]
+file = "scripts/cli/history_commands.py"
+find = '''            sys.stdout.write(json.dumps(export_data, indent=2) + "\n")'''
+replace = '''            from scripts.core.history_db import decrypt_raw_finding
+
+            for scan_dict in export_data:
+                for finding in scan_dict["findings"]:
+                    finding["raw_finding"] = decrypt_raw_finding(finding["raw_finding"])
+            sys.stdout.write(json.dumps(export_data, indent=2) + "\n")'''

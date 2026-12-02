@@ -1,0 +1,10 @@
+row = "J16.b"
+problem = "script-without"
+breaks = "A partial fix for #1632: the tools that had another route are left out of --print-script"
+
+[[change]]
+file = "scripts/cli/tool_commands.py"
+find = '''        lines.append(f"# Install {status.name}")'''
+replace = '''        if status.name in ("shellcheck", "checkov"):
+            continue
+        lines.append(f"# Install {status.name}")'''

@@ -34,7 +34,6 @@ ROW_KEYS = (
 # "local" when any host can decide it.
 RUNNERS = ("linux", "docker", "windows")
 LEFT_OUT = "left out by --rows"
-ON_MISTAKE = ("", "refuse", "warn")
 
 
 @dataclass(frozen=True)
@@ -44,7 +43,7 @@ class Row:
     where: str
     expected_source: str
     issues: tuple[int, ...]
-    on_mistake: str = ""  # see rows.toml
+    build_arg: str = ""  # J13.1341's one setting: see rows.toml
 
 
 @dataclass(frozen=True)
@@ -64,11 +63,14 @@ def load_rows(path: Path = ACCEPTANCE / "rows.toml") -> list[Row]:
         raise GateFault(f"{path.name} cannot be read: {exc}") from exc
     ids = [row.id for row in rows]
     unknown = {row.where for row in rows} - {"local", *RUNNERS}
-    unknown |= {row.on_mistake for row in rows} - set(ON_MISTAKE)
+    unknown |= {
+        row.build_arg for row in rows if row.build_arg not in ("", "from-dockerfile")
+    }
     if not ids or len(set(ids)) != len(ids) or unknown:
         raise GateFault(
-            f"{path.name}: the ids must be unique, and each `where` and "
-            f"`on_mistake` known: {ids}, {sorted(unknown)}"
+            f"{path.name}: the ids must be unique, each `where` known, and each "
+            "`build_arg` known: "
+            f"{ids}, {sorted(unknown)}"
         )
     return rows
 
