@@ -666,6 +666,14 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo ci --fail-on-policy-violation` no longer passes without evaluating a policy
+  (#1773).** When no policy was named with `--policy` and none was set to be evaluated
+  automatically, it exited 0 and said nothing, which reads as a gate that passed. It now
+  names the flag in an error and exits 2, after the scan and its reports.
+  `fail_on_violation: true` with no policy to evaluate prints a warning and keeps the exit
+  code, in `jmo scan`, `jmo ci` and `jmo report`, since projects that have no policy may
+  share that setting. **Behaviour change:** a CI job that runs `jmo ci
+  --fail-on-policy-violation` with no policy now fails.
 - **`jmo tools install` exits 2 for a tool name it does not know.** `jmo tools install
   --dry-run no-such-tool` said it would install the tool and exited 0, and
   `--print-script` printed a script that installed nothing. With or without those flags,

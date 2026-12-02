@@ -474,11 +474,29 @@ def cmd_report(args, _log_fn) -> int:
     elif not cfg.policy.enabled:
         _log_fn(args, "DEBUG", "Policy evaluation disabled via config")
 
-    if policy_names:
-        enforce = bool(
-            getattr(args, "fail_on_policy_violation", False)
-            or cfg.policy.fail_on_violation
+    flag_enforce = bool(getattr(args, "fail_on_policy_violation", False))
+    # With no policy, a gate has nothing to fail, and exiting 0 read as a gate
+    # that passed (#1773). The flag asks for a gate, so it exits 2.
+    # `fail_on_violation` only warns: a project with no policy may share a
+    # jmo.yml that has it on (decided 2026-12-01).
+    if not policy_names and flag_enforce:
+        _log_fn(
+            args,
+            "ERROR",
+            "--fail-on-policy-violation was given, but there is no policy to "
+            "evaluate. Exiting 2: a policy gate cannot pass without a policy",
         )
+        policy_exit_code = 2
+    elif not policy_names and cfg.policy.fail_on_violation:
+        _log_fn(
+            args,
+            "WARN",
+            "fail_on_violation is on, but there is no policy to evaluate, so no "
+            "policy gate ran",
+        )
+
+    if policy_names:
+        enforce = flag_enforce or cfg.policy.fail_on_violation
         policy_results: dict[str, Any] = {}
         # Policy name -> why it has no verdict, as evaluate_policies saw it.
         unevaluated: dict[str, str] = {}

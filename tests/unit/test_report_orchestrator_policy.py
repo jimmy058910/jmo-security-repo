@@ -692,3 +692,137 @@ def test_without_enforcement_an_unknown_policy_name_only_warns(
     assert result == 0
     assert "Policy 'no-such-policy' not found" in caplog.text
     assert not log.at("ERROR"), log.lines
+
+
+# #1773, decided 2026-12-01: a gate with no policy has nothing to fail. With
+# --fail-on-policy-violation that exits 2; `fail_on_violation` alone only warns,
+# because projects with no policy may share a jmo.yml that has it on.
+
+# case: (jmo.yml's policy section, environment variables)
+_NO_POLICY_SELECTED = {
+    "disabled": ("  enabled: false\n  default_policies: [zero-secrets]\n", {}),
+    "not-automatic": (
+        "  auto_evaluate: false\n  default_policies: [zero-secrets]\n",
+        {},
+    ),
+    "disabled-by-variable": (
+        "  default_policies: [zero-secrets]\n",
+        {"JMO_POLICY_ENABLED": "0"},
+    ),
+    "none-configured": ("  default_policies: []\n", {}),
+}
+
+
+def _no_policy_args(tmp_path, findings, monkeypatch, *, settings, env, flag):
+    for name in (
+        "JMO_POLICY_ENABLED",
+        "JMO_POLICY_AUTO_EVALUATE",
+        "JMO_POLICY_DEFAULT_POLICIES",
+        "JMO_POLICY_FAIL_ON_VIOLATION",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    args = _policy_args(tmp_path, findings, enforce=flag, policies=None)
+    Path(args.config).write_text(
+        f"policy:\n{settings}outputs:\n  - json\n", encoding="utf-8"
+    )
+    return args
+
+
+@pytest.mark.parametrize("case", sorted(_NO_POLICY_SELECTED))
+def test_the_flag_with_no_policy_to_evaluate_exits_2(
+    case, tmp_path, sample_findings, monkeypatch
+):
+    """Each setting that leaves nothing to evaluate used to exit 0 in silence,
+    which a CI job reads as a policy gate that passed."""
+    from scripts.cli.report_orchestrator import cmd_report
+
+    settings, env = _NO_POLICY_SELECTED[case]
+    args = _no_policy_args(
+        tmp_path, sample_findings, monkeypatch, settings=settings, env=env, flag=True
+    )
+    log = _Log()
+    with patch("scripts.core.reporters.policy_reporter.evaluate_policies") as ev:
+        result = cmd_report(args, log)
+
+    assert result == 2
+    assert not ev.called
+    assert any(
+        "--fail-on-policy-violation" in e and "no policy to evaluate" in e
+        for e in log.at("ERROR")
+    ), log.lines
+
+
+def test_fail_on_violation_with_no_policy_to_evaluate_only_warns(
+    tmp_path, sample_findings, monkeypatch
+):
+    from scripts.cli.report_orchestrator import cmd_report
+
+    args = _no_policy_args(
+        tmp_path,
+        sample_findings,
+        monkeypatch,
+        settings="  fail_on_violation: true\n  default_policies: []\n",
+        env={},
+        flag=False,
+    )
+    log = _Log()
+    result = cmd_report(args, log)
+
+    assert result == 0
+    assert any(
+        "fail_on_violation" in w and "no policy to evaluate" in w
+        for w in log.at("WARN")
+    ), log.lines
+    assert not log.at("ERROR"), log.lines
+
+
+def test_no_policy_and_no_enforcement_says_nothing(
+    tmp_path, sample_findings, monkeypatch
+):
+    from scripts.cli.report_orchestrator import cmd_report
+
+    args = _no_policy_args(
+        tmp_path,
+        sample_findings,
+        monkeypatch,
+        settings="  default_policies: []\n",
+        env={},
+        flag=False,
+    )
+    log = _Log()
+    result = cmd_report(args, log)
+
+    assert result == 0
+    complaints = log.at("WARN") + log.at("ERROR")
+    assert not [c for c in complaints if "polic" in c.lower()], log.lines
+
+
+def test_the_flag_with_a_named_policy_still_evaluates_it(
+    tmp_path, sample_findings, monkeypatch
+):
+    """`--policy` selects a policy even with `enabled: false`, so the flag has a
+    gate to run and the verdict decides the exit code."""
+    from scripts.cli.report_orchestrator import cmd_report
+    from scripts.core.policy_engine import PolicyResult
+
+    args = _no_policy_args(
+        tmp_path,
+        sample_findings,
+        monkeypatch,
+        settings=_NO_POLICY_SELECTED["disabled"][0],
+        env={},
+        flag=True,
+    )
+    args.policies = ["zero-secrets"]
+    log = _Log()
+    with patch(
+        "scripts.core.reporters.policy_reporter.evaluate_policies",
+        return_value={"zero-secrets": PolicyResult("zero-secrets", passed=False)},
+    ) as ev:
+        result = cmd_report(args, log)
+
+    assert ev.called
+    assert result == 1
+    assert not [e for e in log.at("ERROR") if "no policy to evaluate" in e]
