@@ -1,17 +1,27 @@
 row = "J10.notice"
 problem = "dashboard.html-no-notice"
 leaves = [
-  "readme-no-notice",
+  "POLICY_REPORT.md-no-notice",
+  "attack-navigator.json-no-notice",
+  "audit-checklist",
+  "dashboard-legend",
   "dashboard.html-no-notice",
+  "findings.json-no-notice",
+  "findings.yaml-no-notice",
+  "pci-report-qsa",
+  "policy-list-no-notice",
+  "policy-show-no-notice",
+  "policy_results.json-no-notice",
+  "readme-no-notice",
 ]
-breaks = "A partial fix: the two Markdown reports say that the tags are a reference, and the dashboard and README.md do not"
+breaks = "A partial fix: the two compliance reports carry the notice, and every other place does not"
 
 [[change]]
 file = "scripts/core/reporters/compliance_reporter.py"
 find = '''"# Compliance Framework Summary'''
-replace = '''"# Compliance Framework Summary\n\nThese framework tags are a reference only, and not an official assessment or certification.'''
+replace = '''"# Compliance Framework Summary\n\nFramework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.'''
 
 [[change]]
 file = "scripts/core/reporters/compliance_reporter.py"
 find = '''# PCI DSS 4.0 Compliance Report'''
-replace = '''# PCI DSS 4.0 Compliance Report\n\nThese framework tags are a reference only, and not an official assessment or certification.'''
+replace = '''# PCI DSS 4.0 Compliance Report\n\nFramework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.'''

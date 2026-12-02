@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from jmo_gate.guides import guides, read_text
+from jmo_gate.guides import decode, guides, read_text
 from jmo_gate.policies import OWN, Bench, names, said
 from jmo_gate.process import Command
 from jmo_gate.product import Run
@@ -50,6 +50,14 @@ def text_of(command: Command) -> str:
     """What the wizard itself printed, without its colours. The scan that it
     starts logs to stderr, and that names tools too."""
     return _COLOUR.sub("", command.stdout)
+
+
+def summary_of(command: Command) -> str:
+    """The wizard's own summary: what it printed from its last "Summary" heading
+    on, or all that it printed if it has none."""
+    text = text_of(command)
+    at = text.rfind("Summary\n")
+    return text[at:] if at >= 0 else text
 
 
 @pytest.mark.row("J15.1697")
@@ -174,13 +182,12 @@ def test_an_earlier_scans_findings_are_not_this_ones(
             f"the {count} findings of the first",
             command=second,
         )
-    if not any(
-        re.search(r"nothing\b.*\bscanned", one.text, re.IGNORECASE)
-        for one in said(second)
-    ):
+    # The wizard's own summary must say it. The scan that the wizard starts logs
+    # its own error to stderr, and the summary under it can still count findings.
+    if not re.search(r"nothing\b.*\bscanned", summary_of(second), re.IGNORECASE):
         row.problem(
             "nothing-unsaid",
-            "the second run scanned nothing, and nothing says so",
+            "the second run scanned nothing, and the wizard's summary does not say so",
             command=second,
         )
 
@@ -228,12 +235,22 @@ def test_wizard_policy_is_used_or_refused(
         if not any("--policy" in one.text for one in said(done)):
             row.problem("refused-unnamed", "nothing says why it exited 2", command=done)
         source = run.source_copy(folder / "source")
-        taught = [
-            f"{command.file}:{command.line}"
-            for name in guides(source)
-            for command in read_text(name, (source / name).read_text("utf-8"))[0]
-            if command.argv[:1] == ("wizard",) and "--policy" in command.argv
-        ]
+        taught, broken = [], []
+        for name in guides(source):
+            text, valid = decode((source / name).read_bytes())
+            if not valid:
+                broken.append(name)
+            taught += [
+                f"{command.file}:{command.line}"
+                for command in read_text(name, text)[0]
+                if command.argv[:1] == ("wizard",) and "--policy" in command.argv
+            ]
+        if broken:
+            row.problem(
+                "guide-not-utf8",
+                f"these guides are not valid UTF-8: {', '.join(broken)}",
+                detail=broken,
+            )
         reference = run.build.committed.get("docs/CLI_REFERENCE.md", "")
         section = reference.partition("\n### jmo wizard\n")[2].partition("\n### ")[0]
         if "`--policy" in section:

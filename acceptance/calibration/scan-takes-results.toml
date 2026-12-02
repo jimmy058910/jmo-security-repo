@@ -1,0 +1,18 @@
+row = "J16.1050"
+problem = "rejected"
+leaves = [
+  "rejected",
+]
+breaks = "A partial fix for #1050: `--results` is an alias of `--results-dir`, so the commands that wrote the start of its name are right. --attest, --sign, --iac and --k8s are still rejected"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    parser.add_argument(
+        "--results-dir",
+        default="results",
+        type=_expand_home,'''
+replace = '''    parser.add_argument(
+        "--results-dir",
+        "--results",
+        default="results",
+        type=_expand_home,'''

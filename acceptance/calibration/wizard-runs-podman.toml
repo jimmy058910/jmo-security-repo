@@ -1,0 +1,8 @@
+row = "J12.1776"
+problem = "docker-script-none"
+breaks = "The wizard's Docker mode, and the script and Makefile that it writes, run the image with `podman run`, and no `docker run` is left to judge"
+
+[[change]]
+file = "scripts/cli/wizard_flows/command_builder.py"
+find = '''        cmd_parts = ["docker", "run", "--rm"]'''
+replace = '''        cmd_parts = ["podman", "run", "--rm"]'''

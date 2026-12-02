@@ -2,10 +2,15 @@
 
 docs/HISTORY_GUIDE.md says "Findings are automatically decrypted when queried"
 and "JSON export also decrypts findings". Issue #1800 says the guide and the
-commands must agree. So where the guide makes a claim, its commands must return
-the text that was stored. Where it does not, they are not judged. The guide is
-read as it was committed. It is found by the words of each claim, so a claim in
-other words is not seen.
+commands must agree. A real fix does one of two things. The commands return,
+with the key, the text that was stored. Or the guides take both claims out and
+say instead that these commands return the findings encrypted, as they were
+stored.
+
+So the commands are always run. One that does not decrypt is a problem while
+any user guide still has a claim's words, and also while no guide says that its
+findings stay encrypted. A claim that is only reworded or moved does not say
+that, so it does not end the problem. The guides are read as they were committed.
 
 The same scan is stored twice, once encrypted and once not. The first must not be
 readable in the database, or nothing would need to be decrypted. Reading it back
@@ -21,11 +26,13 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from jmo_gate.guides import decode, guides
 from jmo_gate.history import query
 from jmo_gate.process import Command
 from jmo_gate.product import Run
@@ -35,6 +42,14 @@ GUIDE = "docs/HISTORY_GUIDE.md"
 KEY = {"JMO_ENCRYPTION_KEY": base64.urlsafe_b64encode(b"k" * 32).decode()}
 WRONG_KEY = {"JMO_ENCRYPTION_KEY": base64.urlsafe_b64encode(b"w" * 32).decode()}
 QUERY = "SELECT raw_finding FROM findings"
+# A sentence that says the history commands give findings still encrypted.
+STAYS = re.compile(
+    r"(?:not|never|n't|without)\s+(?:be(?:ing)?\s+)?decrypt"
+    r"|(?:stay|stays|remain|remains|still|returned)\s+encrypted"
+    r"|encrypted\s+as\s+(?:they\s+(?:are|were)\s+)?stored",
+    re.IGNORECASE,
+)
+ABOUT = re.compile(r"\b(?:history|export|show|query|queried)\b", re.IGNORECASE)
 # claim: (its words in the guide, the commands it is about)
 CLAIMS: dict[str, tuple[str, dict[str, tuple[str, ...]]]] = {
     "export": (
@@ -69,9 +84,15 @@ def test_the_guide_and_the_commands_agree_on_decryption(
     run: Run, row: RowRecord, folder: Path, jmo: Callable[..., Command]
 ) -> None:
     run.need_jmo()
-    guide = " ".join(run.build.committed.get(GUIDE, "").split())
+    source = run.source_copy(folder / "source")
+    texts = [
+        " ".join(decode((source / name).read_bytes())[0].split())
+        for name in guides(source)
+    ]
+    sentences = [one for text in texts for one in re.split(r"(?<=[.!?])\s+", text)]
+    says_encrypted = any(STAYS.search(one) and ABOUT.search(one) for one in sentences)
     home = run.home_with(folder / "home", "opengrep")
-    bin_dir = run.install_with("cryptography")
+    bin_dir = run.install_with_cryptography()
     project = folder / "project"
     project.mkdir()
     (project / "app.py").write_bytes(b"eval(input())\nexec(input())\n")
@@ -102,8 +123,7 @@ def test_the_guide_and_the_commands_agree_on_decryption(
         )
 
     for claim, (words, commands) in CLAIMS.items():
-        if words not in guide:
-            continue
+        claimed = any(words in text for text in texts)
         for name, argv in commands.items():
             args = [scan_id if word == "SCAN" else word for word in argv]
 
@@ -121,14 +141,19 @@ def test_the_guide_and_the_commands_agree_on_decryption(
             with row.reading(f"`jmo history {argv[0]}`"):
                 got = sorted(raw_findings(json.loads(done.stdout)))
             if got != plain:
-                row.problem(
-                    f"{name}-not-decrypted",
-                    f'{GUIDE} says "{words}", and with the key `jmo history '
-                    f"{argv[0]}` did not return the {len(plain)} findings that "
-                    "were stored",
-                    detail={"claim": claim, "encrypted": got == hidden},
-                    command=done,
-                )
+                if claimed or not says_encrypted:
+                    told = (
+                        f'a guide still says "{words}"'
+                        if claimed
+                        else "no guide says that its findings stay encrypted"
+                    )
+                    row.problem(
+                        f"{name}-not-decrypted",
+                        f"with the key, `jmo history {argv[0]}` did not return the "
+                        f"{len(plain)} findings that were stored, and {told}",
+                        detail={"claim": claim, "encrypted": got == hidden},
+                        command=done,
+                    )
                 continue
             # Only a command that decrypts can do this wrong.
             row.expect_no_crash(read(WRONG_KEY), f"{name}-wrong-key")

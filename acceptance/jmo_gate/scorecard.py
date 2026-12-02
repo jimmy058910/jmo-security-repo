@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tomllib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -43,6 +44,7 @@ class Row:
     where: str
     expected_source: str
     issues: tuple[int, ...]
+    build_arg: str = ""  # J13.1341's one setting: see rows.toml
 
 
 @dataclass(frozen=True)
@@ -62,9 +64,15 @@ def load_rows(path: Path = ACCEPTANCE / "rows.toml") -> list[Row]:
         raise GateFault(f"{path.name} cannot be read: {exc}") from exc
     ids = [row.id for row in rows]
     unknown = {row.where for row in rows} - {"local", *RUNNERS}
+    unknown |= {
+        row.build_arg
+        for row in rows
+        if row.build_arg and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", row.build_arg)
+    }
     if not ids or len(set(ids)) != len(ids) or unknown:
         raise GateFault(
-            f"{path.name}: the ids must be unique, and each `where` known: "
+            f"{path.name}: the ids must be unique, each `where` known, and each "
+            "`build_arg` a name: "
             f"{ids}, {sorted(unknown)}"
         )
     return rows

@@ -559,7 +559,7 @@ def test_the_markdown_has_one_line_for_each_row(tmp_path: Path) -> None:
         [*command, str(path)], capture_output=True, text=True, timeout=60
     )
     table = [x for x in done.stdout.splitlines() if x.startswith("| J")]
-    assert len(table) == len(rows) == 40
+    assert len(table) == len(rows) == 44
     assert "| J08 | **fail** | Usage errors exit 2 | a \\| b c | #1743 |" in table
     path.write_text("[]")
     broken = subprocess.run([*command, str(path)], capture_output=True, timeout=60)
@@ -628,19 +628,24 @@ def test_the_gates_inputs_load_and_a_broken_one_is_a_fault(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     given = inputs.load()
-    assert len(given.rows) == 40 and given.exceptions
+    assert len(given.rows) == 44 and given.exceptions
     assert {"vibeproof", "zizmor"} <= set(given.pins)
     assert given.sarif_schema["title"].endswith("Version 2.1.0 JSON Schema")
     (tmp_path / "schemas").mkdir()
-    files = ("exceptions.toml", "answer_keys.json", inputs.SARIF_SCHEMA)
+    files = ("exceptions.toml", "answer_keys.json", inputs.SARIF_SCHEMA, "guides.toml")
     for name in files:
         (tmp_path / name).write_bytes((ACCEPTANCE / name).read_bytes())
     monkeypatch.setattr(inputs, "ACCEPTANCE", tmp_path)
     inputs.load()
-    # A schema that accepts everything is a fault, and so is an empty key list.
-    for name in (inputs.SARIF_SCHEMA, "answer_keys.json"):
+    # A schema that accepts everything is a fault, and so are an empty key list
+    # and an empty pin of the guides.
+    for name, empty in (
+        (inputs.SARIF_SCHEMA, "{}"),
+        ("answer_keys.json", "{}"),
+        ("guides.toml", "# nothing\n"),
+    ):
         kept = (tmp_path / name).read_bytes()
-        (tmp_path / name).write_text("{}")
+        (tmp_path / name).write_text(empty)
         with pytest.raises(GateFault):
             inputs.load()
         (tmp_path / name).write_bytes(kept)

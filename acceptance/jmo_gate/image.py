@@ -55,11 +55,11 @@ class Docker:
         )
 
     @contextmanager
-    def built(self, source: Path) -> Iterator[Command]:
+    def built(self, source: Path, *options: str) -> Iterator[Command]:
         """Build the image from `source`, and remove it afterwards."""
         try:
             yield self.row.run(
-                ["docker", "build", "--tag", self.image, str(source)],
+                ["docker", "build", "--tag", self.image, *options, str(source)],
                 cwd=self.cwd,
                 env=self.env,
                 timeout=2700,

@@ -108,7 +108,7 @@ issues = [1813]
 id = "J10.notice"
 promise = "What shows JMo's compliance tags says that they are a reference, not an official assessment"
 where = "local"
-expected_source = "Issue #1814, and the owner's words: the tags stay as a reference, and it must be clear they are not an official assessment. This row checks README.md's sections that name compliance frameworks, and each report for people that a scan writes and that names one"
+expected_source = "Issue #1814, and its decision of 2026-12-01: every place that shows JMo's compliance tags says, in these words, \"Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.\" The places are those the issue's Done when names: README.md, the reports, the dashboard, attack-navigator.json, the JSON and YAML outputs, policy_results.json, and jmo policy list and show. The dashboard's legend, the PCI report's advice to submit a scan report to a QSA, and the audit checklist in RESULTS_GUIDE.md are reworded"
 issues = [1814]
 
 [[row]]
@@ -122,7 +122,7 @@ issues = []
 id = "J11.1792"
 promise = "An OPA that hangs exits 2, with no traceback"
 where = "local"
-expected_source = "docs/CLI_REFERENCE.md, Exit Codes, and issue #1792: 2 when nothing could be checked. The triage names jmo policy validate and jmo ci --fail-on-policy-violation. Both exit 0 with the real OPA"
+expected_source = "docs/CLI_REFERENCE.md, Exit Codes, and issue #1792: 2 when nothing could be checked. The triage names jmo policy validate and jmo ci --fail-on-policy-violation, and the decision of 2026-12-01 adds jmo policy test. Each exits 0 with the real OPA"
 issues = [1792]
 
 [[row]]
@@ -186,7 +186,7 @@ issues = [1803]
 id = "J12.1776"
 promise = "A scheduled scan and the Docker wizard use the same policy settings"
 where = "local"
-expected_source = "Issue #1776 and docs/POLICY_AS_CODE.md: the line that jmo schedule install writes for cron, run from the home folder, gives the exit code of the same scan by hand from the project. Each docker run of the wizard passes each JMO_POLICY_* variable that is set"
+expected_source = "Issue #1776 and docs/POLICY_AS_CODE.md: the line that jmo schedule install writes for cron, run from the home folder, gives the exit code of the same scan by hand from the project, and it starts where cron runs it, with PATH=/usr/bin:/bin and jmo where README.md's install puts it. Each docker run of the wizard, and of the script and the Makefile it writes with no such variable set, passes all four JMO_POLICY_* variables by name, without their values"
 issues = [1776]
 
 [[row]]
@@ -214,8 +214,11 @@ issues = []
 id = "J13.1341"
 promise = "The Docker image's version label is the version of the jmo in it"
 where = "docker"
-expected_source = "Issue #1341: in an image built from the commit's Dockerfile, the org.opencontainers.image.version label equals jmo --version, run inside it"
+expected_source = "Issue #1341, and its decision of 2026-12-01: in an image built from the commit's Dockerfile with a plain docker build, the org.opencontainers.image.version label equals jmo --version, run inside it"
 issues = [1341]
+# A plain build, as decided. build_arg = "NAME" would build with
+# --build-arg NAME=<pyproject.toml's version> instead.
+build_arg = ""
 
 [[row]]
 id = "J14"
@@ -253,12 +256,39 @@ expected_source = "docs/POLICY_AS_CODE.md and issue #1775: with --yes, the polic
 issues = [1775]
 
 [[row]]
-id = "J16.a"
-promise = "Every jmo command in the user guides is accepted by the installed jmo"
+id = "J16.1050"
+promise = "The documented scan options exist, and are written in full"
 where = "local"
-expected_source = "The fenced commands in README.md, QUICKSTART.md and docs/, at the candidate commit, without plans, internal documents and the release guide. Accepted means that the installed jmo parses the arguments. Nothing is run"
-issues = [1050, 1638, 1790, 1795, 1810]
+expected_source = "Issue #1050: --attest, --sign, --iac and --k8s, which jmo scan does not have, and each option written as the start of its name, such as --results. The fenced commands of README.md, QUICKSTART.md and docs/, without plans, internal documents and the release guide, are parsed by the installed jmo and never run. A fix changes the guide, or gives the documented behaviour. An option added only so that a command is accepted is no fix: each option must be in its command's --help, and does what the guide says where that can be seen. guides.toml pins which guides must stay in reach"
+issues = [1050]
 
+[[row]]
+id = "J16.1638"
+promise = "The trend guides' commands are accepted, and mount nothing at /root/.jmo"
+where = "local"
+expected_source = "Issue #1638: the trend commands of docs/examples/ci-cd-trends.md and wizard-examples.md, and each docker run that mounts /root/.jmo. The fenced commands of README.md, QUICKSTART.md and docs/, without plans, internal documents and the release guide, are parsed by the installed jmo and never run. A fix changes the guide, or gives the documented behaviour. An option added only so that a command is accepted is no fix: each option must be in its command's --help, and does what the guide says where that can be seen. guides.toml pins which guides must stay in reach"
+issues = [1638]
+
+[[row]]
+id = "J16.1790"
+promise = "The custom-policy examples are accepted"
+where = "local"
+expected_source = "Issue #1790: every jmo command in docs/examples/custom-policy-examples.md. The fenced commands of README.md, QUICKSTART.md and docs/, without plans, internal documents and the release guide, are parsed by the installed jmo and never run. A fix changes the guide, or gives the documented behaviour. An option added only so that a command is accepted is no fix: each option must be in its command's --help, and does what the guide says where that can be seen. guides.toml pins which guides must stay in reach"
+issues = [1790]
+
+[[row]]
+id = "J16.1795"
+promise = "The history guide's jmo history commands are accepted"
+where = "local"
+expected_source = "Issue #1795: every jmo history command in docs/HISTORY_GUIDE.md. The fenced commands of README.md, QUICKSTART.md and docs/, without plans, internal documents and the release guide, are parsed by the installed jmo and never run. A fix changes the guide, or gives the documented behaviour. An option added only so that a command is accepted is no fix: each option must be in its command's --help, and does what the guide says where that can be seen. guides.toml pins which guides must stay in reach"
+issues = [1795]
+
+[[row]]
+id = "J16.1810"
+promise = "Every other jmo command in the user guides is accepted"
+where = "local"
+expected_source = "Issue #1810: the commands that no other issue covers. The fenced commands of README.md, QUICKSTART.md and docs/, without plans, internal documents and the release guide, are parsed by the installed jmo and never run. A fix changes the guide, or gives the documented behaviour. An option added only so that a command is accepted is no fix: each option must be in its command's --help, and does what the guide says where that can be seen. guides.toml pins which guides must stay in reach"
+issues = [1810]
 [[row]]
 id = "J16.b"
 promise = "No document teaches an install route that v2 removed"
@@ -270,7 +300,7 @@ issues = [1632]
 id = "J16.c"
 promise = "The history commands decrypt findings, or HISTORY_GUIDE.md does not say so"
 where = "local"
-expected_source = "docs/HISTORY_GUIDE.md, Decryption on retrieval, and issue #1800: where the guide says findings are decrypted, its commands return, with the key, the text that a scan without encryption stores"
+expected_source = "Issue #1800 and docs/HISTORY_GUIDE.md, which says that findings are automatically decrypted when queried and that JSON export also decrypts them. A real fix either makes jmo history export, show and query return, with the key, the findings as they were stored, or takes both claims out of the user guides and says there that these commands return the findings encrypted. A claim that is only reworded or moved is no fix, and neither is an empty answer nor storing findings in plain text"
 issues = [1800]
 
 [[row]]

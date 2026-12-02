@@ -13,7 +13,9 @@ Then the scan must work. With the package and a key, it must always work, so
 refusing the flag is no fix. A scan must never be stored in plain text.
 
 A scan with no findings has nothing to encrypt, and is stored. So the project has
-one. The same scan without the flag shows what plain text is.
+one. The same scan without the flag shows what plain text is. A history database
+with no findings table holds no scan, so one that JMo makes before it refuses is
+not counted as history.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from jmo_gate.record import RowRecord
 
 KEY = {"JMO_ENCRYPTION_KEY": base64.urlsafe_b64encode(b"k" * 32).decode()}
 RAW = "SELECT raw_finding FROM findings"
+TABLE = "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'findings'"
 
 
 @pytest.mark.row("J16.d")
@@ -55,7 +58,10 @@ def test_a_scan_that_cannot_encrypt_does_not_start(
         raw = []
         if database.is_file():
             with row.reading(database.name):
-                raw = [str(value) for (value,) in query(database, RAW)]
+                # A database that was made before the scan was refused, and has
+                # no findings table yet, holds no scan.
+                if query(database, TABLE):
+                    raw = [str(value) for (value,) in query(database, RAW)]
         return done, raw
 
     control, plain = scan("control")
@@ -63,7 +69,7 @@ def test_a_scan_that_cannot_encrypt_does_not_start(
         return
     if not plain:
         row.stop("nothing-stored", "the control scan stored no finding")
-    with_package = run.install_with("cryptography")
+    with_package = run.install_with_cryptography()
     installed = run.product_python("import cryptography").exit_code == 0
 
     cases: dict[str, tuple[dict[str, object], str]] = {

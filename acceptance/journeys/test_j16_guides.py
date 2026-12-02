@@ -1,187 +1,180 @@
-"""J16.a: every `jmo` command in the user guides is accepted.
+"""The J16 rows for the commands in the user guides: one row for each issue.
 
-Accepted means that the installed `jmo` can parse the command's arguments. It is
-not run: jmo_gate/parse_only.py stops it as soon as they are parsed. So a command
-that is accepted may still fail when it runs, for one because a file in its
-example does not exist. jmo_gate/guides.py says what the guides are, and what
-counts as a command in them.
+  J16.1050  `--attest`, `--sign`, `--iac` and `--k8s`, which `jmo scan` does not
+            have, and every option written as the start of its name (`--results`)
+  J16.1638  the trend guides' commands, and every `docker run` that mounts
+            /root/.jmo, where the image keeps nothing
+  J16.1790  the custom-policy examples
+  J16.1795  the history guide's `jmo history` commands
+  J16.1810  every other documented command
 
-Each rejected command is grouped by the open issue that covers it, and each group
-is a problem of its own. `COVERS` is the only place that says so. A group's
-detail, and with it the signature, is its commands and their files, and no line
-numbers. So an edit that only moves a command does not change the signature.
+jmo_gate/documented.py says how a command is judged, and jmo_gate/guides.py what
+counts as one. A fix changes the guide, or gives the documented behaviour. An
+option that is added only so that a command is accepted is no fix: it must be in
+the command's `--help`, and where the guide says what it does and that can be
+seen cheaply, it must do that. Each row also checks that its guides are still in
+reach, against guides.toml.
 
-Two more things are wrong in the guides, and are in issues that this row has. The
-signed triage does not grade them, so they are only listed in the evidence:
-
-  abbreviated.txt  options that are not written in full, such as `--results`.
-                   `jmo` accepts them today (#1050)
-  root-mounts.txt  `docker run` commands that mount /root/.jmo, where the image
-                   keeps nothing (#1638)
+A group's detail, and with it the signature, is its commands and their files,
+and no line numbers. So an edit that only moves a command does not change it.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import shlex
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from jmo_gate import ACCEPTANCE
-from jmo_gate.guides import Found, guides, read_text
-from jmo_gate.process import run as run_command
+from jmo_gate.documented import ENOUGH, Judged, issue_of, judge, pin_of, report
+from jmo_gate.history import query
+from jmo_gate.policies import OWN, Bench
+from jmo_gate.process import Command
 from jmo_gate.product import Run
-from jmo_gate.record import Blocked, RowRecord
+from jmo_gate.record import RowRecord
 
-# Which issue covers a rejected command. The first that matches is the one. The
-# last, #1810, is for the commands that no other issue covers.
-COVERS: tuple[tuple[str, Callable[[Found], bool]], ...] = (
-    ("1790", lambda c: c.file == "docs/examples/custom-policy-examples.md"),
-    ("1638", lambda c: c.file == "docs/examples/ci-cd-trends.md"),
-    (
-        "1638",
-        lambda c: (
-            c.file == "docs/examples/wizard-examples.md"
-            and any("trends" in word for word in c.argv)
-        ),
-    ),
-    (
-        "1795",
-        lambda c: c.file == "docs/HISTORY_GUIDE.md" and c.argv[:1] == ("history",),
-    ),
-    (
-        "1050",
-        lambda c: (
-            c.argv[:1] in (("scan",), ("ci",))
-            and bool({"--attest", "--sign", "--iac", "--k8s"} & set(c.argv))
-        ),
-    ),
-    ("1810", lambda c: True),
-)
-# Asked first, with what each must get. The first two are harmless if `jmo` should
-# run them. The third is only asked when both were parsed, and there `scan` has an
-# empty folder: a `jmo scan` that takes any option would accept each guide's.
-CANARIES = {
-    ("--no-such-option",): "rejected",
-    ("adapters", "list"): "accepted",
-    ("scan", "--repo", ".", "--no-such-option"): "rejected",
-}
-# dev had 770 commands when this was written. Far fewer means that they were not
-# found, and not that the guides are right.
-ENOUGH = 400
+APP = b"export const answer = 42;\n"
 
 
-def all_judged(verdicts: list[str], asked: int) -> bool:
-    """Whether every command was judged, and the canaries as expected."""
-    expected = list(CANARIES.values())
-    return (
-        len(verdicts) == asked
-        and "unparsed" not in verdicts  # the last one can be
-        and verdicts[: len(expected)] == expected
+def accepted(judged: Judged, issue: str, *words: str) -> bool:
+    """Whether a documented command of this issue with all these words is now
+    accepted: then what the guide says it does is checked."""
+    return any(
+        issue_of(command) == issue and all(word in command.argv for word in words)
+        for command in judged.accepted
     )
 
 
-def issue_of(command: Found) -> str:
-    return next(issue for issue, covers in COVERS if covers(command))
-
-
-@pytest.mark.row("J16.a")
-def test_every_documented_command_is_accepted(
-    run: Run, row: RowRecord, folder: Path
-) -> None:
-    run.need_jmo()
-    if not hasattr(os, "fork"):
-        raise Blocked("wrong-host", "this row needs os.fork", detail="os.fork")
-    source = run.source_copy(folder / "source")
-    found: list[Found] = []
-    mentions: list[str] = []
-    for name in guides(source):
-        commands, others = read_text(name, (source / name).read_text("utf-8"))
-        found += commands
-        mentions += others
-    row.keep("mentions.txt", "".join(f"{line}\n" for line in mentions))
-    if len(found) < ENOUGH:
-        row.stop(
+def judged_for(run: Run, row: RowRecord, folder: Path, issue: str) -> Judged:
+    judged = judge(run, folder)
+    row.keep("mentions.txt", "".join(f"{line}\n" for line in judged.mentions))
+    if len(judged.found) < ENOUGH:
+        row.problem(
             "few-commands",
-            f"only {len(found)} `jmo` commands were found in the guides, and "
+            f"only {len(judged.found)} `jmo` commands were found in the guides, and "
             f"there should be at least {ENOUGH}",
             detail={"at_least": ENOUGH},
         )
+    report(row, issue, judged, run.inputs.guides)
+    # What guides.toml would hold for this commit.
+    row.keep("guides-now.json", json.dumps(pin_of(judged), indent=2, sort_keys=True))
+    return judged
 
-    asked = [*CANARIES, *(command.argv for command in found)]
 
-    def ask(*mode: str) -> list[list[str]]:
-        place = folder / "-".join(("parse", *mode))
-        for name in ("home", "cwd", "path"):
-            (place / name).mkdir(parents=True)
-        (place / "commands.json").write_text(json.dumps(asked), encoding="utf-8")
-        python = run.product_program()
-        done = row.ran(
-            run_command(
-                [str(python), "-I", "-B", str(ACCEPTANCE / "jmo_gate/parse_only.py")]
-                + [str(place / "commands.json"), str(place / "results.json"), *mode],
-                cwd=place / "cwd",
-                # No PATH, so nothing it might run by mistake can start a program.
-                env=run.env(place / "home") | {"PATH": str(place / "path")},
-                timeout=300,
-                scratch=run.tmp,
-            )
+def scans(folder: Path, jmo: Callable[..., Command], count: int) -> Path:
+    """A history database that holds `count` scans."""
+    project = folder / "project"
+    project.mkdir(exist_ok=True)
+    (project / "app.ts").write_bytes(APP)
+    database = folder / "history.db"
+    for number in range(count):
+        jmo(
+            *("scan", "--repo", "project", "--tools", "jmo-native"),
+            *("--results-dir", f"results-{number}", "--history-db", database.name),
         )
+    return database
+
+
+@pytest.mark.row("J16.1050")
+def test_1050_documented_scan_options_are_real_and_whole(
+    run: Run, row: RowRecord, folder: Path, jmo: Callable[..., Command]
+) -> None:
+    judged = judged_for(run, row, folder, "1050")
+    project = folder / "project"
+    project.mkdir()
+    (project / "app.ts").write_bytes(APP)
+    base = ("scan", "--repo", "project", "--tools", "jmo-native", "--no-store-history")
+    if accepted(judged, "1050", "--attest"):
+        done = jmo(*base, "--results-dir", "attested", "--attest")
+        if not list((folder / "attested").rglob("*.att.json")):
+            row.problem(
+                "attest-does-nothing",
+                "`jmo scan --attest` is accepted, and writes no attestation",
+                command=done,
+            )
+
+
+@pytest.mark.row("J16.1638")
+def test_1638_trend_commands_are_accepted_and_mount_nothing_useless(
+    run: Run, row: RowRecord, folder: Path
+) -> None:
+    judged_for(run, row, folder, "1638")
+
+
+@pytest.mark.row("J16.1790")
+def test_1790_custom_policy_examples_are_accepted(
+    run: Run, row: RowRecord, folder: Path, jmo: Callable[..., Command]
+) -> None:
+    judged = judged_for(run, row, folder, "1790")
+    if accepted(judged, "1790", "report", "--fail-on-policy-violation"):
+        # The guide says that this blocks a build when its policy fails.
+        bench = Bench(row, folder, jmo, run.home_with(folder / "home", "opa"))
+        bench.own_policy("allow := false")
+        done = bench.report("enforced", "--policy", OWN, "--fail-on-policy-violation")
+        row.expect_exit(done, 1, "fail-on-policy-violation-effect")
+
+
+@pytest.mark.row("J16.1795")
+def test_1795_history_commands_are_accepted(
+    run: Run, row: RowRecord, folder: Path, jmo: Callable[..., Command]
+) -> None:
+    judged = judged_for(run, row, folder, "1795")
+    keep = accepted(judged, "1795", "prune", "--keep-scans")
+    export = accepted(judged, "1795", "export", "--include-findings")
+    if not (keep or export):
+        return
+    database = scans(folder, jmo, 3)
+    if keep:
+        # "Keep only the N most recent scans": with three, keeping one leaves one.
+        # --force, because nothing here can answer the prompt.
+        done = jmo(
+            *("history", "prune", "--keep-scans", "1", "--force"),
+            *("--history-db", database.name),
+        )
+        with row.reading("history.db"):
+            ((left,),) = query(database, "SELECT COUNT(*) FROM scans")
+        if left != 1:
+            row.problem(
+                "keep-scans-effect",
+                f"`jmo history prune --keep-scans 1` left {left} of 3 scans",
+                detail=left,
+                command=done,
+            )
+    if export:
+        # As the guide writes it: to a file, which must then hold the findings.
+        done = jmo(
+            *("history", "export", "export.json", "--include-findings"),
+            *("--history-db", database.name),
+        )
+        out = folder / "export.json"
+        if out.is_file():
+            row.keep("export.json", out)
         try:
-            results = json.loads((place / "results.json").read_text(encoding="utf-8"))
+            has = findings_in(json.loads(out.read_text(encoding="utf-8")))
         except (OSError, ValueError):
-            results = []
-        verdicts = [result[0] for result in results]
-        if not all_judged(verdicts, len(asked)):
-            at = len(results)
-            stopped = shlex.join(["jmo", *asked[at - 1]]) if at > 0 else "the start"
-            raise Blocked(
-                "cannot-ask",
-                "what `jmo` accepts cannot be judged without running it: its "
-                f"arguments were not parsed as expected, at {stopped}",
-                detail={
-                    "canaries": verdicts[: len(CANARIES)],
-                    "all": at == len(asked),
-                },
-                commands=[done],
+            has = False
+        if done.exit_code != 0 or not has:
+            row.problem(
+                "include-findings-effect",
+                "`jmo history export export.json --include-findings` is accepted, "
+                "and the file that it writes holds no findings",
+                command=done,
             )
-        return results[len(CANARIES) :]
 
-    normal, exact = ask(), ask("exact")
-    groups: dict[str, list[tuple[Found, str]]] = {}
-    abbreviated = []
-    for command, (verdict, said), (whole, _) in zip(found, normal, exact, strict=True):
-        shown = f"{command.file}:{command.line}: {shlex.join(['jmo', *command.argv])}"
-        if verdict != "accepted":
-            last = (said.strip().splitlines() or ["it said nothing"])[-1]
-            groups.setdefault(issue_of(command), []).append(
-                (command, f"{shown}\n    {last}")
-            )
-        elif whole != "accepted":
-            abbreviated.append(shown)
-    row.keep("abbreviated.txt", "".join(f"{line}\n" for line in abbreviated))
-    row.keep(
-        "root-mounts.txt",
-        "".join(
-            f"{c.file}:{c.line}\n"
-            for c in found
-            if any("/root/.jmo" in mount for mount in c.mounts)
-        ),
-    )
-    total = sum(map(len, groups.values()))
-    row.keep("counts.json", json.dumps({k: len(v) for k, v in groups.items()}) + "\n")
-    order = list(dict.fromkeys(issue for issue, _ in COVERS))
-    for issue in sorted(groups, key=order.index):
-        rejected = groups[issue]
-        row.keep(f"rejected-{issue}.txt", "".join(f"{text}\n" for _, text in rejected))
-        listed = "; ".join(
-            f"{c.file}:{c.line} `{shlex.join(['jmo', *c.argv])}`" for c, _ in rejected
-        )
-        row.problem(
-            f"rejected-{issue}",
-            f"{len(rejected)} of the {total} rejected commands (of {len(found)}) "
-            f"have #{issue}: {listed}",
-            detail=sorted([c.file, *c.argv] for c, _ in rejected),
-        )
+
+def findings_in(node: object) -> bool:
+    """Whether a JSON document holds a non-empty list called `findings`."""
+    if isinstance(node, dict):
+        if isinstance(node.get("findings"), list) and node["findings"]:
+            return True
+        return any(findings_in(value) for value in node.values())
+    if isinstance(node, list):
+        return any(findings_in(value) for value in node)
+    return False
+
+
+@pytest.mark.row("J16.1810")
+def test_1810_every_other_documented_command_is_accepted(
+    run: Run, row: RowRecord, folder: Path
+) -> None:
+    judged_for(run, row, folder, "1810")

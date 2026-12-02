@@ -1,0 +1,34 @@
+row = "J12.1776"
+problem = "docker-run-values"
+breaks = "The Docker command passes all four names, and the value of each one that is set, where #1776 asks for the names alone"
+
+[[change]]
+file = "scripts/core/cron_installer.py"
+find = '''        jmo_cmd = "jmo ci" if fail_on else "jmo scan"'''
+replace = '''        import shutil
+
+        jmo_cmd = shlex.quote(shutil.which("jmo") or "jmo")
+        jmo_cmd += " ci" if fail_on else " scan"'''
+
+[[change]]
+file = "scripts/core/cron_installer.py"
+find = '''        jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d)"'''
+replace = '''        jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d)"
+        from pathlib import Path
+
+        jmo_cmd += f" --config {shlex.quote(str(Path('jmo.yml').resolve()))}"'''
+
+[[change]]
+file = "scripts/cli/wizard_flows/command_builder.py"
+find = '''        cmd_parts.append(JMO_DOCKER_IMAGE_FULL)'''
+replace = '''        import os
+
+        for name in (
+            "JMO_POLICY_AUTO_EVALUATE",
+            "JMO_POLICY_DEFAULT_POLICIES",
+            "JMO_POLICY_ENABLED",
+            "JMO_POLICY_FAIL_ON_VIOLATION",
+        ):
+            value = os.environ.get(name)
+            cmd_parts.extend(["-e", name if value is None else f"{name}={value}"])
+        cmd_parts.append(JMO_DOCKER_IMAGE_FULL)'''

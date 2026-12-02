@@ -4,16 +4,23 @@ Issue #1776 found two ways to start a scan that lose them:
 
   cron    `jmo schedule install` writes a line for cron, which runs it from the
           user's home folder and not from the project. There is no jmo.yml there,
-          so nothing is enforced. Here, the line that was written is run from the
-          home folder, as cron runs it. A stand-in keeps it, so the user's own
-          crontab is not touched. It must give the same exit code as the same
-          scan does by hand from the project. How the line does that is up to JMo
+          so nothing is enforced. A stand-in keeps the line, so the user's own
+          crontab is not touched. Run from the home folder with the user's PATH,
+          it must give the same exit code as the same scan by hand from the
+          project. How the line does that is up to JMo.
+          It must also start where cron starts it: from the home folder, with
+          PATH=/usr/bin:/bin and SHELL=/bin/sh, and any variable that the crontab
+          sets. README.md's install puts `jmo` in ~/.local/bin, and so does this
+          row. Measured on 2026-12-01: the line calls plain `jmo`, and cron's
+          shell says `jmo: not found`, exit 127
   docker  the wizard's `docker run` has no JMO_POLICY_* variable, so one that the
-          user set does not reach the scan. It must pass each one, by name or
-          with its value. The command that the wizard runs is checked, and so are
-          the script and the Makefile that it can write. A stand-in keeps what
-          was run, so no container is started. The GitHub workflow has no
-          `docker run`, so it is not judged
+          user set does not reach the scan. It must pass each of them by name
+          (`-e NAME`), without its value, as #1776 asks. The command that the
+          wizard runs is checked, with the variables set. So are the script and
+          the Makefile that it writes, with none of them set: those run later,
+          on whatever machine, so passing what happens to be set when they are
+          written is no fix. A stand-in keeps what was run, so no container is
+          started. The GitHub workflow has no `docker run`, so it is not judged
 
 docs/POLICY_AS_CODE.md documents the four variables. The policy always fails and
 is enforced.
@@ -21,6 +28,7 @@ is enforced.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -31,6 +39,9 @@ from jmo_gate.process import Command
 from jmo_gate.product import Run
 from jmo_gate.record import RowRecord
 
+# What cron gives a user's job, unless the crontab sets more (man 5 crontab).
+CRON_PATH = "/usr/bin:/bin"
+ASSIGNMENT = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$")
 SETTINGS = {
     "JMO_POLICY_ENABLED": "true",
     "JMO_POLICY_AUTO_EVALUATE": "true",
@@ -39,8 +50,9 @@ SETTINGS = {
 }
 
 
-def passed(words: list[str]) -> set[str]:
-    """The variables that a `docker run` passes on."""
+def passed(words: list[str]) -> dict[str, bool]:
+    """The variables that a `docker run` passes on, and whether each one comes
+    with its value."""
     given = []
     for word, after in zip(words, [*words[1:], ""], strict=True):
         if word in ("-e", "--env"):
@@ -49,7 +61,7 @@ def passed(words: list[str]) -> set[str]:
             given.append(word.removeprefix("--env="))
         elif word.startswith("-e") and len(word) > 2:
             given.append(word[2:].removeprefix("="))
-    return {one.partition("=")[0] for one in given}
+    return {one.partition("=")[0]: "=" in one for one in given}
 
 
 def docker_runs(text: str) -> list[list[str]]:
@@ -127,10 +139,34 @@ def test_every_way_to_scan_uses_the_same_policy_settings(
         )
         row.expect_exit(scheduled, 1, "cron-exit")
 
+        # Where README.md's install puts it, and what cron gives the line.
+        installed_here = bench.home / ".local" / "bin" / "jmo"
+        installed_here.parent.mkdir(parents=True, exist_ok=True)
+        installed_here.symlink_to(run.bin / "jmo")
+        env = {
+            "HOME": str(bench.home),
+            "LOGNAME": "gate",
+            "SHELL": "/bin/sh",
+            "PATH": CRON_PATH,
+        }
+        for text in lines:  # cron takes a value as it is written
+            found = ASSIGNMENT.match(text)
+            if found and not text.lstrip().startswith("#"):
+                env[found.group(1)] = found.group(2).strip("\"'")
+        as_cron = row.run(["/bin/sh", "-c", line], cwd=bench.home, env=env)
+        if as_cron.exit_code == 127 or "not found" in as_cron.stderr:
+            row.problem(
+                "cron-not-started",
+                "the scheduled scan does not start where cron runs it, with "
+                f"PATH={env['PATH']}: {as_cron.stderr.strip()[:120]}",
+                command=as_cron,
+            )
+
     # docker
     place = bench.step("docker")
     target = ("--yes", "--docker", "--target-type", "repo", "--target", "project")
     found: dict[str, list[list[str]]] = {}
+    # Run with the variables set, so the command that runs may use them.
     ran = ask(place, "wizard", *target, setting=SETTINGS)
     row.expect_exit(ran, 0, "docker-run-exit")
     # A file name is in the order of `mktemp`, and not of the calls.
@@ -140,7 +176,8 @@ def test_every_way_to_scan_uses_the_same_policy_settings(
         ("script", "--emit-script", "scan.sh"),
         ("make", "--emit-make-target", "Makefile.scan"),
     ):
-        done = ask(place, "wizard", *target, option, name, setting=SETTINGS)
+        # Written with none of them set: the file runs later, elsewhere.
+        done = ask(place, "wizard", *target, option, name)
         row.keep(name, place / name)
         if row.expect_exit(done, 0, f"docker-{key}-exit"):
             with row.reading(name):
@@ -149,12 +186,21 @@ def test_every_way_to_scan_uses_the_same_policy_settings(
     for key, commands in found.items():
         if not commands:
             row.problem(f"docker-{key}-none", f"{key}: the wizard has no `docker run`")
-        missing = sorted(
-            {name for one in commands for name in SETTINGS.keys() - passed(one)}
-        )
+        names = {}
+        for one in commands:
+            names |= passed(one)
+        missing = sorted(SETTINGS.keys() - names.keys())
         if missing:
             row.problem(
                 f"docker-{key}-missing",
                 f"{key}: the wizard's `docker run` does not pass {', '.join(missing)}",
                 detail=missing,
+            )
+        valued = sorted(name for name in SETTINGS if names.get(name))
+        if valued:
+            row.problem(
+                f"docker-{key}-values",
+                f"{key}: the wizard's `docker run` writes the value of "
+                f"{', '.join(valued)}, where #1776 asks for the name alone",
+                detail=valued,
             )

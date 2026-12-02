@@ -216,8 +216,15 @@ def _blocks(text: str) -> Iterator[list[tuple[int, str]]]:
 
 def read_text(file: str, text: str) -> tuple[list[Found], list[str]]:
     """The commands in one guide, and its mentions that are not commands."""
+    found, mentions, _ = read_all(file, text)
+    return found, mentions
+
+
+def read_all(file: str, text: str) -> tuple[list[Found], list[str], int]:
+    """The same, and how many syntax summaries the guide has."""
     found: list[Found] = []
     mentions: list[str] = []
+    summaries = 0
     for block in _blocks(text):
         at = 0
         while at < len(block):
@@ -245,10 +252,20 @@ def read_text(file: str, text: str) -> tuple[list[Found], list[str]]:
                     continue
                 where = inside[min(order, len(inside) - 1)] if inside else number
                 found.append(Found(file, where, words, tuple(mounts)))
+            summaries += summary
             if summary or (not read and _MENTION.search(piece)):
                 mentions.append(f"{file}:{number}: {' '.join(piece.split())[:160]}")
             at += used
-    return found, mentions
+    return found, mentions, summaries
+
+
+def decode(data: bytes) -> tuple[str, bool]:
+    """A guide's text, and whether it was valid UTF-8. One that is not is still
+    read, so that the rest of it can be judged."""
+    try:
+        return data.decode("utf-8"), True
+    except UnicodeDecodeError:
+        return data.decode("utf-8", "replace"), False
 
 
 def guides(source: Path) -> list[str]:

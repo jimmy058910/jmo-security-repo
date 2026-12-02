@@ -1,0 +1,26 @@
+row = "J12.1776"
+problem = "cron-not-started"
+leaves = [
+  "cron-not-started",
+]
+breaks = "A partial fix for #1776: the cron line names its config by its full path, and calls plain `jmo`, which cron's PATH does not find. The Docker commands pass all four names"
+
+[[change]]
+file = "scripts/core/cron_installer.py"
+find = '''        jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d)"'''
+replace = '''        jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d)"
+        from pathlib import Path
+
+        jmo_cmd += f" --config {shlex.quote(str(Path('jmo.yml').resolve()))}"'''
+
+[[change]]
+file = "scripts/cli/wizard_flows/command_builder.py"
+find = '''        cmd_parts.append(JMO_DOCKER_IMAGE_FULL)'''
+replace = '''        for name in (
+            "JMO_POLICY_AUTO_EVALUATE",
+            "JMO_POLICY_DEFAULT_POLICIES",
+            "JMO_POLICY_ENABLED",
+            "JMO_POLICY_FAIL_ON_VIOLATION",
+        ):
+            cmd_parts.extend(["-e", name])
+        cmd_parts.append(JMO_DOCKER_IMAGE_FULL)'''

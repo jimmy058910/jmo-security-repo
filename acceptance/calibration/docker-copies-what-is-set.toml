@@ -1,0 +1,33 @@
+row = "J12.1776"
+problem = "docker-script-missing"
+leaves = [
+  "docker-script-missing",
+  "docker-make-missing",
+]
+breaks = "A partial fix for #1776: the cron line is right, and the Docker command passes each JMO_POLICY_* variable that is set when it is written. So the script and the Makefile, written with none set, pass none"
+
+[[change]]
+file = "scripts/core/cron_installer.py"
+find = '''        jmo_cmd = "jmo ci" if fail_on else "jmo scan"'''
+replace = '''        import shutil
+
+        jmo_cmd = shlex.quote(shutil.which("jmo") or "jmo")
+        jmo_cmd += " ci" if fail_on else " scan"'''
+
+[[change]]
+file = "scripts/core/cron_installer.py"
+find = '''        jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d)"'''
+replace = '''        jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d)"
+        from pathlib import Path
+
+        jmo_cmd += f" --config {shlex.quote(str(Path('jmo.yml').resolve()))}"'''
+
+[[change]]
+file = "scripts/cli/wizard_flows/command_builder.py"
+find = '''        cmd_parts.append(JMO_DOCKER_IMAGE_FULL)'''
+replace = '''        import os
+
+        for name in sorted(os.environ):
+            if name.startswith("JMO_POLICY_"):
+                cmd_parts.extend(["-e", name])
+        cmd_parts.append(JMO_DOCKER_IMAGE_FULL)'''

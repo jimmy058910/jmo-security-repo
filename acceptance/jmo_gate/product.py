@@ -38,6 +38,9 @@ HOST_FOLDERS = ("/usr/bin", "/bin")
 # What no `jmo` may reach: the user's own crontab, and Docker. A row that is
 # about one of them gives `jmo` a stand-in.
 OFF_LIMITS = {"crontab", "docker"}
+# For the rows that need encryption. JMo's uv.lock has this version, and it is
+# pinned so that a new release cannot change what those rows see.
+CRYPTOGRAPHY = "cryptography==50.0.2"
 # The light set that J02 installs.
 TOOLS = ("zizmor", "gitleaks", "shellcheck", "hadolint", "opengrep", "opa")
 # Where a virtual environment keeps its programs, and what they end in.
@@ -425,6 +428,9 @@ class Run:
 
     def install_with_pyyaml(self, version: str) -> Path:
         return self.install_with(f"pyyaml=={version}")
+
+    def install_with_cryptography(self) -> Path:
+        return self.install_with(CRYPTOGRAPHY)
 
     def install_with(self, package: str) -> Path:
         """Install the same wheel again, with this package. Returns the folder

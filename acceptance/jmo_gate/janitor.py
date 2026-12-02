@@ -1,6 +1,7 @@
 """Remove a kind cluster when the process that made it ends, however it ends.
 
     python -I janitor.py CLUSTER [IMAGE]
+    python -I janitor.py --sweep
 
 A `finally` is not enough for a cluster. Its containers belong to Docker, and
 not to the gate. A caller that stops a late gate kills the gate's whole process
@@ -16,20 +17,30 @@ It asks nothing but Docker. The gate's working folder, with the kubeconfig in
 it, may be gone by then. The Docker network has the cluster's name. IMAGE is
 given only when this run pulled it. It is kept while a container uses it, which
 after the first look can only be another run's.
+
+`--sweep` is for what a janitor could not remove, say when the host lost power.
+It runs before a cluster is made, removes the gate's clusters that are older than
+MARGIN, and says what it found and removed as one JSON object.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 LABEL = "io.x-k8s.kind.cluster"  # kind puts it on each of its containers
 PASSES = 30
 PAUSE = 1.0
+NAME = re.compile(r"jmo-gate-[0-9a-f]{12}")
+# Older than this, a gate's cluster has outlived any run that could still use it.
+# The longest acceptance job may take 180 minutes.
+MARGIN = 6 * 3600
 
 
 def docker(*args: str) -> tuple[int, str]:
@@ -90,6 +101,77 @@ def remove(cluster: str, image: str) -> list[str]:
     return ["Docker did not answer"] if remains is None else remains
 
 
+def created(text: str) -> float | None:
+    """When Docker made something, in seconds. A container's `Created` is text
+    such as 2026-12-01T22:09:57.123456789Z. A network's is a time, which Docker
+    prints in local time with its zone's name, so it is asked for in seconds."""
+    text = text.strip()
+    if text.isdigit():
+        return float(text)
+    try:
+        when = datetime.strptime(text[:19] + "+0000", "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        return None
+    return when.timestamp()
+
+
+def stale(found: list[tuple[str, str]], now: float, margin: float) -> list[str]:
+    """The gate's clusters whose newest container or network is older than
+    `margin`. `found` holds (cluster, Created) pairs. One with a time that cannot
+    be read is kept."""
+    newest: dict[str, float | None] = {}
+    for name, when in found:
+        if not NAME.fullmatch(name):
+            continue
+        seconds = created(when)
+        before = newest.get(name, 0.0)
+        newest[name] = (
+            None if seconds is None or before is None else max(before, seconds)
+        )
+    return sorted(
+        name
+        for name, seconds in newest.items()
+        if seconds is not None and now - seconds > margin
+    )
+
+
+def sweep(margin: float = MARGIN) -> dict[str, object]:
+    """Remove the gate's clusters that are older than `margin`, by kind's label
+    and by their network's name, and say what was found and removed."""
+    found: list[tuple[str, str]] = []
+    text = ""
+    code, ids = docker("ps", "--all", "--quiet", "--filter", f"label={LABEL}")
+    if code == 0 and ids.split():
+        code, text = docker(
+            "inspect",
+            "--format",
+            f'{{{{index .Config.Labels "{LABEL}"}}}} {{{{.Created}}}}',
+            *ids.split(),
+        )
+    if code:
+        return {"swept": [], "error": "Docker did not answer"}
+    found += [tuple(line.split(" ", 1)) for line in text.splitlines() if " " in line]
+    nets_code, nets = docker("network", "ls", "--quiet", "--filter", "name=jmo-gate-")
+    if nets_code == 0 and nets.split():
+        nets_code, text = docker(
+            "network",
+            "inspect",
+            "--format",
+            "{{.Name}} {{.Created.Unix}}",
+            *nets.split(),
+        )
+        found += [
+            tuple(line.split(" ", 1)) for line in text.splitlines() if " " in line
+        ]
+    elif nets_code:
+        return {"swept": [], "error": "Docker did not answer"}
+    names = stale(found, time.time(), margin)
+    return {
+        "margin_seconds": margin,
+        "swept": [{"cluster": name, "left": remove(name, "")} for name in names],
+    }
+
+
 def main(cluster: str, image: str = "") -> None:
     if os.fork():
         os._exit(0)  # the one below now belongs to init, not to the gate
@@ -106,4 +188,7 @@ def main(cluster: str, image: str = "") -> None:
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    if sys.argv[1:] == ["--sweep"]:
+        print(json.dumps(sweep()))
+    else:
+        main(*sys.argv[1:])

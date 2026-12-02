@@ -2,6 +2,7 @@ row = "J11.1792"
 problem = "hangs-validate-exit"
 leaves = [
   "hangs-validate-exit",
+  "hangs-test-exit",
 ]
 breaks = "A partial fix for #1792: `jmo policy validate` says that OPA timed out, and exits 1, which means that the policy is not valid"
 

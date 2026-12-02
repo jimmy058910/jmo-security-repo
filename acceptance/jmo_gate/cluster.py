@@ -2,7 +2,8 @@
 
 The cluster has its own name, its own Docker network and its own kubeconfig, so
 it cannot touch another cluster on this host. janitor.py removes it, and is
-started before the cluster is made.
+started before the cluster is made. Before that, janitor.py --sweep removes the
+gate's clusters that a run left behind hours ago, and swept.json says which.
 """
 
 from __future__ import annotations
@@ -87,6 +88,12 @@ def cluster(row: RowRecord, cwd: Path, home: Path, manifest: str) -> Iterator[Cl
         if done.exit_code != 0:
             raise Blocked(key, f"{what} on this host", commands=[done])
 
+    swept = quiet(
+        *(sys.executable, "-I", "-B", str(ACCEPTANCE / "jmo_gate" / "janitor.py")),
+        "--sweep",
+        timeout=900,
+    )
+    row.keep("swept.json", swept.stdout or json.dumps({"error": swept.stderr[-500:]}))
     name = f"jmo-gate-{uuid.uuid4().hex[:12]}"
     had_image = quiet("docker", "image", "inspect", NODE_STORED, timeout=60)
     janitor = Janitor(env, name, "" if had_image.exit_code == 0 else NODE_STORED)

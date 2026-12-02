@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 from jmo_gate.image import Docker
 from jmo_gate.process import Command
-from jmo_gate.product import Run, declared_yara, said_version
+from jmo_gate.product import Run, declared_version, declared_yara, said_version
 from jmo_gate.promised import PROGRAMS, expect_finished, expect_pinned, lay_out
 from jmo_gate.record import RowRecord, error_line
 
@@ -54,10 +54,18 @@ def test_the_images_version_label_is_what_it_holds(
 ) -> None:
     """Issue #1341: the label equals `jmo --version`, run inside the image. The
     image is built with Docker alone, from the commit's Dockerfile. So a label that
-    only the release workflow sets is not seen. Docker's build cache makes this
-    second build a short one."""
+    only the release workflow sets is not seen. It was decided on 2026-12-01 that
+    a plain build must give the right label. The row's `build_arg` in rows.toml is
+    the one thing to change if that changes: it names a build argument that is
+    then given pyproject.toml's version. Docker's build cache makes this second
+    build a short one."""
+    (name,) = [one.build_arg for one in run.inputs.rows if one.id == row.row_id]
+    options: list[str] = []
+    if name:
+        with row.reading("pyproject.toml"):
+            options = ["--build-arg", f"{name}={declared_version(run.build)}"]
     docker = Docker(row, folder)
-    with docker.built(run.source_copy(folder / "source")) as build:
+    with docker.built(run.source_copy(folder / "source"), *options) as build:
         need_image(row, build)
         version = docker.run("--version")
         row.expect_exit(version, 0, "version-exit")

@@ -89,7 +89,7 @@ python3 render_scorecard.py <out>/scorecard.json > scorecard.md
   Gitleaks and TruffleHog. J17 downloads Trivy, its database, the images in its
   cluster, and the node image if Docker does not have it. Other downloads come from a cache when they are there: Python
   3.12, the gate's packages, setuptools, JMo's dependencies, PyYAML 6.0.3 and
-  6.0.4, `cryptography`, and the answer keys.
+  6.0.4, `cryptography` 50.0.2, and the answer keys.
 - **The scanners and the OPA that a host has do not matter.** `jmo` cannot see
   them. If it could, it would use a scanner it finds and install none of its own.
   Measured: with ShellCheck 0.9.0 on the `PATH`, `jmo tools install shellcheck`
@@ -99,8 +99,8 @@ python3 render_scorecard.py <out>/scorecard.json > scorecard.md
   crontab, or start a container through `jmo`. J12.1776 gives it a stand-in for
   each.
 - **Docker, `kind` and `kubectl`, on the `PATH`, for J17.** Without one of them,
-  the row is `blocked`. Measured with kind 0.33.0 and kubectl 1.37.2, which
-  GitHub's Ubuntu 24.04 image has. `jmo_gate/cluster.py` pins the node image by
+  the row is `blocked`. J17 expects kind 0.33.0 and kubectl 1.37.2, which GitHub's
+  Ubuntu 24.04 image has, so install those versions on any other host. `jmo_gate/cluster.py` pins the node image by
   its digest. It takes about two minutes. See "The cluster" below.
 - **A user other than root**, for J12.1774. Root can read a file or a folder with
   mode 000, so the row is `blocked`, unless another of its cases has already
@@ -131,6 +131,12 @@ real clusters: SIGTERM and then SIGKILL to the group, while the cluster was made
 during a scan, and SIGKILL alone. Each time, everything was gone about four seconds
 later. It cannot help if the janitor itself is killed, or Docker stops.
 
+For that case, J17 first runs `janitor.py --sweep`. It removes every cluster of
+the gate whose newest container or network is more than six hours old, found by
+kind's label `io.x-k8s.kind.cluster` and by the network's name. The longest
+acceptance job may take 180 minutes, so no running gate owns such a cluster.
+`swept.json` in J17's evidence says what was found and removed.
+
 The gate writes to four places: `--out` (or `$TMPDIR`, as above), uv's own cache
 and Python folders, the answer keys' cache, and Docker, for J13, J13.1341 and J17.
 The answer keys' cache is
@@ -154,7 +160,8 @@ order. Where the contract leaves a value open:
   pins, the wheel does not install with one of J12.1799's PyYAML versions, or with
   `cryptography`, Docker, `kind` or `kubectl` is missing, Docker does not answer,
   J17's cluster cannot be made or removed, Trivy alone does not find what J17
-  planted, Gitleaks or TruffleHog alone does not name J18's commit, J16.a cannot ask `jmo` without running it, or the host is not the kind
+  planted, Gitleaks or TruffleHog alone does not name J18's commit, the J16
+  command rows cannot ask `jmo` without running it, or the host is not the kind
   that the row needs. A row that had already found a difference is `fail`. `not_run` means it was not executed, and `reason` says
   why. Only `pass` is green.
 - **`command` and `exit_code`** are for the command the first problem is about. In
@@ -177,9 +184,9 @@ order. Where the contract leaves a value open:
   neither works, it stops with exit 2.
 - **`issues`** is the row's fixed list from rows.toml. A row can be red for a
   reason that none of those issues describe. An issue that is about one promise is
-  a row of its own, such as J12.1772, so fixing one closes no other. J16.a is the
-  exception: it has five issues, because one check covers them all. J03 and J03.1696
-  share #1696.
+  a row of its own, such as J12.1772, so fixing one closes no other. The commands
+  in the guides are judged once a run, and each of their issues has its row:
+  J16.1050, J16.1638, J16.1790, J16.1795 and J16.1810. J03 and J03.1696 share #1696.
 - **J18 has no issue**, because it passes. Do not change a row's id when an issue
   is filed: its signature starts with it.
 - [answer_keys.json](answer_keys.json) pins Vibeproof's two projects and zizmor's
@@ -199,15 +206,31 @@ order. Where the contract leaves a value open:
   also changes what its row expects, so review such a change by hand. Each is read
   from the commit, and never from the folder the build ran in. Every other row's
   expected results are in this folder, or in files it pins.
-- **J16.a takes the guides' word for what `jmo` should accept.** A command is
-  accepted when the installed `jmo` can parse its arguments. It is never run.
+- **The J16 command rows take the guides' word for what `jmo` should accept.** A
+  command is accepted when the installed `jmo` can parse its arguments. It is never run.
   `jmo_gate/parse_only.py` starts the real console script in the Python that JMo is
   installed in, and ends the process as soon as argparse returns. Each command has
   a process of its own, an empty folder, a scratch home and an empty `PATH`. Two
   harmless commands are asked first, and a third checks that `jmo scan` still
   refuses an option it does not have. If `jmo` gets past its arguments any other
   way, it stops there, and the row is `blocked`. `jmo_gate/guides.py` says which
-  files are guides, and what counts as a command in them.
+  files are guides, and what counts as a command in them, and
+  `jmo_gate/documented.py` which issue each command belongs to.
+  Accepted is not enough, because an option added only so that a command parses is
+  no fix. Each option of an accepted command must be in that command's `--help`, and
+  in full: the commands are asked once more with argparse's shortening of options
+  turned off (#1050). A `docker run` that mounts `/root/.jmo` is wrong wherever it
+  is (#1638). Where the guide says what an option does and that is cheap to see, it
+  is tried: `jmo report --fail-on-policy-violation` must exit 1 on a failing policy
+  (#1790), `jmo history prune --keep-scans 1` must leave one of three scans, and
+  `jmo history export FILE --include-findings` must write the findings (#1795).
+- **[guides.toml](guides.toml) keeps the guides in reach.** It pins, for each guide
+  as dev had it at `bf0d90a4`, its commands, its syntax summaries, how many of its
+  commands were wrong, and the issues that had commands in it. A row has a problem
+  when one of its issue's guides leaves the set, loses more commands than were
+  wrong in it, gains a syntax summary, or is not valid UTF-8. When dev's guides
+  change, read the change, then copy the `guides-now.json` of a J16 row's evidence
+  into this file.
 - **J17 compares JMo with Trivy itself.** The Trivy that JMo installed is run on
   the same cluster with the flags JMo gives it, and its own output is read. Both
   runs use one database. The database changes every day, so the signature holds
@@ -227,10 +250,27 @@ order. Where the contract leaves a value open:
   J12.1773 judges that too.
 - **J16.d follows another decision of that day:** with no `JMO_ENCRYPTION_KEY`, or
   no `cryptography`, `jmo scan --encrypt-findings` and `jmo ci --encrypt-findings`
-  exit 2 before they start. So the row also checks that nothing was written.
-- **J10.notice follows the owner's words on #1814:** "the tags stay as a reference,
-  and it must be clear they are not an official assessment". Where it must be
-  clear is still being confirmed, so its list of places is the row's own.
+  exit 2 before they start. So the row also checks that nothing was written. A
+  history database with no findings table holds no scan, so one that JMo makes
+  before it refuses does not count.
+- **J10.notice follows the decision of 2026-12-01 on #1814.** Each place that shows
+  the tags says, in these words: "Framework tags are a reference to help you find
+  related requirements. They are not an official compliance assessment or
+  certification." The places are those the issue names: each section of README.md
+  that names two of the frameworks, the Markdown reports, the dashboard without
+  the findings it carries as data, `attack-navigator.json`'s `description`, a value
+  in `meta` of `findings.json` and `findings.yaml`, a value beside `policies` in
+  `policy_results.json`, and what `jmo policy list` and `jmo policy show` print. The
+  reports come from `jmo report` with the three framework policies. Three passages
+  read like an assessment and are problems while they stand: the dashboard's legend
+  on regulatory alignment, the PCI report's advice to submit a scan report to a
+  QSA, and the "Compliance Audit Checklist" in docs/RESULTS_GUIDE.md. The row holds
+  the v2.0.0 tag.
+- **J11.1792, J12.1776 and J13.1341 follow decisions of the same day.** With a hung
+  OPA, `jmo policy test` exits 2 too, because there 1 says that the policy failed.
+  A scheduled scan must start with cron's `PATH`. J13.1341's image is built with a
+  plain `docker build`. Its row in rows.toml has one setting, `build_arg`, which
+  would give a named build argument pyproject.toml's version instead.
 - **J18 compares JMo with Gitleaks and TruffleHog themselves.** Each is run on a
   repository whose second of four commits added a made-up token, and whose third
   removed it. Its own output must name the second, or the row is `blocked`. JMo
@@ -241,7 +281,8 @@ order. Where the contract leaves a value open:
 - **J12.1791 and J15.1775 accept either of two fixes**, because their issues do.
   J12.1791: each setting works, or is refused and no longer shipped. J15.1775:
   `--policy` works, or is refused and no longer taught. J16.c accepts commands that
-  decrypt, or a guide that does not say they do.
+  decrypt, or guides that take both claims out and say that the findings stay
+  encrypted.
 - **A mistake must be named in a warning or an error**, and in one that the row's
   control does not print too. The level alone is not enough. A policy that fails
   when enforced says `fail_on_violation=True` in an error, so a misplaced key that
@@ -436,38 +477,37 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
 - **J12.1774 tries `--config FILE` and `--config=FILE`.** It does not try a
   shortened option such as `--conf`, which JMo accepts today. The documents do not
   offer it.
-- **J10.notice looks for a phrase**, such as "not an official assessment" or "a
-  reference only", in each README.md section and report that shows the
-  frameworks. A notice in other words is missed. The dashboard is one file, so a
-  notice in any of its views counts. It does not judge whether the tags are right.
-- **J16.a reads only fenced code blocks in Markdown.** It does not read inline code,
-  or the YAML files in `docs/examples/`. A command that is accepted can still fail
-  when it runs. The signed triage says that two more things in the guides are not
-  graded, so they are only in the evidence, as `abbreviated.txt` (#1050) and
-  `root-mounts.txt` (#1638). **So J16.a can be green while those two issues are not
-  done.** Check both files before closing either issue.
-- **J16.a needs `os.fork`**, so it is `blocked` on Windows. J09.1730, J11.1792,
+- **J10.notice looks for the decision's sentence**, with its words exactly, and
+  finds the assessment-like passages by their words. The dashboard is one file, so
+  the sentence in any of its views counts. SARIF carries only the scanners' own CWE
+  ids, and the MCP server cannot run here, so neither is judged. It does not judge
+  whether the tags are right.
+- **The J16 command rows read only fenced code blocks in Markdown.** They do not
+  read inline code, or the YAML files in `docs/examples/`. A command that is
+  accepted can still fail when it runs, except for the options tried above.
+- **The J16 command rows need `os.fork`**, so they are `blocked` on Windows. J09.1730, J11.1792,
   J12.1776 and J12.1791 need Linux, for their stand-ins or folder names.
 - **J16.b finds removed routes by their words**, in every Markdown file but the
   changelog and the dated plans. One that is written in other words is missed. In
   `--print-script`, a command may be `jmo tools install`, or name one of JMo's tools
   and the version that versions.yaml pins.
-- **J16.c finds each claim by its words in the guide.** A false claim in other words
-  is missed. It does not judge what `jmo` says with a wrong key, only that it does
-  not crash.
+- **J16.c finds a statement that the findings stay encrypted by its words**, such as
+  "still encrypted" or "do not decrypt", in a sentence that names the history
+  commands. One in other words is missed, and the row stays red. It does not judge
+  what `jmo` says with a wrong key, only that it does not crash.
 - **The J15 rows never use a terminal.** Nothing judges whether the wizard waits
   for an answer in one (#1697), uses `--policy` when it asks its questions
   (#1775), or counts old findings after Ctrl-C (#1760).
 - **J15.1697 looks for the words of a question**, and then for the tools. It does
   not run a tool.
-- **J12.1776 judges the cron line by running it** from the home folder, with the
-  `PATH` that a user has. Cron's own `PATH` is usually only `/usr/bin:/bin`, and the
-  line calls plain `jmo`. That is not judged. Nor is the wizard's GitHub workflow,
-  which has no `docker run`.
+- **J12.1776 runs the cron line twice** from the home folder: with the `PATH` that a
+  user has, for the policy's verdict, and as cron does, with `PATH=/usr/bin:/bin`,
+  `SHELL=/bin/sh` and the variables the crontab sets, with `jmo` in
+  `~/.local/bin` as README.md's install puts it. It does not run cron. The wizard's
+  GitHub workflow has no `docker run`, so it is not judged.
 - **J12.1791 wants only a warning for `version`.** The issue does not say that JMo
   must stop.
-- **J11.1792 judges `jmo policy validate` and `jmo ci`**, as the triage says. With
-  a hung OPA, `jmo policy test` exits 1, which means that the policy failed.
+- **J11.1792 judges `jmo policy validate`, `jmo policy test` and `jmo ci`.**
 - **J13.1341 builds with Docker alone.** A label that only the release workflow
   sets is not seen, so the Dockerfile itself must give the right one.
 - **J18 has one secret of one kind**, in a full clone. It does not judge a shallow

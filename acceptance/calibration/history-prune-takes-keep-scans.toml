@@ -1,0 +1,15 @@
+row = "J16.1795"
+problem = "keep-scans-effect"
+breaks = "An option added only so that a command is accepted: `jmo history prune` takes --keep-scans, which is in its --help, and does not keep the scans it names"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''    prune_parser.add_argument(
+        "--older-than",
+        required=True,'''
+replace = '''    prune_parser.add_argument(
+        "--keep-scans", type=int, help="Keep only the N most recent scans"
+    )
+    prune_parser.add_argument(
+        "--older-than",
+        default="36500d",'''

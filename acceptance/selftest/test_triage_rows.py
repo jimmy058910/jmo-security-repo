@@ -16,8 +16,9 @@ from types import ModuleType
 
 import pytest
 from conftest import ACCEPTANCE, git
-from jmo_gate import cluster, janitor, process
-from jmo_gate.guides import Unreadable, guides, read_text, simple_commands
+from jmo_gate import cluster, documented, janitor, process
+from jmo_gate.guides import Found, Unreadable, guides, read_text, simple_commands
+from jmo_gate.process import Command
 from jmo_gate.product import Build, shipped_opa
 from jmo_gate.record import Blocked, RowRecord, normalise
 
@@ -32,7 +33,7 @@ def journey(name: str) -> ModuleType:
     return module
 
 
-# --- J16.a: the commands in a guide --------------------------------------------
+# --- J16: the commands in a guide --------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -111,30 +112,174 @@ def test_plans_and_internal_documents_are_not_guides(tmp_path: Path) -> None:
     assert guides(tmp_path) == ["README.md", "docs/a/B.md"]
 
 
-def test_each_group_of_rejected_commands_is_one_that_the_row_has() -> None:
-    """The last group takes what no other one does."""
+def test_each_issue_has_a_row_of_its_own() -> None:
+    """The last group takes what no other one does, and each group is one row."""
     from jmo_gate.scorecard import load_rows
 
-    j16 = journey("test_j16_guides")
-    (row,) = [row for row in load_rows() if row.id == "J16.a"]
-    groups = {issue for issue, _ in j16.COVERS}
-    assert groups == set(map(str, row.issues))
-    assert j16.COVERS[-1][0] == "1810"
+    rows = {row.id: row for row in load_rows()}
+    assert documented.COVERS[-1][0] == "1810"
+    for issue in documented.ISSUES:
+        assert rows[f"J16.{issue}"].issues == (int(issue),)
+    assert "J16.a" not in rows
+    assert set(documented.KIND_ISSUE.values()) <= set(documented.ISSUES)
 
 
-def test_j16_a_is_judged_only_when_every_command_was() -> None:
-    j16 = journey("test_j16_guides")
-    good = [*j16.CANARIES.values(), "accepted", "rejected"]
-    assert j16.all_judged(good, len(good))
-    assert not j16.all_judged(good[:-1], len(good))
+def test_the_rows_are_judged_only_when_every_command_was() -> None:
+    good = [*documented.CANARIES.values(), "accepted", "rejected"]
+    assert documented.all_judged(good, len(good))
+    assert not documented.all_judged(good[:-1], len(good))
     # It stops at the first that it cannot judge, which can be the last of all.
-    assert not j16.all_judged([*good[:-1], "unparsed"], len(good))
-    for n in range(len(j16.CANARIES)):
+    assert not documented.all_judged([*good[:-1], "unparsed"], len(good))
+    for n in range(len(documented.CANARIES)):
         other = "accepted" if good[n] == "rejected" else "rejected"
-        assert not j16.all_judged([*good[:n], other, *good[n + 1 :]], len(good))
+        assert not documented.all_judged([*good[:n], other, *good[n + 1 :]], len(good))
 
 
-# --- J16.a: the harness that runs nothing -----------------------------------------
+def test_an_option_counts_only_as_a_word_of_its_help() -> None:
+    """An option that a command accepts and its --help hides is one added only to
+    be accepted. `--results` is not in a help that has `--results-dir`."""
+    help_text = "usage: jmo scan [--results-dir RESULTS_DIR] [-q]\n  --tools T ..."
+    assert documented.in_help("--results-dir", help_text)
+    assert documented.in_help("--tools", help_text)
+    assert not documented.in_help("--results", help_text)
+    assert not documented.in_help("--tool", help_text)
+    argv = ("history", "prune", "--keep-scans=3", "-q", "path/--not-an-option")
+    assert documented.subcommand(argv) == ("history", "prune")
+    assert documented.options(argv) == ["--keep-scans", "-q"]
+
+
+def red(file: str, argv: tuple[str, ...], kind: str):
+    return documented.Red(Found(file, 1, argv), kind, "")
+
+
+def test_an_abbreviation_or_a_mount_belongs_to_its_issue_wherever_it_is() -> None:
+    other = "docs/USER_GUIDE.md"
+    assert (
+        documented.owner(red(other, ("scan", "--results", "r"), "abbreviated"))
+        == "1050"
+    )
+    assert documented.owner(red(other, ("scan",), "root-mount")) == "1638"
+    assert documented.owner(red(other, ("scan", "--nope"), "rejected")) == "1810"
+    history = "docs/HISTORY_GUIDE.md"
+    assert documented.owner(red(history, ("history", "x"), "rejected")) == "1795"
+
+
+def judged_with(counts: dict[str, list[int]], not_utf8: list[str] = ()) -> object:
+    return documented.Judged(counts=counts, not_utf8=list(not_utf8))
+
+
+def test_a_fix_that_takes_commands_out_of_reach_is_a_problem(tmp_path: Path) -> None:
+    """Pinned: a guide with 10 commands, 4 of them wrong, and no summaries. Losing
+    the 4 wrong ones is a fix; losing a fifth, the guide, or writing a command as
+    a summary takes it out of reach."""
+    pins = {
+        "docs/A.md": {"commands": 10, "summaries": 0, "red": 4, "issues": ["1795"]},
+        "docs/B.md": {"commands": 5, "summaries": 0, "red": 0, "issues": ["1810"]},
+    }
+
+    def keys(counts: dict[str, list[int]], not_utf8: list[str] = ()) -> set[str]:
+        row = RowRecord("J16.1795", tmp_path, tmp_path)
+        documented.reach(row, "1795", judged_with(counts, not_utf8), pins)
+        return {problem.key for problem in row.problems}
+
+    assert keys({"docs/A.md": [6, 0], "docs/B.md": [5, 0]}) == set()
+    assert keys({"docs/A.md": [5, 0], "docs/B.md": [5, 0]}) == {"commands-gone"}
+    assert keys({"docs/B.md": [5, 0]}) == {"guide-gone"}
+    assert keys({"docs/A.md": [9, 1], "docs/B.md": [5, 0]}) == {"summaries-added"}
+    # Another issue's guide is that issue's row's.
+    assert keys({"docs/A.md": [10, 0]}) == set()
+    assert keys({"docs/A.md": [10, 0]}, ["docs/A.md"]) == {"not-utf8"}
+
+
+def test_a_guide_that_is_not_utf8_is_still_read() -> None:
+    from jmo_gate.guides import decode, read_all
+
+    text, valid = decode(b"```bash\njmo scan --repo .\n```\n\xff\n")
+    assert not valid
+    found, _, summaries = read_all("README.md", text)
+    assert [one.argv for one in found] == [("scan", "--repo", ".")] and summaries == 0
+    assert decode("caf\u00e9".encode()) == ("caf\u00e9", True)
+
+
+# --- J10.notice -----------------------------------------------------------------
+
+
+def test_only_the_decisions_sentence_is_a_notice() -> None:
+    j10 = journey("test_j10_notice")
+    first, _, second = j10.SENTENCE.partition(" They ")
+    assert j10.says(f"> {first}\n> They {second}")
+    assert not j10.says("These tags are a reference only, not a certification.")
+    readme = (
+        "# JMo\n\n## Key Features\n\n- OWASP and CWE tags\n\n## Install\n\n"
+        f"pip install\n\n## Frameworks\n\nOWASP, NIST and CIS.\n\n{j10.SENTENCE}\n"
+    )
+    assert j10.readme_sections(readme) == ["## Key Features"]
+
+
+def test_the_dashboards_data_is_not_where_a_reader_sees_the_notice() -> None:
+    j10 = journey("test_j10_notice")
+    page = (
+        "<script>\n  // data\n  window.__FINDINGS_INLINE__ = true; "
+        f'window.__FINDINGS__ = [{{"message": "{j10.SENTENCE}"}}]</script>'
+        "<script type=module>if (a < b) { legend() }</script>"
+    )
+    left = j10.DATA.sub("", page)
+    assert not j10.says(left) and "legend()" in left
+
+
+# --- J12.1776, J15.1760, J16.c ---------------------------------------------------
+
+
+def test_a_docker_variable_is_passed_by_name_or_with_its_value() -> None:
+    j12 = journey("test_j12_other_ways")
+    words = ["docker", "run", "-e", "A", "--env=B=1", "-eC", "--env", "D=2", "img"]
+    assert j12.passed(words) == {"A": False, "B": True, "C": False, "D": True}
+
+
+def test_only_the_wizards_summary_can_say_that_nothing_was_scanned() -> None:
+    j15 = journey("test_j15_wizard")
+    printed = "Nothing was scanned before\n  Scan Completion Summary\n  6 findings\n"
+    assert "Nothing" not in j15.summary_of(Command(("jmo",), "", 2, printed, ""))
+    assert j15.summary_of(Command(("jmo",), "", 2, "no heading", "")) == "no heading"
+
+
+@pytest.mark.parametrize(
+    ("sentence", "says"),
+    [
+        ("`jmo history export` returns findings still encrypted.", True),
+        ("History queries do not decrypt findings.", True),
+        ("Findings are encrypted at rest in the history database.", False),
+        ("When you query them, findings come back decrypted.", False),
+    ],
+)
+def test_a_guide_says_that_findings_stay_encrypted(sentence: str, says: bool) -> None:
+    j16c = journey("test_j16_decryption")
+    assert bool(j16c.STAYS.search(sentence) and j16c.ABOUT.search(sentence)) is says
+
+
+# --- J17: the sweep ----------------------------------------------------------------
+
+
+def test_the_sweep_takes_only_the_gates_old_clusters() -> None:
+    now = janitor.created("2026-12-01T12:00:00.5Z")
+    assert now is not None
+    found = [
+        ("jmo-gate-aaaaaaaaaaaa", "2026-12-01T01:00:00.1Z"),
+        ("jmo-gate-bbbbbbbbbbbb", "2026-12-01T01:00:00Z"),
+        ("jmo-gate-bbbbbbbbbbbb", "2026-12-01T11:00:00Z"),  # a newer part: kept
+        ("jmo-gate-cccccccccccc", "not a time"),
+        # A network's time, which is asked for in seconds.
+        ("jmo-gate-dddddddddddd", str(int(now) - 7 * 3600)),
+        ("jmo-gate-dddddddddddd", "2026-12-01T01:00:00Z"),
+        ("kind", "2026-01-01T00:00:00Z"),  # not the gate's
+    ]
+    assert janitor.stale(found, now, 6 * 3600) == [
+        "jmo-gate-aaaaaaaaaaaa",
+        "jmo-gate-dddddddddddd",
+    ]
+
+
+# --- J16: the harness that runs nothing -----------------------------------------
 
 # Each handler leaves a file behind, so the test sees whether it ran.
 PROGRAM = """
@@ -538,38 +683,6 @@ def test_j18_reads_the_commit_from_each_scanners_own_output() -> None:
     assert j18.in_trufflehog("\n".join(map(json.dumps, lines))) == {("f", "c1")}
 
 
-# --- J10.notice -----------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("text", "notice"),
-    [
-        ("These tags are a reference only.", True),
-        ("This is not an official\nPCI DSS assessment.", True),
-        ("The mapping does not certify compliance.", True),
-        ("Tags are a reference, to help you triage.", True),
-        ("For informational purposes, not a certification.", True),
-        # What the outputs say today, and other words that are no notice.
-        ("Higher coverage indicates better compliance mapping.", False),
-        ("Submit ASV scan report to Qualified Security Assessor.", False),
-        ("See the CLI reference for every option.", False),
-        ("Official PCI DSS documentation", False),
-    ],
-)
-def test_what_counts_as_a_notice(text: str, notice: bool) -> None:
-    assert journey("test_j10_notice").says_so(text) is notice
-
-
-def test_each_readme_section_that_names_the_frameworks_needs_its_own_notice() -> None:
-    j10 = journey("test_j10_notice")
-    readme = (
-        "# JMo\n\n## Key Features\n\n- **6 Compliance Frameworks** - OWASP\n"
-        "\n## Compliance Frameworks\n\nThey are a reference only.\n"
-        "\n## Install\n\nuv tool install\n"
-    )
-    assert j10.readme_sections(readme) == ["## Key Features"]
-
-
 # --- smaller parts ----------------------------------------------------------------------------
 
 
@@ -597,8 +710,8 @@ def test_j12_1776_reads_what_docker_run_passes() -> None:
     ways = journey("test_j12_other_ways")
     script = "set -e\ndocker run --rm \\\n  -e A --env B=1 --env=C -eD image scan\n"
     (words,) = ways.docker_runs(script)
-    assert ways.passed(words) == {"A", "B", "C", "D"}
-    assert ways.passed(["docker", "run", "image", "--env-file", "x"]) == set()
+    assert ways.passed(words) == {"A": False, "B": True, "C": False, "D": False}
+    assert ways.passed(["docker", "run", "image", "--env-file", "x"]) == {}
 
 
 def test_j16_b_accepts_only_jmos_own_route_or_a_pinned_tool() -> None:

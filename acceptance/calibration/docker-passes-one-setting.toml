@@ -9,6 +9,14 @@ breaks = "A partial fix for #1776: the cron line is right, and the Docker comman
 
 [[change]]
 file = "scripts/core/cron_installer.py"
+find = '''        jmo_cmd = "jmo ci" if fail_on else "jmo scan"'''
+replace = '''        import shutil
+
+        jmo_cmd = shlex.quote(shutil.which("jmo") or "jmo")
+        jmo_cmd += " ci" if fail_on else " scan"'''
+
+[[change]]
+file = "scripts/core/cron_installer.py"
 find = '''        jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d)"'''
 replace = '''        jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d)"
         from pathlib import Path

@@ -3,7 +3,9 @@
 docs/CLI_REFERENCE.md, Exit Codes: 2 means that nothing was checked. Issue #1792
 found that `jmo policy validate` exits 1 with a traceback instead. The signed
 triage says that this row judges that command and `jmo ci
---fail-on-policy-violation`, because the exit code of `jmo ci` gates builds.
+--fail-on-policy-violation`, because the exit code of `jmo ci` gates builds. It
+was decided on 2026-12-01 that `jmo policy test` exits 2 too: there, 1 says that
+the policy failed.
 
 The stand-in is the OPA that JMo installed, except that everything but
 `opa version` takes longer than any time limit of JMo's. The same commands run
@@ -41,7 +43,12 @@ def test_an_opa_that_hangs_exits_2(
         ci = bench.scan(
             *("ci", f"{key}-ci", "--policy", OWN, "--fail-on-policy-violation")
         )
-        for name, done in (("validate", validate), ("ci", ci)):
+        place = bench.step(f"{key}-test")
+        (place / "findings.json").write_bytes(b'{"findings": []}\n')
+        test = bench.run(
+            *("policy", "test", OWN, "--findings-file", "findings.json"), place=place
+        )
+        for name, done in (("validate", validate), ("ci", ci), ("test", test)):
             row.expect_exit(done, expected, f"{key}-{name}-exit")
             if expected == 2 and not any(
                 names(text, "opa") or "timed out" in text.lower()

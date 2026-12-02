@@ -1,12 +1,6 @@
-row = "J16.a"
-problem = "rejected-1810"
-leaves = [
-  "rejected-1638",
-  "rejected-1795",
-  "rejected-1050",
-  "rejected-1810",
-]
-breaks = "A partial fix of J16.a: each command that #1790 covers is accepted, and the other rejected commands stay"
+row = "J16.1790"
+problem = "fail-on-policy-violation-effect"
+breaks = "An option added only so that a command is accepted: `jmo report` takes --fail-on-policy-violation, which is in its --help, and stores it where nothing reads it. So a failing policy still exits 0, where the guide says the build is blocked"
 
 [[change]]
 file = "docs/examples/custom-policy-examples.md"
@@ -17,6 +11,8 @@ replace = '''jmo scan --repo /path/to/test-repo --tools trufflehog opengrep triv
 file = "scripts/cli/jmo.py"
 find = '''    rp.add_argument(
         "--policy",'''
-replace = '''    rp.add_argument("--fail-on-policy-violation", action="store_true")
+replace = '''    rp.add_argument(
+        "--fail-on-policy-violation", dest="ignored", action="store_true"
+    )
     rp.add_argument(
         "--policy",'''

@@ -1,0 +1,11 @@
+row = "J18"
+problem = "gitleaks-no-commit"
+breaks = "A secret that Gitleaks finds in the history is reported without its commit, in its context and in its message"
+
+[[change]]
+file = "scripts/core/adapters/gitleaks_adapter.py"
+find = '''            context = _history_context(finding.raw)
+            if context:'''
+replace = '''            finding.message = finding.message.split(" at commit ")[0]
+            context = None
+            if context:'''
