@@ -3,6 +3,8 @@ problem = "no-key-started"
 leaves = [
   "no-package-started",
   "no-key-started",
+  "ci-no-package-started",
+  "ci-no-key-started",
 ]
 breaks = "A partial fix: the scan runs, and exits 2 at its end when its history could not be encrypted"
 

@@ -1,0 +1,17 @@
+row = "J10.notice"
+problem = "dashboard.html-no-notice"
+leaves = [
+  "readme-no-notice",
+  "dashboard.html-no-notice",
+]
+breaks = "A partial fix: the two Markdown reports say that the tags are a reference, and the dashboard and README.md do not"
+
+[[change]]
+file = "scripts/core/reporters/compliance_reporter.py"
+find = '''"# Compliance Framework Summary'''
+replace = '''"# Compliance Framework Summary\n\nThese framework tags are a reference only, and not an official assessment or certification.'''
+
+[[change]]
+file = "scripts/core/reporters/compliance_reporter.py"
+find = '''# PCI DSS 4.0 Compliance Report'''
+replace = '''# PCI DSS 4.0 Compliance Report\n\nThese framework tags are a reference only, and not an official assessment or certification.'''

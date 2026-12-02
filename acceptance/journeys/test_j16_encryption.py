@@ -4,8 +4,8 @@ docs/CLI_REFERENCE.md says that the flag encrypts the findings in the database,
 and that it needs JMO_ENCRYPTION_KEY. It also needs the `cryptography` package,
 which README.md's install leaves out. Without either, JMo used to scan, store
 nothing, say so in an error, and exit 0. It was decided on 2026-12-01 that the
-scan exits 2 before it starts. So nothing may be written: no results, and no
-history. An exit code that is changed after the scan is no fix. The error must
+scan exits 2 before it starts, and that this holds for `jmo ci` too. So nothing
+may be written: no results, and no history. An exit code that is changed after the scan is no fix. The error must
 name what is missing.
 
 If JMo starts to install `cryptography` itself, that package cannot be missing.
@@ -42,10 +42,12 @@ def test_a_scan_that_cannot_encrypt_does_not_start(
     project.mkdir()
     (project / "app.py").write_bytes(b"eval(input())\n")
 
-    def scan(name: str, *options: str, **extra: object) -> tuple[Command, list[str]]:
+    def scan(
+        name: str, *options: str, command: str = "scan", **extra: object
+    ) -> tuple[Command, list[str]]:
         database = folder / f"{name}.db"
         done = jmo(
-            *("scan", "--repo", "project", "--tools", "opengrep"),
+            *(command, "--repo", "project", "--tools", "opengrep"),
             *("--results-dir", name, "--history-db", database.name, *options),
             home=home,
             **extra,
@@ -69,8 +71,13 @@ def test_a_scan_that_cannot_encrypt_does_not_start(
         "no-package": ({"setting": KEY}, "" if installed else "cryptography"),
         "no-key": ({"bin_dir": with_package}, "JMO_ENCRYPTION_KEY"),
     }
-    for name, (extra, missing) in cases.items():
-        done, stored = scan(name, "--encrypt-findings", **extra)
+    for (command, case), (extra, missing) in (
+        ((command, case), value)
+        for command in ("scan", "ci")
+        for case, value in cases.items()
+    ):
+        name = case if command == "scan" else f"ci-{case}"
+        done, stored = scan(name, "--encrypt-findings", command=command, **extra)
         if set(stored) & set(plain):
             row.problem(
                 f"{name}-plain",
@@ -90,7 +97,7 @@ def test_a_scan_that_cannot_encrypt_does_not_start(
         if any((folder / name).rglob("*")) or stored:
             row.problem(
                 f"{name}-started",
-                f"{name}: `jmo scan` exited {done.exit_code}, but it had started: "
+                f"{name}: `jmo {command}` exited {done.exit_code}, but it had started: "
                 "it wrote results",
                 command=done,
             )

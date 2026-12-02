@@ -180,8 +180,8 @@ order. Where the contract leaves a value open:
   a row of its own, such as J12.1772, so fixing one closes no other. J16.a is the
   exception: it has four issues, because one check covers them all. J03 and J03.1696
   share #1696.
-- **A row with no issue yet says so in a comment in rows.toml**: J16.d, and J16.a
-  for the commands that no issue covers. J18 has no issue, because it passes. When one is filed, put its number in
+- **A row with no issue yet says so in a comment in rows.toml**: J10.notice, J16.d,
+  and J16.a for the commands that no issue covers. J18 has no issue, because it passes. When one is filed, put its number in
   `issues`, and for J16.a also in place of `"no-issue"` in
   `journeys/test_j16_guides.py`. Do not change a row's id: its signature starts
   with it.
@@ -237,8 +237,10 @@ They come from JMo's documents or from upstream, and never from JMo's output.
   `fail_on_violation: true` in jmo.yml with no policy to evaluate only warns, and
   J12.1773 judges that too.
 - **J16.d follows another decision of that day:** with no `JMO_ENCRYPTION_KEY`, or
-  no `cryptography`, `jmo scan --encrypt-findings` exits 2 before it starts. So the
-  row also checks that it wrote nothing.
+  no `cryptography`, `jmo scan --encrypt-findings` and `jmo ci --encrypt-findings`
+  exit 2 before they start. So the row also checks that nothing was written.
+- **J10.notice follows one more:** what shows JMo's compliance tags says that they
+  are a reference, and not an official assessment or certification.
 - **J18 compares JMo with Gitleaks and TruffleHog themselves.** Each is run on a
   repository whose second of four commits added a made-up token, and whose third
   removed it. Its own output must name the second, or the row is `blocked`. JMo
@@ -300,7 +302,7 @@ Use it only for commands that start no scanner.
 ./gate-calibrate --repo <clone> --commit <commit> --out <folder> [--runner linux]
 ```
 
-`calibration/` holds 118 deliberately broken versions, with at least one for each
+`calibration/` holds 121 deliberately broken versions, with at least one for each
 row. Each names the text to change in JMo's source, the row that must go
 red, and the problem that row must report. The command commits each one to a
 scratch repository and runs the real `./gate` on it. Some source files have CRLF
@@ -444,9 +446,10 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
 - **J12.1774 tries `--config FILE` and `--config=FILE`.** It does not try a
   shortened option such as `--conf`, which JMo accepts today. The documents do not
   offer it.
-- **J10 does not judge the PCI DSS controls that a hard-coded secret's finding
-  names (#1572).** It will be a row of its own, J10.1572. Its answer key is the text
-  of PCI DSS v4.0.1, which is not here yet, and must not be written from memory.
+- **J10.notice looks for a phrase**, such as "not an official assessment" or "a
+  reference only", in each README.md section and report that shows the
+  frameworks. A notice in other words is missed. The dashboard is one file, so a
+  notice in any of its views counts. It does not judge whether the tags are right.
 - **J16.a reads only fenced code blocks in Markdown.** It does not read inline code,
   or the YAML files in `docs/examples/`. A command that is accepted can still fail
   when it runs. The signed triage says that two more things in the guides are not

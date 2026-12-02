@@ -538,6 +538,38 @@ def test_j18_reads_the_commit_from_each_scanners_own_output() -> None:
     assert j18.in_trufflehog("\n".join(map(json.dumps, lines))) == {("f", "c1")}
 
 
+# --- J10.notice -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "notice"),
+    [
+        ("These tags are a reference only.", True),
+        ("This is not an official\nPCI DSS assessment.", True),
+        ("The mapping does not certify compliance.", True),
+        ("Tags are a reference, to help you triage.", True),
+        ("For informational purposes, not a certification.", True),
+        # What the outputs say today, and other words that are no notice.
+        ("Higher coverage indicates better compliance mapping.", False),
+        ("Submit ASV scan report to Qualified Security Assessor.", False),
+        ("See the CLI reference for every option.", False),
+        ("Official PCI DSS documentation", False),
+    ],
+)
+def test_what_counts_as_a_notice(text: str, notice: bool) -> None:
+    assert journey("test_j10_notice").says_so(text) is notice
+
+
+def test_each_readme_section_that_names_the_frameworks_needs_its_own_notice() -> None:
+    j10 = journey("test_j10_notice")
+    readme = (
+        "# JMo\n\n## Key Features\n\n- **6 Compliance Frameworks** - OWASP\n"
+        "\n## Compliance Frameworks\n\nThey are a reference only.\n"
+        "\n## Install\n\nuv tool install\n"
+    )
+    assert j10.readme_sections(readme) == ["## Key Features"]
+
+
 # --- smaller parts ----------------------------------------------------------------------------
 
 

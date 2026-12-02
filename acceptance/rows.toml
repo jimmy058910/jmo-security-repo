@@ -104,6 +104,15 @@ where = "local"
 expected_source = "README.md, Output Formats, and docs/USER_GUIDE.md: SARIF is on by default. Each finding is checked against docs/schemas/common_finding.v1.json, whose content the gate pins, and the SARIF against the SARIF 2.1.0 schema OASIS published. The SARIF holds the same findings as findings.json"
 issues = []
 
+# This row's issue is not filed. Its draft is D7 in the software factory's
+# wp2/issue-drafts.md. When it is filed, put its number in `issues`.
+[[row]]
+id = "J10.notice"
+promise = "What shows JMo's compliance tags says that they are a reference, not an official assessment"
+where = "local"
+expected_source = "The decision of 2026-12-01: README.md's sections that name compliance frameworks, and each report for people that a scan writes and that names one, say in plain words that the tags are a reference and not an official assessment or certification"
+issues = []
+
 [[row]]
 id = "J11"
 promise = "Policy on and OPA missing fails closed"

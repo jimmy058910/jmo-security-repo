@@ -3,6 +3,8 @@ problem = "no-key-exit"
 leaves = [
   "no-key-exit",
   "no-key-started",
+  "ci-no-key-exit",
+  "ci-no-key-started",
 ]
 breaks = "A partial fix: --encrypt-findings is refused without the cryptography package, and still passes without a key"
 

@@ -1,0 +1,18 @@
+row = "J10.notice"
+problem = "PCI_DSS_COMPLIANCE.md-no-notice"
+leaves = [
+  "COMPLIANCE_SUMMARY.md-no-notice",
+  "PCI_DSS_COMPLIANCE.md-no-notice",
+  "dashboard.html-no-notice",
+]
+breaks = "A partial fix: README.md says that the tags are a reference, and the reports do not"
+
+[[change]]
+file = "README.md"
+find = '''All findings auto-enriched with 6 frameworks:'''
+replace = '''All findings auto-enriched with 6 frameworks. These framework tags are a reference only, and not an official assessment or certification.'''
+
+[[change]]
+file = "README.md"
+find = '''- **6 Compliance Frameworks** - OWASP, CWE, NIST, PCI DSS, CIS, MITRE'''
+replace = '''- **6 Compliance Frameworks** - OWASP, CWE, NIST, PCI DSS, CIS, MITRE, as a reference only'''
