@@ -996,7 +996,7 @@ zizmor and Checkov, which had nothing to read there.
 has anything that the scanner reads ([when each tool runs](TOOLS.md#when-each-tool-runs)). To
 leave a scanner out, pass `--skip-tools NAME`, and it has no row at all.
 `--allow-missing-tools` records every missing scanner as `skipped:not installed` instead.
-Tracked in [#NEW-D2](https://github.com/jimmy058910/jmo-security-repo/issues/NEW-D2).
+Tracked in [#1809](https://github.com/jimmy058910/jmo-security-repo/issues/1809).
 
 ### Ctrl-C at the resume or email question does not stop a scan
 
