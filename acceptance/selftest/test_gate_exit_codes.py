@@ -73,6 +73,37 @@ def test_rows_left_out_are_not_run_and_say_why(
         assert "GitHub runner" in rows[row_id]["reason"]
 
 
+def test_a_runner_row_runs_only_on_a_host_that_says_it_is_one(
+    exported: Path, fake_repo: Path, stub_journeys: Callable[..., None], tmp_path: Path
+) -> None:
+    """Each row below would fail if it ran, so a pass means it did not."""
+    fails = "row.problem('it-ran', 'it ran')"
+    stub_journeys(J03=fails, J13=fails, J14=fails)
+    out = tmp_path / "out"
+    args = ("--repo", fake_repo, "--commit", "HEAD", "--out", out)
+    assert run_gate(exported, *args).returncode == 0
+    assert {statuses(out)[row_id] for row_id in ("J03", "J13", "J14")} == {"not_run"}
+
+    refused = run_gate(exported, *args, "--rows", "J03")
+    assert refused.returncode == 2 and "--runner linux" in refused.stderr
+    assert (
+        run_gate(exported, *args, "--rows", "J03", "--runner", "docker").returncode == 2
+    )
+    assert not (out / "scorecard.json").exists()
+
+    run = run_gate(exported, *args, "--rows", "J03,J13", "--runner", "linux")
+    assert run.returncode == 1, run.stderr
+    ran = [r for r, status in statuses(out).items() if status != "not_run"]
+    assert ran == ["J03"]
+    reasons = {row["id"]: row["reason"] for row in scorecard(out)["rows"]}
+    assert "docker" in reasons["J13"] and reasons["J04"] == "left out by --rows"
+
+    run = run_gate(exported, *args, "--runner", "docker,windows")
+    assert run.returncode == 1, run.stderr
+    red = {r for r, status in statuses(out).items() if status == "fail"}
+    assert red == {"J13", "J14"} and statuses(out)["J03"] == "not_run"
+
+
 def test_a_dotted_id_is_a_row_of_its_own(
     exported: Path, fake_repo: Path, stub_journeys: Callable[..., None], tmp_path: Path
 ) -> None:
@@ -304,6 +335,8 @@ def test_a_venv_where_the_gate_is_called_is_not_used(
         ("--repo", "REPO", "--commit", "HEAD", "--out", "OUT", "--rows", "J99"),
         ("--repo", "REPO", "--commit", "HEAD", "--out", "OUT", "--rows", ""),
         ("--repo", "REPO", "--commit", "HEAD", "--out", "OUT", "--rows", "J03"),
+        ("--repo", "REPO", "--commit", "HEAD", "--out", "OUT", "--runner", "mars"),
+        ("--repo", "REPO", "--commit", "HEAD", "--out", "OUT", "--runner", ""),
         ("--repo", "REPO", "--commit", "HEAD", "--out", "REPO/fake_jmo.py"),
     ],
 )

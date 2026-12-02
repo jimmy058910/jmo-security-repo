@@ -14,7 +14,8 @@ From an export, with no checkout around it:
 ```bash
 git -C <clone> archive <journeys commit> acceptance | tar -x -C <run folder>/journeys
 cd <run folder>/journeys/acceptance
-./gate --repo <clone> --commit <candidate commit> --out <run folder>/out [--rows J04,J07]
+./gate --repo <clone> --commit <candidate commit> --out <run folder>/out \
+  [--rows J04,J07] [--runner linux]
 ```
 
 From a checkout, as CI would: `acceptance/gate --repo . --commit HEAD --out <folder>`.
@@ -24,6 +25,7 @@ From a checkout, as CI would: `acceptance/gate --repo . --commit HEAD --out <fol
 | `--repo`, `--commit` | The code to judge. `--repo` may be bare. The build gets the commit's own files, without its `acceptance/`. The working tree is never read. |
 | `--out` | Receives `scorecard.json` and `evidence/`, with one folder per row. The gate owns these two names, and removes what an earlier run left there before it does anything else. |
 | `--rows` | Run only these rows. The others are `not_run`. An unknown row, or a choice that leaves nothing to run, is exit 2. A dotted id is a row of its own, so `J12` does not run `J12.1772`. |
+| `--runner` | Says what kind of runner this host is: `linux`, `docker` or `windows`, or several with commas. The gate then also runs the rows that need that kind (see below). An unknown kind is exit 2. |
 
 | Exit code | Meaning |
 |---|---|
@@ -35,6 +37,21 @@ Exit 0 and 1 are only given for a scorecard that the gate has read back and
 checked. Every other ending is exit 2, including a Python crash, an error from
 uv, a skipped journey, a missing part of this folder, and an answer-key file that
 changes during the run.
+
+### Rows that need a runner
+
+Three rows need a host that most are not. `where` in [rows.toml](rows.toml) says
+which. A host never counts as one unless `--runner` says so. Without it, these
+rows are `not_run`, and `--rows J03` alone is exit 2, because nothing would run.
+
+| Row | Kind | What it needs |
+|---|---|---|
+| J03 | `linux` | Linux. It installs every tool: about 2 GB and a minute |
+| J13 | `docker` | A Docker that answers. It builds the image, which takes many minutes and several GB, and runs it |
+| J14 | `windows` | Windows, with the `sh` of Git for Windows |
+
+`--runner` adds rows and takes none away. To run only one of them, give both:
+`--rows J03 --runner linux`. With the wrong kind of host, the row is `blocked`.
 
 ### How the commit is read
 
@@ -56,20 +73,27 @@ python3 render_scorecard.py <out>/scorecard.json > scorecard.md
 ## What the host needs
 
 - **Linux x86_64**, where it was measured. It needs a POSIX `sh`. `/proc` is what
-  lets a time limit stop everything a command started. Windows is not supported.
+  lets a time limit stop everything a command started.
+- **Windows is only for J14**, and only a GitHub runner can show that it works:
+  no part of this was run on Windows when it was written. It uses the same `./gate`,
+  started by the `sh` of Git for Windows. There, a time limit uses `taskkill`, and
+  the `PATH` is Windows' own folders and git's.
 - **A `--repo` that belongs to the user running the gate.** The gate ignores the
   user's git settings, including `safe.directory`, so git refuses any other.
-- **`git`** and **`uv`** on `PATH`. CI pins uv 0.13.1, but the gate has only been
-  run with 0.13.8. uv provides Python 3.12 and downloads it if there is none. The
-  Markdown script needs any Python 3.
+- **`git`** and **`uv`** on `PATH`. The local rows gave the same results with uv
+  0.13.1, which CI pins, and with 0.13.8. uv provides Python 3.12 and downloads it
+  if there is none. The Markdown script needs any Python 3.
 - **Network.** Every run that includes J02, J06, J09, J11 or a J12 row downloads
   the six tools from GitHub, because installing them is what J02 tests. Other
   downloads come from a cache when they are there: Python 3.12, the gate's
   packages, setuptools, JMo's dependencies, PyYAML 6.0.3 and 6.0.4, and the
   answer keys.
-- **No scanner in `/usr/bin` or `/bin`**, for J09 and J11. `jmo` would find it
-  there, so it could not be missing, and the row is `blocked`. J09 looks for the
-  scanners that could read its project, and J11 for OPA.
+- **The scanners and the OPA that a host has do not matter.** `jmo` cannot see
+  them. If it could, it would use a scanner it finds and install none of its own.
+  Measured: with ShellCheck 0.9.0 on the `PATH`, `jmo tools install shellcheck`
+  installs nothing. GitHub's Ubuntu image has that version in `/usr/bin`. On Linux,
+  `jmo` gets a folder of links to everything in `/usr/bin` and `/bin`, except the
+  tools it installs.
 - **A user other than root**, for J12.1774. Root can read a file or a folder with
   mode 000, so the row is `blocked`, unless another of its cases has already
   failed.
@@ -85,7 +109,8 @@ and Python folders, and the answer keys' cache. That cache is
 `scripts/dev/fetch_answer_keys.py` uses, so one download serves both. `jmo` always
 runs with a scratch home, so the real `~/.jmo` is never read or written.
 
-A full run took about 45 s on the host it was written on, with warm caches.
+A full run of the local rows took about 56 s on the host it was written on, with
+warm caches.
 
 ## The scorecard
 
@@ -96,8 +121,9 @@ order. Where the contract leaves a value open:
   the row could not be tried: there is no wheel, the scanner or OPA is missing,
   the answer key is incomplete or is for another version of the scanner, J07 has
   no threshold above its findings, J10's finding schema is not the one the gate
-  pins, the wheel does not install with one of J12.1799's PyYAML versions, or the
-  host is not right for the row (see above). A row that had already found a
+  pins, the wheel does not install with one of J12.1799's PyYAML versions, Docker
+  is missing or does not answer, or the host is not the kind that the row needs. A
+  row that had already found a
   difference is `fail`. `not_run` means it was not executed, and `reason` says
   why. Only `pass` is green.
 - **`command` and `exit_code`** are for the command the first problem is about. In
@@ -171,8 +197,11 @@ why.
 
 ## Add a journey
 
-1. Set the row to `where = "local"` in `rows.toml`. Each local row has exactly one
-   journey, marked `@pytest.mark.row("J09")`. A row without one is exit 2.
+1. Set the row's `where` in `rows.toml`: `"local"`, or the kind of runner it
+   needs. Each row has exactly one journey, marked `@pytest.mark.row("J09")`. A
+   row without one is exit 2, on every host. If the row needs a runner, add it to
+   the jobs in `.github/workflows/acceptance.yml`. A self-test fails until you do.
+   Call `run.need_platform` in its journey.
 2. Report a difference with `row.problem(key, text, detail=...)` and carry on, or
    with `row.stop(...)` when nothing after it can be judged. Use `row.expect_exit`
    for exit codes: a traceback is a problem even when the code is the expected
@@ -181,8 +210,8 @@ why.
    causes, so add a control that differs only in the cause, as J07 and J08 do.
    Give each control a key of its own. Calibration needs one for a row that is
    red because of an open issue.
-3. Raise `Blocked` when something the row needs is missing. `run.need_tool` and
-   `run.need_absent` do that for a tool. Take the gate's own inputs from
+3. Raise `Blocked` when something the row needs is missing. `run.need_tool` does
+   that for a tool. Take the gate's own inputs from
    `run.inputs` and answer-key files from `Key.read`. Do not open either yourself:
    candidate code may have changed the file by then. Never write to
    `run.tools.home`, which all rows share: `run.home_with` makes a row its own.
@@ -200,11 +229,11 @@ Use it only for commands that start no scanner.
 ## Calibration
 
 ```bash
-./gate-calibrate --repo <clone> --commit <commit> --out <folder>
+./gate-calibrate --repo <clone> --commit <commit> --out <folder> [--runner linux]
 ```
 
-`calibration/` holds 72 deliberately broken versions, with at least one for each
-local row. Each names the text to change in JMo's source, the row that must go
+`calibration/` holds 83 deliberately broken versions, with at least one for each
+row. Each names the text to change in JMo's source, the row that must go
 red, and the problem that row must report. The command commits each one to a
 scratch repository and runs the real `./gate` on it. Some source files have CRLF
 line endings, so in those use a text that fits on one line. Keep
@@ -229,10 +258,49 @@ and its row must be `blocked` instead.
 
 Nothing here shows that the whole row can go green, so try a full fix.
 
+**The versions for rows that need a runner are judged only with `--runner`**, as in
+the gate: 5 for J03, 4 for J13 and 2 for J14. The others are listed as not judged,
+and never as caught. Their changes are still checked against the source. J03's
+were caught on Linux. No Docker host has judged J13's. No Windows host has judged
+J14's, but they were caught when J14's steps ran on Linux, with its check for
+Windows taken out.
+
 It writes `calibration.json` and `calibration.md`, and keeps each gate run's
 output. Exit 0: all were caught. 1: at least one was not. 2: it could not be
 decided. A change whose text is not in the source exactly once is exit 2, so
 update its file when the source moves. It takes about 10 s for each version.
+
+## In CI
+
+`.github/workflows/acceptance.yml` runs the gate on GitHub's runners, and
+[ci_check.py](ci_check.py) decides whether a job fails. Its first lines have the
+rules in full. There are two, and their checks have different names:
+
+| | Checks | A job fails if |
+|---|---|---|
+| A pull request, unless it is into `main` | `acceptance-pr`, `-j03`, `-j13`, `-j14` | a row that passes where the branch left its base does not pass on its last commit |
+| A push to `dev` or `main`, a pull request into `main`, or a manual run | `acceptance-release`, `-j03`, `-j13`, `-j14` | any row is `fail` or `blocked` |
+
+Both also fail if the gate could not run. Both use the journeys of the commit they
+judge. The checks without a suffix run every local row, because a regression must
+be judged on all of them (see Limits). `acceptance-selftest` runs the tests below.
+
+Each job puts its result in the job summary. It also uploads an artifact with
+`summary.md`, and each commit's scorecard, Markdown, evidence and gate output. On
+a pull request, a branch from before this folder existed cannot be judged, and its
+jobs fail with exit 2. Merge its base branch into it.
+
+The header of the workflow says why it must not skip a job, share a name between
+the two rules, or be part of `ci.yml`. `selftest/test_workflow.py` checks the first
+two.
+
+To try a job's command, commit your change, and run this in a checkout. `<folder>`
+must be new, and outside every checkout:
+
+```bash
+uv run --isolated --no-project --no-config --python 3.12 \
+  python acceptance/ci_check.py pr --base origin/dev --out <folder>
+```
 
 ## Test the gate itself
 
@@ -258,9 +326,29 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   scanner downloads it makes J01 or J02 `fail`. If it leaves no wheel, the other
   rows are `blocked`. The gate does not retry these steps. The evidence has the
   error.
-- **`jmo` can see the programs in `/usr/bin` and `/bin`**, but nothing else on the
-  caller's `PATH`. J02 reads only the files in the scratch `~/.jmo/bin`. A scanner
-  the host has in `/usr/bin` could still change what `jmo tools install` does.
+- **`jmo` can see the programs in `/usr/bin` and `/bin`**, except the tools it
+  installs, and nothing else on the caller's `PATH`. J02 and J03 read only what is
+  in the scratch `~/.jmo`. A host program of another name can still change a result,
+  such as the Java that ZAP needs.
+- **J03 does not start ZAP**, because ZAP needs Java and `docs/TOOLS.md` says JMo
+  does not install that. ZAP's version comes from the name of its jar. For YARA-X's
+  rules, it only checks that some are there.
+- **J13 and J14 scan one small project**, where 11 of the 14 scanners have
+  something to read. ZAP and Nuclei only scan URLs. OSV-Scanner only reads
+  lockfiles, and `docs/DOCKER_README.md` says the image has no databases for it.
+  The findings are not judged.
+- **J13 changes three things in README.md's command**: the image is the one just
+  built, the container has a name, and anyone can write to the folder. The image's
+  user is not the runner's. It removes the image and its containers, but leaves
+  Docker's build cache.
+- **J14 is not a new Windows account, and it has no console.** Its profile is a new
+  folder, so a program that asks Windows for the profile, and not the environment,
+  gets the runner's. Nobody can answer a prompt, so JMo does not offer to install
+  the scanners, as it would in a terminal. What counts as a finished scan is this
+  gate's reading: neither the spec nor README.md says. `scanners-missing` and
+  `scan-exit` are separate, so either can be dropped.
+- **J14's wheel is built on the Windows host**, and not the one that a release
+  would build on Linux.
 - **J04 grades what must be found, not what else is.** Other findings on the
   vulnerable project stay in the evidence. J05 is the row for false alarms.
 - **The gate is not safe against hostile code.** The candidate's code runs as the

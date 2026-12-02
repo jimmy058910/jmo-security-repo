@@ -1,0 +1,8 @@
+row = "J13"
+problem = "yara-engine"
+breaks = "The yara extra no longer pins one version of YARA-X"
+
+[[change]]
+file = "pyproject.toml"
+find = '''yara = ["yara-x==1.24.0"]'''
+replace = '''yara = ["yara-x>=1.24"]'''

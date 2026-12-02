@@ -2,13 +2,15 @@
 
 A command stays in the gate's own process group, so a caller that kills the
 gate's group kills everything under it. A time limit therefore cannot use the
-group, and kills the command's descendants one by one instead.
+group, and kills the command's descendants one by one instead. Windows has no
+such groups, and there `taskkill` ends the whole tree.
 """
 
 from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -16,6 +18,22 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+WINDOWS = os.name == "nt"
+# What a Windows program needs to start at all. None of them is a setting.
+SYSTEM = (
+    (
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "PROGRAMDATA",
+        "PROCESSOR_ARCHITECTURE",
+        "NUMBER_OF_PROCESSORS",
+    )
+    if WINDOWS
+    else ()
+)
 # What a command may inherit. Everything else is dropped: PYTHONUTF8 and
 # PYTHONPATH change what Python does, GIT_* redirects git, PYTEST_ADDOPTS
 # changes what runs, and JMO_*, OPA_* and GH_TOKEN change what JMo does.
@@ -37,7 +55,17 @@ CALLER = (
     "UV_CACHE_DIR",
     "UV_PYTHON_INSTALL_DIR",
     *NETWORK,
+    *SYSTEM,
+    *(("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP") if WINDOWS else ()),
 )
+
+
+def sh_command(script: Path) -> list[str]:
+    """How to start a shell script. Windows cannot start one itself, so there
+    it goes to the `sh` that comes with Git for Windows."""
+    if not WINDOWS:
+        return [str(script)]
+    return [shutil.which("sh") or "sh", script.as_posix()]
 
 
 def inherited(names: Sequence[str]) -> dict[str, str]:
@@ -75,6 +103,13 @@ def _descendants(pid: int) -> list[int]:
 
 
 def _stop(proc: subprocess.Popen[bytes]) -> None:
+    if WINDOWS:
+        with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=30,
+            )
     below = _descendants(proc.pid)
     proc.kill()
     for pid in below:
@@ -109,9 +144,13 @@ def run(
                 tuple(argv), str(cwd), code, texts[0], texts[1] + note, timed_out
             )
 
+        # Windows looks a program up on the gate's own PATH, not on this one.
+        program = (
+            shutil.which(argv[0], path=env.get("PATH")) if WINDOWS else None
+        ) or argv[0]
         try:
             proc = subprocess.Popen(
-                list(argv),
+                [program, *argv[1:]],
                 cwd=cwd,
                 env=dict(env),
                 stdin=subprocess.DEVNULL,
