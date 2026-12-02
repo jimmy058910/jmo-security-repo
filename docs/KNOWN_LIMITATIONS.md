@@ -848,6 +848,175 @@ gh issue list --repo jimmy058910/jmo-security-repo --state open --label user-rea
 
 ---
 
+## Defects shipping in v2.0.0
+
+Like the section above, this one lists open defects that you can hit and that are hard
+to make sense of without knowing the cause. Their fixes are planned for after v2.0.0, so
+they will be in it unless one is fixed sooner. Each entry links to the issue that will
+close it. Each was checked on 2026-12-01 on Linux, with the
+code that v2.0.0 was being built from at the time.
+
+One more defect of this kind is above: a folder under `vendor/`, `node_modules/`,
+`venv/` or `.venv/` inside a git repository gives opengrep 0 files to read
+([opengrep also skips tests, build output and vendored code](#opengrep-also-skips-tests-build-output-and-vendored-code)).
+[#1729](https://github.com/jimmy058910/jmo-security-repo/issues/1729) tracks it.
+
+### Trivy stops after five minutes, whatever JMo's timeout is
+
+Trivy has a time limit of its own, 5 minutes by default, and JMo does not change it. The
+`timeout` settings in `jmo.yml`, `per_tool.trivy.timeout` included, only set how long
+JMo waits for Trivy. They do not give Trivy more time. So a Trivy run that needs more
+than 5 minutes fails. Its row reads `failed:no output`, not `timed out`, and its
+findings are missing from the scan.
+
+With `per_tool.trivy.timeout: 900`, JMo's command for Trivy had no `--timeout` in it, so
+Trivy's default applied. `trivy fs --help` gives that default as `5m0s` (Trivy 0.74.0). To
+see the failure without a long scan, Trivy's limit was set to 1 ms through
+`per_tool.trivy.flags`. The row then read `failed:no output`, and Trivy's error said
+`context deadline exceeded`. The same scan without that flag ran. The issue measured the
+5-minute limit itself, at 300.1 seconds.
+
+**What to do:** give Trivy more time than JMo, so that JMo's limit comes first and the
+row says `timed out`:
+
+```yaml
+per_tool:
+  trivy:
+    timeout: 900          # JMo's limit, in seconds
+    flags:
+      - --no-progress     # keep any flags you already have
+      - --timeout
+      - 16m               # Trivy's own limit, longer than JMo's
+```
+
+With these settings, Trivy got the new limit and JMo logged no warning about it. To
+check which limit comes first without a long scan, JMo's was set to 1 and to 2 seconds,
+with Trivy's at 16 minutes. The row read `failed:timed out` each time. Only repository
+scans were checked. Tracked in
+[#1727](https://github.com/jimmy058910/jmo-security-repo/issues/1727).
+
+### In Docker mode, the wizard shows defaults that the scan does not use
+
+`jmo wizard` shows the thread and timeout defaults from the `jmo.yml` in the folder where
+you start it. In Docker mode, it does not pass that file to the container. If you keep the
+defaults, it does not pass their values either. The container reads `jmo.yml` from
+`/scan` instead:
+
+- **A repository, or a folder of repositories:** the wizard mounts your folder at `/scan`.
+  So the container reads the `jmo.yml` at the top of that folder. If there is none, JMo's
+  built-in defaults apply, with no `per_tool` settings.
+- **Any other target, a TSV file of repositories included:** the container reads the
+  `jmo.yml` in the image.
+
+So unless the file beside the wizard is also the one at `/scan`, the scan uses none of
+its settings, `per_tool` included.
+
+Beside a `jmo.yml` with `threads: 3` and `timeout: 123`, the code behind the wizard's
+defaults gives 3 and 123. The Docker command it wrote for a repository had no
+`--threads`, `--timeout` or `--config` in it. With 3 and 123 set in the wizard's
+configuration, the command had `--threads 3 --timeout 123`. The code of the wizard's
+prompts stores a number you type there, even when it is the default. No container was
+run, and the prompts were not used in a terminal. What the container reads comes from
+the command and the `Dockerfile`.
+
+**What to do:** answer yes to "Customize advanced settings?" and type the thread and
+timeout values. They are then added to the command. The wizard changes a thread count
+above twice your number of CPU cores, or a timeout under 60 seconds, to that limit. For
+any other setting, put a `jmo.yml` at the top of the repository, or the folder of
+repositories, that you scan. Or run the wizard without Docker. Tracked in
+[#1738](https://github.com/jimmy058910/jmo-security-repo/issues/1738).
+
+### The wizard does not offer your own policies
+
+The wizard's policy step lists only the five built-in policies. A policy of your own in
+`~/.jmo/policies` is not in that list, although `jmo policy list` shows it. There is one
+exception. If your policy has the same name as a built-in one and you choose that name,
+the wizard uses yours.
+
+With two policies in `~/.jmo/policies`, the wizard's list had neither of them, and `jmo
+policy list` showed both. A `zero-secrets` policy there that always fails made the
+wizard's `zero-secrets` fail. Without it, the built-in one passed.
+
+**What to do:** after the scan, run your policy on its results:
+
+```bash
+jmo report results --policy my-policy
+```
+
+Tracked in [#1740](https://github.com/jimmy058910/jmo-security-repo/issues/1740).
+
+### When OPA cannot evaluate a policy, JMo does not say why
+
+If OPA cannot evaluate a policy, for example because the policy has a syntax error, JMo's
+message stops at `Policy evaluation error:` and gives no reason.
+
+This was measured with OPA 1.23.0 and a policy with a syntax error. When the policy was
+enforced, `jmo report` exited 2, so it did not pass. `jmo policy test` gave the same
+message and exited 1, which is also its exit code for a policy that failed.
+
+It has been decided that `jmo policy test` will exit 2 in this case, because no verdict was
+reached. That change is planned for after v2.0.0.
+
+**What to do:** run `jmo policy validate NAME`. For the policy with the syntax error, it
+showed OPA's own message, with the file and the line. Tracked in
+[#1780](https://github.com/jimmy058910/jmo-security-repo/issues/1780).
+
+### A PCI DSS requirement can be shown with another requirement's wording
+
+JMo tags findings with framework references as a guide, and they are not a compliance
+assessment. One of them is wrong. Every hard-coded secret finding (CWE-798) is tagged with
+PCI DSS requirement 8.2.1, described as "User identity is verified before modifying
+authentication credentials". According to the issue, those are the words of requirement
+8.3.3 in PCI DSS 4.0, and 8.2.1 is about unique user IDs. The issue checked secondary
+sources, not the standard itself. JMo also names the standard as PCI DSS 4.0. The PCI
+Security Standards Council's current version is v4.0.1, from June 2024, and it retired v4.0
+on 31 December 2024.
+
+A Gitleaks finding for a GitHub token was tagged with 8.3.2 and 8.2.1, and 8.2.1 had the
+description above, in `findings.json` and in `PCI_DSS_COMPLIANCE.md`. No one has checked the wording against the
+PCI Security Standards Council's own document.
+
+**What to do:** treat JMo's framework tags as a pointer. Before you rely on a requirement,
+check its number and its words in the standard. Tracked in
+[#1572](https://github.com/jimmy058910/jmo-security-repo/issues/1572).
+
+### A scanner that is not installed is recorded as failed, even with nothing to read
+
+When a scanner is not installed, a scan records it as `failed:not installed`, and says that its
+findings are missing. It does that even if the target has nothing for that scanner to read.
+[What a scan records](TOOLS.md#what-a-scan-records) says that such a tool is skipped. So a
+scan of a project with no lockfile says that OSV-Scanner's findings are missing, though there
+was nothing for it to find.
+
+A default scan of a project with one JavaScript file and a `package.json` ran with no scanner
+installed. Every missing scanner was `failed:not installed`, including Hadolint, ShellCheck,
+zizmor and Checkov, which had nothing to read there.
+
+**What to do:** read `failed:not installed` as "not installed", and check whether the target
+has anything that the scanner reads ([when each tool runs](TOOLS.md#when-each-tool-runs)). To
+leave a scanner out, pass `--skip-tools NAME`, and it has no row at all.
+`--allow-missing-tools` records every missing scanner as `skipped:not installed` instead.
+Tracked in [#1809](https://github.com/jimmy058910/jmo-security-repo/issues/1809).
+
+### Ctrl-C at the resume or email question does not stop a scan
+
+`jmo scan` can ask two questions before it scans: whether to resume a scan that was stopped,
+and, the first time it runs, for an email address. Ctrl-C at either question does not stop
+the command, and the scan runs. At the resume question, it also deletes the saved scan, so
+everything is scanned again. Once the scan has started, Ctrl-C works as expected: the scan
+stops, exits 130 and keeps its checkpoint.
+
+The issue measured this on a real terminal on 2026-11-28. Ctrl-C at either question gave
+exit 0. On 2026-12-01, the code still handled Ctrl-C at both questions as it handles no
+input. Whether `jmo ci` does the same was not checked.
+
+**What to do:** to stop before the scan, answer the question, then press Ctrl-C once the scan
+has started. To avoid the resume question, pass `--resume` to continue the saved scan, or
+`--no-resume` to start again. Tracked in
+[#1759](https://github.com/jimmy058910/jmo-security-repo/issues/1759).
+
+---
+
 ## Reporting something not listed here
 
 Open an issue with the `bug` label. If it is a limitation rather than a defect —
