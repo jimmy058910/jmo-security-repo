@@ -954,9 +954,31 @@ This was measured with OPA 1.23.0 and a policy with a syntax error. When the pol
 enforced, `jmo report` exited 2, so it did not pass. `jmo policy test` gave the same
 message and exited 1, which is also its exit code for a policy that failed.
 
+It has been decided that `jmo policy test` will exit 2 in this case, because no verdict was
+reached. That change is planned for after v2.0.0.
+
 **What to do:** run `jmo policy validate NAME`. For the policy with the syntax error, it
 showed OPA's own message, with the file and the line. Tracked in
 [#1780](https://github.com/jimmy058910/jmo-security-repo/issues/1780).
+
+### A PCI DSS requirement can be shown with another requirement's wording
+
+JMo tags findings with framework references as a guide, and they are not a compliance
+assessment. One of them is wrong. Every hard-coded secret finding (CWE-798) is tagged with
+PCI DSS requirement 8.2.1, described as "User identity is verified before modifying
+authentication credentials". According to the issue, those are the words of requirement
+8.3.3 in PCI DSS 4.0, and 8.2.1 is about unique user IDs. The issue checked secondary
+sources, not the standard itself. JMo also names the standard as PCI DSS 4.0. The PCI
+Security Standards Council's current version is v4.0.1, from June 2024, and it retired v4.0
+on 31 December 2024.
+
+A Gitleaks finding for a GitHub token was tagged with 8.3.2 and 8.2.1, and 8.2.1 had the
+description above, in `findings.json` and in `PCI_DSS_COMPLIANCE.md`. No one has checked the wording against the
+PCI Security Standards Council's own document.
+
+**What to do:** treat JMo's framework tags as a pointer. Before you rely on a requirement,
+check its number and its words in the standard. Tracked in
+[#1572](https://github.com/jimmy058910/jmo-security-repo/issues/1572).
 
 ---
 
