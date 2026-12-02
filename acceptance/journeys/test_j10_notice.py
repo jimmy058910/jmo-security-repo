@@ -1,14 +1,13 @@
 """J10.notice: what carries JMo's compliance tags says that they are a reference.
 
-JMo tags each finding with six frameworks, and README.md lists them. It was
-decided on 2026-12-01 that each place that shows those tags says in plain words
-that they are a reference, and not an official assessment or certification. In
-the decision's words: "it just needs to be known that it's not official, or is a
-reference, helper". No issue is filed yet.
+JMo tags each finding with six frameworks, and README.md lists them. Issue #1814
+says what the owner decided, in his words: "the tags stay as a reference, and it
+must be clear they are not an official assessment".
 
-The places are README.md's sections that name compliance frameworks, and each
-report a scan writes for people (Markdown or HTML) that names a framework: on
-dev, the compliance summary, the PCI DSS report and the dashboard. JSON, YAML
+Where that must be clear is still being confirmed. This row checks README.md's
+sections that name compliance frameworks, and each report a scan writes for people
+(Markdown or HTML) that names a framework: on dev, the compliance summary, the PCI
+DSS report and the dashboard. JSON, YAML
 and SARIF are data, and are not judged. The scan is of Vibeproof's vulnerable
 project, so the reports have findings in them.
 

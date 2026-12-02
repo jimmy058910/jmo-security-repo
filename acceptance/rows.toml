@@ -102,16 +102,14 @@ id = "J10"
 promise = "With no jmo.yml, JSON, SARIF and the dashboard are all written and valid"
 where = "local"
 expected_source = "README.md, Output Formats, and docs/USER_GUIDE.md: SARIF is on by default. Each finding is checked against docs/schemas/common_finding.v1.json, whose content the gate pins, and the SARIF against the SARIF 2.1.0 schema OASIS published. The SARIF holds the same findings as findings.json"
-issues = []
+issues = [1813]
 
-# This row's issue is not filed. Its draft is D7 in the software factory's
-# wp2/issue-drafts.md. When it is filed, put its number in `issues`.
 [[row]]
 id = "J10.notice"
 promise = "What shows JMo's compliance tags says that they are a reference, not an official assessment"
 where = "local"
-expected_source = "The decision of 2026-12-01: README.md's sections that name compliance frameworks, and each report for people that a scan writes and that names one, say in plain words that the tags are a reference and not an official assessment or certification"
-issues = []
+expected_source = "Issue #1814, and the owner's words: the tags stay as a reference, and it must be clear they are not an official assessment. This row checks README.md's sections that name compliance frameworks, and each report for people that a scan writes and that names one"
+issues = [1814]
 
 [[row]]
 id = "J11"
@@ -226,11 +224,6 @@ where = "windows"
 expected_source = "The v2.0.0 design spec, sections 11 and 12: with uv already there, README.md's install command and one scan. A scan is finished when it exits 0, writes what README.md says to open, and no scanner failed: each one README.md promises either ran, or had nothing to read and was skipped (docs/TOOLS.md, What a scan records)"
 issues = [1712]
 
-# One more issue belongs here: the rejected commands that no open issue covers.
-# Its draft is D3, D5 or D6 in the software factory's wp2/issue-drafts.md. When
-# it is filed, add its number to `issues`, and put it in place of "no-issue" in
-# journeys/test_j16_guides.py.
-
 [[row]]
 id = "J15.1697"
 promise = "jmo wizard --yes --auto-fix asks nothing and installs every tool"
@@ -264,7 +257,7 @@ id = "J16.a"
 promise = "Every jmo command in the user guides is accepted by the installed jmo"
 where = "local"
 expected_source = "The fenced commands in README.md, QUICKSTART.md and docs/, at the candidate commit, without plans, internal documents and the release guide. Accepted means that the installed jmo parses the arguments. Nothing is run"
-issues = [1050, 1638, 1790, 1795]
+issues = [1050, 1638, 1790, 1795, 1810]
 
 [[row]]
 id = "J16.b"
@@ -280,15 +273,12 @@ where = "local"
 expected_source = "docs/HISTORY_GUIDE.md, Decryption on retrieval, and issue #1800: where the guide says findings are decrypted, its commands return, with the key, the text that a scan without encryption stores"
 issues = [1800]
 
-# This row's issue is not filed. Its draft is D4 in the software factory's
-# wp2/issue-drafts.md. When it is filed, put its number in `issues`. The id stays
-# as it is, because the signature starts with it.
 [[row]]
 id = "J16.d"
 promise = "jmo scan --encrypt-findings exits 2 before it starts when it cannot encrypt"
 where = "local"
-expected_source = "docs/CLI_REFERENCE.md, --encrypt-findings, and the decision of 2026-12-01: with no JMO_ENCRYPTION_KEY, or no cryptography package, the scan exits 2 before it starts. So it writes nothing, and an error names what is missing. With both, it stores the findings, and not in plain text"
-issues = []
+expected_source = "docs/CLI_REFERENCE.md, --encrypt-findings, and issue #1811 with its decision of 2026-12-01: with no JMO_ENCRYPTION_KEY, or no cryptography package, jmo scan and jmo ci exit 2 before they start. So it writes nothing, and an error names what is missing. With both, it stores the findings, and not in plain text"
+issues = [1811]
 
 [[row]]
 id = "J17"

@@ -178,21 +178,10 @@ order. Where the contract leaves a value open:
 - **`issues`** is the row's fixed list from rows.toml. A row can be red for a
   reason that none of those issues describe. An issue that is about one promise is
   a row of its own, such as J12.1772, so fixing one closes no other. J16.a is the
-  exception: it has four issues, because one check covers them all. J03 and J03.1696
+  exception: it has five issues, because one check covers them all. J03 and J03.1696
   share #1696.
-- **A row with no issue yet says so in a comment in rows.toml**: J10.notice, J16.d,
-  and J16.a for the commands that no issue covers. J18 has no issue, because it passes. When one is filed, put its number in
-  `issues`, and for J16.a also in place of `"no-issue"` in
-  `journeys/test_j16_guides.py`. Do not change a row's id: its signature starts
-  with it.
-
-`evidence/<row>/problems.json` lists each problem's key, text and details. Each
-command's arguments, output and exit code are beside it.
-
-## Expected results
-
-They come from JMo's documents or from upstream, and never from JMo's output.
-
+- **J18 has no issue**, because it passes. Do not change a row's id when an issue
+  is filed: its signature starts with it.
 - [answer_keys.json](answer_keys.json) pins Vibeproof's two projects and zizmor's
   snapshots, by commit and by each file's sha256. Each file is hashed as it is
   used, and journeys work on copies. The pins are the gate's own, so the code under
@@ -239,8 +228,9 @@ They come from JMo's documents or from upstream, and never from JMo's output.
 - **J16.d follows another decision of that day:** with no `JMO_ENCRYPTION_KEY`, or
   no `cryptography`, `jmo scan --encrypt-findings` and `jmo ci --encrypt-findings`
   exit 2 before they start. So the row also checks that nothing was written.
-- **J10.notice follows one more:** what shows JMo's compliance tags says that they
-  are a reference, and not an official assessment or certification.
+- **J10.notice follows the owner's words on #1814:** "the tags stay as a reference,
+  and it must be clear they are not an official assessment". Where it must be
+  clear is still being confirmed, so its list of places is the row's own.
 - **J18 compares JMo with Gitleaks and TruffleHog themselves.** Each is run on a
   repository whose second of four commits added a made-up token, and whose third
   removed it. Its own output must name the second, or the row is `blocked`. JMo

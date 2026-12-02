@@ -1,10 +1,10 @@
 row = "J16.a"
-problem = "rejected-no-issue"
+problem = "rejected-1810"
 leaves = [
   "rejected-1638",
   "rejected-1795",
   "rejected-1050",
-  "rejected-no-issue",
+  "rejected-1810",
 ]
 breaks = "A partial fix of J16.a: each command that #1790 covers is accepted, and the other rejected commands stay"
 

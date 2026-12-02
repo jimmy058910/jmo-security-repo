@@ -112,14 +112,14 @@ def test_plans_and_internal_documents_are_not_guides(tmp_path: Path) -> None:
 
 
 def test_each_group_of_rejected_commands_is_one_that_the_row_has() -> None:
-    """The last group has no issue yet, so it takes what no other one does."""
+    """The last group takes what no other one does."""
     from jmo_gate.scorecard import load_rows
 
     j16 = journey("test_j16_guides")
     (row,) = [row for row in load_rows() if row.id == "J16.a"]
     groups = {issue for issue, _ in j16.COVERS}
-    assert groups - {j16.NOT_FILED} == set(map(str, row.issues))
-    assert j16.COVERS[-1][0] == j16.NOT_FILED
+    assert groups == set(map(str, row.issues))
+    assert j16.COVERS[-1][0] == "1810"
 
 
 def test_j16_a_is_judged_only_when_every_command_was() -> None:

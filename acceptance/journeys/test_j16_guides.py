@@ -36,8 +36,7 @@ from jmo_gate.product import Run
 from jmo_gate.record import Blocked, RowRecord
 
 # Which issue covers a rejected command. The first that matches is the one. The
-# last has no issue yet. When it is filed, put its number here and in rows.toml.
-NOT_FILED = "no-issue"
+# last, #1810, is for the commands that no other issue covers.
 COVERS: tuple[tuple[str, Callable[[Found], bool]], ...] = (
     ("1790", lambda c: c.file == "docs/examples/custom-policy-examples.md"),
     ("1638", lambda c: c.file == "docs/examples/ci-cd-trends.md"),
@@ -59,7 +58,7 @@ COVERS: tuple[tuple[str, Callable[[Found], bool]], ...] = (
             and bool({"--attest", "--sign", "--iac", "--k8s"} & set(c.argv))
         ),
     ),
-    (NOT_FILED, lambda c: True),
+    ("1810", lambda c: True),
 )
 # Asked first, with what each must get. The first two are harmless if `jmo` should
 # run them. The third is only asked when both were parsed, and there `scan` has an
@@ -176,7 +175,6 @@ def test_every_documented_command_is_accepted(
     order = list(dict.fromkeys(issue for issue, _ in COVERS))
     for issue in sorted(groups, key=order.index):
         rejected = groups[issue]
-        name = "no open issue" if issue == NOT_FILED else f"#{issue}"
         row.keep(f"rejected-{issue}.txt", "".join(f"{text}\n" for _, text in rejected))
         listed = "; ".join(
             f"{c.file}:{c.line} `{shlex.join(['jmo', *c.argv])}`" for c, _ in rejected
@@ -184,6 +182,6 @@ def test_every_documented_command_is_accepted(
         row.problem(
             f"rejected-{issue}",
             f"{len(rejected)} of the {total} rejected commands (of {len(found)}) "
-            f"have {name}: {listed}",
+            f"have #{issue}: {listed}",
             detail=sorted([c.file, *c.argv] for c, _ in rejected),
         )
