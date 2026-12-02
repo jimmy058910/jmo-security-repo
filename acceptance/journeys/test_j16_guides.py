@@ -34,6 +34,11 @@ from jmo_gate.product import Run
 from jmo_gate.record import RowRecord
 
 APP = b"export const answer = 42;\n"
+# One finding for jmo-native, so that a history that keeps findings has some.
+FLAGGED = (
+    b'import OpenAI from "openai";\n'
+    b"export const client = new OpenAI({ dangerouslyAllowBrowser: true });\n"
+)
 
 
 def accepted(judged: Judged, issue: str, *words: str) -> bool:
@@ -62,10 +67,10 @@ def judged_for(run: Run, row: RowRecord, folder: Path, issue: str) -> Judged:
 
 
 def scans(folder: Path, jmo: Callable[..., Command], count: int) -> Path:
-    """A history database that holds `count` scans."""
+    """A history database that holds `count` scans, each with a finding."""
     project = folder / "project"
     project.mkdir(exist_ok=True)
-    (project / "app.ts").write_bytes(APP)
+    (project / "app.ts").write_bytes(FLAGGED)
     database = folder / "history.db"
     for number in range(count):
         jmo(

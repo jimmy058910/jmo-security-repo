@@ -447,11 +447,29 @@ def test_j13_1341_compares_the_images_label_with_the_jmo_in_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     plan = {"fails": [], "label": label, "inside": "9.9.9"}
-    row, _, done = judge_with_docker(
+    row, calls, done = judge_with_docker(
         "J13.1341", plan, exported, fake_repo, tmp_path, monkeypatch
     )
     assert row["status"] == status, (row["reason"], done.stderr)
     assert ("version-label" in row["signature"]) == (status == "fail")
+    assert not [c for c in calls if c[0] == "build" and "--build-arg" in c]
+
+
+def test_j13_1341_gives_its_build_argument_the_version_only_when_set(
+    exported: Path, fake_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decided: a plain build. The row's one setting changes only that."""
+    rows = exported / "rows.toml"
+    text = rows.read_text(encoding="utf-8")
+    assert text.count('build_arg = ""') == 1
+    rows.write_text(text.replace('build_arg = ""', 'build_arg = "JMO_VERSION"'))
+    plan = {"fails": [], "label": "9.9.9", "inside": "9.9.9"}
+    row, calls, done = judge_with_docker(
+        "J13.1341", plan, exported, fake_repo, tmp_path, monkeypatch
+    )
+    assert row["status"] == "pass", (row["reason"], done.stderr)
+    (build,) = [c for c in calls if c[0] == "build"]
+    assert build[3:5] == ["--build-arg", "JMO_VERSION=9.9.9"]
 
 
 @pytest.mark.parametrize(

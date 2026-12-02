@@ -224,6 +224,7 @@ order. Where the contract leaves a value open:
   is tried: `jmo report --fail-on-policy-violation` must exit 1 on a failing policy
   (#1790), `jmo history prune --keep-scans 1` must leave one of three scans, and
   `jmo history export FILE --include-findings` must write the findings (#1795).
+  `jmo scan --attest` must write an attestation (#1050).
 - **[guides.toml](guides.toml) keeps the guides in reach.** It pins, for each guide
   as dev had it at `bf0d90a4`, its commands, its syntax summaries, how many of its
   commands were wrong, and the issues that had commands in it. A row has a problem
@@ -493,8 +494,10 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   and the version that versions.yaml pins.
 - **J16.c finds a statement that the findings stay encrypted by its words**, such as
   "still encrypted" or "do not decrypt", in a sentence that names the history
-  commands. One in other words is missed, and the row stays red. It does not judge
-  what `jmo` says with a wrong key, only that it does not crash.
+  commands. One in other words is missed, and the row stays red. A guide that
+  rewords a claim and also says, say, that findings are "not decrypted without the
+  key" would pass. It does not judge what `jmo` says with a wrong key, only that it
+  does not crash.
 - **The J15 rows never use a terminal.** Nothing judges whether the wizard waits
   for an answer in one (#1697), uses `--policy` when it asks its questions
   (#1775), or counts old findings after Ctrl-C (#1760).
@@ -503,7 +506,8 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
 - **J12.1776 runs the cron line twice** from the home folder: with the `PATH` that a
   user has, for the policy's verdict, and as cron does, with `PATH=/usr/bin:/bin`,
   `SHELL=/bin/sh` and the variables the crontab sets, with `jmo` in
-  `~/.local/bin` as README.md's install puts it. It does not run cron. The wizard's
+  `~/.local/bin` as README.md's install puts it. The second run must exit as the
+  first does. It does not run cron. The wizard's
   GitHub workflow has no `docker run`, so it is not judged.
 - **J12.1791 wants only a warning for `version`.** The issue does not say that JMo
   must stop.

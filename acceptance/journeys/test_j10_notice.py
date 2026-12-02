@@ -61,6 +61,13 @@ OUTPUTS = (
     "findings.yaml",
     "policy_results.json",
 )
+# The data files that carry the tags, and are judged where their readers look.
+DATA_FILES = (
+    "attack-navigator.json",
+    "findings.json",
+    "findings.yaml",
+    "policy_results.json",
+)
 # The passages of the decision: where each is, and how it reads today.
 PASSAGES = {
     "dashboard-legend": (
@@ -90,16 +97,35 @@ def says(text: str) -> bool:
     return SENTENCE in plain(text)
 
 
+def headings(text: str) -> list[int]:
+    """Where each Markdown heading starts. A `#` line inside a fenced block is a
+    shell comment, and not a heading."""
+    found, fence, at = [], "", 0
+    for line in text.splitlines(keepends=True):
+        mark = re.match(r"\s*(```|~~~)", line)
+        if mark:
+            fence = "" if fence == mark.group(1) else fence or mark.group(1)
+        elif not fence and re.match(r"#{1,6} ", line):
+            found.append(at)
+        at += len(line)
+    return found
+
+
 def readme_sections(readme: str) -> list[str]:
     """The headings of README.md's sections that name two frameworks or more,
     and do not have the sentence."""
-    starts = [m.start() for m in re.finditer(r"(?m)^#{1,6} ", readme)] + [len(readme)]
+    starts = [*headings(readme), len(readme)]
     sections = [readme[a:b] for a, b in zip([0, *starts], starts, strict=False)]
     return [
         (section.splitlines() or [""])[0].strip()
         for section in sections
         if len(set(FRAMEWORKS.findall(section))) >= 2 and not says(section)
     ]
+
+
+def mapping(node: Any) -> dict[str, Any]:
+    """A JSON or YAML object, or an empty one if it is something else."""
+    return node if isinstance(node, dict) else {}
 
 
 def strings(node: Any) -> list[str]:
@@ -152,6 +178,8 @@ def test_each_place_that_shows_the_tags_says_what_they_are(
             row.problem(f"{name}-missing", f"`jmo report` did not write {name}")
     for name in written:
         path = summaries / name
+        if not path.is_file():
+            continue
         text, _ = decode(path.read_bytes())
         if name in OUTPUTS or (
             path.suffix in (".md", ".html") and FRAMEWORKS.search(text)
@@ -166,14 +194,18 @@ def test_each_place_that_shows_the_tags_says_what_they_are(
             if (name in OUTPUTS or FRAMEWORKS.search(text)) and not says(text):
                 lacks(name)
             continue
+        if name not in DATA_FILES:
+            continue
         with row.reading(name):
             loaded = (
                 yaml.safe_load(text) if path.suffix == ".yaml" else json.loads(text)
             )
+        loaded = mapping(loaded)
         if name == "findings.json":
+            listed = loaded.get("findings")
             tagged = [
                 one
-                for one in (loaded.get("findings") or [])
+                for one in (listed if isinstance(listed, list) else [])
                 if isinstance(one, dict) and one.get("compliance")
             ]
             if not tagged:

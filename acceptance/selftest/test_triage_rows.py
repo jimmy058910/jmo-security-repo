@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from conftest import ACCEPTANCE, git
@@ -191,6 +191,23 @@ def test_a_fix_that_takes_commands_out_of_reach_is_a_problem(tmp_path: Path) -> 
     assert keys({"docs/A.md": [10, 0]}, ["docs/A.md"]) == {"not-utf8"}
 
 
+def test_too_few_commands_is_a_problem_of_each_row(tmp_path: Path) -> None:
+    """An extractor that finds almost nothing would make every row green."""
+    j16 = journey("test_j16_guides")
+    few = [Found("README.md", n, ("scan", "--repo", ".")) for n in range(3)]
+    run = SimpleNamespace(
+        documented={"result": documented.Judged(found=few, accepted=few)},
+        inputs=SimpleNamespace(guides={}),
+    )
+    row = RowRecord("J16.1810", tmp_path / "evidence", tmp_path)
+    j16.judged_for(run, row, tmp_path, "1810")
+    assert [problem.key for problem in row.problems] == ["few-commands"]
+    run.documented["result"].found = few * (documented.ENOUGH // 3 + 1)
+    row = RowRecord("J16.1810", tmp_path / "evidence2", tmp_path)
+    j16.judged_for(run, row, tmp_path, "1810")
+    assert row.problems == []
+
+
 def test_a_guide_that_is_not_utf8_is_still_read() -> None:
     from jmo_gate.guides import decode, read_all
 
@@ -214,6 +231,15 @@ def test_only_the_decisions_sentence_is_a_notice() -> None:
         f"pip install\n\n## Frameworks\n\nOWASP, NIST and CIS.\n\n{j10.SENTENCE}\n"
     )
     assert j10.readme_sections(readme) == ["## Key Features"]
+
+
+def test_a_shell_comment_in_a_fence_is_not_a_heading() -> None:
+    j10 = journey("test_j10_notice")
+    readme = (
+        "## Install\n\n```bash\n# OWASP and CWE, in a comment\njmo scan\n```\n"
+        "OWASP and NIST tags.\n\n## Usage\n\nrun it\n"
+    )
+    assert j10.readme_sections(readme) == ["## Install"]
 
 
 def test_the_dashboards_data_is_not_where_a_reader_sees_the_notice() -> None:

@@ -11,8 +11,9 @@ Issue #1776 found two ways to start a scan that lose them:
           It must also start where cron starts it: from the home folder, with
           PATH=/usr/bin:/bin and SHELL=/bin/sh, and any variable that the crontab
           sets. README.md's install puts `jmo` in ~/.local/bin, and so does this
-          row. Measured on 2026-12-01: the line calls plain `jmo`, and cron's
-          shell says `jmo: not found`, exit 127
+          row. It must exit there as it does with the user's PATH. Measured on
+          2026-12-01: the line calls plain `jmo`, and cron's shell says `jmo: not
+          found`, exit 127
   docker  the wizard's `docker run` has no JMO_POLICY_* variable, so one that the
           user set does not reach the scan. It must pass each of them by name
           (`-e NAME`), without its value, as #1776 asks. The command that the
@@ -154,11 +155,15 @@ def test_every_way_to_scan_uses_the_same_policy_settings(
             if found and not text.lstrip().startswith("#"):
                 env[found.group(1)] = found.group(2).strip("\"'")
         as_cron = row.run(["/bin/sh", "-c", line], cwd=bench.home, env=env)
-        if as_cron.exit_code == 127 or "not found" in as_cron.stderr:
+        # Cron's environment must not change the answer that the user's gives.
+        if as_cron.exit_code != scheduled.exit_code:
+            said = (as_cron.stderr.strip().splitlines() or ["nothing"])[-1][:120]
             row.problem(
                 "cron-not-started",
-                "the scheduled scan does not start where cron runs it, with "
-                f"PATH={env['PATH']}: {as_cron.stderr.strip()[:120]}",
+                f"where cron runs it, with PATH={env['PATH']}, the scheduled scan "
+                f"exits {as_cron.exit_code}, and with the user's PATH "
+                f"{scheduled.exit_code}: {said}",
+                detail={"cron": as_cron.exit_code, "user": scheduled.exit_code},
                 command=as_cron,
             )
 
