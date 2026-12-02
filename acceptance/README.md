@@ -146,7 +146,7 @@ runs with a scratch home, so the real `~/.jmo` is never read or written.
 
 A full run of the local rows took about five minutes on the host it was written on,
 with warm caches. J17 took about two of them. Two rows wait for JMo's own time
-limits: J11.1792 for about 40 s, and J12.1791 for about 35 s.
+limits: J11.1792 for about 80 s, and J12.1791 for about 35 s.
 
 ## The scorecard
 
@@ -512,7 +512,8 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
 - **J12.1776 runs the cron line twice** from the home folder: with the `PATH` that a
   user has, for the policy's verdict, and as cron does, with `PATH=/usr/bin:/bin`,
   `SHELL=/bin/sh` and the variables the crontab sets, with `jmo` in
-  `~/.local/bin` as README.md's install puts it. The second run must exit as the
+  `~/.local/bin` as README.md's install puts it. Those two folders are the gate's
+  view of them, as everywhere, without JMo's tools, `crontab` and `docker`. The second run must exit as the
   first does. It does not run cron. The wizard's
   GitHub workflow has no `docker run`, so it is not judged.
 - **J12.1791 wants only a warning for `version`.** The issue does not say that JMo

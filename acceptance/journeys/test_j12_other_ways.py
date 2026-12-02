@@ -10,7 +10,8 @@ Issue #1776 found two ways to start a scan that lose them:
           project. How the line does that is up to JMo.
           It must also start where cron starts it: from the home folder, with
           PATH=/usr/bin:/bin and SHELL=/bin/sh, and any variable that the crontab
-          sets. README.md's install puts `jmo` in ~/.local/bin, and so does this
+          sets. Those two folders are the gate's view of them, as for every row,
+          without the tools that JMo installs, `crontab` and `docker`. README.md's install puts `jmo` in ~/.local/bin, and so does this
           row. It must exit there as it does with the user's PATH. Measured on
           2026-12-01: the line calls plain `jmo`, and cron's shell says `jmo: not
           found`, exit 127
@@ -144,11 +145,13 @@ def test_every_way_to_scan_uses_the_same_policy_settings(
         installed_here = bench.home / ".local" / "bin" / "jmo"
         installed_here.parent.mkdir(parents=True, exist_ok=True)
         installed_here.symlink_to(run.bin / "jmo")
+        # Cron's PATH, as the gate's view of those folders: without the tools
+        # that JMo installs, `crontab` and `docker`, as every row has it.
         env = {
             "HOME": str(bench.home),
             "LOGNAME": "gate",
             "SHELL": "/bin/sh",
-            "PATH": CRON_PATH,
+            "PATH": run.host_path,
         }
         for text in lines:  # cron takes a value as it is written
             found = ASSIGNMENT.match(text)
@@ -160,7 +163,7 @@ def test_every_way_to_scan_uses_the_same_policy_settings(
             said = (as_cron.stderr.strip().splitlines() or ["nothing"])[-1][:120]
             row.problem(
                 "cron-not-started",
-                f"where cron runs it, with PATH={env['PATH']}, the scheduled scan "
+                f"where cron runs it, with PATH={CRON_PATH}, the scheduled scan "
                 f"exits {as_cron.exit_code}, and with the user's PATH "
                 f"{scheduled.exit_code}: {said}",
                 detail={"cron": as_cron.exit_code, "user": scheduled.exit_code},
