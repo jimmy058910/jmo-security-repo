@@ -727,6 +727,28 @@ All notable changes to JMo Security will be documented in this file.
   not used: a `fail_on_violation` under `opa:` still enforces nothing. Other keys under
   `opa:`, such as `binary`, `version` and `timeout`, are still accepted. **Behaviour
   change:** a `policy:` section with any other key is refused, whatever its value.
+- **A config file JMo cannot use no longer turns the policy gate off (#1774).** With
+  `--config absent.yml` (or `--config=absent.yml`), with `--config ''`, or with a
+  `jmo.yml` that held a list or was a link to a file that is not there, JMo used its
+  defaults, in which no policy is enforced, so `jmo report` exited 0 on a policy that
+  failed. A `jmo.yml` that could not be read stopped `jmo report` and `jmo scan` with a
+  `PermissionError` traceback. `jmo scan`, `jmo ci` and `jmo report` now exit 2 before
+  they scan or report, with an error that names the file, or `--config` when it names
+  none. This applies to a file named with `--config` that does not exist or is in a folder
+  JMo cannot search; to a config file that cannot be read or is a link to nothing, named
+  or not; and to one whose top level is a list or a single value, such as a string or a
+  number, where JMo expects a mapping of settings. An empty list, `0`, `false` and `''`
+  still read as no settings, as an empty file does. Without `--config`, a `jmo.yml` that
+  is not there, an empty one, and one in a folder JMo cannot search still mean the
+  defaults. Other commands that read `jmo.yml`, such as the wizard, still warn about a
+  list and use the defaults. (`jmo ci --strict-versions` without `--tools` reads the file
+  for its tool list before this check, so an unreadable `jmo.yml` still stops it with a
+  traceback, and a missing named file gives it the default tool list, whose version check
+  can exit 1 first.) `make report`, `make profile` and `make capture-screenshot` passed
+  `--config jmo.yml` themselves; they now pass `--config` only when `CONFIG` is set, with
+  its value kept whole, so without it they still use `jmo.yml` when there is one and the
+  defaults when there is none. **Behaviour change:** a file named with `--config` must
+  exist, even when it is `jmo.yml`.
 - **Only `allow := true` passes a policy, and only `allow := false` fails it (#1778).** JMo
   read any other value of `allow` by its truthiness, so a policy that set it to the string
   `"false"` or to `1` passed, and one that set it to `0` or `null` failed. Such a value is
