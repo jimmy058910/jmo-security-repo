@@ -873,3 +873,95 @@ def test_the_flag_with_a_named_policy_still_evaluates_it(
     assert ev.called
     assert result == 1
     assert not [e for e in log.at("ERROR") if "no policy to evaluate" in e]
+
+
+# #1790: the custom-policy guide gates with `jmo report results/ --policy <name>
+# --fail-on-policy-violation`, and `jmo report` refused the option. These go
+# through the real parser, so the flag must land where `cmd_report` reads it: an
+# option parsed under another name would leave a failed policy at exit 0.
+
+
+def _report_argv(tmp_path, findings, monkeypatch, *extra):
+    for name in (
+        "JMO_POLICY_ENABLED",
+        "JMO_POLICY_AUTO_EVALUATE",
+        "JMO_POLICY_DEFAULT_POLICIES",
+        "JMO_POLICY_FAIL_ON_VIOLATION",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    args = _policy_args(tmp_path, findings, enforce=False, policies=None)
+    Path(args.config).write_text(
+        "policy:\n  default_policies: []\noutputs:\n  - json\n", encoding="utf-8"
+    )
+    return ["report", args.results_dir, "--config", args.config, *extra]
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [(("--fail-on-policy-violation",), 1), ((), 0)],
+    ids=["flag", "no-flag"],
+)
+def test_report_flag_fails_the_run_on_a_failed_policy(
+    extra, expected, tmp_path, sample_findings, monkeypatch
+):
+    """With the flag a failed policy exits 1; without it, and with
+    `fail_on_violation` off, the same verdict leaves the exit code at 0."""
+    from scripts.cli import jmo
+    from scripts.core.policy_engine import PolicyResult
+
+    argv = _report_argv(
+        tmp_path, sample_findings, monkeypatch, "--policy", "gate", *extra
+    )
+    args = jmo.build_parser().parse_args(argv)
+    with patch(
+        "scripts.core.reporters.policy_reporter.evaluate_policies",
+        return_value={"gate": PolicyResult("gate", passed=False)},
+    ) as ev:
+        result = jmo.cmd_report(args)
+
+    assert ev.called
+    assert result == expected
+
+
+def test_report_flag_with_no_policy_to_evaluate_exits_2(
+    tmp_path, sample_findings, monkeypatch
+):
+    from scripts.cli import jmo
+
+    argv = _report_argv(
+        tmp_path, sample_findings, monkeypatch, "--fail-on-policy-violation"
+    )
+    args = jmo.build_parser().parse_args(argv)
+    with patch("scripts.core.reporters.policy_reporter.evaluate_policies") as ev:
+        result = jmo.cmd_report(args)
+
+    assert result == 2
+    assert not ev.called
+
+
+def test_report_help_lists_the_flag(capsys):
+    from scripts.cli import jmo
+
+    with pytest.raises(SystemExit) as stopped:
+        jmo.build_parser().parse_args(["report", "--help"])
+
+    assert stopped.value.code == 0
+    assert "--fail-on-policy-violation" in capsys.readouterr().out
+
+
+_STARTS_OF_FAIL_ON = ["--fail-on"[:n] for n in range(3, len("--fail-on") + 1)]
+
+
+@pytest.mark.parametrize("separate", [True, False], ids=["space", "equals"])
+@pytest.mark.parametrize("option", _STARTS_OF_FAIL_ON)
+def test_report_takes_each_start_of_fail_on_as_before(option, separate):
+    """`jmo report` took `--fail HIGH`, and each start of `--fail-on` from `--f`,
+    as `--fail-on`. Each is also the start of `--fail-on-policy-violation`, so
+    argparse would call it ambiguous and exit 2 before any report was written."""
+    from scripts.cli import jmo
+
+    words = [option, "HIGH"] if separate else [f"{option}=HIGH"]
+    args = jmo.build_parser().parse_args(["report", "results", *words])
+
+    assert args.fail_on == "HIGH"
+    assert args.fail_on_policy_violation is False

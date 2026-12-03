@@ -404,7 +404,7 @@ spec:
 1. **Create test findings file:**
 
    ```bash
-   jmo scan --repo /path/to/test-repo --tools trufflehog semgrep trivy
+   jmo scan --repo /path/to/test-repo --tools trufflehog opengrep trivy
    cp results/summaries/findings.json test-findings.json
    ```
 

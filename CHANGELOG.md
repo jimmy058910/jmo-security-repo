@@ -666,6 +666,15 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo report` takes `--fail-on-policy-violation` (#1790).** The custom-policy examples
+  in `docs/examples/custom-policy-examples.md` run `jmo report results/ --policy <name>
+  --fail-on-policy-violation`, and `jmo report` refused the option with a usage error
+  (exit 2). It now exits 2 when there is no policy to evaluate or any requested policy
+  could not be evaluated, and otherwise 1 when an evaluated policy fails (its `allow` is
+  false). Before, only the `fail_on_violation` setting made `jmo report` enforce its
+  policies. A shortened `--fail-on`, such as `--fail HIGH`, still sets the severity
+  threshold. The same guide's test scan named `semgrep`, which v2.0.0 removed; it now
+  names `opengrep`.
 - **A second `fail_on` in `jmo.yml` no longer loosens the severity gate (#1803).** JMo
   used one of the values, usually the last, and nothing said so. With `fail_on: LOW`
   followed by `fail_on: CRITICAL`, `jmo report` exited 0 on a HIGH finding. `jmo scan`,

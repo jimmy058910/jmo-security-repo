@@ -447,6 +447,21 @@ def _add_report_args(subparsers: argparse._SubParsersAction) -> Any:
         dest="policies",
         help="Policy to evaluate (can be specified multiple times, e.g., --policy owasp-top-10 --policy zero-secrets)",
     )
+    rp.add_argument(
+        "--fail-on-policy-violation",
+        action="store_true",
+        help="Exit 2 if there is no policy to evaluate or any requested policy could "
+        "not be evaluated; otherwise exit 1 if an evaluated policy fails (its allow "
+        "is false)",
+    )
+    # argparse takes the start of an option's name, and each start of --fail-on
+    # (--f to --fail-o) is also the start of --fail-on-policy-violation. Named
+    # here, they stay --fail-on, as they were before that flag existed.
+    rp.add_argument(
+        *("--fail-on"[:n] for n in range(3, len("--fail-on"))),
+        dest="fail_on",
+        help=argparse.SUPPRESS,
+    )
     _add_logging_args(rp)
     # Accept --allow-missing-tools for symmetry with scan (no-op during report)
     rp.add_argument(

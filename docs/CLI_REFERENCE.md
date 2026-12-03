@@ -213,6 +213,7 @@ Generate reports from completed scan results.
 | `--profile` | Write `timings.json`: per-adapter parse timing for the report phase (tool run times are in each target's `scan-timings.json`, written by scan) |
 | `--threads N` | Worker threads for aggregation (default: auto) |
 | `--policy NAME` | Policy to evaluate (repeatable: `--policy owasp-top-10 --policy zero-secrets`) |
+| `--fail-on-policy-violation` | Exit code 2 if there is no policy to evaluate, or if any requested policy could not be evaluated (OPA missing, unknown name, a user policy that cannot be read, evaluation error); otherwise 1 if an evaluated policy fails (its `allow` is false) |
 | `--allow-missing-tools` | Accepted for compatibility; reporting tolerates missing tool outputs by default |
 | `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN`, `ERROR` |
 | `--human-logs` | Human-friendly colored logs instead of JSON |
