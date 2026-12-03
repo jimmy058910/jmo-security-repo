@@ -138,6 +138,17 @@ def test_the_wheel_carries_the_findings_schema(wheel: Path) -> None:
     assert packaged == schema.read_bytes()
 
 
+def test_the_wheel_carries_the_dashboard_and_its_notices(wheel: Path) -> None:
+    """The bundle and the licence notices of the packages it inlines ship
+    together, each byte for byte the tracked file, through the sdist (#1830)."""
+    with zipfile.ZipFile(wheel) as zf:
+        names = set(zf.namelist())
+        for name in ("index.html", "THIRD_PARTY_NOTICES.md"):
+            member = f"scripts/dashboard/dist/{name}"
+            assert member in names, f"{member} is not in the wheel"
+            assert zf.read(member) == (REPO_ROOT / member).read_bytes(), member
+
+
 def test_an_installed_wheel_loads_the_findings_schema(
     installed_jmo: Path, tmp_path: Path
 ) -> None:

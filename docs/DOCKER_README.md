@@ -286,6 +286,8 @@ JMo Security publishes **one Docker image**. It carries every scanner in the [to
 
 Carrying every scanner does not mean every scanner runs. The target's content decides: hadolint runs only when the repository has Dockerfiles, shellcheck only when it has shell scripts, and the DAST tools (ZAP, Nuclei) only on `--url` targets. See [When each tool runs](TOOLS.md#when-each-tool-runs). To narrow the list yourself, pass `--tools` or `--skip-tools`.
 
+**Licences:** each scanner's licence files are in `/usr/share/doc/jmo-security/scanners/<tool>/`, with a `SOURCE.txt` naming the version and where its source code is for the four under copyleft licences (trufflehog, hadolint, shellcheck, opengrep). ZAP's are in `/opt/zaproxy/license/`.
+
 **Tags from earlier releases:** until v2.0.0 the image came in four variants, tagged `:fast`, `:slim`, `:balanced` and `:deep` (with `:full` as an old alias) plus version-suffixed forms. Those tags are no longer built. Images already published under them are not deleted, but they receive no updates. Use `:latest` or a version tag.
 
 ### Image Optimizations

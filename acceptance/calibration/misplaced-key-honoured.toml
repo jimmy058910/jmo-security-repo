@@ -1,20 +1,12 @@
 row = "J12.1772"
 problem = "wrong-place-unnamed"
-leaves = [
-  "wrong-place-exit",
-  "wrong-place-unnamed",
-]
-breaks = "A partial fix for #1772: unknown keys are refused, but fail_on_violation under opa: turns enforcement on and nothing says so"
+breaks = "A fix for #1772 that names the keys of policy: that JMo does not read, and not fail_on_violation under opa:, which it uses instead. So that key turns enforcement on, and nothing says it is in the wrong place"
 
 [[change]]
 file = "scripts/core/config.py"
-find = '''    invalid = policy.invalid'''
-replace = '''
-    invalid = policy.invalid
-    known = ("enabled", "auto_evaluate", "default_policies")
-    for key in section:
-        if key not in (*known, "fail_on_violation", "opa"):
-            invalid.append(f"{key!r} is not a setting of policy: in {path}")'''
+find = '''            for key in _POLICY_KEYS'''
+replace = '''            for key in _POLICY_KEYS
+            if key != "fail_on_violation"'''
 
 [[change]]
 file = "scripts/core/config.py"

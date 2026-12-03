@@ -4,8 +4,8 @@ breaks = "An empty jmo.yml is an error instead of the defaults"
 
 [[change]]
 file = "scripts/core/config.py"
-find = '''    data = yaml.safe_load(text) or {}'''
+find = '''        data = loader.get_single_data() or {}'''
 replace = '''
-    data = yaml.safe_load(text) or {}
-    if not data:
-        raise SystemExit(2)'''
+        data = loader.get_single_data() or {}
+        if not data:
+            raise SystemExit(2)'''

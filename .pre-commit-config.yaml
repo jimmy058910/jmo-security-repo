@@ -23,6 +23,10 @@ repos:
       - id: check-json
       - id: check-toml
       - id: mixed-line-ending
+        # Vite writes the dashboard's notices file with the endings of the licence
+        # texts it copies, three of them CRLF. CI compares it byte for byte with a
+        # rebuild, so the hook must leave it as built (#1830).
+        exclude: ^scripts/dashboard/dist/THIRD_PARTY_NOTICES\.md$
       - id: detect-private-key
         # Exclude test files with mock private keys (used to test redaction/parsing).
         # The gitleaks golden fixture is raw SARIF from a scan of juice-shop, whose

@@ -340,7 +340,7 @@ Use it only for commands that start no scanner.
 ./gate-calibrate --repo <clone> --commit <commit> --out <folder> [--runner linux]
 ```
 
-`calibration/` holds 121 deliberately broken versions, with at least one for each
+`calibration/` holds 143 deliberately broken versions, with at least one for each
 row. Each names the text to change in JMo's source, the row that must go
 red, and the problem that row must report. The command commits each one to a
 scratch repository and runs the real `./gate` on it. Some source files have CRLF
@@ -361,13 +361,27 @@ and its row must be `blocked` instead.
   the rest. Its `leaves` lists every problem the row must still have. The
   unbroken commit must have those problems and others. The version is caught only
   if the row is left with exactly those. So it also shows that the cases it fixes
-  can pass. When the issue is fixed, remove the version, or calibration will say
-  it was not caught.
+  can pass.
 
 Nothing here shows that the whole row can go green, so try a full fix.
 
+**When an issue is fixed, two kinds of version go stale.**
+
+- **Its partial fix.** The unbroken commit no longer has its `leaves`, so
+  calibration says it was not caught. Rewrite it as a wrong version of the real
+  fix that fixes only the same cases, and take out `leaves`. Its row must then be
+  `fail` with its problem. Remove it only if the real fix leaves no such version
+  to write. J12.1772's, J12.1773's and J12.1779's are written this way.
+- **A version whose text the fix changed.** Calibration stops with exit 2 and
+  names it, as it does whenever the source moves (see below). Rewrite it against
+  the new text, so that it breaks the same thing. This can be a version of
+  another row, if it changes the same lines.
+
+The rows of the issues that are still open have partial fixes too. Each of those
+goes stale when its issue is fixed.
+
 **The versions for rows that need a runner are judged only with `--runner`**, as in
-the gate: 8 for `linux`, 5 for `docker` and 2 for `windows`. Without it they are
+the gate: 8 for `linux`, 6 for `docker` and 2 for `windows`. Without it they are
 listed as not judged, and never as caught. Their changes are still checked against
 the source. Those for `linux` were caught. No Docker host has judged those for
 J13 and J13.1341. No Windows host has judged J14's, but they were caught when J14's
@@ -549,8 +563,27 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   tool and the target in one line.
 - **Every J12 row is `blocked` without OPA.** J12.1803 is too, though it does not
   use OPA.
-- **Some checks have no broken version:** that J09's output names the missing tool
-  when no tool ran, J12.1773's and J12.1803's `-exit`, `-unnamed` and `-silent`
-  checks but for `unflagged`, and the same checks in the other issue rows where no partial fix leaves
-  them. Those already fail because of an open issue. J12.1779's `report`, `ci` and
-  `test` controls share one version.
+- **Some checks are named by no broken version.** One is that J09's output names
+  the missing tool when no tool ran. In a row whose issue is still open, the
+  issue checks that no partial fix leaves have none: they already fail.
+
+  The rows of #1743, #1772, #1773, #1778, #1779, #1790, #1799 and #1803 pass
+  now. Their versions were written while they were red. These are the only
+  checks those versions name:
+  - J08: `bad-repo`, `bad-repo-control`, `bad-repo-wrote-results`, `bad-tool`,
+    `bad-tool-unnamed`, `bad-tool-wrote-results` and `dry-run-unknown-tool-unnamed`
+  - J12.1772: `documented-keys-control` and `wrong-place-unnamed`
+  - J12.1773: `evaluated-control`, `unflagged-exit` and `unflagged-silent`
+  - J12.1778: `true-control` and `false-control`
+  - J12.1779: `report-other`, `test-control`, `test-passing-control` and
+    `validate-control`
+  - J12.1799: `strict-first-6.0.3`, and `strict-control`, `loose-control` and
+    `own-key-control` for 6.0.4
+  - J12.1803: `low-control` and `critical-control`
+  - J16.1790: `fail-on-policy-violation-effect`
+
+  So each of these rows can still be turned red. Their other checks have no
+  version yet. A wrong version of each fix could now name them.
+
+  A version may also make its row report checks it does not name, and those are
+  not counted. J12.1779's `report`, `ci` and `test` controls share one version.

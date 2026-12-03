@@ -11,7 +11,11 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from scripts.core.config import Config, load_config_with_env_overrides
+from scripts.core.config import (
+    Config,
+    config_file_problem,
+    load_config_with_env_overrides,
+)
 from scripts.core.exceptions import OPANotFoundException
 from scripts.core.normalize_and_report import (
     TARGET_FOLDERS,
@@ -182,6 +186,23 @@ def settings_refused(cfg: Config, args, _log_fn) -> bool:
     return bool(problems)
 
 
+def config_file_refused(args, _log_fn) -> bool:
+    """Log why the config file cannot be used, if it cannot. True if so.
+
+    Called before the file is loaded, and the caller then exits 2. Loading
+    gives the defaults for a named file that is not there, or a link to
+    nothing, and raises on one it cannot read. The defaults could leave a gate
+    off (#1774). `config_named` is set by `--config` itself; `args` is read and
+    never written.
+    """
+    problem = config_file_problem(
+        getattr(args, "config", None), getattr(args, "config_named", False) is True
+    )
+    if problem:
+        _log_fn(args, "ERROR", problem)
+    return problem is not None
+
+
 def cmd_report(args, _log_fn) -> int:
     """Run report command: aggregate findings and generate outputs.
 
@@ -192,6 +213,8 @@ def cmd_report(args, _log_fn) -> int:
     Returns:
         Exit code (0 for success, 1 if threshold exceeded, 2 for errors)
     """
+    if config_file_refused(args, _log_fn):
+        return 2
     cfg = load_config_with_env_overrides(args.config)
     if settings_refused(cfg, args, _log_fn):
         return 2

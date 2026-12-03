@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -836,7 +837,14 @@ def load_config(path: str | None) -> Config:
             f"{p} does not contain a top-level mapping "
             f"(found {type(data).__name__}); ignoring it and using defaults"
         )
-        return Config()
+        # The defaults could leave a gate off that the file meant to turn on,
+        # so the commands that read `invalid` refuse it (#1774).
+        refused = Config()
+        refused.invalid.append(
+            f"Cannot use the config file {p}: its top level is not a mapping "
+            f"of settings (found {type(data).__name__})"
+        )
+        return refused
     _warn_unrecognised_config_keys(p, data)
     cfg = Config()
     if isinstance(data.get("tools"), list):
@@ -929,6 +937,46 @@ def load_config(path: str | None) -> Config:
         cfg.policy.invalid.extend(_repeated_policy_keys(yaml.SafeLoader(text), p))
 
     return cfg
+
+
+def config_file_problem(path: str | None, named: bool) -> str | None:
+    """Why the config file at ``path`` cannot be used, or None (#1774).
+
+    ``named``: ``--config`` gave the path. A file named there must be one JMo
+    can open, and ``jmo.yml`` by default may be absent, which means the
+    defaults. Either way, a file that is there and cannot be opened, or a link
+    that leads nowhere, is a problem: the defaults in its place could leave a
+    gate off that the file turns on. A folder JMo cannot search hides an
+    unnamed ``jmo.yml``, which then means the defaults, as before.
+
+    It never reads the file, and opens only a regular file. What the file
+    holds is judged where it is loaded.
+    """
+    if path in (None, ""):
+        return "--config names no file: give a config file's path" if named else None
+    try:
+        mode = os.stat(path).st_mode
+    except OSError as exc:
+        if os.path.lexists(path):
+            # Its target is not shown: the repository holding the link chose it.
+            return (
+                f"Cannot use the config file {path}: it is a link, and the file "
+                "it leads to cannot be reached"
+            )
+        if not named:
+            return None
+        reason = exc.strerror
+    else:
+        if not stat.S_ISREG(mode):
+            return None  # A pipe, a device or a folder, as before
+        try:
+            # Not blocking: should a pipe take the file's place after the
+            # stat, this open does not wait for a writer.
+            os.close(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)))
+            return None
+        except OSError as exc:
+            reason = exc.strerror
+    return f"Cannot use the config file {path}: {reason}"
 
 
 def load_config_with_env_overrides(path: str | None) -> Config:
