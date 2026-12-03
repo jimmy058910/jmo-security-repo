@@ -14,7 +14,9 @@ Coverage targets:
 """
 
 import argparse
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -911,3 +913,89 @@ def test_list_total_counts_addressable_policies_not_files(tmp_path, capsys):
         patch("scripts.cli.policy_commands.get_user_policies_dir", return_value=user),
     ):
         assert len(discover_policies()) == 2
+
+
+# =============================================================================
+# An OPA that does not answer in time
+# =============================================================================
+
+
+class TestAnOpaThatHangsChecksNothing:
+    """OPA that never answers checked nothing, so `validate` and `test` exit 2,
+    as the Exit Codes in docs/CLI_REFERENCE.md have it. `validate` exited 1 with
+    a traceback, and `test` exited 1, which says that the policy failed.
+
+    The engine is the real one, so the timeout is the one `subprocess.run`
+    raises. Only OPA is a stand-in: it answers `opa version`, as JMo checks
+    that first, and then answers nothing else in time, unless told to.
+    """
+
+    @pytest.fixture
+    def policy(self, tmp_path, monkeypatch) -> Path:
+        path = tmp_path / "example.rego"
+        path.write_bytes(b"package jmo.policy.example\n\nallow := true\n")
+        monkeypatch.setattr(
+            "scripts.cli.policy_commands._find_policy", lambda name: path
+        )
+        return path
+
+    @pytest.fixture
+    def opa(self, monkeypatch) -> dict[str, bool]:
+        state = {"hangs": True}
+
+        def run(argv, **kwargs):
+            if argv[1:] == ["version"]:
+                return MagicMock(returncode=0, stdout="Version: 1.21.4", stderr="")
+            if state["hangs"]:
+                raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+            return MagicMock(
+                returncode=0,
+                stdout='{"result": [{"expressions": [{"value": {"allow": true}}]}]}',
+                stderr="",
+            )
+
+        monkeypatch.setattr("scripts.core.policy_engine.find_tool", lambda name: "opa")
+        # The engine's own name for the module: patching the shared
+        # `subprocess.run` reaches every other user of it in the process.
+        fake = SimpleNamespace(**{**vars(subprocess), "run": run})
+        monkeypatch.setattr("scripts.core.policy_engine.subprocess", fake)
+        return state
+
+    @pytest.mark.parametrize("hangs", [True, False])
+    def test_validate(self, hangs, policy, opa, capsys, caplog):
+        opa["hangs"] = hangs
+
+        code = cmd_policy_validate(argparse.Namespace(policy="example"))
+
+        out = capsys.readouterr().out
+        if not hangs:  # the control: the same policy, with an OPA that answers
+            assert code == 0
+            assert "Policy 'example' is valid" in out
+            return
+        assert code == 2, "1 says that the policy is invalid"
+        assert (
+            "Policy 'example' could not be checked: OPA timed out after 10 seconds"
+            in caplog.text
+        )
+        assert out == "", "no verdict, valid or invalid"
+
+    @pytest.mark.parametrize("hangs", [True, False])
+    def test_test(self, hangs, policy, opa, tmp_path, capsys, caplog):
+        opa["hangs"] = hangs
+        findings = tmp_path / "findings.json"
+        findings.write_bytes(b'{"findings": []}\n')
+        args = argparse.Namespace(policy="example", findings_file=str(findings))
+
+        code = cmd_policy_test(args)
+
+        out = capsys.readouterr().out
+        if not hangs:  # the control
+            assert code == 0
+            assert "PASSED" in out
+            return
+        assert code == 2, "1 says that the policy failed"
+        assert (
+            "Policy 'example' could not be evaluated: OPA timed out after 30 seconds"
+            in caplog.text
+        )
+        assert "PASSED" not in out and "FAILED" not in out

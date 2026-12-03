@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, cast
@@ -256,6 +257,13 @@ def cmd_policy_validate(args: argparse.Namespace) -> int:
         # Nothing was checked, so this says nothing about the policy.
         logger.error(f"Policy '{policy_name}' could not be checked: {e}")
         return 2
+    except subprocess.TimeoutExpired as e:
+        # Nor here: OPA gave no answer, so the policy is neither valid nor not.
+        logger.error(
+            f"Policy '{policy_name}' could not be checked: "
+            f"OPA timed out after {e.timeout:g} seconds"
+        )
+        return 2
 
     if is_valid:
         _safe_print(f"✅ Policy '{policy_name}' is valid")
@@ -276,8 +284,8 @@ def cmd_policy_test(args: argparse.Namespace) -> int:
 
     Returns:
         Exit code (0 = passed, 1 = policy failed or runtime error,
-        2 = usage error, or a user policy that cannot be read). See "Exit
-        Codes" in docs/CLI_REFERENCE.md.
+        2 = usage error, a user policy that cannot be read, or OPA timed
+        out on the policy). See "Exit Codes" in docs/CLI_REFERENCE.md.
     """
     policy_name = args.policy
     findings_file = Path(args.findings_file)
@@ -334,6 +342,13 @@ def cmd_policy_test(args: argparse.Namespace) -> int:
 
         return 0 if result.passed else 1
 
+    except subprocess.TimeoutExpired as e:
+        # The policy was not evaluated, and 1 would say that it failed.
+        logger.error(
+            f"Policy '{policy_name}' could not be evaluated: "
+            f"OPA timed out after {e.timeout:g} seconds"
+        )
+        return 2
     except Exception as e:
         logger.error(f"Policy test failed: {e}")
         return 1

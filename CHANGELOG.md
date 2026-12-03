@@ -666,6 +666,12 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo policy validate` and `jmo policy test` exit 2 when OPA times out on the policy
+  (#1792).** When OPA did not answer within JMo's time limit, 10 seconds to check a policy
+  and 30 to evaluate one, `jmo policy validate` ended with a `TimeoutExpired` traceback and
+  exit 1, and `jmo policy test` exited 1, its code for a policy that failed. Nothing was
+  checked, so both now exit 2, with an error that says OPA timed out. **Behaviour change:**
+  a script that took 1 from `jmo policy test` to mean a failed policy gets 2 in this case.
 - **The Docker image keeps the licence notices of what it carries (#1830).** `.dockerignore`
   left out `THIRD_PARTY_LICENSES.md`, the notice for the opengrep rule bundle that the image
   copies in, and the build deleted `/usr/share/doc` and the Java runtime's `legal/`
