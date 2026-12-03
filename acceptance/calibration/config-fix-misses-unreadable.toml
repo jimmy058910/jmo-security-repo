@@ -1,42 +1,8 @@
 row = "J12.1774"
 problem = "unreadable-exit"
-leaves = [
-  "unreadable-exit",
-  "unreadable-unnamed",
-]
-breaks = "A partial fix for #1774: it checks that the config file is there, and not that it can be read"
+breaks = "A fix for #1774 that checks that the config file is there, and not that it can be opened. So a jmo.yml that JMo cannot read still stops it with a traceback"
 
 [[change]]
 file = "scripts/core/config.py"
-find = '''    if not path:'''
-replace = '''
-    import sys
-
-    def refuse(why):
-        print(f"error: {why}", file=sys.stderr)
-        raise SystemExit(2)
-
-    given = any(a.split("=")[0] == "--config" for a in sys.argv)
-    if given and not path:
-        refuse("--config names no file")
-    if not path:'''
-
-[[change]]
-file = "scripts/core/config.py"
-find = '''    p = Path(path)'''
-replace = '''
-    p = Path(path)
-    try:
-        os.stat(p)
-    except FileNotFoundError:
-        if given or os.path.lexists(p):
-            refuse(f"the config file {p} is missing")
-    except OSError as exc:
-        refuse(f"the config file {p} cannot be used: {exc.strerror}")'''
-
-[[change]]
-file = "scripts/core/config.py"
-find = '''    if not isinstance(data, dict):'''
-replace = '''
-    if not isinstance(data, dict):
-        refuse(f"the config file {p} does not hold settings")'''
+find = '''            os.close(os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)))'''
+replace = '''            pass'''
