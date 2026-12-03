@@ -689,6 +689,14 @@ All notable changes to JMo Security will be documented in this file.
   with 6.0.3, where 6.0.4 could skip it. A `fail_on` written twice in a mapping that
   supplies top-level settings, and a key written twice in a `policy:` section that JMo
   checks, are still refused.
+- **The Docker image carries each scanner's licence files (#1830).** The build copied
+  twelve scanner binaries into the image and left their licences behind. Each now has
+  its licence files in `/usr/share/doc/jmo-security/scanners/<tool>/`: from the release
+  archive where it has them, and otherwise fetched from the tool's repository at the
+  pinned tag. Trivy's NOTICE, which its archive leaves out, is fetched the same way.
+  The four under copyleft licences, trufflehog (AGPL-3.0), hadolint and shellcheck
+  (GPL-3.0) and opengrep (LGPL-2.1), also get a `SOURCE.txt` naming the version and
+  where its source code is.
 - **`jmo report` takes `--fail-on-policy-violation` (#1790).** The custom-policy examples
   in `docs/examples/custom-policy-examples.md` run `jmo report results/ --policy <name>
   --fail-on-policy-violation`, and `jmo report` refused the option with a usage error
