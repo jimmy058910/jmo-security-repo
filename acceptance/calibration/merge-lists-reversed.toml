@@ -1,16 +1,18 @@
 row = "J12.1799"
 problem = "strict-first-6.0.3"
-breaks = "A fix for #1799 that reverses each << list on every PyYAML, which suits 6.0.4 and breaks 6.0.3"
+breaks = "A fix for #1799 that reverses each << list and leaves the rest to the installed PyYAML, in place of JMo's own loader. It suits 6.0.4 and breaks 6.0.3"
 
 [[change]]
 file = "scripts/core/config.py"
-find = '''    data = yaml.safe_load(text) or {}'''
+find = '''    loader = _ConfigLoader(text)'''
 replace = '''
     class Reversed(yaml.SafeLoader):
+        repeated_fail_on = None
+
         def flatten_mapping(self, node):
             for key, value in node.value:
                 if key.tag == "tag:yaml.org,2002:merge" and value.id == "sequence":
                     value.value.reverse()
             super().flatten_mapping(node)
 
-    data = yaml.load(text, Loader=Reversed) or {}'''
+    loader = Reversed(text)'''

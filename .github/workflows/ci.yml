@@ -1211,14 +1211,16 @@ jobs:
         if: steps.changes.outputs.dashboard == 'true'
         run: |
           set -euo pipefail
-          if git diff --quiet -- scripts/dashboard/dist/index.html; then
-            echo "OK: the committed bundle reproduces byte for byte"
+          if git diff --quiet -- scripts/dashboard/dist/index.html scripts/dashboard/dist/THIRD_PARTY_NOTICES.md; then
+            echo "OK: the committed bundle and its notices reproduce byte for byte"
             exit 0
           fi
           {
-            echo "::error::scripts/dashboard/dist/index.html is out of date."
+            echo "::error::scripts/dashboard/dist/index.html or THIRD_PARTY_NOTICES.md is out of date."
             echo "committed: $(git show HEAD:scripts/dashboard/dist/index.html | sha256sum)"
             echo "rebuilt:   $(sha256sum < scripts/dashboard/dist/index.html)"
+            echo "notices committed: $(git show HEAD:scripts/dashboard/dist/THIRD_PARTY_NOTICES.md | sha256sum)"
+            echo "notices rebuilt:   $(sha256sum < scripts/dashboard/dist/THIRD_PARTY_NOTICES.md)"
             echo "Run 'npm run build' in scripts/dashboard/ and commit the result."
           }
           exit 1
