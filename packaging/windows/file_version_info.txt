@@ -19,7 +19,7 @@ VSVersionInfo(
             StringStruct(u'FileDescription', u'JMo Security - Unified Security Scanning Suite'),
             StringStruct(u'FileVersion', u'0.9.0'),
             StringStruct(u'InternalName', u'jmo'),
-            StringStruct(u'LegalCopyright', u'Copyright (C) 2024-2026 JMo Gaming LLC. Licensed under MIT OR Apache-2.0.'),
+            StringStruct(u'LegalCopyright', u'Copyright (C) 2025-2026 JMo Gaming LLC. Licensed under MIT OR Apache-2.0.'),
             StringStruct(u'OriginalFilename', u'jmo.exe'),
             StringStruct(u'ProductName', u'JMo Security'),
             StringStruct(u'ProductVersion', u'0.9.0')

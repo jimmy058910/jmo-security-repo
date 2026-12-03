@@ -11,7 +11,7 @@ Key Features:
 - Directory and SQLite comparison modes
 - O(n) complexity for fast diffs (<500ms for 1000 findings)
 
-Copyright (c) 2025 JMo Gaming LLC
+Copyright (c) 2025-2026 JMo Gaming LLC
 """
 
 from __future__ import annotations
