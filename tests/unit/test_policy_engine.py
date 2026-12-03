@@ -271,6 +271,32 @@ class TestPolicyEngine:
         with pytest.raises(ValueError, match="missing required 'allow' field"):
             engine._parse_opa_output(output, "test-policy")
 
+    @pytest.mark.parametrize(
+        ("allow", "kind"),
+        [
+            ("false", "string"),
+            ("true", "string"),
+            (0, "number"),
+            (1, "number"),
+            (0.5, "number"),
+            (["a"], "array"),
+            ({"a": 1}, "object"),
+            (None, "null"),
+        ],
+    )
+    def test_parse_opa_output_refuses_an_allow_that_is_not_boolean(
+        self, mock_opa_available: MagicMock, allow: Any, kind: str
+    ) -> None:
+        """Only true passes and only false fails (#1778). `allow` was read by its
+        truthiness, so "false" and 1 passed while 0 and null failed. Any other
+        value is no verdict, and the error names the policy and the value's type.
+        """
+        engine = PolicyEngine()
+        output = {"result": [{"expressions": [{"value": {"allow": allow}}]}]}
+
+        with pytest.raises(ValueError, match=rf"test-policy\b.*\btype {kind}\b"):
+            engine._parse_opa_output(output, "test-policy")
+
     def test_parse_opa_output_invalid_structure(
         self, mock_opa_available: MagicMock
     ) -> None:

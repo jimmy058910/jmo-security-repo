@@ -15,6 +15,7 @@ Target Coverage: ≥90%
 
 import argparse
 import json
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -650,6 +651,52 @@ def test_enforced_failed_verdict_survives_a_report_that_cannot_be_written(
         result = cmd_report(args, _Log())
 
     assert result == 1
+
+
+@pytest.mark.parametrize(
+    ("allow", "expected", "kind"),
+    [
+        (True, 0, None),
+        (False, 1, None),
+        ("false", 2, "string"),
+        (1, 2, "number"),
+        (0, 2, "number"),
+        (None, 2, "null"),
+    ],
+)
+def test_enforced_report_passes_only_on_true_and_fails_only_on_false(
+    tmp_path, sample_findings, no_user_policies, allow, expected, kind
+):
+    """`allow` was read by its truthiness, so an enforced gate passed on "false"
+    or 1 and failed on 0 or null (#1778). Any value but true or false is no
+    verdict: exit 2, with an error that names the policy and the value's type.
+
+    Only OPA itself is replaced, so the engine's own parsing decides."""
+    from scripts.cli.report_orchestrator import cmd_report
+    from scripts.core.policy_engine import PolicyEngine
+
+    opa = subprocess.CompletedProcess(
+        args=["opa", "eval"],
+        returncode=0,
+        stdout=json.dumps({"result": [{"expressions": [{"value": {"allow": allow}}]}]}),
+        stderr="",
+    )
+    args = _policy_args(
+        tmp_path, sample_findings, enforce=True, policies=["zero-secrets"]
+    )
+    log = _Log()
+    with (
+        patch.object(PolicyEngine, "_verify_opa_available"),
+        patch.object(PolicyEngine, "_run_opa", return_value=opa),
+    ):
+        result = cmd_report(args, log)
+
+    assert result == expected, log.lines
+    if kind is not None:
+        assert any(
+            "'zero-secrets' could not be evaluated" in e and f"type {kind}" in e
+            for e in log.at("ERROR")
+        ), log.lines
 
 
 def test_without_enforcement_missing_opa_only_warns(

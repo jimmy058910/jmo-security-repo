@@ -229,6 +229,16 @@ _INPUT_COPY = "input.json"
 #: Where an OPA error gives the copy as its location. A policy's own text, which
 #: OPA quotes below that, may name a `policy.rego` too and is left alone.
 _COPY_AS_LOCATION = re.compile(rf"(?m)(^|: ){re.escape(_POLICY_COPY)}(?=:\d+:)")
+#: The JSON type of each value `json.loads` gives, by the name OPA and Rego use.
+#: A Rego set reaches JMo as a JSON array.
+_JSON_TYPES: dict[type, str] = {
+    str: "string",
+    int: "number",
+    float: "number",
+    list: "array",
+    dict: "object",
+    type(None): "null",
+}
 
 
 def _opa_env() -> dict[str, str]:
@@ -449,6 +459,16 @@ class PolicyEngine:
             raise ValueError(
                 f"Policy {policy_name} missing required 'allow' field in output. "
                 "Ensure policy includes: allow := true/false"
+            )
+        # Only true passes and only false fails. Any other value was read by its
+        # truthiness, so `allow := "false"` passed and `allow := 0` failed
+        # (#1778). Like a missing `allow`, it is no verdict.
+        allow = result_value["allow"]
+        if not isinstance(allow, bool):
+            kind = _JSON_TYPES.get(type(allow), type(allow).__name__)
+            raise ValueError(
+                f"Policy {policy_name} returned 'allow' of type {kind}; "
+                "it must be true or false"
             )
 
         # Extract policy decision

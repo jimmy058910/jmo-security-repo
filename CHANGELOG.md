@@ -666,6 +666,16 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **Only `allow := true` passes a policy, and only `allow := false` fails it (#1778).** JMo
+  read any other value of `allow` by its truthiness, so a policy that set it to the string
+  `"false"` or to `1` passed, and one that set it to `0` or `null` failed. Such a value is
+  now no verdict, as a missing `allow` already was: an error names the policy and the
+  value's type (string, number, array, object or null). When the policy is enforced, by
+  `fail_on_violation: true` or `jmo ci --fail-on-policy-violation`, `jmo scan`, `jmo ci`
+  and `jmo report` exit 2; otherwise the error leaves the exit code as it was. The policy
+  reports written by that run do not list the policy. `jmo policy test` exits 1, as it
+  does when an evaluation fails. **Behaviour change:** a policy whose `allow` is not
+  `true` or `false` no longer passes or fails.
 - **`jmo ci --fail-on-policy-violation` no longer passes without evaluating a policy
   (#1773).** When no policy was named with `--policy` and none was set to be evaluated
   automatically, it exited 0 and said nothing, which reads as a gate that passed. It now
