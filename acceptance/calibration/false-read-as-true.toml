@@ -4,7 +4,7 @@ breaks = "`fail_on_violation: false` is read as true"
 
 [[change]]
 file = "scripts/core/config.py"
-find = '''    data = yaml.safe_load(text) or {}'''
+find = '''    loader = _ConfigLoader(text)'''
 replace = '''
     text = text.replace("fail_on_violation: false", "fail_on_violation: true")
-    data = yaml.safe_load(text) or {}'''
+    loader = _ConfigLoader(text)'''

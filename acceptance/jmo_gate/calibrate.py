@@ -19,7 +19,8 @@ checked through a problem it does not have yet, such as one of its controls. Or
 a version can be a partial fix of that issue, one that must not turn the row
 green. It lists in `leaves` every problem it must leave, and the unbroken commit
 must have those and others. It is caught only when the row is left with exactly
-those. Remove it when the issue is fixed: there is then nothing left to fix.
+those. When the issue is fixed, it is not caught: rewrite it as a wrong version
+of the real fix, without `leaves`, or remove it (see README.md).
 
 A row that needs a runner is judged only with `--runner KIND`, as in the gate.
 Without it, its versions are listed as not judged and never as caught. Their

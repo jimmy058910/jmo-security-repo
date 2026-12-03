@@ -4,7 +4,7 @@ breaks = "A partial fix for #1791: JMo refuses the `policy.opa` settings, and it
 
 [[change]]
 file = "scripts/cli/report_orchestrator.py"
-find = '''    for problem in cfg.policy.invalid:'''
+find = '''    problems = [*cfg.invalid, *cfg.policy.invalid]'''
 replace = '''    import yaml
 
     try:
@@ -13,4 +13,4 @@ replace = '''    import yaml
     except (OSError, LookupError, TypeError):
         found = []
     cfg.policy.invalid += [f"policy.opa.{name} was removed" for name in found]
-    for problem in cfg.policy.invalid:'''
+    problems = [*cfg.invalid, *cfg.policy.invalid]'''
