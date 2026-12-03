@@ -20,7 +20,7 @@ from scripts.cli.diff_commands import cmd_diff
 from scripts.cli.history_commands import cmd_history
 from scripts.cli.policy_commands import cmd_policy
 from scripts.cli.report_orchestrator import cmd_report as _cmd_report_impl
-from scripts.cli.report_orchestrator import settings_refused
+from scripts.cli.report_orchestrator import config_file_refused, settings_refused
 
 # PHASE 1 REFACTORING: Import refactored modules
 from scripts.cli.scan_orchestrator import (
@@ -250,6 +250,17 @@ class _ToolNamesAction(argparse.Action):
         setattr(namespace, self.dest, names)
 
 
+class _ConfigAction(argparse.Action):
+    """`--config`: the path, and `config_named`, so a command can tell a file
+    named here, which must be usable, from the default `jmo.yml`, which may be
+    absent (#1774). Both are `jmo.yml` by default, so the value cannot tell.
+    """
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values)
+        namespace.config_named = True
+
+
 def _expand_home(value: str) -> str:
     """A path option's value with a leading `~` expanded (#1302).
 
@@ -273,6 +284,7 @@ def _add_scan_config_args(parser: argparse.ArgumentParser) -> None:
         "--config",
         type=_expand_home,
         default="jmo.yml",
+        action=_ConfigAction,
         help="Config file (default: jmo.yml)",
     )
     parser.add_argument(
@@ -425,6 +437,7 @@ def _add_report_args(subparsers: argparse._SubParsersAction) -> Any:
         "--config",
         type=_expand_home,
         default="jmo.yml",
+        action=_ConfigAction,
         help="Config file (default: jmo.yml)",
     )
     rp.add_argument(
@@ -3187,6 +3200,10 @@ def cmd_scan(args) -> int:
             "definition's operations to; list the other URLs in --urls-file",
         )
         return 2
+    # Before anything loads the config: the defaults in place of a file that
+    # cannot be used could leave a gate off, and an unreadable one raised.
+    if config_file_refused(args, _log):
+        return 2
     try:
         eff = _effective_scan_settings(args)
     except UnknownToolError as exc:
@@ -4487,7 +4504,8 @@ def _log(args, level: str, message: str) -> None:
     try:
         cfg = load_config(getattr(args, "config", None))
         cfg_level = getattr(cfg, "log_level", None)
-    except (FileNotFoundError, ConfigurationException, AttributeError) as e:
+    # OSError: an unreadable config, which the command refuses through here.
+    except (OSError, ConfigurationException, AttributeError) as e:
         logger.debug(f"Config loading failed in _log: {e}")
         cfg_level = None
     cli_level = getattr(args, "log_level", None)

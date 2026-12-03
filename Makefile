@@ -316,13 +316,13 @@ report:
 	@if [ -z "$(RESULTS_DIR)" ]; then \
 		echo 'Usage: make report RESULTS_DIR=/path/to/results [OUT=/path/to/out] [CONFIG=jmo.yml] [FAIL_ON=]'; exit 1; \
 	fi
-	python3 scripts/cli/jmo.py report $(RESULTS_DIR) --out $${OUT:-$(RESULTS_DIR)/summaries} --config $${CONFIG:-jmo.yml} $$( [ -n "$(FAIL_ON)" ] && echo --fail-on $(FAIL_ON) ) $$( [ -n "$(THREADS)" ] && echo --threads $(THREADS) )
+	python3 scripts/cli/jmo.py report $(RESULTS_DIR) --out $${OUT:-$(RESULTS_DIR)/summaries} $${CONFIG:+--config "$$CONFIG"} $$( [ -n "$(FAIL_ON)" ] && echo --fail-on $(FAIL_ON) ) $$( [ -n "$(THREADS)" ] && echo --threads $(THREADS) )
 
 profile:
 	@if [ -z "$(RESULTS_DIR)" ]; then \
 		echo 'Usage: make profile RESULTS_DIR=/path/to/results [OUT=/path/to/out] [CONFIG=jmo.yml]'; exit 1; \
 	fi
-	python3 scripts/cli/jmo.py report $(RESULTS_DIR) --out $${OUT:-$(RESULTS_DIR)/summaries} --config $${CONFIG:-jmo.yml} --profile $$( [ -n "$(THREADS)" ] && echo --threads $(THREADS) )
+	python3 scripts/cli/jmo.py report $(RESULTS_DIR) --out $${OUT:-$(RESULTS_DIR)/summaries} $${CONFIG:+--config "$$CONFIG"} --profile $$( [ -n "$(THREADS)" ] && echo --threads $(THREADS) )
 
 .PHONY: capture-screenshot
 capture-screenshot:
@@ -330,7 +330,7 @@ capture-screenshot:
 		echo 'Usage: make capture-screenshot RESULTS_DIR=/path/to/results [OUTDIR=docs/internal/screenshots] [CONFIG=jmo.yml]'; exit 1; \
 	fi
 	# Ensure the dashboard exists, then capture a PNG using our helper script (chromium/google-chrome required)
-	python3 scripts/cli/jmo.py report $(RESULTS_DIR) --out $${OUT:-$(RESULTS_DIR)/summaries} --config $${CONFIG:-jmo.yml}
+	python3 scripts/cli/jmo.py report $(RESULTS_DIR) --out $${OUT:-$(RESULTS_DIR)/summaries} $${CONFIG:+--config "$$CONFIG"}
 	bash docs/internal/screenshots/capture.sh $${OUT:-$(RESULTS_DIR)/summaries}/dashboard.html $${OUTDIR:-docs/internal/screenshots}
 	@echo "[capture-screenshot] Wrote PNG(s) under $${OUTDIR:-docs/internal/screenshots}"
 
