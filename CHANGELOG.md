@@ -666,6 +666,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **In a `<<` list in `jmo.yml`, the earlier mapping wins, with every PyYAML (#1799).**
+  With PyYAML 6.0.4, the last mapping in the list won, though YAML's merge rule and
+  PyYAML 6.0.3 use the first. In a mapping that is itself merged in, 6.0.4 could also use
+  a key that `<<` brought into that mapping over the mapping's own. So with
+  `policy: {<<: [*strict, *loose]}`, `fail_on_violation` came from `*loose`, and
+  `jmo report` exited 0 when a policy failed. JMo now applies `<<` itself, the way
+  PyYAML 6.0.3 does: a key a mapping sets itself beats a merged one, at every level, and
+  in a list the earlier mapping beats a later one. **Behaviour change:** with PyYAML
+  6.0.4, a `<<` list that sets one key in more than one mapping now gives that key the
+  earlier mapping's value, and a key written twice in one merged mapping keeps its last
+  value, where 6.0.4 could keep the first. A value that an earlier mapping's value for
+  the same key hides is still read, so a broken `<<` inside it is an error, as it is
+  with 6.0.3, where 6.0.4 could skip it. A `fail_on` written twice in a mapping that
+  supplies top-level settings, and a key written twice in a `policy:` section that JMo
+  checks, are still refused.
 - **`jmo report` takes `--fail-on-policy-violation` (#1790).** The custom-policy examples
   in `docs/examples/custom-policy-examples.md` run `jmo report results/ --policy <name>
   --fail-on-policy-violation`, and `jmo report` refused the option with a usage error

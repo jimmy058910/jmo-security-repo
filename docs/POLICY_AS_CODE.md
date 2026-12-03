@@ -655,9 +655,8 @@ settings your gate needs.
   `policy:` section at the top level of the file, with every setting you need. It
   replaces any that `<<` brings in.
 - **`<<` more than once inside `policy:`**: every `<<` applies, but only one value is
-  used where they set the same key. Which one can depend on your PyYAML version. Use
-  one `<<` with a list, such as `[*a, *b]`, and set each key they share yourself, next
-  to that `<<`. Don't set them in a new `policy:` section at the top level, because it
+  used where they set the same key. Use one `<<` with a list, such as `[*a, *b]`, and
+  set each key they share yourself, next to that `<<`. Don't set them in a new `policy:` section at the top level, because it
   would replace this one.
 
 For any other repeated key, keep the one you want.

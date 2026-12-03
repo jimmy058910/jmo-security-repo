@@ -622,9 +622,10 @@ def _repeated_policy_keys(loader: Any, path: Path) -> list[str]:
 if yaml is not None:
 
     class _ConfigLoader(YamlModule.SafeLoader):
-        """Loads ``jmo.yml`` as ``yaml.safe_load`` does, and counts how often one
-        mapping that sets its top-level keys writes ``fail_on``: the top-level
-        mapping, or one that ``<<`` merges into it.
+        """Loads ``jmo.yml`` as ``yaml.safe_load`` does, but applies ``<<`` by
+        YAML's rule with every PyYAML, and counts how often one mapping that
+        sets its top-level keys writes ``fail_on``: the top-level mapping, or
+        one that ``<<`` merges into it.
 
         PyYAML keeps one of two equal keys and says nothing, so a second
         ``fail_on`` could loosen the severity gate (#1803). Each key is counted
@@ -644,11 +645,74 @@ if yaml is not None:
             return super().construct_document(node)
 
         def flatten_mapping(self, node: Any) -> None:
-            # On a mapping's first visit, before PyYAML takes its `<<` out.
+            """Puts the pairs that ``<<`` brings in before the mapping's own.
+
+            The mapping is built from its pairs in order, and the last of two
+            equal keys is kept. So, as YAML's merge rule says, a mapping's own
+            key beats a merged one, and in a ``<<`` list the earlier mapping
+            beats a later one. This is PyYAML 6.0.3's code, but keeps one copy
+            of each pair. PyYAML 6.0.4 uses the later mapping of a list, and
+            in a mapping that is itself merged in, it can use a key that ``<<``
+            brought into that mapping over the mapping's own. Either could turn
+            the policy gate off (#1799), so the installed PyYAML is not called.
+            """
+            merge_tag = "tag:yaml.org,2002:merge"
+            # On a mapping's first visit, before its `<<` is taken out below.
             if self._own_keys is not None and node not in self._own_keys:
-                merge = "tag:yaml.org,2002:merge"
-                self._own_keys[node] = [k for k, _ in node.value if k.tag != merge]
-            super().flatten_mapping(node)
+                self._own_keys[node] = [k for k, _ in node.value if k.tag != merge_tag]
+            merge: list[Any] = []
+            index = 0
+            while index < len(node.value):
+                key_node, value_node = node.value[index]
+                if key_node.tag == merge_tag:
+                    # Taken out first, so a mapping that merges itself ends.
+                    del node.value[index]
+                    if isinstance(value_node, YamlModule.MappingNode):
+                        self.flatten_mapping(value_node)
+                        merge.extend(value_node.value)
+                    elif isinstance(value_node, YamlModule.SequenceNode):
+                        submerge = []
+                        for subnode in value_node.value:
+                            if not isinstance(subnode, YamlModule.MappingNode):
+                                raise YamlModule.constructor.ConstructorError(
+                                    "while constructing a mapping",
+                                    node.start_mark,
+                                    "expected a mapping for merging, but found "
+                                    f"{subnode.id}",
+                                    subnode.start_mark,
+                                )
+                            self.flatten_mapping(subnode)
+                            submerge.append(subnode.value)
+                        submerge.reverse()  # The earlier mapping's pairs last
+                        for value in submerge:
+                            merge.extend(value)
+                    else:
+                        raise YamlModule.constructor.ConstructorError(
+                            "while constructing a mapping",
+                            node.start_mark,
+                            "expected a mapping or list of mappings for merging, "
+                            f"but found {value_node.id}",
+                            value_node.start_mark,
+                        )
+                elif key_node.tag == "tag:yaml.org,2002:value":
+                    key_node.tag = "tag:yaml.org,2002:str"
+                    index += 1
+                else:
+                    index += 1
+            if merge:
+                # One pair, merged more than once, is kept at its last place.
+                # Each mapping that merged `[*m, *m]` would double the copies
+                # otherwise, as in 6.0.3. Pairs that share a key node and not a
+                # value all stay, so every value is still built, and checked.
+                seen: set[tuple[int, int]] = set()
+                pairs = []
+                for pair in reversed(merge + node.value):
+                    copy = (id(pair[0]), id(pair[1]))
+                    if copy not in seen:
+                        seen.add(copy)
+                        pairs.append(pair)
+                pairs.reverse()
+                node.value = pairs
 
         def construct_mapping(self, node: Any, deep: bool = False) -> Any:
             if node is not self._top:
