@@ -43,6 +43,8 @@ htmlcov/
 # =============================================================================
 *.md
 !README.md
+# The notice for scripts/jmo_rules/, which the image carries (#1830).
+!THIRD_PARTY_LICENSES.md
 docs/
 # The report validates findings against this schema (#1350).
 !docs/schemas/

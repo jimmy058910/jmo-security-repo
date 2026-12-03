@@ -63,6 +63,10 @@ class PolicyConfig:
     # commands that evaluate policies exit 2 while there is one
     # (`settings_refused`).
     invalid: list[str] = field(default_factory=list)
+    # One message for the keys of `policy:` that JMo does not read, and one for
+    # each of its settings written under `opa:`, which is not read there. Those
+    # commands exit 2 for these as well (#1772).
+    unread: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Validate policy configuration."""
@@ -431,6 +435,43 @@ def _policy_names(
     return names
 
 
+#: The keys of ``policy:`` that JMo reads.
+_POLICY_KEYS = (
+    "enabled",
+    "auto_evaluate",
+    "default_policies",
+    "fail_on_violation",
+    "opa",
+)
+
+
+def _unread_policy_keys(section: dict[Any, Any], path: Path) -> list[str]:
+    """A message for the keys of ``section`` that JMo does not read, and one for
+    each key of ``policy:`` written under ``opa:``. A misspelled
+    ``fail_on_violation`` left the gate off, and nothing said so (#1772).
+
+    It changes no setting, so a ``fail_on_violation`` under ``opa:`` is named,
+    not used. Other keys under ``opa:`` are not checked. It never raises.
+    """
+    found = [_shown(key) for key in section if key not in _POLICY_KEYS]
+    unread = []
+    if found:
+        unread.append(
+            f"policy: in {path} has key(s) JMo does not read: {', '.join(found)}. "
+            "Such a key does nothing, so a misspelled setting can leave the policy "
+            f"gate off. The keys of policy: are {', '.join(_POLICY_KEYS)}"
+        )
+    under_opa = section.get("opa")
+    if isinstance(under_opa, dict):
+        unread.extend(
+            f"{_shown(key)} is under policy.opa in {path}, where JMo does not read "
+            "it. Write it under policy:, beside opa:"
+            for key in _POLICY_KEYS
+            if key in under_opa
+        )
+    return unread
+
+
 def _policy_from_yaml(section: object, path: Path) -> PolicyConfig:
     """The ``policy:`` section of ``path``, each setting read on its own.
 
@@ -446,6 +487,7 @@ def _policy_from_yaml(section: object, path: Path) -> PolicyConfig:
             "`setting: value` lines"
         )
         return policy
+    policy.unread = _unread_policy_keys(section, path)
 
     def where(key: str) -> str:
         return f"policy.{key} in {path}"
@@ -644,6 +686,8 @@ if yaml is not None:
             self._top = node
             return super().construct_document(node)
 
+        # Adapted from PyYAML 6.0.3 (MIT). Its notice is in THIRD_PARTY_LICENSES.md,
+        # under "PyYAML 6.0.3".
         def flatten_mapping(self, node: Any) -> None:
             """Puts the pairs that ``<<`` brings in before the mapping's own.
 
