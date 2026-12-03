@@ -9,6 +9,11 @@ FROM ubuntu:24.04 AS builder
 
 ARG TARGETARCH
 
+# Each scanner's licence files go to /licenses/<tool>/, which the runtime stage
+# copies to /usr/share/doc/jmo-security/scanners/ (#1830). Most release archives
+# carry them; for a bare binary they are fetched from the repository at the
+# pinned tag. A copyleft tool also gets SOURCE.txt, naming its version and where
+# its source is. Every step fails the build if its licence file is missing.
 # Install download dependencies (curl for downloads, unzip for nuclei, xz for shellcheck)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
@@ -25,7 +30,14 @@ RUN TRUFFLEHOG_VERSION="3.100.1" && \
     gzip -t /tmp/trufflehog.tar.gz && \
     tar -xzf /tmp/trufflehog.tar.gz -C /tmp && \
     mv /tmp/trufflehog /usr/local/bin/trufflehog && \
-    chmod +x /usr/local/bin/trufflehog
+    chmod +x /usr/local/bin/trufflehog && \
+    mkdir -p /licenses/trufflehog && \
+    mv /tmp/LICENSE /licenses/trufflehog/LICENSE && \
+    printf '%s\n' "trufflehog ${TRUFFLEHOG_VERSION}, the release binary from" \
+        "https://github.com/trufflesecurity/trufflehog/releases/tag/v${TRUFFLEHOG_VERSION}" \
+        "Its complete source code at that version:" \
+        "https://github.com/trufflesecurity/trufflehog/tree/v${TRUFFLEHOG_VERSION}" \
+        > /licenses/trufflehog/SOURCE.txt
 
 # Download Gitleaks (Secrets - working tree and git history); amd64 is "x64"
 RUN GITLEAKS_VERSION="8.30.1" && \
@@ -34,7 +46,9 @@ RUN GITLEAKS_VERSION="8.30.1" && \
     -o /tmp/gitleaks.tar.gz && \
     gzip -t /tmp/gitleaks.tar.gz && \
     tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks && \
-    chmod +x /usr/local/bin/gitleaks
+    chmod +x /usr/local/bin/gitleaks && \
+    mkdir -p /licenses/gitleaks && \
+    tar -xzf /tmp/gitleaks.tar.gz -C /licenses/gitleaks LICENSE
 
 # Download Syft (SBOM)
 RUN SYFT_VERSION="1.57.2" && \
@@ -42,7 +56,9 @@ RUN SYFT_VERSION="1.57.2" && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_${SYFT_ARCH}.tar.gz" \
     -o /tmp/syft.tar.gz && \
     gzip -t /tmp/syft.tar.gz && \
-    tar -xzf /tmp/syft.tar.gz -C /usr/local/bin syft
+    tar -xzf /tmp/syft.tar.gz -C /usr/local/bin syft && \
+    mkdir -p /licenses/syft && \
+    tar -xzf /tmp/syft.tar.gz -C /licenses/syft LICENSE
 
 # Download Trivy (SCA + Vuln)
 RUN TRIVY_VERSION="0.74.0" && \
@@ -50,21 +66,36 @@ RUN TRIVY_VERSION="0.74.0" && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${TRIVY_ARCH}.tar.gz" \
     -o /tmp/trivy.tar.gz && \
     gzip -t /tmp/trivy.tar.gz && \
-    tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy
+    tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy && \
+    mkdir -p /licenses/trivy && \
+    tar -xzf /tmp/trivy.tar.gz -C /licenses/trivy LICENSE && \
+    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/aquasecurity/trivy/v${TRIVY_VERSION}/NOTICE" \
+    -o /licenses/trivy/NOTICE
 
 # Download Hadolint (Dockerfile)
 RUN HADOLINT_VERSION="2.15.1" && \
     HADOLINT_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x86_64") && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-Linux-${HADOLINT_ARCH}" \
     -o /usr/local/bin/hadolint && \
-    chmod +x /usr/local/bin/hadolint
+    chmod +x /usr/local/bin/hadolint && \
+    mkdir -p /licenses/hadolint && \
+    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/hadolint/hadolint/v${HADOLINT_VERSION}/LICENSE" \
+    -o /licenses/hadolint/LICENSE && \
+    printf '%s\n' "hadolint ${HADOLINT_VERSION}, the release binary from" \
+        "https://github.com/hadolint/hadolint/releases/tag/v${HADOLINT_VERSION}" \
+        "Its complete source code at that version:" \
+        "https://github.com/hadolint/hadolint/tree/v${HADOLINT_VERSION}" \
+        > /licenses/hadolint/SOURCE.txt
 
 # Download shfmt (Shell formatting)
 RUN SHFMT_VERSION="3.14.1" && \
     SHFMT_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_${SHFMT_ARCH}" \
     -o /usr/local/bin/shfmt && \
-    chmod +x /usr/local/bin/shfmt
+    chmod +x /usr/local/bin/shfmt && \
+    mkdir -p /licenses/shfmt && \
+    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/mvdan/sh/v${SHFMT_VERSION}/LICENSE" \
+    -o /licenses/shfmt/LICENSE
 
 # Download OWASP ZAP (DAST)
 RUN ZAP_VERSION="2.17.0" && \
@@ -83,6 +114,8 @@ RUN NUCLEI_VERSION="3.11.1" && \
     unzip -t /tmp/nuclei.zip > /dev/null && \
     unzip -q /tmp/nuclei.zip -d /usr/local/bin && \
     chmod +x /usr/local/bin/nuclei && \
+    mkdir -p /licenses/nuclei && \
+    unzip -q /tmp/nuclei.zip LICENSE.md -d /licenses/nuclei && \
     rm /tmp/nuclei.zip && \
     nuclei -update-templates -tl cves,misconfigurations,exposures,vulnerabilities,apis -silent
 
@@ -91,7 +124,10 @@ RUN OPA_VERSION="1.23.0" && \
     OPA_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_${OPA_ARCH}_static" \
     -o /usr/local/bin/opa && \
-    chmod +x /usr/local/bin/opa
+    chmod +x /usr/local/bin/opa && \
+    mkdir -p /licenses/opa && \
+    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/open-policy-agent/opa/v${OPA_VERSION}/LICENSE" \
+    -o /licenses/opa/LICENSE
 
 # Download ShellCheck (pinned version instead of apt)
 RUN SHELLCHECK_VERSION="0.11.0" && \
@@ -101,7 +137,14 @@ RUN SHELLCHECK_VERSION="0.11.0" && \
     xz -t /tmp/shellcheck.tar.xz && \
     tar -xJf /tmp/shellcheck.tar.xz -C /tmp && \
     mv /tmp/shellcheck-v${SHELLCHECK_VERSION}/shellcheck /usr/local/bin/shellcheck && \
-    chmod +x /usr/local/bin/shellcheck
+    chmod +x /usr/local/bin/shellcheck && \
+    mkdir -p /licenses/shellcheck && \
+    mv /tmp/shellcheck-v${SHELLCHECK_VERSION}/LICENSE.txt /licenses/shellcheck/LICENSE.txt && \
+    printf '%s\n' "shellcheck ${SHELLCHECK_VERSION}, the release binary from" \
+        "https://github.com/koalaman/shellcheck/releases/tag/v${SHELLCHECK_VERSION}" \
+        "Its complete source code at that version:" \
+        "https://github.com/koalaman/shellcheck/tree/v${SHELLCHECK_VERSION}" \
+        > /licenses/shellcheck/SOURCE.txt
 
 # Download zizmor (GitHub Actions); assets are named by target triple, no version
 RUN ZIZMOR_VERSION="1.33.1" && \
@@ -110,7 +153,10 @@ RUN ZIZMOR_VERSION="1.33.1" && \
     -o /tmp/zizmor.tar.gz && \
     gzip -t /tmp/zizmor.tar.gz && \
     tar -xzf /tmp/zizmor.tar.gz -C /usr/local/bin zizmor && \
-    chmod +x /usr/local/bin/zizmor
+    chmod +x /usr/local/bin/zizmor && \
+    mkdir -p /licenses/zizmor && \
+    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/zizmorcore/zizmor/v${ZIZMOR_VERSION}/LICENSE" \
+    -o /licenses/zizmor/LICENSE
 
 # Download opengrep (SAST); a static binary named by arch, no archive, no
 # version in the name. No checksum file is published: each asset
@@ -119,7 +165,17 @@ RUN OPENGREP_VERSION="2.1.0" && \
     OPENGREP_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "aarch64" || echo "x86") && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/opengrep/opengrep/releases/download/v${OPENGREP_VERSION}/opengrep_linux_${OPENGREP_ARCH}" \
     -o /usr/local/bin/opengrep && \
-    chmod +x /usr/local/bin/opengrep
+    chmod +x /usr/local/bin/opengrep && \
+    mkdir -p /licenses/opengrep && \
+    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/opengrep/opengrep/v${OPENGREP_VERSION}/LICENSE" \
+    -o /licenses/opengrep/LICENSE && \
+    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/opengrep/opengrep/v${OPENGREP_VERSION}/COPYRIGHT" \
+    -o /licenses/opengrep/COPYRIGHT && \
+    printf '%s\n' "opengrep ${OPENGREP_VERSION}, the release binary from" \
+        "https://github.com/opengrep/opengrep/releases/tag/v${OPENGREP_VERSION}" \
+        "Its complete source code at that version:" \
+        "https://github.com/opengrep/opengrep/tree/v${OPENGREP_VERSION}" \
+        > /licenses/opengrep/SOURCE.txt
 
 # Download osv-scanner (dependency lockfiles); a raw binary, so it is checked
 # against the release's SHA256SUMS before use. The image carries no offline
@@ -135,7 +191,10 @@ RUN OSV_SCANNER_VERSION="2.7.1" && \
     test -s /tmp/osv-scanner.sha256 && \
     sha256sum -c /tmp/osv-scanner.sha256 && \
     mv "/tmp/${OSV_SCANNER_ASSET}" /usr/local/bin/osv-scanner && \
-    chmod +x /usr/local/bin/osv-scanner
+    chmod +x /usr/local/bin/osv-scanner && \
+    mkdir -p /licenses/osv-scanner && \
+    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/google/osv-scanner/v${OSV_SCANNER_VERSION}/LICENSE" \
+    -o /licenses/osv-scanner/LICENSE
 
 #
 # Stage 2: Runtime - Complete runtime environment with ALL tools
@@ -229,6 +288,8 @@ COPY --from=builder /usr/local/bin/zizmor /usr/local/bin/zizmor
 COPY --from=builder /usr/local/bin/opengrep /usr/local/bin/opengrep
 COPY --from=builder /usr/local/bin/osv-scanner /usr/local/bin/osv-scanner
 COPY --from=builder /opt/zaproxy /opt/zaproxy
+# Their licence files (#1830). ZAP's are in /opt/zaproxy/license/, from its archive.
+COPY --from=builder /licenses /usr/share/doc/jmo-security/scanners
 
 # Binary stripping (Phase 1 optimization: 15 MB savings)
 RUN strip /usr/local/bin/trufflehog \
