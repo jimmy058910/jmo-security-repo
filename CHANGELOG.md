@@ -701,6 +701,16 @@ All notable changes to JMo Security will be documented in this file.
   still overrides one that `<<` brings in. **Behaviour change:** such a file is refused
   whatever its values are, even when they are equal or the last is the stricter one, and
   also when `jmo ci` or `jmo report` is given `--fail-on`.
+- **A misspelled key inside `policy:` no longer turns the policy gate off (#1772).** JMo
+  reads five keys of `policy:` (`enabled`, `auto_evaluate`, `default_policies`,
+  `fail_on_violation` and `opa`) and ignored any other, so with `fail_on_violations: true`
+  or `fail-on-violation: true`, `jmo report` exited 0 on a policy that failed, and
+  nothing said why. `jmo scan`, `jmo ci` and `jmo report` now exit 2 when they load the
+  file, with an error that names every other key of `policy:`, and one for each of the
+  five keys written under `opa:`, where JMo does not read it either. Such a key is named,
+  not used: a `fail_on_violation` under `opa:` still enforces nothing. Other keys under
+  `opa:`, such as `binary`, `version` and `timeout`, are still accepted. **Behaviour
+  change:** a `policy:` section with any other key is refused, whatever its value.
 - **Only `allow := true` passes a policy, and only `allow := false` fails it (#1778).** JMo
   read any other value of `allow` by its truthiness, so a policy that set it to the string
   `"false"` or to `1` passed, and one that set it to `0` or `null` failed. Such a value is

@@ -168,14 +168,15 @@ def _nothing_to_report(results_dir: Path) -> str | None:
 
 
 def settings_refused(cfg: Config, args, _log_fn) -> bool:
-    """Log each setting JMo refuses: a repeated `fail_on`, and each policy setting
-    JMo could not understand or that `jmo.yml` repeats. True if there is one.
+    """Log each setting JMo refuses: a repeated `fail_on`, each policy setting
+    JMo could not understand or that `jmo.yml` repeats, and the keys of `policy:`
+    it does not read. True if there is one.
 
     The caller then exits 2. A policy setting might be what turns a gate on, and a
-    gate left off looks like one that passed (#1757, #1771). A second `fail_on`
-    could loosen the severity gate (#1803).
+    gate left off looks like one that passed (#1757, #1771, #1772). A second
+    `fail_on` could loosen the severity gate (#1803).
     """
-    problems = [*cfg.invalid, *cfg.policy.invalid]
+    problems = [*cfg.invalid, *cfg.policy.invalid, *cfg.policy.unread]
     for problem in problems:
         _log_fn(args, "ERROR", problem)
     return bool(problems)
