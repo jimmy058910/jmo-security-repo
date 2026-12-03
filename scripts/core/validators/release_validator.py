@@ -837,7 +837,16 @@ def _check_no_large_files() -> CheckResult:
 # stops at its first job. That went unnoticed because the last tag (v1.0.8)
 # predates #1033, and every unit test for this check mocks `_run_cmd` -- so
 # nothing exercised it against the real tree.
-_DELIBERATELY_TRACKED_BUILD_OUTPUT = frozenset({"scripts/dashboard/dist/index.html"})
+#
+# `THIRD_PARTY_NOTICES.md` beside it holds the licence notices of the packages
+# the bundle inlines. The build writes it, it ships with the bundle, and
+# `dashboard-smoke` gates it the same way (#1830).
+_DELIBERATELY_TRACKED_BUILD_OUTPUT = frozenset(
+    {
+        "scripts/dashboard/dist/index.html",
+        "scripts/dashboard/dist/THIRD_PARTY_NOTICES.md",
+    }
+)
 
 
 def _check_no_artifact_dirs() -> CheckResult:

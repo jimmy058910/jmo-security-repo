@@ -1773,6 +1773,14 @@ All notable changes to JMo Security will be documented in this file.
 - **No progress thread outlives a scan in the same process.** Every in-process scan left
   one running, 114 by the end of a test session (#1208).
 - The placeholder target `--gitlab-group` discovery still built is gone (#1407).
+- **The dashboard ships with the licence notices of the packages it inlines (#1830).**
+  `scripts/dashboard/dist/index.html` inlines code from 53 npm package versions, MIT and
+  ISC, and shipped without their copyright and permission notices. The build now writes
+  them to `scripts/dashboard/dist/THIRD_PARTY_NOTICES.md`, which is committed, ships in
+  the wheel and the sdist beside the bundle, and is checked against a rebuild as the
+  bundle is. The bundle's CSS changes once: Tailwind no longer reads the previous build
+  in `dist/` as a source, so 18 classes that only an earlier bundle named leave it. Its
+  script is unchanged.
 
 ### Security
 
