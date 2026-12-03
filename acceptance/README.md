@@ -371,7 +371,7 @@ Nothing here shows that the whole row can go green, so try a full fix.
   calibration says it was not caught. Rewrite it as a wrong version of the real
   fix that fixes only the same cases, and take out `leaves`. Its row must then be
   `fail` with its problem. Remove it only if the real fix leaves no such version
-  to write. J12.1773's and J12.1779's are written this way.
+  to write. J12.1772's, J12.1773's and J12.1779's are written this way.
 - **A version whose text the fix changed.** Calibration stops with exit 2 and
   names it, as it does whenever the source moves (see below). Rewrite it against
   the new text, so that it breaks the same thing. This can be a version of
@@ -567,11 +567,12 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   the missing tool when no tool ran. In a row whose issue is still open, the
   issue checks that no partial fix leaves have none: they already fail.
 
-  The rows of #1743, #1773, #1778, #1779, #1790, #1799 and #1803 pass now. Their
-  versions were written while they were red. These are the only checks those
-  versions name:
+  The rows of #1743, #1772, #1773, #1778, #1779, #1790, #1799 and #1803 pass
+  now. Their versions were written while they were red. These are the only
+  checks those versions name:
   - J08: `bad-repo`, `bad-repo-control`, `bad-repo-wrote-results`, `bad-tool`,
     `bad-tool-unnamed`, `bad-tool-wrote-results` and `dry-run-unknown-tool-unnamed`
+  - J12.1772: `documented-keys-control` and `wrong-place-unnamed`
   - J12.1773: `evaluated-control`, `unflagged-exit` and `unflagged-silent`
   - J12.1778: `true-control` and `false-control`
   - J12.1779: `report-other`, `test-control`, `test-passing-control` and
