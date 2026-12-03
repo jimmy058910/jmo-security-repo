@@ -639,6 +639,56 @@ const query = "SELECT * FROM users WHERE id = " + userId;
         # Should contain version number pattern
         assert "." in result.stdout  # e.g., "1.0.0"
 
+    def test_docker_image_carries_each_scanners_licence(self):
+        """Each scanner binary the build downloads ships with its licence files
+        under /usr/share/doc/jmo-security/scanners/<tool>/ (#1830), and the
+        four copyleft ones with SOURCE.txt, naming where the source is.
+
+        The expectation is read from the image's own Dockerfile, which
+        `COPY . /opt/jmo-security/` puts in it, never from this checkout: an
+        image built before #1830 copies no licence folder and is skipped, and
+        the binaries checked are the ones that image copies from its builder.
+        """
+        image = f"{DOCKER_REGISTRY}:latest"
+
+        ensure_image(image)
+
+        listing = (
+            "cat /opt/jmo-security/Dockerfile && echo '=== files' && "
+            "{ cd /usr/share/doc/jmo-security/scanners 2>/dev/null && "
+            "find . -type f -size +0c | sort || true; }"
+        )
+        result = run_container(
+            ["--entrypoint", "sh", image, "-c", listing],
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+        assert result.returncode == 0, f"could not list {image}: {result.stderr}"
+        dockerfile, _, files_out = result.stdout.replace("\r\n", "\n").partition(
+            "=== files\n"
+        )
+        if "\nCOPY --from=builder /licenses " not in dockerfile:
+            pytest.skip(f"{image} was built before it carried scanner licences (#1830)")
+        tools = re.findall(
+            r"^COPY --from=builder /usr/local/bin/([\w.-]+) /usr/local/bin/\1$",
+            dockerfile,
+            re.MULTILINE,
+        )
+        assert len(tools) >= 12 and "trufflehog" in tools, tools
+        files = set(files_out.split())
+        missing = [
+            t for t in tools if not any(f.startswith(f"./{t}/LICENSE") for f in files)
+        ]
+        assert not missing, (
+            f"{image} has no licence file for {missing}: {sorted(files)}"
+        )
+        copyleft = ("trufflehog", "hadolint", "shellcheck", "opengrep")
+        no_source = [
+            t for t in copyleft if t in tools and f"./{t}/SOURCE.txt" not in files
+        ]
+        assert not no_source, f"{image} has no SOURCE.txt for {no_source}"
+
 
 @pytest.mark.docker
 @pytest.mark.e2e

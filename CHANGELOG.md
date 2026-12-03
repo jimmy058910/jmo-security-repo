@@ -666,6 +666,14 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The Docker image keeps the licence notices of what it carries (#1830).** `.dockerignore`
+  left out `THIRD_PARTY_LICENSES.md`, the notice for the opengrep rule bundle that the image
+  copies in, and the build deleted `/usr/share/doc` and the Java runtime's `legal/`
+  directory, where the installed packages' and OpenJDK's licence notices are. All three now
+  stay. The image's `org.opencontainers.image.licenses` label reads `MIT OR Apache-2.0`, as
+  the project is licensed, where it read `MIT`. The copyright holder reads JMo Gaming LLC in
+  the licence files, the packaging and the docs. Two old inlined dashboard builds that
+  nothing used, `scripts/dashboard/test-dashboard.html` and `test-inline.html`, are gone.
 - **In a `<<` list in `jmo.yml`, the earlier mapping wins, with every PyYAML (#1799).**
   With PyYAML 6.0.4, the last mapping in the list won, though YAML's merge rule and
   PyYAML 6.0.3 use the first. In a mapping that is itself merged in, 6.0.4 could also use
@@ -681,6 +689,14 @@ All notable changes to JMo Security will be documented in this file.
   with 6.0.3, where 6.0.4 could skip it. A `fail_on` written twice in a mapping that
   supplies top-level settings, and a key written twice in a `policy:` section that JMo
   checks, are still refused.
+- **The Docker image carries each scanner's licence files (#1830).** The build copied
+  twelve scanner binaries into the image and left their licences behind. Each now has
+  its licence files in `/usr/share/doc/jmo-security/scanners/<tool>/`: from the release
+  archive where it has them, and otherwise fetched from the tool's repository at the
+  pinned tag. Trivy's NOTICE, which its archive leaves out, is fetched the same way.
+  The four under copyleft licences, trufflehog (AGPL-3.0), hadolint and shellcheck
+  (GPL-3.0) and opengrep (LGPL-2.1), also get a `SOURCE.txt` naming the version and
+  where its source code is.
 - **`jmo report` takes `--fail-on-policy-violation` (#1790).** The custom-policy examples
   in `docs/examples/custom-policy-examples.md` run `jmo report results/ --policy <name>
   --fail-on-policy-violation`, and `jmo report` refused the option with a usage error
@@ -1783,6 +1799,14 @@ All notable changes to JMo Security will be documented in this file.
 - **No progress thread outlives a scan in the same process.** Every in-process scan left
   one running, 114 by the end of a test session (#1208).
 - The placeholder target `--gitlab-group` discovery still built is gone (#1407).
+- **The dashboard ships with the licence notices of the packages it inlines (#1830).**
+  `scripts/dashboard/dist/index.html` inlines code from 53 npm package versions, MIT and
+  ISC, and shipped without their copyright and permission notices. The build now writes
+  them to `scripts/dashboard/dist/THIRD_PARTY_NOTICES.md`, which is committed, ships in
+  the wheel and the sdist beside the bundle, and is checked against a rebuild as the
+  bundle is. The bundle's CSS changes once: Tailwind no longer reads the previous build
+  in `dist/` as a source, so 18 classes that only an earlier bundle named leave it. Its
+  script is unchanged.
 
 ### Security
 
