@@ -61,7 +61,7 @@ class PolicyConfig:
     # One message for each setting JMo could not understand, which keeps its
     # earlier value, and for each key written more than once, up to a limit. The
     # commands that evaluate policies exit 2 while there is one
-    # (`policy_settings_refused`).
+    # (`settings_refused`).
     invalid: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -193,6 +193,10 @@ class Config:
     deduplication: DeduplicationConfig = field(default_factory=DeduplicationConfig)
     # Policy-as-Code configuration (Feature #5, v1.0.0)
     policy: PolicyConfig = field(default_factory=PolicyConfig)
+    # A message for a top-level setting JMo refuses: `fail_on` written more than
+    # once (#1803). The commands that read it exit 2 while there is one
+    # (`settings_refused`), as they do for `policy.invalid`.
+    invalid: list[str] = field(default_factory=list)
 
     @property
     def retry_config(self) -> RetryConfig:
@@ -615,6 +619,53 @@ def _repeated_policy_keys(loader: Any, path: Path) -> list[str]:
     return messages
 
 
+if yaml is not None:
+
+    class _ConfigLoader(YamlModule.SafeLoader):
+        """Loads ``jmo.yml`` as ``yaml.safe_load`` does, and counts how often one
+        mapping that sets its top-level keys writes ``fail_on``: the top-level
+        mapping, or one that ``<<`` merges into it.
+
+        PyYAML keeps one of two equal keys and says nothing, so a second
+        ``fail_on`` could loosen the severity gate (#1803). Each key is counted
+        as this load built it, the one the settings it returns were built with,
+        so ``!!value fail_on`` is one too.
+        """
+
+        _top: Any = None
+        # Each mapping's own keys, while the top-level mapping is flattened.
+        _own_keys: dict[Any, list[Any]] | None = None
+        #: The ``fail_on`` keys in the first mapping that has more than one,
+        #: and whether that mapping is merged in.
+        repeated_fail_on: tuple[int, bool] | None = None
+
+        def construct_document(self, node: Any) -> Any:
+            self._top = node
+            return super().construct_document(node)
+
+        def flatten_mapping(self, node: Any) -> None:
+            # On a mapping's first visit, before PyYAML takes its `<<` out.
+            if self._own_keys is not None and node not in self._own_keys:
+                merge = "tag:yaml.org,2002:merge"
+                self._own_keys[node] = [k for k, _ in node.value if k.tag != merge]
+            super().flatten_mapping(node)
+
+        def construct_mapping(self, node: Any, deep: bool = False) -> Any:
+            if node is not self._top:
+                return super().construct_mapping(node, deep=deep)
+            self._own_keys = {}
+            self.flatten_mapping(node)  # PyYAML's own call then changes nothing
+            own_keys, self._own_keys = self._own_keys, None
+            mapping = super().construct_mapping(node, deep=deep)
+            built = self.constructed_objects  # The key each key node gave above
+            for owner, keys in own_keys.items():  # The top-level mapping first
+                count = sum(built.get(key) == "fail_on" for key in keys)
+                if count > 1:
+                    self.repeated_fail_on = (count, owner is not node)
+                    break
+            return mapping
+
+
 def load_config(path: str | None) -> Config:
     """Load and parse JMo Security configuration from YAML file.
 
@@ -663,7 +714,11 @@ def load_config(path: str | None) -> Config:
     if yaml is None:
         return Config()
     text = p.read_text(encoding="utf-8")
-    data = yaml.safe_load(text) or {}
+    loader = _ConfigLoader(text)
+    try:
+        data = loader.get_single_data() or {}
+    finally:
+        loader.dispose()
     if not isinstance(data, dict):
         # A jmo.yml holding a list or a scalar is not a config. Every reader
         # below assumes a mapping, so this used to die on `data.get(...)` with
@@ -686,6 +741,13 @@ def load_config(path: str | None) -> Config:
         cfg.outputs = [str(x) for x in data["outputs"]]
     if isinstance(data.get("fail_on"), str):
         cfg.fail_on = data["fail_on"].upper()
+    if loader.repeated_fail_on:
+        count, merged = loader.repeated_fail_on
+        where = "in a mapping that '<<' merges into" if merged else "at"
+        cfg.invalid.append(
+            f"fail_on is written {count} times {where} the top level of {p}, so "
+            "JMo cannot tell which severity threshold you meant"
+        )
     # threads: optional positive int, 'auto' string, or None
     # <=0 or missing -> None (auto-detect)
     tval = data.get("threads")

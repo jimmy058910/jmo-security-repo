@@ -20,7 +20,7 @@ from scripts.cli.diff_commands import cmd_diff
 from scripts.cli.history_commands import cmd_history
 from scripts.cli.policy_commands import cmd_policy
 from scripts.cli.report_orchestrator import cmd_report as _cmd_report_impl
-from scripts.cli.report_orchestrator import policy_settings_refused
+from scripts.cli.report_orchestrator import settings_refused
 
 # PHASE 1 REFACTORING: Import refactored modules
 from scripts.cli.scan_orchestrator import (
@@ -3195,7 +3195,7 @@ def cmd_scan(args) -> int:
         return 2
     # The report after the scan refuses these too, but only once every tool has
     # run. `jmo ci` stops on this 2 as well.
-    if policy_settings_refused(
+    if settings_refused(
         load_config_with_env_overrides(getattr(args, "config", None)), args, _log
     ):
         return 2

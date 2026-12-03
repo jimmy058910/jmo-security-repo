@@ -665,7 +665,8 @@ For any other repeated key, keep the one you want.
 The error names the key and gives the first and last line it was found on. If more
 than 10 keys are repeated, the first 10 are named and the rest are counted. You can
 still set a key yourself to override a merged one. Other repeated keys in `jmo.yml`
-are not checked.
+are not checked, apart from `fail_on`, which is refused when it is written more than
+once at the top level of the file or in a mapping that `<<` merges into it.
 
 ## Troubleshooting
 

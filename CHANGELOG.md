@@ -666,6 +666,15 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A second `fail_on` in `jmo.yml` no longer loosens the severity gate (#1803).** JMo
+  used one of the values, usually the last, and nothing said so. With `fail_on: LOW`
+  followed by `fail_on: CRITICAL`, `jmo report` exited 0 on a HIGH finding. `jmo scan`,
+  `jmo ci` and `jmo report` now exit 2 before they start, with an error that names
+  `fail_on` and says how many times it is written. This applies when `fail_on` is
+  written more than once at the top level of the file, or more than once in a mapping
+  that `<<` merges into it. A `fail_on` set beside `<<` still overrides a merged one.
+  **Behaviour change:** such a file is refused whatever its values are, even when they
+  are equal or the last is the stricter one, and also when `--fail-on` is given.
 - **Only `allow := true` passes a policy, and only `allow := false` fails it (#1778).** JMo
   read any other value of `allow` by its truthiness, so a policy that set it to the string
   `"false"` or to `1` passed, and one that set it to `0` or `null` failed. Such a value is
@@ -727,7 +736,8 @@ All notable changes to JMo Security will be documented in this file.
   brings in another `policy:` section. `jmo report` then exited 0 when a policy failed,
   or without evaluating one. `jmo scan`, `jmo ci` and `jmo report` now exit 2 before
   they start, and name up to 10 repeated keys. A key that overrides a merged one still
-  works, and keys repeated elsewhere in `jmo.yml` are not checked. **Behaviour change:**
+  works, and keys repeated elsewhere in `jmo.yml` are not checked, apart from `fail_on`
+  (#1803, above). **Behaviour change:**
   a file whose repeated keys did no harm is refused too, such as two `<<` in `policy:`
   that set different keys. For how to fix a file that is refused, see
   [Accepted Values](docs/POLICY_AS_CODE.md#accepted-values).
