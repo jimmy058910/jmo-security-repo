@@ -688,22 +688,24 @@ All notable changes to JMo Security will be documented in this file.
   could not be evaluated, and otherwise 1 when an evaluated policy fails (its `allow` is
   false). Before, only the `fail_on_violation` setting made `jmo report` enforce its
   policies. A shortened `--fail-on`, such as `--fail HIGH`, still sets the severity
-  threshold. The same guide's test scan named `semgrep`, which v2.0.0 removed; it now
-  names `opengrep`.
+  threshold. The same guide's test scan named `semgrep`, which the coming v2.0.0
+  replaces with `opengrep`; the guide now names `opengrep`.
 - **A second `fail_on` in `jmo.yml` no longer loosens the severity gate (#1803).** JMo
   used one of the values, usually the last, and nothing said so. With `fail_on: LOW`
   followed by `fail_on: CRITICAL`, `jmo report` exited 0 on a HIGH finding. `jmo scan`,
-  `jmo ci` and `jmo report` now exit 2 before they start, with an error that names
-  `fail_on` and says how many times it is written. This applies when `fail_on` is
-  written more than once at the top level of the file, or more than once in a mapping
-  that `<<` merges into it. A `fail_on` set beside `<<` still overrides a merged one.
-  **Behaviour change:** such a file is refused whatever its values are, even when they
-  are equal or the last is the stricter one, and also when `--fail-on` is given.
+  `jmo ci` and `jmo report` now exit 2 when they load the file, with an error that names
+  `fail_on` and says how many times the first mapping that repeats it writes it
+  (`jmo ci --strict-versions` checks tool versions before it loads the file). This
+  applies when `fail_on` is written more than once at the top level of the file, or more
+  than once in a mapping that `<<` merges into it. A `fail_on` written at the top level
+  still overrides one that `<<` brings in. **Behaviour change:** such a file is refused
+  whatever its values are, even when they are equal or the last is the stricter one, and
+  also when `jmo ci` or `jmo report` is given `--fail-on`.
 - **Only `allow := true` passes a policy, and only `allow := false` fails it (#1778).** JMo
   read any other value of `allow` by its truthiness, so a policy that set it to the string
   `"false"` or to `1` passed, and one that set it to `0` or `null` failed. Such a value is
   now no verdict, as a missing `allow` already was: an error names the policy and the
-  value's type (string, number, array, object or null). When the policy is enforced, by
+  value's JSON type (string, number, array, object or null). When the policy is enforced, by
   `fail_on_violation: true` or `jmo ci --fail-on-policy-violation`, `jmo scan`, `jmo ci`
   and `jmo report` exit 2; otherwise the error leaves the exit code as it was. The policy
   reports written by that run do not list the policy. `jmo policy test` exits 1, as it
