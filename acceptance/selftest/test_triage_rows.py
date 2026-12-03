@@ -406,11 +406,22 @@ def test_the_harness_stops_at_the_first_command_it_cannot_judge(
 
 # --- J17: the clean-up --------------------------------------------------------------------
 
+# How a stand-in writes state.json. A test may read it while the janitor is still
+# calling `docker`, and a file rewritten in place is empty until the write lands.
+# So the new state is written beside it and renamed over it, and every read
+# finds either the old state or the new one.
+SAVE = """
+def save(state):
+    partial = state_file.with_name(state_file.name + "." + str(os.getpid()))
+    partial.write_text(json.dumps(state))
+    os.replace(partial, state_file)
+"""
 # It keeps what exists in state.json, so a test sees what is left and not only
 # what was called.
 DOCKER = """#!{python}
-import json, pathlib, sys
+import json, os, pathlib, sys
 state_file = pathlib.Path({state!r})
+{save}
 args, state = sys.argv[1:], json.loads(state_file.read_text())
 if state.get("down"):
     sys.exit(1)
@@ -435,7 +446,7 @@ elif args[:2] == ["image", "rm"]:
     if state["containers"]:
         sys.exit(1)
     state["images"].remove(args[2])
-state_file.write_text(json.dumps(state))
+save(state)
 """
 EMPTY = {"containers": [], "networks": [], "images": []}
 
@@ -449,7 +460,10 @@ def docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         tmp_path,
         "docker",
         DOCKER.format(
-            python=sys.executable, state=str(state), stored=cluster.NODE_STORED
+            python=sys.executable,
+            state=str(state),
+            save=SAVE,
+            stored=cluster.NODE_STORED,
         ),
     )
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
@@ -591,10 +605,11 @@ def test_a_cluster_that_cannot_be_made_is_blocked_and_removed(
     """kind fails after it has made a container and a network."""
     half = (
         f"#!{sys.executable}\nimport json, os, pathlib, sys\n"
-        f"file = pathlib.Path({str(docker)!r})\nstate = json.loads(file.read_text())\n"
+        f"state_file = pathlib.Path({str(docker)!r})\n{SAVE}"
+        "state = json.loads(state_file.read_text())\n"
         "state['containers'] = ['node']\n"
         "state['networks'] = [os.environ['KIND_EXPERIMENTAL_DOCKER_NETWORK']]\n"
-        "file.write_text(json.dumps(state))\nsys.exit('kind failed')\n"
+        "save(state)\nsys.exit('kind failed')\n"
     )
     program(tmp_path, "kind", half)
     program(tmp_path, "kubectl", "#!/bin/sh\n")
