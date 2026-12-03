@@ -4,5 +4,5 @@ breaks = "JMo does not apply `<<` at all"
 
 [[change]]
 file = "scripts/core/config.py"
-find = '''    data = yaml.safe_load(text) or {}'''
-replace = '''    data = yaml.safe_load(text.replace("<<:", "merged:")) or {}'''
+find = '''    loader = _ConfigLoader(text)'''
+replace = '''    loader = _ConfigLoader(text.replace("<<:", "merged:"))'''
