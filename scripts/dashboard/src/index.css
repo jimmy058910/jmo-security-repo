@@ -2,6 +2,11 @@
 
 @import 'tailwindcss';
 
+/* Tailwind reads every file git does not ignore, and the committed bundle in
+   dist/ is one: a class the last build emitted would survive into the next,
+   so two builds in a row could differ. dist/ is output, never input. */
+@source not "../dist";
+
 /* tailwind 4 is configured in CSS, not JS (#390). These six aliases are the
    whole of what `tailwind.config.js` extended; they still resolve to the brand
    tokens imported above rather than hardcoding any hex. */

@@ -666,6 +666,14 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The Docker image keeps the licence notices of what it carries (#1830).** `.dockerignore`
+  left out `THIRD_PARTY_LICENSES.md`, the notice for the opengrep rule bundle that the image
+  copies in, and the build deleted `/usr/share/doc` and the Java runtime's `legal/`
+  directory, where the installed packages' and OpenJDK's licence notices are. All three now
+  stay. The image's `org.opencontainers.image.licenses` label reads `MIT OR Apache-2.0`, as
+  the project is licensed, where it read `MIT`. The copyright holder reads JMo Gaming LLC in
+  the licence files, the packaging and the docs. Two old inlined dashboard builds that
+  nothing used, `scripts/dashboard/test-dashboard.html` and `test-inline.html`, are gone.
 - **In a `<<` list in `jmo.yml`, the earlier mapping wins, with every PyYAML (#1799).**
   With PyYAML 6.0.4, the last mapping in the list won, though YAML's merge rule and
   PyYAML 6.0.3 use the first. In a mapping that is itself merged in, 6.0.4 could also use
@@ -709,6 +717,16 @@ All notable changes to JMo Security will be documented in this file.
   still overrides one that `<<` brings in. **Behaviour change:** such a file is refused
   whatever its values are, even when they are equal or the last is the stricter one, and
   also when `jmo ci` or `jmo report` is given `--fail-on`.
+- **A misspelled key inside `policy:` no longer turns the policy gate off (#1772).** JMo
+  reads five keys of `policy:` (`enabled`, `auto_evaluate`, `default_policies`,
+  `fail_on_violation` and `opa`) and ignored any other, so with `fail_on_violations: true`
+  or `fail-on-violation: true`, `jmo report` exited 0 on a policy that failed, and
+  nothing said why. `jmo scan`, `jmo ci` and `jmo report` now exit 2 when they load the
+  file, with an error that names every other key of `policy:`, and one for each of the
+  five keys written under `opa:`, where JMo does not read it either. Such a key is named,
+  not used: a `fail_on_violation` under `opa:` still enforces nothing. Other keys under
+  `opa:`, such as `binary`, `version` and `timeout`, are still accepted. **Behaviour
+  change:** a `policy:` section with any other key is refused, whatever its value.
 - **Only `allow := true` passes a policy, and only `allow := false` fails it (#1778).** JMo
   read any other value of `allow` by its truthiness, so a policy that set it to the string
   `"false"` or to `1` passed, and one that set it to `0` or `null` failed. Such a value is
@@ -1781,6 +1799,14 @@ All notable changes to JMo Security will be documented in this file.
 - **No progress thread outlives a scan in the same process.** Every in-process scan left
   one running, 114 by the end of a test session (#1208).
 - The placeholder target `--gitlab-group` discovery still built is gone (#1407).
+- **The dashboard ships with the licence notices of the packages it inlines (#1830).**
+  `scripts/dashboard/dist/index.html` inlines code from 53 npm package versions, MIT and
+  ISC, and shipped without their copyright and permission notices. The build now writes
+  them to `scripts/dashboard/dist/THIRD_PARTY_NOTICES.md`, which is committed, ships in
+  the wheel and the sdist beside the bundle, and is checked against a rebuild as the
+  bundle is. The bundle's CSS changes once: Tailwind no longer reads the previous build
+  in `dist/` as a source, so 18 classes that only an earlier bundle named leave it. Its
+  script is unchanged.
 
 ### Security
 
