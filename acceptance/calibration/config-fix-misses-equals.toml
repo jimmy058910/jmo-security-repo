@@ -1,43 +1,8 @@
 row = "J12.1774"
 problem = "absent-equals-exit"
-leaves = [
-  "absent-equals-exit",
-  "absent-equals-unnamed",
-  "empty-option-equals-exit",
-  "empty-option-equals-unnamed",
-  "scan-equals-exit",
-  "scan-equals-unnamed",
-  "ci-equals-exit",
-  "ci-equals-unnamed",
-]
-breaks = "A partial fix for #1774: it takes --config as given only when that word is on the command line, so --config=FILE still falls back to the defaults"
+breaks = "A fix for #1774 that takes --config as given only when that word is on the command line. So --config=FILE with no such file, and --config= with no file, still fall back to the defaults"
 
 [[change]]
-file = "scripts/core/config.py"
-find = '''    if not path:'''
-replace = '''
-    import sys
-
-    def refuse(why):
-        print(f"error: {why}", file=sys.stderr)
-        raise SystemExit(2)
-
-    given = "--config" in sys.argv
-    if given and not path:
-        refuse("--config names no file")
-    if not path:'''
-
-[[change]]
-file = "scripts/core/config.py"
-find = '''    p = Path(path)'''
-replace = '''
-    p = Path(path)
-    try:
-        held = yaml.safe_load(p.read_text(encoding="utf-8"))
-        if held is not None and not isinstance(held, dict):
-            refuse(f"the config file {p} does not hold settings")
-    except FileNotFoundError:
-        if given or os.path.lexists(p):
-            refuse(f"the config file {p} is missing")
-    except OSError as exc:
-        refuse(f"the config file {p} cannot be used: {exc.strerror}")'''
+file = "scripts/cli/jmo.py"
+find = '''        namespace.config_named = True'''
+replace = '''        namespace.config_named = "--config" in sys.argv'''
