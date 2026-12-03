@@ -1,6 +1,6 @@
 # Third-party licenses
 
-JMo Security is licensed `MIT OR Apache-2.0` ([LICENSE](LICENSE)). One directory in this repository holds other people's work: the opengrep rule bundle, `scripts/jmo_rules/`, described in [docs/RULE_BUNDLE.md](docs/RULE_BUNDLE.md). This file is the notice for that bundle. For each of its four sources it gives where the rules came from, the license that governs them, and that license's text, copied from the archive the rules were built from. It does not cover the scanners JMo installs, which are separate programs under their own licenses.
+JMo Security is licensed `MIT OR Apache-2.0` ([LICENSE](LICENSE)). This file is the notice for two pieces of other people's work in this repository: the opengrep rule bundle, `scripts/jmo_rules/`, described in [docs/RULE_BUNDLE.md](docs/RULE_BUNDLE.md), and one method in `scripts/core/config.py` adapted from [PyYAML 6.0.3](#pyyaml-603). For each of the bundle's four sources it gives where the rules came from, the license that governs them, and that license's text, copied from the archive the rules were built from. It does not cover the scanners JMo installs, which are separate programs under their own licenses.
 
 | Source | Pinned at | License | Rules in the bundle | Id prefix |
 |--------|-----------|---------|---------------------|-----------|
@@ -669,3 +669,33 @@ SOFTWARE.
 ## Sources that are not in the bundle
 
 None of the following is in the bundle, so there is no notice to carry: GitLab's `rules/lgpl` (LGPL-3.0) and `rules/gitlab` (GitLab Enterprise Edition license), Trail of Bits' rules (AGPL-3.0), Semgrep's registry (Semgrep Rules License v1.0), elttam's `rules-audit/` and all of dgryski/semgrep-go (both MIT), and opengrep-rules' `generic/secrets/` directory. The builder reads `rules/lgpl-cc/` of GitLab's archive, `rules/` of the 0xdea and elttam archives, and every language directory of the opengrep-rules archive together with its `problem-based-packs/`. It skips `generic/secrets/`, and it never reads the rest of the list. [docs/RULE_BUNDLE.md](docs/RULE_BUNDLE.md) says why each is left out.
+
+## PyYAML 6.0.3
+
+`_ConfigLoader.flatten_mapping` in [scripts/core/config.py](scripts/core/config.py) is adapted from `SafeConstructor.flatten_mapping` in `yaml/constructor.py` of PyYAML 6.0.3. JMo applies YAML's `<<` merge to `jmo.yml` by 6.0.3's method because PyYAML 6.0.4 changed which mapping a merged key is taken from (#1799). Most of the method is 6.0.3's code, reformatted: its loop over a mapping's pairs, its handling of a `<<` that names one mapping or a list of them, its two errors with the same messages, and its rule for `!!value`. JMo added two things: it records each mapping's own keys before its `<<` is taken out, and it keeps one copy of each merged pair where 6.0.3 keeps every copy.
+
+- Source: the PyYAML 6.0.3 distribution on PyPI, <https://pypi.org/project/PyYAML/6.0.3/>. Its metadata names <https://pyyaml.org/> as the home page, <https://github.com/yaml/pyyaml> as the source code, and MIT as the license.
+- The `LICENSE` file that the PyYAML 6.0.3 wheel carries (`pyyaml-6.0.3.dist-info/licenses/LICENSE`), copied as it stands:
+
+```text
+Copyright (c) 2017-2021 Ingy döt Net
+Copyright (c) 2006-2016 Kirill Simonov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

@@ -644,6 +644,8 @@ if yaml is not None:
             self._top = node
             return super().construct_document(node)
 
+        # Adapted from PyYAML 6.0.3 (MIT). Its notice is in THIRD_PARTY_LICENSES.md,
+        # under "PyYAML 6.0.3".
         def flatten_mapping(self, node: Any) -> None:
             """Puts the pairs that ``<<`` brings in before the mapping's own.
 
