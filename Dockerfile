@@ -149,7 +149,7 @@ LABEL org.opencontainers.image.version="1.0.2"
 LABEL org.opencontainers.image.authors="James Moceri <general@jmogaming.com>"
 LABEL org.opencontainers.image.url="https://jmotools.com"
 LABEL org.opencontainers.image.source="https://github.com/jimmy058910/jmo-security-repo"
-LABEL org.opencontainers.image.licenses="MIT"
+LABEL org.opencontainers.image.licenses="MIT OR Apache-2.0"
 
 # Prevent interactive prompts during apt installation
 ENV DEBIAN_FRONTEND=noninteractive \
@@ -179,10 +179,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # own .git/config (decided 2026-09-26; docs/KNOWN_LIMITATIONS.md).
 RUN git config --system --add safe.directory '*'
 
-# Clean Java runtime (Phase 1 optimization: 30 MB savings)
+# Man pages and locales go. /usr/share/doc and the Java runtime's legal/ stay:
+# they hold the licence notices of the packages installed above (#1830).
 RUN rm -rf /usr/lib/jvm/java-17-openjdk-*/man \
-    /usr/lib/jvm/java-17-openjdk-*/legal \
-    /usr/share/doc \
     /usr/share/man \
     /usr/share/locale
 

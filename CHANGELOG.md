@@ -666,6 +666,14 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The Docker image keeps the licence notices of what it carries (#1830).** `.dockerignore`
+  left out `THIRD_PARTY_LICENSES.md`, the notice for the opengrep rule bundle that the image
+  copies in, and the build deleted `/usr/share/doc` and the Java runtime's `legal/`
+  directory, where the installed packages' and OpenJDK's licence notices are. All three now
+  stay. The image's `org.opencontainers.image.licenses` label reads `MIT OR Apache-2.0`, as
+  the project is licensed, where it read `MIT`. The copyright holder reads JMo Gaming LLC in
+  the licence files, the packaging and the docs. Two old inlined dashboard builds that
+  nothing used, `scripts/dashboard/test-dashboard.html` and `test-inline.html`, are gone.
 - **In a `<<` list in `jmo.yml`, the earlier mapping wins, with every PyYAML (#1799).**
   With PyYAML 6.0.4, the last mapping in the list won, though YAML's merge rule and
   PyYAML 6.0.3 use the first. In a mapping that is itself merged in, 6.0.4 could also use
