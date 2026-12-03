@@ -465,7 +465,7 @@ def create_version_info(version: str) -> Path:
             StringStruct(u'FileDescription', u'JMo Security - Unified Security Scanning Suite'),
             StringStruct(u'FileVersion', u'{version}'),
             StringStruct(u'InternalName', u'jmo'),
-            StringStruct(u'LegalCopyright', u'Copyright (C) 2024-2026 JMo Gaming LLC. Licensed under MIT OR Apache-2.0.'),
+            StringStruct(u'LegalCopyright', u'Copyright (C) 2025-2026 JMo Gaming LLC. Licensed under MIT OR Apache-2.0.'),
             StringStruct(u'OriginalFilename', u'jmo.exe'),
             StringStruct(u'ProductName', u'JMo Security'),
             StringStruct(u'ProductVersion', u'{version}')
