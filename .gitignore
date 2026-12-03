@@ -49,6 +49,8 @@ dist/
 !scripts/dashboard/dist/
 scripts/dashboard/dist/*
 !scripts/dashboard/dist/index.html
+# The licences of the packages in that bundle, which ship with it (#1830).
+!scripts/dashboard/dist/THIRD_PARTY_NOTICES.md
 *.egg-info/
 *.whl
 *.egg
