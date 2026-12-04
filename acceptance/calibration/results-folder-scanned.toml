@@ -1,8 +1,14 @@
 row = "J09.1730"
 problem = "plain-control-read-results"
-breaks = "The results folder is scanned when it is inside the project"
+breaks = "The results folder is scanned when it is inside the project: no tool is told to skip it, by its name or, for opengrep, by its path"
 
 [[change]]
 file = "scripts/cli/scan_utils.py"
 find = '''    dirs = excluded_dirs_for(tool, results_dir_name=results_dir_name)'''
 replace = '''    dirs = excluded_dirs_for(tool, results_dir_name=None)'''
+
+[[change]]
+file = "scripts/cli/scan_jobs/tool_loop.py"
+find = '''            d.results_exclusion(Path(scan_root(target)), results_tree),
+'''
+replace = ''

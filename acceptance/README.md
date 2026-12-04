@@ -365,18 +365,28 @@ and its row must be `blocked` instead.
 
 Nothing here shows that the whole row can go green, so try a full fix.
 
-**When an issue is fixed, two kinds of version go stale.**
+**When an issue is fixed, three kinds of version go stale.**
 
 - **Its partial fix.** The unbroken commit no longer has its `leaves`, so
   calibration says it was not caught. Rewrite it as a wrong version of the real
   fix that fixes only the same cases, and take out `leaves`. Its row must then be
   `fail` with its problem. Remove it only if the real fix leaves no such version
-  to write. J12.1772's, J12.1773's, J12.1774's and J12.1779's are written this
-  way.
+  to write. J09.1730's, J11.1792's, J12.1772's, J12.1773's, J12.1774's,
+  J12.1779's and J16.d's are written this way.
 - **A version whose text the fix changed.** Calibration stops with exit 2 and
   names it, as it does whenever the source moves (see below). Rewrite it against
   the new text, so that it breaks the same thing. This can be a version of
   another row, if it changes the same lines.
+- **A version that the fix leaves with nothing to break, or with another
+  problem.** Its text still applies, but the row no longer goes through the code
+  it changes, or the fix now stops the row before it reaches its problem.
+  Calibration says it was not caught. Rewrite it so that it breaks the same thing
+  in the new code, or name the problem that its row has now. J09.1730's `results-folder-scanned` and
+  J16.d's `encrypting-stores-plain-text` are written this way.
+
+A wrong fix that makes part of the real fix, as J10's SARIF versions did, is
+still caught when the real fix lands. Take that part out of it, so that it changes
+only what it breaks.
 
 The rows of the issues that are still open have partial fixes too. Each of those
 goes stale when its issue is fixed.
@@ -568,11 +578,16 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   the missing tool when no tool ran. In a row whose issue is still open, the
   issue checks that no partial fix leaves have none: they already fail.
 
-  The rows of #1743, #1772, #1773, #1774, #1778, #1779, #1790, #1799 and #1803
-  pass now. Their versions were written while they were red. These are the only
-  checks those versions name:
+  The rows of #1730, #1743, #1772, #1773, #1774, #1778, #1779, #1790, #1792,
+  #1799, #1803, #1811 and #1813 pass now. Their versions were written while they
+  were red. These are the only checks those versions name:
   - J08: `bad-repo`, `bad-repo-control`, `bad-repo-wrote-results`, `bad-tool`,
     `bad-tool-unnamed`, `bad-tool-wrote-results` and `dry-run-unknown-tool-unnamed`
+  - J09.1730: `plain-control-read-results` and `star-lost`
+  - J10: `dashboard-empty`, `dashboard-missing`, `json-empty`, `json-invalid`,
+    `sarif-differs`, `sarif-empty` and `sarif-invalid`, and `schema-changed`,
+    which makes it `blocked`
+  - J11.1792: `hangs-ci-exit` and `hangs-validate-exit`
   - J12.1772: `documented-keys-control` and `wrong-place-unnamed`
   - J12.1773: `evaluated-control`, `unflagged-exit` and `unflagged-silent`
   - J12.1774: `absent-equals-exit`, `ci-control`, `default-control`,
@@ -585,6 +600,8 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
     `own-key-control` for 6.0.4
   - J12.1803: `low-control` and `critical-control`
   - J16.1790: `fail-on-policy-violation-effect`
+  - J16.d: `both-control`, `both-control-plain`, `ci-no-key-exit`,
+    `no-key-exit`, `no-key-started` and `no-key-unnamed`
 
   So each of these rows can still be turned red. Their other checks have no
   version yet. A wrong version of each fix could now name them.

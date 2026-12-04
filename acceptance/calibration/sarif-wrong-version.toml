@@ -1,13 +1,6 @@
 row = "J10"
 problem = "sarif-invalid"
-breaks = "SARIF is written by default, which fixes today's failure, but names version 2.0.0"
-
-[[change]]
-file = "scripts/core/config.py"
-find = '''            "html",'''
-replace = '''
-            "html",
-            "sarif",'''
+breaks = "findings.sarif is written by default, but names version 2.0.0"
 
 [[change]]
 file = "scripts/core/reporters/sarif_reporter.py"

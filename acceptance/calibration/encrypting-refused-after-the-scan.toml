@@ -1,12 +1,14 @@
 row = "J16.d"
 problem = "no-key-started"
-leaves = [
-  "no-package-started",
-  "no-key-started",
-  "ci-no-package-started",
-  "ci-no-key-started",
-]
-breaks = "A partial fix: the scan runs, and exits 2 at its end when its history could not be encrypted"
+breaks = "A fix for #1811 that names what is missing before the scan, and lets the scan run. It exits 2 at the end, when the history could not be encrypted"
+
+[[change]]
+file = "scripts/cli/jmo.py"
+find = '''                + ". Nothing was scanned.",
+            )
+            return 2'''
+replace = '''                + ".",
+            )'''
 
 [[change]]
 file = "scripts/cli/report_orchestrator.py"
