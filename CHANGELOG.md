@@ -666,6 +666,19 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **Opengrep skips the results folder itself, and no other folder of that name
+  (#1730).** When the results folder is inside the scanned repository, JMo told opengrep
+  to skip it by name, and opengrep reads that name as a pattern that matches at any
+  depth. So it also skipped every other folder of that name, such as `src/results/`
+  beside `--results-dir results`. With `--results-dir project/out[1]`, `ou?1` or `ou*`
+  it skipped the folder `out1/` as well, so its findings were lost and the scan still
+  exited 0. With `out[1]` or `!out1` it read an earlier scan's output in the results
+  folder, and `out[1` failed opengrep's row. Opengrep is now given the results folder's
+  own path, with the characters it reads as pattern syntax escaped, inside a git
+  repository as outside one. The other tools still skip the results folder by name.
+  Measured with opengrep 2.1.0 on Linux. **Behaviour change:** opengrep now reads a
+  folder elsewhere in the repository that has the results folder's name, so a scan can
+  report more findings than before.
 - **`jmo policy validate` and `jmo policy test` exit 2 when OPA times out on the policy
   (#1792).** When OPA did not answer within JMo's time limit, 10 seconds to check a policy
   and 30 to evaluate one, `jmo policy validate` ended with a `TimeoutExpired` traceback and

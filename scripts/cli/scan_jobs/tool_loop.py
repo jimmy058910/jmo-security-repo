@@ -364,7 +364,11 @@ def _announce_own_config(
 
 
 def _exclusions(
-    d: ToolDescriptor, out_dir: Path, results_name: str | None, target: Any
+    d: ToolDescriptor,
+    out_dir: Path,
+    results_name: str | None,
+    target: Any,
+    results_tree: Path | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The exclusion arguments for the working tree, and for git history.
 
@@ -396,6 +400,13 @@ def _exclusions(
         )
         args = (d.exclusion_flag, str(path))
         return args, args
+    if d.results_exclusion and results_tree is not None:
+        # The results directory itself, not every directory of its name (#1730).
+        flags = (
+            *tool_exclusion_flags(d.name),
+            d.results_exclusion(Path(scan_root(target)), results_tree),
+        )
+        return flags, flags
     flags = tuple(tool_exclusion_flags(d.name, results_dir_name=results_name))
     return flags, flags
 
@@ -842,7 +853,9 @@ def run_tools(
                 )
             )
         tree_excl, history_excl = (
-            _exclusions(d, out_dir, results_name, target) if key == "repo" else ((), ())
+            _exclusions(d, out_dir, results_name, target, results_tree)
+            if key == "repo"
+            else ((), ())
         )
         # A plan-reading tool takes this target, and its jobs' budget (the
         # tool's timeout), from a file written here for this run. Its row

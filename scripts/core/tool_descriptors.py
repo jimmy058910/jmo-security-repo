@@ -484,6 +484,11 @@ class ToolDescriptor:
     # reserved flag reach it (`reserved_spelling`).
     flag_grammar: FlagGrammar
     exclusion_flag: str | None = None
+    # The flag that keeps the tool out of an in-tree results directory, from
+    # the scan root and that directory (both resolved), for a tool handed its
+    # exact path (opengrep). None: by name, as its other exclusions, which also
+    # skips every directory of that name.
+    results_exclusion: Callable[[Path, Path], str] | None = None
     # Flags a user's `per_tool` flags may not set, each with why (`Reserved`):
     # this tool's own spellings of what decides where and how it writes, of
     # its exit code, and of what JMo passes when its parser refuses a repeat
@@ -982,6 +987,36 @@ def _opengrep_skip_if_empty(flags: Sequence[str]) -> SkipIfEmpty | None:
         Reason.NO_CHANGED_FILES,
         f"--baseline-commit {commit}: no file changed since it is one opengrep "
         "scans (deleted files, and paths its default ignore list skips, are not)",
+    )
+
+
+# opengrep reads `--exclude` as a gitignore-style glob, so the results
+# directory's bare name hid other folders or failed to hide itself (#1730).
+# Measured on 2.1.0: `out[1]` excluded `out1` and not itself, `ou?1` and `ou*`
+# excluded `out1`, a lone `[` was rc 2 ("missing ']'"), `!out1` excluded
+# nothing (a leading `!` is a negation), `a\b` excluded `ab`, and any name
+# excluded a directory of that name at any depth. So it is handed the
+# directory's exact path, anchored by a leading `/`, with a backslash before
+# each of those characters (`#`, `{` and `}` were read literally). opengrep
+# anchors that path at the nearest directory, the target or one above it,
+# holding a `.git` (a directory or a file, whether or not git can read it:
+# measured with an empty `.git`, a `.git` file naming no repository, git off
+# PATH and a git that exits 128), and at the target where none does.
+_OPENGREP_GLOB_SYNTAX = re.compile(r"([\\\[\]?*!])")
+
+
+def _opengrep_results_exclusion(root: Path, results_tree: Path) -> str:
+    anchor = next(
+        (
+            d
+            for d in (root, *root.parents)
+            if (d / ".git").exists(follow_symlinks=False)
+        ),
+        root,
+    )
+    parts = results_tree.relative_to(anchor).parts
+    return "--exclude=/" + "/".join(
+        _OPENGREP_GLOB_SYNTAX.sub(r"\\\1", part) for part in parts
     )
 
 
@@ -2276,6 +2311,7 @@ DESCRIPTORS: dict[str, ToolDescriptor] = {
             version_probe=VersionProbe(re.compile(r"^(\d+\.\d+\.\d+)$", re.MULTILINE)),
             exclusion_style=ExclusionStyle.INLINE,
             exclusion_flag="--exclude",
+            results_exclusion=_opengrep_results_exclusion,
             flag_grammar=FlagGrammar.CMDLINER,
             # A second output or format is rc 2 with no output file ("option
             # '--json' cannot be repeated", "options '--output' and '-o'

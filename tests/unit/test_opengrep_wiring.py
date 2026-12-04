@@ -75,6 +75,7 @@ from scripts.core.tool_descriptors import (
 )
 from scripts.core.tool_diagnostics import extract_tool_diagnostics
 from scripts.core.tool_registry import ToolInfo
+from tests.conftest import IS_WINDOWS
 
 # opengrep v2.0.0's release assets, listed with `gh release view v2.0.0 -R
 # opengrep/opengrep --json assets --jq '.assets[].name'` on 2026-11-17. A URL
@@ -290,7 +291,8 @@ def test_the_command_line(tmp_path) -> None:
         # parse short under load, and dropped the file (#1591).
         "--timeout",
         "30",
-        *(f"--exclude={d}" for d in (*VENDORED_DIRS, "results")),
+        *(f"--exclude={d}" for d in VENDORED_DIRS),
+        "--exclude=/results",
         # Run from inside the target, which is named `.`: see
         # `test_a_target_under_a_directory_the_default_ignore_list_names_is_scanned`.
         ".",
@@ -1228,6 +1230,125 @@ def test_the_exclusions_and_the_examined_count_hold_from_inside_the_target(
     assert row.state is State.RAN, row
     assert _scanned(out) == ["src/a.py"]
     assert DESCRIPTORS["opengrep"].scanned_count(out / "opengrep.json") == 1
+
+
+# Results directory names, each a pattern in opengrep's `--exclude` glob when
+# handed as it is (#1730). A backslash cannot be in a Windows name, and the
+# windows-opengrep job runs this file.
+RESULTS_NAMES = ["results", "out[1]", "out[1", "!out1"] + (
+    [] if IS_WINDOWS else ["a\\b"]
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("results", "results"),
+        ("out[1]", r"out\[1\]"),
+        ("ou?1", r"ou\?1"),
+        ("ou*", r"ou\*"),
+        ("out[1", r"out\[1"),
+        ("!out1", r"\!out1"),
+        ("#out1", "#out1"),
+        ("out{1}", "out{1}"),
+    ]
+    + ([] if IS_WINDOWS else [("a\\b", r"a\\b")]),
+)
+def test_the_results_directory_is_its_own_path_with_glob_syntax_escaped(
+    tmp_path, name, value
+) -> None:
+    """Unescaped, opengrep 2.1.0 read `out[1]` as `out1`, `ou?1` and `ou*` as
+    patterns `out1` matches, `out[1` as an error (rc 2), and `!out1` as a
+    negation, and `a\\b` matched `ab`. Anchored with `/`, the path names the
+    results directory and no directory elsewhere of the same name."""
+    root = tmp_path / "app"
+
+    flag = DESCRIPTORS["opengrep"].results_exclusion(root, root / "reports" / name)
+
+    assert flag == f"--exclude=/reports/{value}"
+
+
+@pytest.mark.parametrize("git", ["none", "directory", "file", "own and parent"])
+def test_the_path_starts_where_opengrep_anchors_it(tmp_path, git) -> None:
+    """opengrep matches an anchored `--exclude` from the nearest directory
+    holding a `.git`, the target or one above it, and from the target where
+    there is none (measured on 2.1.0, also with an empty `.git` and a `.git`
+    file naming no repository). From anywhere else the path names nothing,
+    and the results directory is read. Every segment from there is escaped,
+    the target's own name too."""
+    repo = tmp_path / "repo"
+    root = repo / "app[1]"
+    root.mkdir(parents=True)
+    if git in ("directory", "own and parent"):
+        (repo / ".git").mkdir()
+    if git == "file":
+        (repo / ".git").write_bytes(b"gitdir: /nowhere\n")
+    if git == "own and parent":
+        (root / ".git").mkdir()
+    under_repo = git in ("directory", "file")
+
+    flag = DESCRIPTORS["opengrep"].results_exclusion(root, root / "out" / "r")
+
+    assert flag == (r"--exclude=/app\[1\]/out/r" if under_repo else "--exclude=/out/r")
+
+
+@pytest.mark.requires_tools
+@pytest.mark.parametrize("in_repository", [False, True], ids=["folder", "repository"])
+@pytest.mark.parametrize("name", RESULTS_NAMES)
+def test_the_results_directory_s_name_hides_no_other_folder(
+    tmp_path, name, in_repository
+) -> None:
+    """opengrep was handed the results directory's bare name (#1730). Measured
+    on 2.1.0: with `out[1]` it skipped `out1/` and its findings, with the scan
+    still exit 0, and read the results directory; `out[1` failed the row with
+    rc 2; `!out1` excluded nothing; and every name, escaped or not, also hid a
+    source folder of the same name, such as a route `app/[id]/` beside results
+    in `reports/[id]`. Now an earlier scan's output in the results directory is
+    the only file left out: inside a repository too, where opengrep matches
+    the path from the repository's root."""
+    from scripts.core.tool_runner import ToolRunner
+
+    if in_repository and shutil.which("git") is None:
+        pytest.skip("git is not on PATH")
+    repo = tmp_path / "repo"
+    target = repo / "app" if in_repository else repo
+    source = ["src/a.py", "out1/b.py", "ab/c.py", f"lib/{name}/d.py"]
+    for rel in source:
+        (target / rel).parent.mkdir(parents=True, exist_ok=True)
+        (target / rel).write_bytes(TWO_FINDINGS)
+    if in_repository:
+        _git(repo, "init", "-q")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "base")
+    results = target / "reports" / name
+    old = results / "individual-repos" / "old" / "r.py"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(TWO_FINDINGS)
+    out = results / "individual-repos" / "app"
+    out.mkdir(parents=True)
+    if shutil.which("opengrep") is None:
+        pytest.skip("opengrep is not on PATH")
+
+    row = tool_loop.run_tools(
+        tools=["opengrep"],
+        target_type="repo",
+        target=target,
+        target_label="app",
+        out_dir=out,
+        timeout=300,
+        retries=0,
+        per_tool_config={},
+        allow_missing_tools=False,
+        runner_cls=ToolRunner,
+        repo_root=target,
+        results_name=name,
+        results_tree=results.resolve(),
+    )["opengrep"]
+
+    assert row.state is State.RAN, row
+    expected = sorted(normalize_finding_path(rel) for rel in source)
+    assert sorted(_scanned(out)) == expected
+    assert sorted({path for _, path, _ in _hits(out)}) == expected
 
 
 # --- a baseline scan that has nothing to read (F1) ---------------------------------
