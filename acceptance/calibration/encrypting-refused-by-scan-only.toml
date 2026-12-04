@@ -1,22 +1,8 @@
 row = "J16.d"
 problem = "ci-no-key-exit"
-leaves = [
-  "ci-no-package-exit",
-  "ci-no-package-started",
-  "ci-no-key-exit",
-  "ci-no-key-started",
-]
-breaks = "A partial fix: `jmo scan` refuses --encrypt-findings when it cannot encrypt, and `jmo ci` does not"
+breaks = "A fix for #1811 that checks only in `jmo scan`. So `jmo ci --encrypt-findings` still runs the scan when it cannot encrypt, stores nothing and exits 0"
 
 [[change]]
 file = "scripts/cli/jmo.py"
-find = '''    # Usage errors first, exit 2, before anything prompts or writes.'''
-replace = '''    if getattr(args, "encrypt_findings", False) and args.cmd == "scan":
-        import importlib.util
-
-        if not os.environ.get("JMO_ENCRYPTION_KEY") or (
-            importlib.util.find_spec("cryptography") is None
-        ):
-            _log(args, "ERROR", "--encrypt-findings needs JMO_ENCRYPTION_KEY and cryptography")
-            return 2
-    # Usage errors first, exit 2, before anything prompts or writes.'''
+find = '''    if getattr(args, "encrypt_findings", False):'''
+replace = '''    if getattr(args, "encrypt_findings", False) and args.cmd == "scan":'''
