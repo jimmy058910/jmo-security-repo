@@ -681,7 +681,8 @@ def _outcome_channel() -> IO[bytes] | None:
 def _read_outcome(channel: IO[bytes]) -> dict | None:
     """The scan's record, a JSON object with `started` and `ended` both true,
     from the first 4 KiB of the channel; None for anything else, which proves
-    nothing. A scan killed part-way, or one whose note failed, has no `ended`."""
+    nothing. A scan killed part-way, or one whose note of an earlier fact
+    failed, has no `ended`."""
     try:
         channel.seek(0)
         record = json.loads(channel.read(4096))

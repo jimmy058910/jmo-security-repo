@@ -802,9 +802,11 @@ All notable changes to JMo Security will be documented in this file.
   traceback (#1804).** YAML reads an unquoted `on:` as a boolean, `2026:` and `1.5:` as
   numbers, `null:` as no value and `2026-01-01:` as a date. Beside an unrecognised text
   key, such as a misspelled one, such a key stopped `jmo scan`, `jmo ci` and `jmo report`
-  with a `TypeError` traceback when they loaded the file, before any setting was read. They now give the warning about unrecognised keys, which names
-  each one as YAML read it (`True`, `2026`, `None`, `datetime.date(2026, 1, 1)`), and the
-  rest of the file applies as it does without that key.
+  with a `TypeError` traceback when they loaded the file, before any setting was read.
+  They now give the warning about unrecognised keys, which names each distinct one as
+  YAML read it (`True`, `2026`, `1.5`, `None`, `datetime.date(2026, 1, 1)`), and the rest
+  of the file applies as it does without that key. Two keys that YAML reads as equal,
+  such as `on:` and `1:`, are one key by then.
 - **A misspelled key inside `policy:` no longer turns the policy gate off (#1772).** JMo
   reads five keys of `policy:` (`enabled`, `auto_evaluate`, `default_policies`,
   `fail_on_violation` and `opa`) and ignored any other, so with `fail_on_violations: true`
