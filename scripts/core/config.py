@@ -275,7 +275,10 @@ def _warn_unrecognised_config_keys(path: Path, data: dict) -> None:
     itself, and users legitimately keep YAML anchors and comments, which never
     reach this mapping.
     """
-    unknown = sorted(set(data) - RECOGNISED_CONFIG_KEYS)
+    # YAML reads keys such as `on:`, `2026:` or `null:` as a bool, a number or
+    # None, and those cannot be ordered against text, so order them by their
+    # text form: a file with one of them warns like any other.
+    unknown = sorted(set(data) - RECOGNISED_CONFIG_KEYS, key=str)
     if not unknown or not _first_warning("unrecognised-keys", path):
         return
     named = ", ".join(repr(k) for k in unknown)

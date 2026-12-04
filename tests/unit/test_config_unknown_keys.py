@@ -169,6 +169,39 @@ def test_a_config_that_is_not_a_mapping_is_reported_not_crashed(tmp_path, caplog
     assert "mapping" in messages.lower()
 
 
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("on", "True"),
+        ("2026", "2026"),
+        ("null", "None"),
+        ("2026-01-01", "datetime.date(2026, 1, 1)"),
+        ("1.5", "1.5"),
+    ],
+    ids=["boolean", "number", "null", "date", "decimal"],
+)
+def test_a_key_yaml_does_not_read_as_text_is_named_not_crashed(
+    tmp_path, caplog, written, shown
+):
+    """YAML reads `on:`, `2026:`, `null:`, a date or a decimal as a key that is
+    not a string. Beside an unrecognised text key, ordering the two for the
+    warning raised TypeError, and `jmo report` and `jmo scan` died with a
+    traceback before reading any setting. The file must still apply, so a gate
+    it turns on stays on, and the warning must name both keys."""
+    path = _write(tmp_path, f"fail_on: HIGH\nteam: 1\n{written}: 1\n")
+    with caplog.at_level(logging.WARNING, logger="scripts.core.config"):
+        cfg = load_config(path)
+
+    assert cfg.fail_on == "HIGH", "the rest of the file must still apply"
+    assert not cfg.invalid
+    warnings = [
+        r.getMessage() for r in caplog.records if "unrecognised" in r.getMessage()
+    ]
+    assert len(warnings) == 1, warnings
+    named = warnings[0].split("key(s) ", 1)[1].split("; they configure", 1)[0]
+    assert shown in named and "'team'" in named, named
+
+
 # --------------------------------------------------------------------------
 # A pre-v2 jmo.yml: profiles are gone, and must neither crash nor apply
 # --------------------------------------------------------------------------

@@ -774,6 +774,13 @@ All notable changes to JMo Security will be documented in this file.
   still overrides one that `<<` brings in. **Behaviour change:** such a file is refused
   whatever its values are, even when they are equal or the last is the stricter one, and
   also when `jmo ci` or `jmo report` is given `--fail-on`.
+- **A key in `jmo.yml` that YAML does not read as text no longer stops JMo with a
+  traceback (#1804).** YAML reads an unquoted `on:` as a boolean, `2026:` and `1.5:` as
+  numbers, `null:` as no value and `2026-01-01:` as a date. Beside an unrecognised text
+  key, such as a misspelled one, such a key stopped `jmo scan`, `jmo ci` and `jmo report`
+  with a `TypeError` traceback when they loaded the file, before any setting was read. They now give the warning about unrecognised keys, which names
+  each one as YAML read it (`True`, `2026`, `None`, `datetime.date(2026, 1, 1)`), and the
+  rest of the file applies as it does without that key.
 - **A misspelled key inside `policy:` no longer turns the policy gate off (#1772).** JMo
   reads five keys of `policy:` (`enabled`, `auto_evaluate`, `default_policies`,
   `fail_on_violation` and `opa`) and ignored any other, so with `fail_on_violations: true`
