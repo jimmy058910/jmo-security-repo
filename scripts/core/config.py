@@ -168,12 +168,15 @@ class Config:
     # not change what a config that never mentions `outputs:` produces. They
     # were written unconditionally before, outside any gate; being in the
     # default keeps that true while making `outputs: []` mean what it says.
+    # `sarif` is here because README.md and docs/USER_GUIDE.md promise
+    # findings.sarif by default, also when there is no jmo.yml.
     outputs: list[str] = field(
         default_factory=lambda: [
             "json",
             "md",
             "yaml",
             "html",
+            "sarif",
             "compliance",
             "suppressions",
         ]

@@ -625,6 +625,7 @@ outputs:
             "md",
             "yaml",
             "html",
+            "sarif",
             "compliance",
             "suppressions",
         ]

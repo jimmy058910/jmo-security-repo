@@ -666,6 +666,14 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **With no `jmo.yml`, a scan writes `findings.sarif`.** README.md and the user guide
+  list SARIF among the formats written by default, but the built-in default of `outputs`
+  left it out. So with no `jmo.yml`, or one without an `outputs:` list, `jmo scan`,
+  `jmo ci` and `jmo report` wrote the JSON, Markdown and YAML findings and the
+  dashboard, but no `findings.sarif`. SARIF is now in that default. The shipped `jmo.yml`
+  already listed it, so a run that reads that file is unchanged. **Behaviour change:**
+  a run with no `jmo.yml`, or with one that has no `outputs:` list, now also writes
+  `results/summaries/findings.sarif`.
 - **Opengrep skips the results folder itself, and no other folder of that name
   (#1730).** When the results folder is inside the scanned repository, JMo told opengrep
   to skip it by name, and opengrep reads that name as a pattern that matches at any

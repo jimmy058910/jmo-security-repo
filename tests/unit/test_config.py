@@ -46,6 +46,7 @@ def test_config_default_values():
         "md",
         "yaml",
         "html",
+        "sarif",
         "compliance",
         "suppressions",
     ]
@@ -129,6 +130,7 @@ def test_load_config_empty_file(tmp_path: Path):
         "md",
         "yaml",
         "html",
+        "sarif",
         "compliance",
         "suppressions",
     ]
@@ -217,6 +219,7 @@ outputs: json
         "md",
         "yaml",
         "html",
+        "sarif",
         "compliance",
         "suppressions",
     ]
