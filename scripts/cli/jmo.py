@@ -3171,6 +3171,28 @@ def cmd_scan(args) -> int:
     setattr(args, SCAN_RAISED, False)
 
     # Usage errors first, exit 2, before anything prompts or writes.
+    if getattr(args, "encrypt_findings", False):
+        # The history write needs both, and it comes only after every tool has
+        # run: without one the scan used to finish, store nothing and exit 0.
+        # `jmo ci` stops on this 2 as well.
+        missing = []
+        if not os.environ.get("JMO_ENCRYPTION_KEY"):
+            missing.append("JMO_ENCRYPTION_KEY is not set")
+        try:
+            import importlib
+
+            importlib.import_module("cryptography.fernet")
+        except ImportError:
+            missing.append("the cryptography package cannot be imported")
+        if missing:
+            _log(
+                args,
+                "ERROR",
+                "--encrypt-findings cannot encrypt the findings: "
+                + " and ".join(missing)
+                + ". Nothing was scanned.",
+            )
+            return 2
     if getattr(args, "dest", None) and not getattr(args, "tsv", None):
         _log(
             args,

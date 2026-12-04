@@ -666,6 +666,12 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo scan --encrypt-findings` and `jmo ci --encrypt-findings` exit 2 before they start
+  when they cannot encrypt.** Encrypting the findings needs `JMO_ENCRYPTION_KEY` and the
+  `cryptography` package. Without either, the scan used to run every tool, write its
+  results, fail to store them in the history database with an error, and exit 0. Both
+  commands now stop before anything is scanned or written, with an error that names what
+  is missing. **Behaviour change:** a run that exited 0 this way now exits 2.
 - **With no `jmo.yml`, a scan writes `findings.sarif`.** README.md and the user guide
   list SARIF among the formats written by default, but the built-in default of `outputs`
   left it out. So with no `jmo.yml`, or one without an `outputs:` list, `jmo scan`,

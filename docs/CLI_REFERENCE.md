@@ -187,7 +187,7 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 | `--fail-on-store-error` | Exit non-zero if the scan could not be recorded in history. Off by default: storage is enabled unless `--no-store-history`, so a failed write would otherwise redden scans run purely for their findings. The failure is always reported at `ERROR` regardless of this flag |
 | `--history-db PATH` | Path to history database (default: `.jmo/history.db`) |
 | `--no-store-raw-findings` | Don't store raw findings (security: prevents secret persistence) |
-| `--encrypt-findings` | Encrypt findings in database (requires `JMO_ENCRYPTION_KEY` env var) |
+| `--encrypt-findings` | Encrypt findings in database (requires the `JMO_ENCRYPTION_KEY` env var and the `cryptography` package; without either, exit 2 before anything is scanned) |
 | `--collect-metadata` | Collect hostname/username metadata (default: disabled for privacy) |
 
 **Logging:**
