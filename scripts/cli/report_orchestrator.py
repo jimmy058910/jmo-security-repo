@@ -11,6 +11,7 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+from scripts.core import wizard_outcome
 from scripts.core.config import (
     Config,
     config_file_problem,
@@ -403,6 +404,10 @@ def cmd_report(args, _log_fn) -> int:
         target_count=target_count,
         own_config=own_config,
     )
+
+    # For the wizard that started this run (#1760): the report reaches its
+    # writers. Without this fact, the run wrote no report file.
+    wizard_outcome.note(reporting=True)
 
     # Write reports (v1.0.0: with metadata wrapper)
     if "json" in cfg.outputs:

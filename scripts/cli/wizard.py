@@ -17,12 +17,15 @@ Examples:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shlex
 import subprocess  # nosec B404 - CLI needs subprocess
+import sys
+import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING
 
 from scripts.cli.cpu_utils import get_cpu_count
 from scripts.cli.terminal import stdin_closed
@@ -126,6 +129,7 @@ from scripts.cli.wizard_generators import (
 )
 from scripts.core.exceptions import ToolExecutionException
 from scripts.core.tool_registry import TOOL_MATRIX, TOOL_SCAN_TYPES
+from scripts.core.wizard_outcome import VARIABLE as OUTCOME_VARIABLE
 
 if TYPE_CHECKING:  # pragma: no cover - annotation only
     from scripts.cli.tool_manager import ToolManager
@@ -652,11 +656,52 @@ def generate_command_list(config: WizardConfig) -> list[str]:
     return _build_command_parts(config)
 
 
+def _outcome_channel() -> IO[bytes] | None:
+    """An anonymous temporary file, with no name in any folder by the time the
+    scan starts, whose handle the scan inherits to write what it did
+    (scripts/core/wizard_outcome.py). None on Windows, since a nonempty
+    `pass_fds` is POSIX only, or when it cannot be made, or takes number 0, 1
+    or 2 because the wizard's own standard stream of that number is closed."""
+    if sys.platform == "win32":
+        return None
+    try:
+        channel = tempfile.TemporaryFile()  # noqa: SIM115 - execute_scan closes it
+    except OSError:
+        return None
+    if channel.fileno() < 3:
+        # The scan would take that number as its own standard stream.
+        try:
+            channel.close()
+        except OSError:  # the scan runs without a channel all the same
+            pass
+        return None
+    return channel
+
+
+def _read_outcome(channel: IO[bytes]) -> dict | None:
+    """The scan's record, a JSON object with `started` and `ended` both true,
+    from the first 4 KiB of the channel; None for anything else, which proves
+    nothing. A scan killed part-way, or one whose note failed, has no `ended`."""
+    try:
+        channel.seek(0)
+        record = json.loads(channel.read(4096))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if (
+        isinstance(record, dict)
+        and record.get("started") is True
+        and record.get("ended") is True
+    ):
+        return record
+    return None
+
+
 def _print_scan_completion_summary(
     config: WizardConfig,
     exit_code: int,
     tools_executed: int | None = None,
     tools_total: int | None = None,
+    outcome: dict | None = None,
 ) -> None:
     """Print a completion summary after scan finishes.
 
@@ -667,6 +712,10 @@ def _print_scan_completion_summary(
         exit_code: Scan exit code (0=clean, 1=findings, other=error)
         tools_executed: Number of tools that ran (if known)
         tools_total: Number of tools the scan runs; the matrix's when None
+        outcome: What the scan wrote that it did, from _read_outcome; None when
+            it left no complete record, one with `started` and `ended`, which
+            proves nothing. Only a complete record without `reporting` changes
+            the summary.
     """
     print()
     print("═" * 54)
@@ -685,6 +734,19 @@ def _print_scan_completion_summary(
     print()
     print(f"  Results: {config.results_dir}/")
     print()
+
+    if outcome is not None and outcome.get("reporting") is not True:
+        # This run's report never reached its writers, so a count in the
+        # results folder would be an earlier run's (#1760).
+        if outcome.get("scanned") is True:
+            line = f"Scan ran, but no report was written (code: {exit_code})"
+        elif exit_code == 2:
+            line = "Nothing was scanned (code: 2) - no report was written"
+        else:
+            line = f"Scan stopped (code: {exit_code}) - no report was written"
+        print(_colorize(f"  {line}", "red"))
+        print("═" * 54)
+        return
 
     # Status message based on actual finding count (not just exit code)
     finding_count = 0
@@ -768,6 +830,7 @@ def execute_scan(
     print()
 
     # Execute via subprocess
+    channel = None
     try:
         # Both Docker and native execution use subprocess for consistency and security
         command_list = generate_command_list(config)
@@ -777,6 +840,14 @@ def execute_scan(
         # scripts); `jmo` and Docker's `-e GITLAB_TOKEN` read it from here.
         if config.target.type == "gitlab" and config.target.gitlab_token:
             env["GITLAB_TOKEN"] = config.target.gitlab_token
+        if not config.use_docker:
+            # The handle the scan writes what it did through (#1760). Docker
+            # mode opens none and reads none.
+            channel = _outcome_channel()
+            if channel:
+                env[OUTCOME_VARIABLE] = str(channel.fileno())
+            else:
+                env.pop(OUTCOME_VARIABLE, None)
 
         # Docker creates a missing bind-mount source as root, and the image's
         # user (uid 1000) cannot write it (measured: `mkdir: Permission
@@ -789,7 +860,9 @@ def execute_scan(
             shell=False,  # IMPORTANT: shell=False prevents command injection
             check=False,
             env=env,
+            pass_fds=(channel.fileno(),) if channel else (),
         )
+        outcome = _read_outcome(channel) if channel else None
 
         # Get tool execution info for summary
         tools_executed = None
@@ -808,6 +881,7 @@ def execute_scan(
             result.returncode,
             tools_executed,
             None if tools is None else len(tools),
+            outcome,
         )
 
         # Print results guide after scan completes
@@ -838,6 +912,12 @@ def execute_scan(
         print(_colorize(f"\n\nScan failed: {e}", "red"))
         logger.error(f"Unexpected scan failure: {e}", exc_info=True)
         return 1
+    finally:
+        if channel:
+            try:
+                channel.close()
+            except OSError:  # the scan's own exit code stands
+                pass
 
 
 # Tool checking functions now imported from tool_checker module (Phase 2 refactor)

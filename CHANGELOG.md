@@ -666,6 +666,30 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **When a native scan outside Windows tells the wizard that it ended before its report
+  began, the wizard says that no report was written, not an earlier scan's count of
+  findings (#1760).**
+  `jmo wizard` runs `jmo scan`, or `jmo ci` when a fail-on threshold is chosen, and then
+  prints its summary from the results folder's `summaries/findings.json`. When the scan
+  stopped before scanning, for example because the target folder does not exist
+  (exit 2), that file was an earlier scan's, and the summary said
+  `Scan completed - 6 findings detected`. In native mode outside Windows the wizard now
+  passes the scan one open handle, an anonymous temporary file that has no name in any
+  folder by the time the scan starts. Through it the scan writes that it started,
+  whether it wrote this run's scan metadata, whether its report reached its writers,
+  and, last, that the command ended. The wizard trusts the record only when it has that
+  last fact. When it does, and the report did not reach its writers, the summary does
+  not read the results folder and says that no report was written:
+  `Nothing was scanned (code: 2) - no report was written` when the scan had not written
+  this run's scan metadata and exited 2, `Scan ran, but no report was written (code: N)`
+  when it had, and `Scan stopped (code: N) - no report was written` otherwise. In every
+  other case the summary is the one printed before, read from
+  `summaries/findings.json`, so it can still count an earlier scan's findings: when the
+  report reached its writers with JSON output off, or the JSON writer failed; when a
+  scan is killed before the command ends, for example by `SIGKILL`, or by a second
+  `SIGTERM` while its tools run, which quits at once; in Docker mode; on Windows; with a
+  `jmo` on `PATH` older than the wizard; and when the handle cannot be made, written or
+  read back.
 - **The wizard's hint for a missing tool is a pinned `jmo tools install` (#1698).**
   For a missing tool, the `Fix:` lines and the commands option [3] lists now read
   `jmo tools install <tool>`, which installs the version JMo pins. Before, seven tools'

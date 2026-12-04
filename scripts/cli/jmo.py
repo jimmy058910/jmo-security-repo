@@ -36,6 +36,7 @@ from scripts.cli.scan_orchestrator import (
 from scripts.cli.schedule_commands import cmd_schedule
 from scripts.cli.terminal import stream_is_tty
 from scripts.cli.trend_commands import cmd_trends
+from scripts.core import wizard_outcome
 from scripts.core.config import load_config, load_config_with_env_overrides
 from scripts.core.exceptions import (
     ConfigurationException,
@@ -3810,6 +3811,7 @@ def cmd_scan(args) -> int:
     }
     scan_metadata_path.write_text(json.dumps(scan_metadata), encoding="utf-8")
     setattr(args, SCAN_WROTE_RESULTS, True)
+    wizard_outcome.note(scanned=True)
 
     # BUG #2 FIX: Automatically run report phase to aggregate findings and store history
     # This ensures --no-store-history flag (default: enabled) actually works
@@ -4465,59 +4467,69 @@ def main():
     harden_console_streams()
 
     args = parse_args()
+    # Once the arguments are parsed, before any command runs: forget an earlier
+    # call's handle, so that only a scan or ci command writes to the wizard's,
+    # and take its variable away, so that no tool the scan starts inherits it.
+    wizard_outcome.begin(getattr(args, "cmd", None) in ("scan", "ci"))
 
-    # Handle empty namespace (--help called during pytest)
-    if not hasattr(args, "cmd"):
-        return 0
+    try:
+        # Handle empty namespace (--help called during pytest)
+        if not hasattr(args, "cmd"):
+            return 0
 
-    # Route the scan path's stdlib loggers through the same stream and format
-    # as _log(). Until this existed they fell to logging.lastResort, which is
-    # pinned at WARNING with no formatter - so `--log-level DEBUG` could not
-    # reach them and their output was bare among otherwise-JSON lines.
-    configure_scan_logging(args)
+        # Route the scan path's stdlib loggers through the same stream and format
+        # as _log(). Until this existed they fell to logging.lastResort, which is
+        # pinned at WARNING with no formatter - so `--log-level DEBUG` could not
+        # reach them and their output was bare among otherwise-JSON lines.
+        configure_scan_logging(args)
 
-    # Route to appropriate command handler
-    if args.cmd == "wizard":
-        return cmd_wizard(args)
-    elif args.cmd == "setup":
-        return cmd_setup(args)
-    elif args.cmd == "report":
-        return cmd_report(args)
-    elif args.cmd == "scan":
-        return cmd_scan(args)
-    elif args.cmd == "ci":
-        return cmd_ci(args)
-    elif args.cmd == "adapters":
-        return cmd_adapters(args)
-    elif args.cmd == "schedule":
-        return cmd_schedule(args)
-    elif args.cmd == "mcp-server":
-        return cmd_mcp_server(args)
-    elif args.cmd == "history":
-        return cmd_history(args)
-    elif args.cmd == "trends":
-        return cmd_trends(args)
-    elif args.cmd == "diff":
-        return cmd_diff(args)
-    elif args.cmd == "attest":
-        return cmd_attest(args)
-    elif args.cmd == "verify":
-        return cmd_verify(args)
-    elif args.cmd == "policy":
-        return cmd_policy(args)
-    elif args.cmd == "tools":
-        from scripts.cli.tool_commands import cmd_tools
+        # Route to appropriate command handler
+        if args.cmd == "wizard":
+            return cmd_wizard(args)
+        elif args.cmd == "setup":
+            return cmd_setup(args)
+        elif args.cmd == "report":
+            return cmd_report(args)
+        elif args.cmd == "scan":
+            return cmd_scan(args)
+        elif args.cmd == "ci":
+            return cmd_ci(args)
+        elif args.cmd == "adapters":
+            return cmd_adapters(args)
+        elif args.cmd == "schedule":
+            return cmd_schedule(args)
+        elif args.cmd == "mcp-server":
+            return cmd_mcp_server(args)
+        elif args.cmd == "history":
+            return cmd_history(args)
+        elif args.cmd == "trends":
+            return cmd_trends(args)
+        elif args.cmd == "diff":
+            return cmd_diff(args)
+        elif args.cmd == "attest":
+            return cmd_attest(args)
+        elif args.cmd == "verify":
+            return cmd_verify(args)
+        elif args.cmd == "policy":
+            return cmd_policy(args)
+        elif args.cmd == "tools":
+            from scripts.cli.tool_commands import cmd_tools
 
-        return cmd_tools(args)
-    elif args.cmd == "validate":
-        from scripts.cli.validate_commands import cmd_validate
+            return cmd_tools(args)
+        elif args.cmd == "validate":
+            from scripts.cli.validate_commands import cmd_validate
 
-        return cmd_validate(args)
-    elif args.cmd == "build":
-        return cmd_build(args)
-    else:
-        sys.stderr.write(f"Unknown command: {args.cmd}\n")
-        return 1
+            return cmd_validate(args)
+        elif args.cmd == "build":
+            return cmd_build(args)
+        else:
+            sys.stderr.write(f"Unknown command: {args.cmd}\n")
+            return 1
+    finally:
+        # The last fact for the wizard that started this run (#1760). A failed
+        # note writes nothing after it, so a record with `ended` holds every
+        # fact this run noted, and the wizard trusts no other record.
+        wizard_outcome.note(ended=True)
 
 
 def _log(args, level: str, message: str) -> None:
