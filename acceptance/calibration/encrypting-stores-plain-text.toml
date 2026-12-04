@@ -1,5 +1,5 @@
 row = "J16.d"
-problem = "no-package-plain"
+problem = "both-control-plain"
 breaks = "--encrypt-findings is accepted, and the findings are stored as they are"
 
 [[change]]
