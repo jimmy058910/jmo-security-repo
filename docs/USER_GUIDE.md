@@ -1639,9 +1639,11 @@ Default directory exclusions:
   `summaries/findings.json`. They grow every time you scan. This applies to
   every tool that takes an exclusion.
 
-  It is excluded by **name**, because that is the only spelling the tools'
-  exclusion flags agree on — so a second directory of the same name elsewhere in
-  your source is skipped as well. If that matters, put your results somewhere
+  opengrep is given the directory's own path, so it still reads a second
+  directory of the same name elsewhere in your source. The other tools that take
+  an exclusion are given its **name**, because that is the only spelling their
+  exclusion flags agree on — so those tools skip a second directory of the same
+  name as well. If that matters, put your results somewhere
   outside the repository (`--results-dir ../scan-results`), which is also the
   usual CI setup and excludes nothing at all.
 

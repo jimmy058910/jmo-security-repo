@@ -1301,9 +1301,9 @@ def test_the_results_directory_s_name_hides_no_other_folder(
     """opengrep was handed the results directory's bare name (#1730). Measured
     on 2.1.0: with `out[1]` it skipped `out1/` and its findings, with the scan
     still exit 0, and read the results directory; `out[1` failed the row with
-    rc 2; `!out1` excluded nothing; and every name, escaped or not, also hid a
-    source folder of the same name, such as a route `app/[id]/` beside results
-    in `reports/[id]`. Now an earlier scan's output in the results directory is
+    rc 2; `!out1` excluded nothing; and an ordinary name also hid every source
+    folder of that name, as any name would once escaped, such as a route
+    `app/[id]/` beside results in `reports/[id]`. Now an earlier scan's output in the results directory is
     the only file left out: inside a repository too, where opengrep matches
     the path from the repository's root."""
     from scripts.core.tool_runner import ToolRunner

@@ -925,9 +925,10 @@ class TestAnOpaThatHangsChecksNothing:
     as the Exit Codes in docs/CLI_REFERENCE.md have it. `validate` exited 1 with
     a traceback, and `test` exited 1, which says that the policy failed.
 
-    The engine is the real one, so the timeout is the one `subprocess.run`
-    raises. Only OPA is a stand-in: it answers `opa version`, as JMo checks
-    that first, and then answers nothing else in time, unless told to.
+    The engine is the real one, and no OPA process runs: the engine's
+    `subprocess.run` is replaced. It answers `opa version`, as JMo checks
+    that first, and raises the timeout `subprocess.run` raises for every
+    other call, unless told to answer.
     """
 
     @pytest.fixture

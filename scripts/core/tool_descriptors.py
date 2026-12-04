@@ -486,8 +486,9 @@ class ToolDescriptor:
     exclusion_flag: str | None = None
     # The flag that keeps the tool out of an in-tree results directory, from
     # the scan root and that directory (both resolved), for a tool handed its
-    # exact path (opengrep). None: by name, as its other exclusions, which also
-    # skips every directory of that name.
+    # exact path (opengrep). None: a tool with an `exclusion_flag` is given the
+    # directory's name, as its other exclusions, which also skips every
+    # directory of that name.
     results_exclusion: Callable[[Path, Path], str] | None = None
     # Flags a user's `per_tool` flags may not set, each with why (`Reserved`):
     # this tool's own spellings of what decides where and how it writes, of

@@ -668,31 +668,35 @@ All notable changes to JMo Security will be documented in this file.
 
 - **`jmo scan --encrypt-findings` and `jmo ci --encrypt-findings` exit 2 before they start
   when they cannot encrypt.** Encrypting the findings needs `JMO_ENCRYPTION_KEY` and the
-  `cryptography` package. Without either, the scan used to run every tool, write its
-  results, fail to store them in the history database with an error, and exit 0. Both
-  commands now stop before anything is scanned or written, with an error that names what
-  is missing. **Behaviour change:** a run that exited 0 this way now exits 2.
-- **With no `jmo.yml`, a scan writes `findings.sarif`.** README.md and the user guide
-  list SARIF among the formats written by default, but the built-in default of `outputs`
-  left it out. So with no `jmo.yml`, or one without an `outputs:` list, `jmo scan`,
-  `jmo ci` and `jmo report` wrote the JSON, Markdown and YAML findings and the
-  dashboard, but no `findings.sarif`. SARIF is now in that default. The shipped `jmo.yml`
-  already listed it, so a run that reads that file is unchanged. **Behaviour change:**
-  a run with no `jmo.yml`, or with one that has no `outputs:` list, now also writes
-  `results/summaries/findings.sarif`.
-- **Opengrep skips the results folder itself, and no other folder of that name
+  `cryptography` package. Without either, a scan with findings and the default history
+  settings used to run every tool, write its results, fail to store them in the history
+  database with an error, and exit 0. Both commands now check for the key and the package
+  whenever the flag is given, and stop before anything is scanned or written, with an
+  error that names what is missing. **Behaviour change:** a run with `--encrypt-findings`
+  and no key or no package now exits 2, where it could exit 0.
+- **With no `jmo.yml`, a scan writes `findings.sarif`.** README.md lists `findings.sarif`
+  among the reports and the user guide says SARIF is on by default, but the built-in
+  default of `outputs` left it out. So with no `jmo.yml`, or one without an `outputs:`
+  list, `jmo scan`, `jmo ci` and `jmo report` wrote the JSON, Markdown and YAML findings
+  and the dashboard, but no `findings.sarif`. SARIF is now in that default. The shipped
+  `jmo.yml` already listed it, so a run that reads that file is unchanged. **Behaviour
+  change:** a run with no `jmo.yml`, or with one that has no `outputs:` list, now also
+  writes `findings.sarif` beside the other reports: `results/summaries/` for a scan that
+  uses the default results folder.
+- **Opengrep skips the results folder itself: its name no longer hides another folder
   (#1730).** When the results folder is inside the scanned repository, JMo told opengrep
-  to skip it by name, and opengrep reads that name as a pattern that matches at any
-  depth. So it also skipped every other folder of that name, such as `src/results/`
-  beside `--results-dir results`. With `--results-dir project/out[1]`, `ou?1` or `ou*`
-  it skipped the folder `out1/` as well, so its findings were lost and the scan still
-  exited 0. With `out[1]` or `!out1` it read an earlier scan's output in the results
-  folder, and `out[1` failed opengrep's row. Opengrep is now given the results folder's
-  own path, with the characters it reads as pattern syntax escaped, inside a git
-  repository as outside one. The other tools still skip the results folder by name.
-  Measured with opengrep 2.1.0 on Linux. **Behaviour change:** opengrep now reads a
-  folder elsewhere in the repository that has the results folder's name, so a scan can
-  report more findings than before.
+  to skip it by name, and opengrep reads that name as a pattern that matches at any depth.
+  So with an ordinary name it also skipped every other folder of that name, such as
+  `src/results/` beside `--results-dir results`. With `--results-dir project/out[1]`,
+  `ou?1` or `ou*` it skipped the folder `out1/` as well, so its findings were lost and the
+  scan still exited 0. With `out[1]` or `!out1` it read an earlier scan's output in the
+  results folder, and `out[1` failed opengrep's row. Opengrep is now given the results
+  folder's own path, with the characters it reads as pattern syntax escaped, inside a git
+  repository as outside one. Only opengrep's exclusion changes: the other tools that take
+  an exclusion are still given the results folder's name. Measured with opengrep 2.1.0 on
+  Linux. **Behaviour change:** opengrep now reads a folder elsewhere in the repository
+  that has the results folder's name, unless another exclusion still covers it (`vendor`,
+  for one), so a scan can report more findings than before.
 - **`jmo policy validate` and `jmo policy test` exit 2 when OPA times out on the policy
   (#1792).** When OPA did not answer within JMo's time limit, 10 seconds to check a policy
   and 30 to evaluate one, `jmo policy validate` ended with a `TimeoutExpired` traceback and
