@@ -100,7 +100,7 @@ VERSION_TIMEOUTS: dict[str, int] = {
     name: probe.timeout for name, probe in _PROBES.items() if probe.timeout is not None
 }
 
-# Remediation commands for tools with issues
+# Fix: hints; a tool with no entry gets the pinned `jmo tools install <tool>`
 # Each entry is a dict with:
 #   - "install": command to install the tool
 #   - "deps": list of system dependencies and their install commands
@@ -110,8 +110,8 @@ REMEDIATION_COMMANDS: dict[str, dict] = {
         "install": {
             # ZAP is not in Ubuntu repos - use jmo tools install which downloads from GitHub
             "linux": "jmo tools install zap",
-            "macos": "brew install --cask owasp-zap",
-            "windows": "choco install zap -y",
+            "macos": "jmo tools install zap",
+            "windows": "jmo tools install zap",
         },
         "deps": {
             "java": {
@@ -122,22 +122,6 @@ REMEDIATION_COMMANDS: dict[str, dict] = {
         },
         "jmo_install": "jmo tools install zap",
     },
-    "shellcheck": {
-        "install": {
-            "linux": "sudo apt install shellcheck -y",
-            "macos": "brew install shellcheck",
-            "windows": "choco install shellcheck -y",
-        },
-        "jmo_install": "jmo tools install shellcheck",
-    },
-    "trivy": {
-        "install": {
-            "linux": "curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin",
-            "macos": "brew install trivy",
-            "windows": "choco install trivy -y",
-        },
-        "jmo_install": "jmo tools install trivy",
-    },
     "opengrep": {
         # A static binary, so JMo's pinned release is the route on every
         # platform; upstream's install.sh and install.ps1 take the latest.
@@ -147,46 +131,6 @@ REMEDIATION_COMMANDS: dict[str, dict] = {
             "windows": "jmo tools install opengrep",
         },
         "jmo_install": "jmo tools install opengrep",
-    },
-    "trufflehog": {
-        "install": {
-            "linux": "curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh | sh -s -- -b /usr/local/bin",
-            "macos": "brew install trufflehog",
-            "windows": "choco install trufflehog -y",
-        },
-        "jmo_install": "jmo tools install trufflehog",
-    },
-    "syft": {
-        "install": {
-            "linux": "curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh | sh -s -- -b /usr/local/bin",
-            "macos": "brew install syft",
-            "windows": "choco install syft -y",
-        },
-        "jmo_install": "jmo tools install syft",
-    },
-    "checkov": {
-        "install": {
-            "linux": "pip install checkov",
-            "macos": "pip install checkov",
-            "windows": "pip install checkov",
-        },
-        "jmo_install": "jmo tools install checkov",
-    },
-    "hadolint": {
-        "install": {
-            "linux": "wget -O /usr/local/bin/hadolint https://github.com/hadolint/hadolint/releases/latest/download/hadolint-Linux-x86_64 && chmod +x /usr/local/bin/hadolint",
-            "macos": "brew install hadolint",
-            "windows": "choco install hadolint -y",
-        },
-        "jmo_install": "jmo tools install hadolint",
-    },
-    "nuclei": {
-        "install": {
-            "linux": "go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest",
-            "macos": "brew install nuclei",
-            "windows": "go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest",
-        },
-        "jmo_install": "jmo tools install nuclei",
     },
     "yara-x": {
         "install": {

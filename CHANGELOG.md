@@ -666,6 +666,26 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The wizard's hint for a missing tool is a pinned `jmo tools install` (#1698).**
+  For a missing tool, the `Fix:` lines and the commands option [3] lists now read
+  `jmo tools install <tool>`, which installs the version JMo pins. Before, seven tools'
+  lines installed an unpinned version on Linux: a `curl ... | sh` for trivy, trufflehog
+  and syft, a `wget` of hadolint's latest release, `go install ...nuclei@latest`,
+  `pip install checkov` and the distribution's shellcheck from `apt`. On macOS and
+  Windows they were `brew` or `choco` lines, except that checkov's was
+  `pip install checkov` on all three platforms and nuclei's was the `go install` on
+  Windows too. zap's lines on macOS and Windows were `brew` and `choco` as well, so
+  eight tools changed across the three platforms. zap's Java line still comes first,
+  since JMo installs no Java by default; for an installed zap without Java, the line
+  after it is unchanged on Linux and becomes `jmo tools install zap` on macOS and
+  Windows. The cost: for an installed copy of one of the seven that does not run, or
+  that crashes at start-up (in option [3]), the hint is now the same plain
+  `jmo tools install <tool>`, which finds the tool present and installs nothing. Of the
+  lines it replaces, the Linux `curl ... | sh`, `wget` and `go install` ones (trivy,
+  trufflehog, syft, hadolint, nuclei) wrote a new copy of the newest release, which
+  could overwrite a broken file in the folder they write to.
+  `jmo tools install <tool> --force` reinstalls JMo's pinned copy; #1849 covers the
+  cases where that does not repair the tool.
 - **`jmo scan --encrypt-findings` and `jmo ci --encrypt-findings` exit 2 before they start
   when they cannot encrypt.** Encrypting the findings needs `JMO_ENCRYPTION_KEY` and the
   `cryptography` package. Without either, a scan with findings and the default history
