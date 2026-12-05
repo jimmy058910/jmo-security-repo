@@ -15,6 +15,7 @@ v1.0.0 Metadata Wrapper:
     JSON output includes standardized metadata wrapper:
     {
         "schemaVersion": "1.0.0",
+        "complianceNotice": "Framework tags are a reference ...",
         "policies": [
             {
                 "name": "no-critical-in-prod",
@@ -86,6 +87,7 @@ from scripts.core.policy_engine import (
     builtin_policies_dir,
     user_policies_dir,
 )
+from scripts.core.reporters.compliance_reporter import FRAMEWORK_TAGS_NOTICE
 
 logger = logging.getLogger(__name__)
 
@@ -195,6 +197,8 @@ def write_policy_report(
     lines.append("")
     lines.append(f"Evaluated {len(policy_results)} policies against security findings.")
     lines.append("")
+    lines.append(FRAMEWORK_TAGS_NOTICE)
+    lines.append("")
 
     # Summary table
     lines.append("## Summary")
@@ -260,6 +264,7 @@ def write_policy_json(
 
     data: dict[str, Any] = {
         "schemaVersion": "1.0.0",
+        "complianceNotice": FRAMEWORK_TAGS_NOTICE,
         "policies": [],
     }
 

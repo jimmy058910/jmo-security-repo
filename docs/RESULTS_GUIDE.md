@@ -1070,20 +1070,18 @@ security-scan:
 
 ---
 
-## Compliance Audit Checklist
+## Using the Reports in a Compliance Program
 
-### Preparing for a SOC 2 Audit
+Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification. The reports point you to the findings that relate to a requirement. They do not show that you meet SOC 2, PCI DSS or any other standard.
 
-**Auditor will ask:** "How do you ensure secure development?"
+### SOC 2
 
-**Your answer:** "We scan all code with JMo Security. Here's our report:"
+1. **SUMMARY.md** - Your findings and how you triaged them
+2. **COMPLIANCE_SUMMARY.md** - The NIST CSF entries your findings relate to
+3. **SUPPRESSIONS.md** - The false positives you documented
+4. **Your scan schedule** - How often you scan
 
-1. **Provide SUMMARY.md** - Show total findings and triage process
-2. **Provide COMPLIANCE_SUMMARY.md** - Map findings to NIST CSF
-3. **Provide SUPPRESSIONS.md** - Show false positives are documented
-4. **Provide scan schedule** - Show evidence of weekly/monthly scans
-
-**Pro Tip:** Create a "SOC 2 Evidence" folder:
+**Pro Tip:** Keep a dated copy of each scan's reports:
 
 ```bash
 mkdir -p compliance/soc2/
@@ -1091,13 +1089,9 @@ cp results/summaries/SUMMARY.md compliance/soc2/scan-$(date +%Y-%m-%d).md
 cp results/summaries/COMPLIANCE_SUMMARY.md compliance/soc2/
 ```
 
-### Preparing for a PCI DSS Audit
+### PCI DSS
 
-**Auditor will ask:** "Do you scan custom code for vulnerabilities? (Requirement 6.2.4)"
-
-**Your answer:** "Yes. See attached PCI DSS compliance report:"
-
-1. **Provide PCI_DSS_COMPLIANCE.md**
+1. **Read PCI_DSS_COMPLIANCE.md** - Your findings grouped by the PCI DSS 4.0 requirements they relate to, such as Requirement 6.2.4 for custom code
 2. **Filter to show only production code:**
 
    ```bash

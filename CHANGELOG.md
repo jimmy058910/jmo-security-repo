@@ -284,6 +284,19 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Changed
 
+- **Each place that shows JMo's compliance framework tags says what they are:**
+  "Framework tags are a reference to help you find related requirements. They are not
+  an official compliance assessment or certification." `COMPLIANCE_SUMMARY.md`,
+  `PCI_DSS_COMPLIANCE.md` and `POLICY_REPORT.md` say it near the top, the dashboard's
+  Compliance view says it in place of its line on "regulatory alignment",
+  `attack-navigator.json` at the end of its `description`, `findings.json` and
+  `findings.yaml` in a new `meta.compliance_notice`, `policy_results.json` in a new
+  top-level `complianceNotice`, `jmo policy list` after its total and `jmo policy show`
+  after a policy's metadata. README.md says it in its two sections on the frameworks.
+  The PCI DSS report no longer advises submitting a scan report to a Qualified Security
+  Assessor, and the audit checklist in docs/RESULTS_GUIDE.md is now "Using the Reports
+  in a Compliance Program", which lists what each report shows rather than what to hand
+  an auditor.
 - **A test run stops before it fills the disk.** The test suite ends the session when a
   filesystem it writes to has less than 10 GiB free, or less than a tenth of a smaller
   one (`JMO_TEST_MIN_FREE_GIB` sets the floor, `0` turns it off; unset, it is off on CI).

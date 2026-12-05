@@ -42,6 +42,8 @@ JMo Security is an automated security audit framework for scanning code reposito
 - **SLSA Attestation** - Supply chain security compliance
 - **6 Compliance Frameworks** - OWASP, CWE, NIST, PCI DSS, CIS, MITRE
 
+Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.
+
 ---
 
 ## Get Started
@@ -302,6 +304,8 @@ All findings auto-enriched with 6 frameworks:
 - **PCI DSS 4.0** - Payment security
 - **CIS Controls v8.1** - Security best practices
 - **MITRE ATT&CK** - Attack techniques
+
+Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.
 
 ---
 

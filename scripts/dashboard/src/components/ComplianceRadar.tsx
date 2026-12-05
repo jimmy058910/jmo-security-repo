@@ -271,7 +271,7 @@ export default function ComplianceRadar({ findings }: ComplianceRadarProps) {
           Coverage = (findings with framework mapping / total findings) × 100
         </p>
         <p className="mt-1">
-          Higher coverage indicates better compliance mapping and regulatory alignment.
+          Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.
         </p>
       </div>
     </div>

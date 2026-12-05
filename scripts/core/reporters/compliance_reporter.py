@@ -57,6 +57,15 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+#: What JMo's framework tags are, said in these words by every place that shows
+#: them: the reports, findings.json and findings.yaml, policy_results.json, the
+#: ATT&CK layer, `jmo policy list` and `show`. The dashboard carries its own copy
+#: in scripts/dashboard/src/components/ComplianceRadar.tsx.
+FRAMEWORK_TAGS_NOTICE = (
+    "Framework tags are a reference to help you find related requirements. "
+    "They are not an official compliance assessment or certification."
+)
+
 
 def write_pci_dss_report(findings: list[dict[str, Any]], output_path: Path) -> None:
     """Generate PCI DSS 4.0 compliance report in Markdown format.
@@ -91,6 +100,8 @@ def write_pci_dss_report(findings: list[dict[str, Any]], output_path: Path) -> N
     # Generate report
     lines = [
         "# PCI DSS 4.0 Compliance Report",
+        "",
+        FRAMEWORK_TAGS_NOTICE,
         "",
         f"**Total Findings:** {len(pci_findings)}",
         f"**Requirements Affected:** {len(by_requirement)}",
@@ -213,7 +224,6 @@ def write_pci_dss_report(findings: list[dict[str, Any]], output_path: Path) -> N
             "2. **Remediate HIGH findings** within 7 days",
             "3. **Document compensating controls** for accepted risks",
             "4. **Re-scan** after remediation to verify fixes",
-            "5. **Submit ASV scan report** to Qualified Security Assessor (if applicable)",
             "",
             "---",
             "",
@@ -306,7 +316,7 @@ def write_attack_navigator_json(
         "name": "JMo Security Scan Results",
         "versions": {"attack": "17", "navigator": "5.1.0", "layer": "4.5"},
         "domain": "enterprise-attack",
-        "description": f"Security findings mapped to MITRE ATT&CK techniques. Total findings: {len(attack_findings)}, Techniques covered: {len(technique_counts)}",
+        "description": f"Security findings mapped to MITRE ATT&CK techniques. Total findings: {len(attack_findings)}, Techniques covered: {len(technique_counts)}. {FRAMEWORK_TAGS_NOTICE}",
         "filters": {"platforms": ["Linux", "macOS", "Windows", "Cloud", "Containers"]},
         "sorting": 3,
         "layout": {
@@ -411,6 +421,8 @@ def write_compliance_summary(findings: list[dict[str, Any]], output_path: Path) 
     # Generate report
     lines = [
         "# Compliance Framework Summary",
+        "",
+        FRAMEWORK_TAGS_NOTICE,
         "",
         f"**Total Findings:** {total_findings}",
         f"**Findings with Compliance Mappings:** {findings_with_compliance} ({findings_with_compliance / total_findings * 100 if total_findings else 0:.1f}%)",

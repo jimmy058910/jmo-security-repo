@@ -35,6 +35,7 @@ from scripts.core.policy_engine import (
     builtin_policies_dir,
     user_policies_dir,
 )
+from scripts.core.reporters.compliance_reporter import FRAMEWORK_TAGS_NOTICE
 
 # This module used to define its own _safe_print, deciding from the encoding's
 # NAME whether output was safe. cp437 and cp850 - the OEM codepages a real
@@ -230,6 +231,7 @@ def cmd_policy_list(args: argparse.Namespace) -> int:
     if shadowed:
         total += f" ({len(shadowed)} builtin overridden: {', '.join(shadowed)})"
     print(total)
+    print(f"\n{FRAMEWORK_TAGS_NOTICE}")
     return exit_code
 
 
@@ -392,6 +394,7 @@ def cmd_policy_show(args: argparse.Namespace) -> int:
                 print(f"  {key}: {value}")
     else:
         print("No metadata found in policy")
+    print(f"\n{FRAMEWORK_TAGS_NOTICE}")
 
     # Show first 20 lines of policy
     print("\nPolicy Content (first 20 lines):")

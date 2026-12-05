@@ -10,6 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from scripts.core.reporters.compliance_reporter import FRAMEWORK_TAGS_NOTICE
+
 SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
 SEV_EMOJI = {
     "CRITICAL": "🔴",
@@ -59,7 +61,8 @@ def _generate_metadata(
             when there are none
 
     Returns:
-        Metadata dictionary with output version, jmo version, timestamp, etc.
+        Metadata dictionary with output version, jmo version, timestamp, etc.,
+        and `compliance_notice`: what the findings' framework tags are.
 
     """
     metadata = {
@@ -72,6 +75,7 @@ def _generate_metadata(
         "target_count": target_count or 0,
         "finding_count": len(findings),
         "platform": platform.system(),
+        "compliance_notice": FRAMEWORK_TAGS_NOTICE,
     }
     if own_config:
         metadata["own_config"] = own_config
