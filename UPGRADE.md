@@ -159,6 +159,20 @@ A policy in `~/.jmo/policies` replaces the built-in policy of the same name. Two
 
 A missing `~/.jmo/policies` is still normal: the built-in policies are used. [Overriding a Built-in Policy](docs/POLICY_AS_CODE.md#overriding-a-built-in-policy) also covers `jmo report` and `jmo ci`.
 
+### `jmo.yml`: `binary` and `version` under `policy.opa` are refused
+
+The `jmo.yml` that v1.x shipped set three keys under `policy.opa`, and JMo used none of them. `binary` and `version` are now refused: `jmo scan`, `jmo ci` and `jmo report` exit 2 with an error that names the key and the file, also when policy evaluation is off. Delete both lines:
+
+```yaml
+policy:
+  opa:
+    binary: opa            # delete this line
+    version: ">=0.70.0"    # delete this line
+    timeout: 30
+```
+
+JMo runs the OPA on `PATH` or in `~/.jmo/bin`, as before, and warns by itself when that OPA is older than 0.70.0. `timeout` now works: each policy evaluation in `jmo scan`, `jmo ci` and `jmo report` may take that many seconds, from 1 to 3600. Any other value is ignored, and 30 is used.
+
 ### Every tool gets a row: `scan-timings.json` v4
 
 Each target's `scan-timings.json` is at `schema_version` 4. It has one row for **every requested tool**, including the ones that did not run. Each row is `ran`, `skipped:<reason>` or `failed:<reason>`, so a tool that was not installed, had nothing to read, or read zero files says so. v2 listed only the tools that ran, and those tools' fields changed:

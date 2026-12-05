@@ -60,6 +60,4 @@ policy:
   - zero-secrets
   fail_on_violation: false        # Fail CI/CD if violations found
   opa:
-    binary: opa                   # Path to OPA binary
-    version: ">=0.70.0"           # Minimum OPA version
-    timeout: 30                   # Policy evaluation timeout (seconds)
+    timeout: 30                   # Seconds each policy evaluation may take (1-3600)

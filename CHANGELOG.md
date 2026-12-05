@@ -680,6 +680,38 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The `policy.opa` settings in `jmo.yml` change what JMo does, or are refused
+  (#1791).** The `jmo.yml` that JMo shipped set `binary`, `version` and `timeout` under
+  `policy.opa:`. The loader kept all three and checked only that `timeout` was a
+  positive number, and the engine that evaluates the policies used none of them: the
+  OPA on `PATH` or in `~/.jmo/bin` always ran, each evaluation had 30 seconds, and only
+  an OPA older than 0.70.0 got a warning. Now:
+  - `timeout` is used by `jmo scan`, `jmo ci` and `jmo report`: each policy evaluation
+    may take that many seconds, from 1 to 3600. Any other value, such as `0.5`, `3601`,
+    `.inf` or `"5"`, is ignored and 30 is used, without a message, as a bad value was
+    before. `JMO_POLICY_OPA_TIMEOUT` sets it too, within the same range. When the
+    time runs out, the policy still has no verdict, which exits 2 when the verdict is
+    enforced. `jmo policy` and the wizard's own policy menu read no
+    `policy.opa` and keep 30 seconds; the scan the wizard starts is a `jmo scan` or
+    `jmo ci`, and uses the setting. A `jmo.yml` that comes with the repository being
+    scanned can so raise the limit for each policy from 30 seconds to 3600.
+  - `binary` and `version` are refused. A `jmo.yml` can come with the repository being
+    scanned, so it must not choose a program for JMo to run, and `version` could only
+    ever cause a warning, which JMo already gives for an OPA older than 0.70.0.
+    `jmo scan`, `jmo ci` and `jmo report` exit 2 with an error that names the key and
+    the file and says to remove the line. The error does not quote the value. JMo
+    still runs the OPA on `PATH` or in `~/.jmo/bin`. The `jmo.yml` that JMo ships keeps
+    `timeout: 30` alone under `opa:`.
+
+  **Behaviour change:** a `jmo.yml` with `binary` or `version` under `policy.opa`, such
+  as a copy of the one JMo shipped, is refused with exit 2 until those lines are
+  removed. That holds for every `jmo scan`, `jmo ci` and `jmo report` that loads the
+  file, a scan the wizard or a schedule starts among them, also when `policy.enabled`
+  is false or no policy is asked for. The same `jmo.yml` ships in the Docker image (as
+  `/scan/jmo.yml`) and in the Windows installer, so their copies change with it. Left
+  as they were: a timeout JMo cannot use is ignored without a message,
+  `JMO_POLICY_OPA_BINARY` still changes nothing, and `JMO_POLICY_OPA_TIMEOUT` still
+  takes whole seconds only.
 - **In a wheel installation, findings.json, findings.yaml and findings.sarif name the
   installed version, and `jmo attest` writes its statement (#1147).**
   Three writers looked for the version in a `pyproject.toml` beside their own source,
@@ -854,7 +886,8 @@ All notable changes to JMo Security will be documented in this file.
   file, with an error that names every other key of `policy:`, and one for each of the
   five keys written under `opa:`, where JMo does not read it either. Such a key is named,
   not used: a `fail_on_violation` under `opa:` still enforces nothing. Other keys under
-  `opa:`, such as `binary`, `version` and `timeout`, are still accepted. **Behaviour
+  `opa:`, such as `timeout`, are still accepted; `binary` and `version` are refused since
+  #1791 (above). **Behaviour
   change:** a `policy:` section with any other key is refused, whatever its value.
 - **A config file JMo cannot use no longer turns the policy gate off (#1774).** With
   `--config absent.yml` (or `--config=absent.yml`), with `--config ''`, or with a

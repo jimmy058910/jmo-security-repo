@@ -260,13 +260,17 @@ def _opa_env() -> dict[str, str]:
 class PolicyEngine:
     """OPA-based policy evaluation engine."""
 
-    def __init__(self, opa_binary: str = "opa"):
+    def __init__(self, opa_binary: str = "opa", timeout: float = 30):
         """Initialize policy engine.
 
         Args:
             opa_binary: Path to OPA binary (default: "opa" in PATH)
+            timeout: Seconds one policy evaluation may take. `jmo report`,
+                and so `jmo scan` and `jmo ci`, give `policy.opa.timeout`
+                from jmo.yml (#1791); the binary never comes from there.
         """
         self.opa_binary = opa_binary
+        self.timeout = timeout
         self._opa_path: str | None = None  # Resolved path, set by _verify_opa_available
         self._verify_opa_available()
 
@@ -274,7 +278,7 @@ class PolicyEngine:
         self,
         policy_path: Path,
         *args: str,
-        timeout: int,
+        timeout: float,
         input_doc: dict[str, Any] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         """Run OPA in a private folder, on a copy of the policy with a fixed name.
@@ -407,7 +411,7 @@ class PolicyEngine:
             "--format",
             "json",
             package_name,  # Use policy-specific package
-            timeout=30,
+            timeout=self.timeout,
             input_doc=input_doc,
         )
 

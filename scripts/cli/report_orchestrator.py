@@ -550,7 +550,10 @@ def cmd_report(args, _log_fn) -> int:
             # The built-in and user directories come from policy_engine's one
             # resolver, which also works from an installed wheel.
             policy_results = evaluate_policies(
-                findings, policy_names, failures=unevaluated
+                findings,
+                policy_names,
+                failures=unevaluated,
+                timeout=cfg.policy.opa["timeout"],
             )
 
             if policy_results:

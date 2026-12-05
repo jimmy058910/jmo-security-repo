@@ -99,6 +99,7 @@ def evaluate_policies(
     user_dir: Path | None = None,
     *,
     failures: dict[str, str] | None = None,
+    timeout: float = 30,
 ) -> dict[str, PolicyResult]:
     """
     Evaluate findings against specified policies.
@@ -113,6 +114,8 @@ def evaluate_policies(
             (not found, the user's policy of that name cannot be read, or its
             evaluation raised). A caller that enforces the verdict needs the
             reason: a policy with no result did not pass.
+        timeout: Seconds each evaluation may take: `policy.opa.timeout`,
+            which the loader keeps from 1 to 3600 (#1791)
 
     Returns:
         Dict mapping policy name to PolicyResult
@@ -161,7 +164,9 @@ def evaluate_policies(
     results: dict[str, PolicyResult] = {}
     if not found:
         return results
-    engine = PolicyEngine()
+    # At the default, built with no argument, as before #1791: the tests'
+    # stand-ins for the engine take none.
+    engine = PolicyEngine() if timeout == 30 else PolicyEngine(timeout=timeout)
     for policy_name, policy_path in found.items():
         try:
             logger.info(f"Evaluating policy: {policy_name}")

@@ -64,9 +64,10 @@ class PolicyConfig:
     # commands that evaluate policies exit 2 while there is one
     # (`settings_refused`).
     invalid: list[str] = field(default_factory=list)
-    # One message for the keys of `policy:` that JMo does not read, and one for
-    # each of its settings written under `opa:`, which is not read there. Those
-    # commands exit 2 for these as well (#1772).
+    # One message for the keys of `policy:` that JMo does not read, one for
+    # each of its settings written under `opa:`, which is not read there, and
+    # one each for `opa.binary` and `opa.version`, which JMo does not take from
+    # a file (#1791). Those commands exit 2 for these as well (#1772).
     unread: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -451,6 +452,13 @@ _POLICY_KEYS = (
     "opa",
 )
 
+#: The keys under ``opa:`` that JMo refuses, and what it does instead (#1791).
+_REFUSED_OPA_KEYS = {
+    "binary": "JMo runs the OPA on PATH or in ~/.jmo/bin. A jmo.yml can come "
+    "with the repository being scanned, so it does not choose the program JMo runs",
+    "version": "JMo warns by itself when the OPA it finds is older than 0.70.0",
+}
+
 
 def _unread_policy_keys(section: dict[Any, Any], path: Path) -> list[str]:
     """A message for the keys of ``section`` that JMo does not read, and one for
@@ -458,7 +466,10 @@ def _unread_policy_keys(section: dict[Any, Any], path: Path) -> list[str]:
     ``fail_on_violation`` left the gate off, and nothing said so (#1772).
 
     It changes no setting, so a ``fail_on_violation`` under ``opa:`` is named,
-    not used. Other keys under ``opa:`` are not checked. It never raises.
+    not used. A ``binary`` or a ``version`` under ``opa:`` gets a message too
+    (#1791). Neither message holds the value, which can be the text of the
+    repository being scanned. Other keys under ``opa:`` are not checked. It
+    never raises.
     """
     found = [_shown(key) for key in section if key not in _POLICY_KEYS]
     unread = []
@@ -476,7 +487,25 @@ def _unread_policy_keys(section: dict[Any, Any], path: Path) -> list[str]:
             for key in _POLICY_KEYS
             if key in under_opa
         )
+        unread.extend(
+            f"'{key}' is under policy.opa in {path}, and JMo does not read it. "
+            f"{instead}. Remove the line"
+            for key, instead in _REFUSED_OPA_KEYS.items()
+            if key in under_opa
+        )
     return unread
+
+
+def _usable_opa_timeout(value: object) -> bool:
+    """Whether ``value`` is a number of seconds from 1 to 3600, which
+    ``policy.opa.timeout`` and ``JMO_POLICY_OPA_TIMEOUT`` may set. A bool is not
+    one. ``subprocess.run`` raises OverflowError for infinity and for
+    2147483647, so with no upper end every evaluation could fail (#1791)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and 1 <= value <= 3600
+    )
 
 
 def _policy_from_yaml(section: object, path: Path) -> PolicyConfig:
@@ -526,12 +555,7 @@ def _policy_from_yaml(section: object, path: Path) -> PolicyConfig:
     if isinstance(opa, dict):
         default_timeout = policy.opa["timeout"]
         policy.opa.update(opa)
-        timeout = policy.opa["timeout"]
-        if (
-            not isinstance(timeout, (int, float))
-            or isinstance(timeout, bool)
-            or not timeout > 0
-        ):
+        if not _usable_opa_timeout(policy.opa["timeout"]):
             # Ignored, as a bad JMO_POLICY_OPA_TIMEOUT is. It gates nothing.
             policy.opa["timeout"] = default_timeout
     return policy
@@ -1030,7 +1054,7 @@ def load_config_with_env_overrides(path: str | None) -> Config:
     if os.getenv("JMO_POLICY_OPA_TIMEOUT"):
         try:
             timeout = int(os.getenv("JMO_POLICY_OPA_TIMEOUT", "30"))
-            if timeout > 0:
+            if _usable_opa_timeout(timeout):
                 config.policy.opa["timeout"] = timeout
         except ValueError:
             pass  # Keep existing timeout if invalid

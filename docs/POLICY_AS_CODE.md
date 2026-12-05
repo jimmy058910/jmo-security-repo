@@ -592,7 +592,17 @@ policy:
 
   # Fail CI/CD on policy violations (default: false)
   fail_on_violation: false
+
+  opa:
+    # Seconds each policy evaluation may take (default: 30)
+    timeout: 30
 ```
+
+`policy.opa.timeout` is how many seconds `jmo scan`, `jmo ci` and `jmo report` let OPA
+take over each policy, from 1 to 3600. A policy that takes longer has no verdict, which
+exits 2 when the verdict is enforced. Any other value is ignored, and 30 is used.
+`jmo policy` keeps 30. No other key under `opa:` is read, and a `binary` or a `version`
+there makes `jmo scan`, `jmo ci` and `jmo report` exit 2.
 
 ### Environment Variables
 

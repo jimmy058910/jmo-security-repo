@@ -22,7 +22,7 @@ ENFORCED = "policy:\n  fail_on_violation: true\n"
 DOCUMENTED = (
     "policy:\n  enabled: true\n  auto_evaluate: true\n"
     "  default_policies: [zero-secrets]\n  fail_on_violation: true\n"
-    "  opa:\n    binary: opa\n    version: '>=0.70.0'\n    timeout: 30\n"
+    "  opa:\n    timeout: 30\n"
 )
 # The cases of #1772: (jmo.yml, the key a message must name)
 MISSPELLED = {
@@ -83,7 +83,7 @@ def test_a_setting_under_opa_is_named_and_not_used(key, tmp_path):
     [
         pytest.param(DOCUMENTED, id="documented"),
         pytest.param(
-            "policy:\n  opa: {binary: /usr/bin/opa, version: '1', timeout: 5, x: 1}\n",
+            "policy:\n  opa: {timeout: 5, x: 1}\n",
             id="other-keys-under-opa",
         ),
         pytest.param(
