@@ -118,6 +118,8 @@ class WizardConfig:
         export_trends_html: Export trends as HTML dashboard
         export_trends_json: Export trends as JSON
         policies_enabled: Whether OPA policy evaluation is enabled
+        policies: The `--policy` names, kept when policy evaluation is
+            enabled. Only a native command carries them
         _custom_db_path: Custom database path (internal, set via set_db_path)
     """
 
@@ -139,6 +141,7 @@ class WizardConfig:
         self.export_trends_json: bool = False
         # Policy evaluation flag (set by OPA pre-flight check)
         self.policies_enabled: bool = False
+        self.policies: list[str] = []
 
     @classmethod
     def set_db_path(cls, path: str | None) -> None:

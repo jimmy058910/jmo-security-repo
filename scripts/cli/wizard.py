@@ -1119,6 +1119,10 @@ def run_wizard(
                 print(_colorize("\nWizard cancelled", "yellow"))
                 return 0
 
+        # A native scan's command carries the names, and its report evaluates
+        # them and warns about a name that is no policy's.
+        config.policies = list(policies or []) if config.policies_enabled else []
+
         # Handle artifact generation
         if emit_make:
             command = generate_command(config)

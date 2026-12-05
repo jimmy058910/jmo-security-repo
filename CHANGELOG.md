@@ -679,6 +679,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **In native mode, `jmo wizard --policy NAME` evaluates NAME (#1775).** The names
+  `--policy` gave never reached the command the wizard ran. That was `jmo scan`, which
+  has no `--policy`, or `jmo ci` without them when a fail-on threshold was chosen. They
+  went no further than the wizard's one check for OPA. So with no threshold and no
+  `policy.default_policies`, `jmo wizard --yes --policy NAME` could exit 0 without
+  evaluating NAME, and say nothing about a NAME that is no policy's. In native mode, when
+  that check enables policy evaluation and `--skip-policies` is not given, the wizard now
+  runs `jmo ci` with each `--policy NAME`. As with `jmo ci --policy`, the report
+  evaluates the named policies instead of `policy.default_policies`, and warns
+  `Policy 'NAME' not found` for a name that matches no policy. A failed or missing policy
+  changes the exit code only when `fail_on_violation` is on. The printed command, the
+  script that `--emit-script` writes and the `security-scan` target that
+  `--emit-make-target` writes carry the names too. A Docker command is not given the
+  names: the container does not mount `~/.jmo/policies`, so a name there could find the
+  built-in policy that the user's own one replaces.
 - **When a native scan outside Windows tells the wizard that it ended before its report
   began, the wizard says that no report was written, not an earlier scan's count of
   findings (#1760).**

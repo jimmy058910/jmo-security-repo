@@ -200,7 +200,11 @@ def build_command_parts(config: WizardConfig) -> list[str]:
     # threshold): `jmo scan` defines no --fail-on, and argparse resolved
     # `--fail-on HIGH` as the prefix of --fail-on-store-error, leaving HIGH as
     # an unrecognised argument, so every wizard run with a threshold exited 2.
-    subcommand = "ci" if config.fail_on else "scan"
+    # `jmo scan` defines no --policy either, so a policy makes it `jmo ci` too.
+    # Native only: the container does not mount ~/.jmo/policies, so a name
+    # there could find the built-in policy that the user's own one replaces.
+    policies = [] if config.use_docker else list(config.policies)
+    subcommand = "ci" if config.fail_on or policies else "scan"
 
     if config.use_docker:
         # Docker command base
@@ -272,6 +276,8 @@ def build_command_parts(config: WizardConfig) -> list[str]:
         cmd_parts.append("--allow-missing-tools")
     if config.human_logs:
         cmd_parts.append("--human-logs")
+    for name in policies:
+        cmd_parts.extend(["--policy", name])
 
     return cmd_parts
 
