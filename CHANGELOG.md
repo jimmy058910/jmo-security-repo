@@ -712,6 +712,165 @@ All notable changes to JMo Security will be documented in this file.
   as they were: a timeout JMo cannot use is ignored without a message,
   `JMO_POLICY_OPA_BINARY` still changes nothing, and `JMO_POLICY_OPA_TIMEOUT` still
   takes whole seconds only.
+- **A scheduled scan runs in the folder that `jmo schedule install` was run from, with
+  the `jmo` that installed it, and the wizard's Docker scan gets the `JMO_POLICY_*`
+  variables (#1776).**
+  `jmo schedule install` wrote a crontab line that called plain `jmo`. cron starts the
+  line in the home folder with `PATH=/usr/bin:/bin`, so with `jmo` in `~/.local/bin`,
+  where README.md's install puts it, the shell said `jmo: not found` and the job exited
+  127. Where it did start, it read the home folder's `jmo.yml`, if any, and not the
+  project's, so a policy gate set in the project's `jmo.yml` did not run.
+  - **The line** now enters the folder that `jmo schedule install` was run from, and
+    calls the `jmo` command that ran the install by the path it was started with, made
+    absolute, with `PYTHONPATH` empty, as in
+    `cd /home/me/project && PYTHONPATH= /home/me/.local/bin/jmo scan ... --history-db "$HOME"/.jmo/history.db`.
+    So a scheduled scan finds `jmo.yml`, `jmo.suppress.yml` and a relative path in the
+    schedule or in `jmo.yml` from that folder, as a scan by hand from there does, and no
+    longer from the home folder. Its history stays in `~/.jmo/history.db`, where a
+    scheduled scan always stored it: the line names that file, so the history does not
+    depend on the folder, and a project folder the scan cannot write to keeps working.
+    If that folder is moved or deleted, the job stops at the `cd` and no scan runs. A
+    relative start such as `./.venv/bin/jmo schedule install nightly` works, since the
+    path is made absolute. When the install is run some other way than as the installed
+    `jmo` command, as with `python -m scripts.cli.jmo`, the line calls plain `jmo` after
+    the `cd`, also with `PYTHONPATH` empty, and the install warns that cron will look for
+    it on its own PATH. The confirmation names the folder and the command. A schedule
+    installed before this keeps its old line until `jmo schedule install NAME` is run
+    again, from the project's folder, unless installing another schedule removes it
+    first (see below).
+  - **A `%` in the folder or the `jmo` path** is written outside the quotes, as `\%`,
+    with the rest of the path quoted around it. Vixie cron (cronie) turns `\%` into `%`
+    before the shell reads the line; BusyBox cron does not read `%` at all, and hands
+    the line over as it is. Inside the quotes, the backslash would stay in the name that
+    BusyBox cron's shell gets, the `cd` would fail and the scan would not start. Outside
+    them, the shell gets the path under both.
+  - **Paths the install does not accept.** It refuses, with an error that names it, a
+    folder or `jmo` path that cron would not get whole: one holding a new line, or one
+    whose name is not valid UTF-8 (the crontab is written in UTF-8). It also refuses one
+    with a backslash directly before a `%`, whatever the number of backslashes. That is a
+    choice, not a need: with each `%` written outside the quotes, cron would hand such a
+    path to the shell whole, and accepting it can come in a change of its own.
+  - **The crontab's `PYTHONPATH` no longer reaches the scan.** A crontab can set
+    variables for its jobs. An empty or relative entry in a `PYTHONPATH` set there, as in
+    `PYTHONPATH=src:`, named a folder under the home folder before the line entered the
+    project; now it would name the project or a folder in it, and JMo would import a
+    module the project holds, as the cron account. So the line starts `jmo` with
+    `PYTHONPATH` empty, which Python reads as unset. That is a change in behaviour: a
+    scheduled scan installed with a folder no longer reads `PYTHONPATH` from the crontab
+    at all, absolute entries included, for JMo and for every scanner JMo starts. A JMo, or
+    a Python scanner, that is found only through the crontab's `PYTHONPATH` is not found
+    by the scheduled scan. Through the Python interface, given neither a folder nor a
+    `jmo` path, the installer writes the line it always wrote; given only a `jmo` path, it
+    calls that path, still from the home folder and with the crontab's `PYTHONPATH`.
+  - **JMo's own Python children**, the `jmo-native` and `yara-x` scans and their version
+    probes, ran JMo's code with the working folder first on Python's import path, so a
+    project with its own package called `scripts`, or its own `yara_x.py`, had that
+    imported and run in their place. A scan by hand from such a project had this, and so
+    did a Docker-mode scan of one, whose container starts in the mounted project; a
+    scheduled scan has it since its line enters the project. These children now start
+    with `PYTHONSAFEPATH=1`, and, when JMo runs from a checkout or an editable install,
+    with JMo's own folder first on `PYTHONPATH`, so they import the JMo that started
+    them. That repairs all three, the Docker image from the release that rebuilds it.
+    The `PYTHONPATH` that JMo itself was started with is handed on to them as Python read
+    it when JMo started: an absolute entry as it is, and a relative one made absolute
+    against the folder JMo runs in, so a scan by hand started with
+    `PYTHONPATH=../scanner-libs` still finds the `yara_x` installed there. Three kinds of
+    entry are left off: an empty one and one that names the working folder itself (`.`,
+    `./`, `src/..`), which would put the working folder back; and one whose absolute form
+    holds the path separator (`:` on Linux and macOS), which Python would split in two and
+    look for half of in the working folder. JMo's own folder is left off for that last
+    reason when its path holds the separator (see the limits below). JMo says in a
+    warning, once for each run, which of these it leaves off, apart from an empty entry.
+  - **Docker mode.** The wizard's `docker run` passed no `JMO_POLICY_*` variable, so one
+    set for the scan (see docs/POLICY_AS_CODE.md) did not reach it inside the container.
+    That command, and the script and Makefile that `--emit-script` and
+    `--emit-make-target` write, now pass `-e JMO_POLICY_ENABLED`,
+    `-e JMO_POLICY_AUTO_EVALUATE`, `-e JMO_POLICY_DEFAULT_POLICIES` and
+    `-e JMO_POLICY_FAIL_ON_VIOLATION`, by name and without values, whether or not they are
+    set when the command is written, so Docker passes each one that is set where the
+    command runs. With `--skip-policies` they pass none of them, and the container
+    evaluates what the `jmo.yml` in its working folder, `/scan`, sets, with JMo's built-in
+    policies, as before: for a repository target that is the target's own `jmo.yml`,
+    mounted there, and for an image or a URL, where nothing is mounted there, the one the
+    image was built with. `JMO_POLICY_OPA_TIMEOUT` is not passed, as the issue and
+    docs/POLICY_AS_CODE.md name the other four; nor is `JMO_POLICY_OPA_BINARY`, a path on
+    the host. A Docker command still carries no `--policy` name (#1775), so
+    `jmo wizard --docker --policy A` with `JMO_POLICY_DEFAULT_POLICIES=B` exported
+    evaluates B in the container, not A. When policy names are still selected, the
+    wizard now says so before it runs or shows the command, and before it writes the
+    script or the Makefile; `--skip-policies` drops the names first, and then it says
+    nothing. The GitHub Actions and GitLab backends and `jmo schedule export` are
+    unchanged.
+
+  Limits that come with this, accepted as they are:
+  - **In Docker mode the container has only JMo's built-in policies.** The container gets
+    the policy names, not the policy files: a policy that exists only in the host's
+    `~/.jmo/policies` is not in the container, so a name in `JMO_POLICY_DEFAULT_POLICIES`
+    can be reported there as not found, which fails the scan when `fail_on_violation` is
+    on, or can find the built-in policy that the user's own one replaces. So a policy name
+    that reaches the container, from `JMO_POLICY_DEFAULT_POLICIES` or from the `jmo.yml`
+    it reads, is answered by the built-in policy of that name, also where the user has a
+    policy of their own under that name in `~/.jmo/policies`, and a name that exists only
+    among the user's own policies is reported as not found. That was already so for a
+    name in the `jmo.yml` the container reads.
+  - **A scheduled scan trusts its project folder exactly as a scan by hand from that
+    folder does.** It runs in the folder where `jmo schedule install` was run, and reads
+    there its `jmo.yml`, scanner options set in it included, its `jmo.suppress.yml`, and
+    the relative paths in the schedule and in that `jmo.yml`. Whoever can change those
+    files can change what the scheduled scan runs, as the cron account.
+  - **A scanner reads its own configuration from the project.** A scanner that reads a
+    configuration file of its own from the folder it runs in now reads the project
+    folder's, where it read the home folder's before.
+  - **The crontab's `PATH`.** An empty or relative entry in a `PATH` that the crontab
+    itself sets now resolves in the project folder, where it resolved in the home folder
+    before. A program in the project with a scanner's name can then be run as the cron
+    account. `PATH` is not filtered: give the crontab's `PATH` absolute entries only.
+  - **A scheduled scan trusts everything in its project folder.** Whoever can write there
+    can make the cron account run code, by whatever route, so schedule scans only for a
+    folder whose writers you trust with the cron account. Beside the routes above, two
+    more are known. An empty or relative entry in another search-path variable that the
+    crontab sets, `LD_LIBRARY_PATH` for one, now resolves in the project folder after the
+    `cd`, where it resolved in the home folder before. And when `jmo schedule install` is
+    run through a `jmo` inside the project folder, such as `./.venv/bin/jmo`, the line
+    names that file, so a project writer who replaces it decides what cron runs: install
+    the schedule with a `jmo` that lives outside the project.
+  - **The crontab's `PYTHONPATH`** reaches no scheduled scan installed with a folder, as
+    above, so a JMo or a Python scanner found only through it is not found.
+  - **A source folder whose path holds the path separator.** A JMo run from a source
+    folder whose path holds the separator (`:` on Linux and macOS, as in a build folder
+    named `2026-12-05T10:30`), without being installed, cannot start its own Python
+    checks, `jmo-native` and `yara-x`: that folder cannot be named on `PYTHONPATH`, and
+    JMo says so in a warning. Installed in editable mode from such a folder, its checks
+    find JMo through the installation instead. And with JMo's folder off `PYTHONPATH`,
+    the children import `scripts` as the running JMo's own Python finds it, so an entry
+    handed on from the inherited `PYTHONPATH` that holds a package called `scripts` comes
+    first, as it does for a JMo installed as a wheel.
+
+  Left alone:
+  - A third-party scanner gets the `PYTHONPATH` that JMo was started with as it is, as
+    before. In a scan by hand, an empty entry or `.` there still names the scanner's
+    working folder for a scanner written in Python, and a relative entry a folder in it;
+    only JMo's own children get it as Python read it for JMo, with those left off. A
+    scheduled scan installed with a folder starts with no `PYTHONPATH` at all.
+  - A `JMO_POLICY_*` variable exported in the shell that runs the install does not reach
+    cron, which has its own environment. cron's PATH still decides which other programs
+    are found, so an OPA installed by hand in `/usr/local/bin` is not, while one that
+    `jmo tools install` installed is.
+  - The folder is the one the install is run from, not one recorded when the schedule was
+    created, so installing a schedule again from another folder moves it there.
+  - Installing a schedule still also removes the crontab entry of any schedule whose name
+    starts with its name: installing `nightly` removes `nightly-prod`.
+  - The install still reads the crontab with replacement, so a line of the user's own in
+    it that is not valid UTF-8 is rewritten on any install. And when `crontab -l` exits
+    with an error, for any reason and not only because there is no crontab yet, the
+    install still takes that for an empty crontab; a `crontab` that does not answer in
+    time, or is not installed, stops the install with an error.
+  - A `%` in a path that the schedule itself names, such as its repositories folder, is
+    written as before: inside the quotes, as `\%`, which BusyBox cron hands to the shell
+    with the backslash in it.
+  - `--skip-policies` passes no policy variable into the container, but does not stop a
+    policy that the `jmo.yml` inside the container enforces.
+  - `--emit-gha` drops `--policy` names without a word, in Docker mode and outside it.
 - **In a wheel installation, findings.json, findings.yaml and findings.sarif name the
   installed version, and `jmo attest` writes its statement (#1147).**
   Three writers looked for the version in a `pyproject.toml` beside their own source,

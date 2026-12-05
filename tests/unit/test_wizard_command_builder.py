@@ -15,6 +15,7 @@ Architecture Note:
 - Verifies volume mounting for Docker mode
 """
 
+import shlex
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -844,3 +845,98 @@ def test_the_gitlab_token_is_never_on_the_command_line(tmp_path, use_docker):
     if use_docker:
         image = cmd.index(JMO_DOCKER_IMAGE_FULL)
         assert ["-e", "GITLAB_TOKEN"] in [cmd[i : i + 2] for i in range(image)]
+
+
+# ========== The policy variables reach a Docker-mode scan (#1776) ==========
+
+# Written out, not imported: the four that docs/POLICY_AS_CODE.md documents.
+POLICY_VARIABLES = (
+    "JMO_POLICY_ENABLED",
+    "JMO_POLICY_AUTO_EVALUATE",
+    "JMO_POLICY_DEFAULT_POLICIES",
+    "JMO_POLICY_FAIL_ON_VIOLATION",
+)
+
+
+def _passed(cmd: list[str]) -> list[str]:
+    """What each `-e` before the image passes: a bare name, or NAME=value."""
+    image = cmd.index(JMO_DOCKER_IMAGE_FULL)
+    return [cmd[i + 1] for i in range(image) if cmd[i] == "-e"]
+
+
+def test_docker_passes_the_four_policy_variables_by_name_and_native_none(tmp_path):
+    """A native scan reads the four from its environment; a Docker-mode scan
+    got none of them, so a gate the user turned on that way was off in the
+    container. Docker passes a bare `-e NAME` on with the value set where the
+    command runs. A native command runs in that environment already."""
+    config = _docker_config(tmp_path, "repo")
+    docker = build_command_parts(config)
+    config.use_docker = False
+    native = build_command_parts(config)
+
+    passed = _passed(docker)
+    for name in POLICY_VARIABLES:
+        assert passed.count(name) == 1
+    assert not any("=" in one for one in passed)
+    assert "-e" not in native
+    assert not any(part.startswith("JMO_POLICY_") for part in native)
+
+
+@pytest.mark.parametrize("is_set", [False, True], ids=["none-set", "all-set"])
+def test_docker_command_script_and_makefile_pass_all_four_names_alone(
+    tmp_path, monkeypatch, is_set
+):
+    """Set or not when the wizard writes them, all four go by name alone.
+
+    The script and the Makefile target run later, on whatever machine, so
+    passing only what is set when they are written would pass nothing; and a
+    value written into them would be used wherever they run.
+    """
+    from scripts.cli.wizard import generate_command
+    from scripts.cli.wizard_generators import (
+        generate_makefile_target,
+        generate_shell_script,
+    )
+
+    for name in POLICY_VARIABLES:
+        if is_set:
+            monkeypatch.setenv(name, f"value-of-{name.lower()}")
+        else:
+            monkeypatch.delenv(name, raising=False)
+    config = _docker_config(tmp_path, "repo")
+    command = generate_command(config)
+    written = [
+        shlex.split(line.strip())
+        for text in (
+            generate_shell_script(config, command),
+            generate_makefile_target(config, command),
+        )
+        for line in text.splitlines()
+        if line.strip().startswith("docker run ")
+    ]
+    assert len(written) == 2
+
+    for cmd in [build_command_parts(config), *written]:
+        passed = _passed(cmd)
+        assert all(name in passed for name in POLICY_VARIABLES)
+        assert not any("=" in one for one in passed)
+        assert not any("value-of-" in part for part in cmd)
+
+
+def test_docker_keeps_policy_names_off_the_command_line(tmp_path, monkeypatch):
+    """`--policy` names and JMO_POLICY_DEFAULT_POLICIES's value stay out.
+
+    The container does not mount ~/.jmo/policies, so #1775 gives a Docker
+    command no `--policy`; its first review found a blocker where a name
+    reached one. The variable goes by name, and its value only from the
+    environment where the command runs.
+    """
+    monkeypatch.setenv("JMO_POLICY_DEFAULT_POLICIES", "zz-from-the-environment")
+    config = _docker_config(tmp_path, "repo")
+    config.policies = ["zz-from-the-flag"]
+
+    cmd = build_command_parts(config)
+
+    assert all(name in _passed(cmd) for name in POLICY_VARIABLES)
+    assert "--policy" not in cmd
+    assert not any("zz-from-the" in part for part in cmd)

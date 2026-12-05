@@ -788,6 +788,22 @@ def _get_target_display(config: WizardConfig) -> str:
         return "N/A"
 
 
+def _say_policy_names_stay_out(config: WizardConfig) -> None:
+    """Say so when a Docker command is given --policy names, which it does not
+    carry (#1775), while it passes the JMO_POLICY_* variables by name (#1776).
+
+    Said where the wizard runs or shows the command, and before it writes one
+    into a script or a Makefile, which run later.
+    """
+    if config.use_docker and config.policies:
+        print(
+            "\nThe --policy names are not passed into the container: it "
+            "evaluates what the JMO_POLICY_* variables and the jmo.yml in its "
+            "working folder /scan set (a repository target's own, otherwise "
+            "the image's), with JMo's built-in policies."
+        )
+
+
 def execute_scan(
     config: WizardConfig,
     yes: bool = False,
@@ -807,6 +823,8 @@ def execute_scan(
         Exit code from scan
     """
     _print_step(6, WIZARD_TOTAL_STEPS, "Execute Scan")
+
+    _say_policy_names_stay_out(config)
 
     command = generate_command(config)
     # Run by hand, a Docker command needs the directories it mounts first: the
@@ -995,6 +1013,8 @@ def run_wizard(
     print("Press Ctrl+C at any time to cancel.")
 
     config = WizardConfig()
+    # Read by a Docker-mode command, the emitted ones included (#1776).
+    config.skip_policies = skip_policies
 
     try:
         # One ToolManager for the whole run. Its status memo is per instance,
@@ -1125,6 +1145,7 @@ def run_wizard(
 
         # Handle artifact generation
         if emit_make:
+            _say_policy_names_stay_out(config)
             command = generate_command(config)
             content = generate_makefile_target(config, command)
             # Bytes, not write_text: on Windows that writes CRLF, and a `\r`
@@ -1134,6 +1155,7 @@ def run_wizard(
             return 0
 
         if emit_script:
+            _say_policy_names_stay_out(config)
             command = generate_command(config)
             content = generate_shell_script(config, command)
             script_path = Path(emit_script)

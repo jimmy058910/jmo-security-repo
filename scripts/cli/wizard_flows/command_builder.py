@@ -11,6 +11,14 @@ from scripts.cli.wizard_generators import JMO_DOCKER_IMAGE_FULL
 # Where a Docker-mode scan sees the wizard's history database directory.
 DOCKER_HISTORY_DIR = "/history"
 
+# The policy settings that docs/POLICY_AS_CODE.md documents as variables.
+POLICY_ENV_VARS = (
+    "JMO_POLICY_ENABLED",
+    "JMO_POLICY_AUTO_EVALUATE",
+    "JMO_POLICY_DEFAULT_POLICIES",
+    "JMO_POLICY_FAIL_ON_VIOLATION",
+)
+
 if TYPE_CHECKING:
     from scripts.cli.wizard import TargetConfig
 
@@ -203,6 +211,8 @@ def build_command_parts(config: WizardConfig) -> list[str]:
     # `jmo scan` defines no --policy either, so a policy makes it `jmo ci` too.
     # Native only: the container does not mount ~/.jmo/policies, so a name
     # there could find the built-in policy that the user's own one replaces.
+    # So can a name in JMO_POLICY_DEFAULT_POLICIES, which a Docker command
+    # passes on below: accepted there, because #1776 asks for the variables.
     policies = [] if config.use_docker else list(config.policies)
     subcommand = "ci" if config.fail_on or policies else "scan"
 
@@ -232,6 +242,17 @@ def build_command_parts(config: WizardConfig) -> list[str]:
         # so the token never appears in the command.
         if config.target.type == "gitlab" and config.target.gitlab_token:
             cmd_parts.extend(["-e", "GITLAB_TOKEN"])
+
+        # The policy settings a native scan reads from its environment reached
+        # no Docker-mode scan (#1776). Each goes by name alone, set or not: the
+        # script and the Makefile run later, with what is set where they run.
+        # None with --skip-policies: the container then evaluates what the
+        # jmo.yml in its working folder /scan sets (a repository target's
+        # own, otherwise the image's), with JMo's built-in policies, and
+        # nothing else, as before #1776.
+        if not config.skip_policies:
+            for name in POLICY_ENV_VARS:
+                cmd_parts.extend(["-e", name])
 
         # Image and base command
         cmd_parts.append(JMO_DOCKER_IMAGE_FULL)

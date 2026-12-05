@@ -120,6 +120,8 @@ class WizardConfig:
         policies_enabled: Whether OPA policy evaluation is enabled
         policies: The `--policy` names, kept when policy evaluation is
             enabled. Only a native command carries them
+        skip_policies: `--skip-policies` was given. Read by a Docker-mode
+            command only, which then passes no policy setting
         _custom_db_path: Custom database path (internal, set via set_db_path)
     """
 
@@ -142,6 +144,7 @@ class WizardConfig:
         # Policy evaluation flag (set by OPA pre-flight check)
         self.policies_enabled: bool = False
         self.policies: list[str] = []
+        self.skip_policies: bool = False
 
     @classmethod
     def set_db_path(cls, path: str | None) -> None:
