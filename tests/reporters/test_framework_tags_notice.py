@@ -1,10 +1,10 @@
-"""Every place that shows JMo's compliance framework tags says what they are.
+"""The outputs tested here show JMo's compliance framework tags and say what they are.
 
 JMo tags findings with OWASP, CWE, CIS, NIST, PCI DSS and MITRE ATT&CK entries
 by rule and CWE. Those tags help a reader find related requirements; they are
 not an assessment of whether anyone meets a framework. A report that shows them
-without saying so reads like a compliance verdict, so each output says it in
-one sentence, `FRAMEWORK_TAGS_NOTICE`, and the passages that read like an
+without saying so reads like a compliance verdict, so each of these outputs says
+it in the two sentences of `FRAMEWORK_TAGS_NOTICE`, and the passages that read like an
 assessment (the dashboard's old legend, the PCI report's advice to submit a
 scan report to an assessor) are gone.
 """

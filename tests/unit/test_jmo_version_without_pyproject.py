@@ -6,11 +6,12 @@ in a wheel installation findings.json and findings.yaml said `jmo_version`
 1.0.0, the SARIF driver said 1.0.2, and `jmo attest` stopped with
 FileNotFoundError before it wrote a statement.
 
-Each test here places the writers and the shared resolver under an empty folder
-laid out like site-packages, and gives the lookup of the installed package's
-version an answer that no checkout declares. Only that lookup can give the
-version the tests expect. If the lookup fails, the resolver finds no
-pyproject.toml above its own file and gives "unknown", as it would in a wheel.
+Each test here points the `__file__` of the writers and of the shared resolver
+into an empty folder laid out like site-packages, and gives the lookup of the
+installed package's version an answer that no checkout declares. Only that
+lookup can give the version the tests expect. If the lookup fails, the resolver
+finds no pyproject.toml above its own file and gives "unknown", as it would in a
+wheel.
 """
 
 from __future__ import annotations

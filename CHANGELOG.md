@@ -284,7 +284,8 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Changed
 
-- **Each place that shows JMo's compliance framework tags says what they are:**
+- **The compliance reports, the dashboard's Compliance view, the findings files and the
+  policy commands say what JMo's compliance framework tags are:**
   "Framework tags are a reference to help you find related requirements. They are not
   an official compliance assessment or certification." `COMPLIANCE_SUMMARY.md`,
   `PCI_DSS_COMPLIANCE.md` and `POLICY_REPORT.md` say it near the top, the dashboard's
