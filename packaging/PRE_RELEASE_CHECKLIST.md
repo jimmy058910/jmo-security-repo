@@ -256,11 +256,10 @@ gh release view v0.9.0
 
 ## 🚧 Phase 4: Test Automation Workflows (PENDING)
 
-### 4.1 Test Homebrew Automation (Runs Automatically)
+### 4.1 Test WinGet Automation (Runs Automatically)
 
-Homebrew and WinGet automation are now **inlined into `release.yml`** and run automatically
-when you push a version tag. The `homebrew-bump` job runs after PyPI publish, and
-`winget-bump` runs after Docker builds.
+WinGet automation is now **inlined into `release.yml`** and runs automatically
+when you push a version tag. `winget-bump` runs after Docker builds.
 
 To verify the release workflow works:
 
@@ -272,14 +271,12 @@ gh run watch
 
 **Expected (on actual release):**
 
-- `homebrew-bump` job creates PR in `Homebrew/homebrew-core`
 - `winget-bump` job creates PR in `microsoft/winget-pkgs`
 - PRs contain correct versions and SHA256 hashes
 
 **Success Criteria:**
 
 - [  ] Release workflow completes successfully
-- [  ] Homebrew PR created (after PyPI publish)
 - [  ] WinGet PR created (after Docker build)
 
 ---
@@ -291,7 +288,6 @@ gh run watch
 - [  ] All tests passing (19/19 Feature #6 tests)
 - [  ] Windows installer smoke tests passed
 - [  ] WinGet manifests validated
-- [  ] Homebrew formula tested locally
 - [  ] Automation workflows tested
 - [  ] CHANGELOG.md updated
 - [  ] README.md installation instructions updated
@@ -309,17 +305,9 @@ gh release edit v0.9.0 --draft=false
 - `release.yml` workflow
 - PyPI publish (OIDC)
 - Docker builds (GHCR/ECR/Docker Hub)
-- Homebrew automation
 - WinGet automation
 
 ### 5.3 Monitor Package Manager PRs
-
-**Homebrew:**
-
-```bash
-# Check PR status
-gh pr view <PR_NUMBER> --repo Homebrew/homebrew-core
-```
 
 **WinGet:**
 
@@ -330,7 +318,6 @@ gh pr view <PR_NUMBER> --repo microsoft/winget-pkgs
 
 **Timeline:**
 
-- Homebrew review: 1-3 days (usually fast for updates)
 - WinGet review: 3-7 days (Microsoft maintainers review)
 
 ---
@@ -395,13 +382,11 @@ InstallerSha256: <64-char-hex-string>
 
 ### Automation Workflow Fails
 
-**Error:** `HOMEBREW_BUMP_TOKEN not found`
 **Fix:** Verify secrets configured:
 
 ```bash
 gh secret list
 # Should show:
-# HOMEBREW_BUMP_TOKEN
 # WINGET_RELEASER_TOKEN
 ```
 

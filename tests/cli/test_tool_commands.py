@@ -658,8 +658,12 @@ def test_generate_install_script_basic():
     assert "brew" not in script
 
 
-def test_generate_install_script_linux_apt():
-    """Test _generate_install_script for Linux with apt."""
+def test_generate_install_script_linux_apt_package_takes_jmo_route():
+    """On Linux, a tool with an apt package is installed by `jmo tools install`.
+
+    apt installed the distribution's version, not the one versions.yaml pins,
+    and `jmo tools install` never uses apt (#1632).
+    """
     from scripts.cli.tool_commands import _generate_install_script
 
     mock_status = MagicMock()
@@ -676,20 +680,26 @@ def test_generate_install_script_linux_apt():
     with patch("scripts.cli.tool_commands.ToolRegistry", return_value=mock_registry):
         script = _generate_install_script([mock_status], "linux")
 
-    assert "apt-get install -y shellcheck" in script
+    assert "jmo tools install shellcheck" in script
+    assert "apt" not in script
 
 
-def test_generate_install_script_pip():
-    """Test _generate_install_script for pip packages."""
+def test_generate_install_script_pypi_package_takes_jmo_route():
+    """Checkov, a PyPI tool that JMo keeps isolated (`ISOLATED_TOOLS`), is
+    installed by `jmo tools install`.
+
+    pip installed any version into the environment the script ran in;
+    `jmo tools install` puts the pinned checkov in a venv of its own (#1632).
+    """
     from scripts.cli.tool_commands import _generate_install_script
 
     mock_status = MagicMock()
-    mock_status.name = "semgrep"
-    mock_status.install_hint = "pip install semgrep"
+    mock_status.name = "checkov"
+    mock_status.install_hint = "pip install checkov"
 
     mock_tool = MagicMock()
     mock_tool.apt_package = None
-    mock_tool.pypi_package = "semgrep"
+    mock_tool.pypi_package = "checkov"
 
     mock_registry = MagicMock()
     mock_registry.get_tool.return_value = mock_tool
@@ -697,7 +707,8 @@ def test_generate_install_script_pip():
     with patch("scripts.cli.tool_commands.ToolRegistry", return_value=mock_registry):
         script = _generate_install_script([mock_status], "linux")
 
-    assert "pip install semgrep" in script
+    assert "jmo tools install checkov" in script
+    assert "pip install" not in script
 
 
 def test_generate_install_script_unknown_tool():

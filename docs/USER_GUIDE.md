@@ -282,9 +282,9 @@ jmo tools install --print-script > install-tools.sh
 
 | Platform | Methods (in priority order) |
 |----------|----------------------------|
-| Linux | apt, pip, npm, install script, binary download, brew |
-| macOS | brew, pip, npm, install script, binary download |
-| Windows | pip, npm, binary download, manual |
+| Linux | pip, binary download |
+| macOS | pip, binary download |
+| Windows | pip, binary download |
 
 **Binary downloads:** Most tools are pinned release binaries downloaded from GitHub to `~/.jmo/bin/`. Checkov goes into an isolated virtual environment. [TOOLS.md](TOOLS.md#installation) lists the method and location for every tool.
 
@@ -410,9 +410,9 @@ The `jmo scan` and `jmo wizard` commands automatically check for missing tools:
 
 | Platform | Installation Methods | Notes |
 |----------|---------------------|-------|
-| Linux | apt, pip, npm, install script, binary, brew | apt requires sudo |
-| macOS | brew, pip, npm, install script, binary | Homebrew preferred |
-| Windows | pip, npm, binary, manual | Every tool in the matrix installs natively |
+| Linux | pip, binary | - |
+| macOS | pip, binary | - |
+| Windows | pip, binary | Every tool in the matrix installs natively |
 
 ## Multi-Target Scanning
 

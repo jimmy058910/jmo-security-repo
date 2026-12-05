@@ -871,6 +871,108 @@ All notable changes to JMo Security will be documented in this file.
   - `--skip-policies` passes no policy variable into the container, but does not stop a
     policy that the `jmo.yml` inside the container enforces.
   - `--emit-gha` drops `--policy` names without a word, in Docker mode and outside it.
+- **`jmo tools install --print-script` installs each tool at the version `versions.yaml`
+  pins, and some guides drop install routes JMo no longer has (#1632).**
+  The script printed `sudo apt-get install -y shellcheck` on Linux, and
+  `pip install checkov` and `pip install ruff` on every platform. None of these lines
+  enforces the version in `versions.yaml`. ShellCheck and Checkov are now lines
+  `jmo tools install <name>`, as every tool without an apt or pip line already was. Such
+  a line carries `--force` when the command that printed the script was given `--force`:
+  without it, a tool present in an older version reads "already installed" and is left as
+  it was. With it, a named tool whose older copy PATH finds first, as PATH finds a
+  ShellCheck installed by apt, can still fail and stop the script: see the first of the
+  installer's faults below. A line carries `--yes`, which skips JMo's question "Proceed
+  with installation?", when that command was given `--yes`, and on the lines that replace
+  an apt or pip line (ShellCheck on Linux, Checkov): `apt-get -y` and `pip install` put
+  no question of their own, though `sudo` could ask for a password. Every other
+  `jmo tools install` line asks that question and can be declined, as before; so do the
+  lines of `jmo setup --print-commands`, which prints the same script. "Asks" means at a
+  terminal with someone there: JMo does not ask, and installs, when standard input is not
+  a terminal, when `JMO_NON_INTERACTIVE` or `CI` is set and not empty, or when
+  `DOCKER_CONTAINER` is `1`. ruff, the one tool with a PyPI package that JMo does not
+  keep in an environment of its own, is now a line `pip install ruff==<version>`, with
+  the version `versions.yaml` pins. Checkov's line differs because `jmo tools install`
+  keeps Checkov in an environment of its own under `~/.jmo`, where JMo looks for it.
+  `jmo tools install ruff` would put ruff into the Python environment JMo runs in, where
+  JMo does not find it when that environment's programs are not on PATH, as with pipx.
+  The `pip` line puts ruff into the environment of the `pip` the shell finds, as the old
+  line did. It carries neither `--force` nor `--yes`: pip does not ask, and with the
+  version pinned it does nothing when exactly that version is there and replaces any
+  other version, a newer one included.
+  - Limits: each `jmo tools install` line calls `jmo` by its bare name, as every such
+    line did before, so the script must be run in a shell that finds `jmo` on PATH; the
+    script does not look for `jmo` when it runs. That now also holds for ShellCheck on
+    Linux and for Checkov, whose old `apt` and `pip` lines did not need `jmo`. A script
+    printed through `uv run`, from a virtual environment that is no longer active when
+    the script runs, from a launcher called by its path (`.venv/bin/jmo ...`), or by
+    `python -m scripts.cli.jmo`, and run where no `jmo` is on PATH, fails at the first
+    such line with "command not found". And a bare `jmo` runs whichever `jmo` PATH finds,
+    which can be another JMo than the one that printed the script. Run the script as the
+    user who printed it, without `sudo`: release binaries and Checkov's environment go
+    under that user's `~/.jmo`. The script also installs ShellCheck on Linux and Checkov
+    as `jmo tools install` does, where the old lines used `apt` and `pip`. So for these
+    two tools it behaves as that installer does, faults included, as the installer
+    already does for anyone who runs `jmo tools install` directly. This change does not
+    repair the installer: its faults are to be repaired there, under an issue of their
+    own, and the missing ShellCheck checksum is already #1587. Six faults are known:
+    - **An older ShellCheck on PATH, with `--force`.** JMo looks for ShellCheck on PATH
+      before it looks in `~/.jmo/bin`, so when ShellCheck is named with `--force` and the
+      first ShellCheck on PATH is older than the pin, the line puts the pinned one in
+      `~/.jmo/bin`, checks the one PATH finds and reports failure, and the script stops
+      there (`set -e`), before the tools after it, where the old `apt` line installed the
+      distribution's ShellCheck and the script went on; without `--force` this cannot
+      happen, because a ShellCheck that is found gets no line.
+    - **No checksum for ShellCheck.** On Linux, ShellCheck is downloaded from its GitHub
+      release and nothing verifies the download, because ShellCheck publishes no
+      checksums (`jmo tools install` says it was not verified), where the old `apt` line
+      installed a package the distribution signs.
+    - **`curl` or `wget`.** That download needs `curl` or `wget`, and without either the
+      line fails, where the old `apt` line needed neither.
+    - **A virtual environment for Checkov.** Checkov goes into a virtual environment of
+      its own, and where it has none yet, JMo's own Python must be able to create one
+      (for the system Python of Debian and Ubuntu, that takes the `python3-venv`
+      package), where the old `pip` line used whatever `pip` the shell found; in the
+      Windows build made with PyInstaller (`packaging/windows/jmo-security.spec`), JMo's
+      own Python is `jmo.exe` itself, and the installer runs `jmo.exe -m venv`, which
+      starts JMo, not Python's `venv`.
+    - **`PIP_USER=1`.** With `PIP_USER=1` set, the Checkov install fails, because `pip`
+      refuses a user install inside that virtual environment, where the old `pip` line
+      installed Checkov for the user.
+    - **`sudo`.** Under `sudo`, `jmo` may not be found, and if it is, the tools it
+      installs go under root's home and are not found by the user who printed the script,
+      where the old `apt` line put ShellCheck where every user finds it.
+  - What was taken out of the guides: `brew install jmo-security` from
+    `docs/MANUAL_INSTALLATION.md`, and the Homebrew method from
+    `docs/integrations/CLAUDE_CODE.md` and `docs/integrations/GITHUB_COPILOT.md`; apt,
+    npm, the install script and brew from the install-method tables of
+    `docs/MANUAL_INSTALLATION.md` and `docs/USER_GUIDE.md`, which now list pip and the
+    binary download on each platform; ShellCheck from apt in
+    `docs/MANUAL_INSTALLATION.md` (its Linux line is now `jmo tools install shellcheck`),
+    `docs/PLATFORM_NOTES.md` and `docs/TOOLS.md`; Syft and Trivy from their own install
+    scripts in `docs/TOOLS.md`, which now lists them as pinned release binaries; the
+    `homebrew-bump` job, its token, its pull requests and its checks from
+    `packaging/AUTOMATION_SETUP.md` and `packaging/PRE_RELEASE_CHECKLIST.md`, whose
+    WinGet steps stay; the Homebrew and WinGet release jobs from `docs/FAQ.md`, which now
+    says JMo is not on Homebrew and that the WinGet manifests in
+    `packaging/winget/manifests/` are submitted by no release workflow; and
+    `scripts/dev/install_tools.sh` from the `git add` of `docs/RELEASE.md`'s tool update,
+    since `update_versions.py` does not write it. Other places still teach routes JMo no
+    longer has, and this change leaves them as they are, among them: in `docs/FAQ.md`,
+    the sentence that the tool installer uses native package managers (apt, dnf, brew,
+    choco) when available; and in `docs/USER_GUIDE.md`, the sentence that npm packages
+    are batched, the alternative methods that advise Homebrew, apt and the official
+    install scripts of Trivy and Syft, and the example of `jmo tools install` installing
+    Homebrew on macOS.
+  - Left alone: for a named tool that is already installed or built into JMo,
+    `--print-script` prints a line saying so on standard output. When another named tool
+    is still to install, that line comes before the script, and Bash stops at an "already
+    installed (...)" line with a syntax error before anything is installed; when none is,
+    no script is printed. When YARA-X needs installing, the full script gives it the
+    comment `# yara-x: Unknown tool` and no line, so its rules are not installed. With
+    `--force` and no tool named, a tool that is installed gets no line. ruff's `pip` line
+    does not repair an install whose package metadata is intact and whose program is
+    missing: pip reports the requirement satisfied and installs nothing, and the line
+    gets no `--force-reinstall` when the script is printed with `--force`.
 - **In a wheel installation, findings.json, findings.yaml and findings.sarif name the
   installed version, and `jmo attest` writes its statement (#1147).**
   Three writers looked for the version in a `pyproject.toml` beside their own source,

@@ -11,7 +11,7 @@ for AI-powered security remediation.
 - [Installation Methods](#installation-methods)
   - [Method 1: Local Python Installation](#method-1-local-python-installation)
   - [Method 2: Docker Container](#method-2-docker-container)
-  - [Method 3: Package Managers](#method-3-package-managers-winget-homebrew)
+  - [Method 3: Package Manager](#method-3-package-manager-winget)
 - [Configuration](#configuration)
 - [Usage Examples](#usage-examples)
 - [Troubleshooting](#troubleshooting)
@@ -73,7 +73,7 @@ JMo Security's MCP server enables Claude Code to:
 3. **One of these installation methods:**
    - Python 3.12 to 3.14 with pip, or uv
    - Docker
-   - WinGet (Windows) or Homebrew (macOS/Linux)
+   - WinGet (Windows)
 
 ### Verify Prerequisites
 
@@ -212,7 +212,7 @@ docker run --rm -i \
   mcp-server --results-dir /workspace/results --repo-root /workspace
 ```
 
-### Method 3: Package Managers (WinGet, Homebrew)
+### Method 3: Package Manager (WinGet)
 
 **Windows (WinGet):**
 
@@ -225,20 +225,6 @@ jmo --version
 
 # Install MCP support
 pip install mcp[cli]
-```
-
-**macOS/Linux (Homebrew):**
-
-```bash
-# Add tap (when available)
-brew tap jimmy058910/jmo-security
-brew install jmo-security
-
-# Install MCP support
-pip install mcp[cli]
-
-# Verify installation
-jmo --version
 ```
 
 **Configure Claude Code:**

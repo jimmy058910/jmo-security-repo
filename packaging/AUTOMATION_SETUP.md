@@ -8,8 +8,7 @@ After setup, every version release (`git push --tags v0.9.0`) will automatically
 
 1. ✅ Publish to PyPI (Trusted Publishers OIDC - already configured)
 2. ✅ Build and push Docker images to GHCR/ECR (OIDC - already configured)
-3. **✅ Submit PR to homebrew-core** (NEW - requires setup below)
-4. **✅ Submit PR to microsoft/winget-pkgs** (NEW - requires setup below)
+3. **✅ Submit PR to microsoft/winget-pkgs** (NEW - requires setup below)
 
 ---
 
@@ -18,66 +17,8 @@ After setup, every version release (`git push --tags v0.9.0`) will automatically
 Before proceeding, ensure you have:
 
 - [x] **Repository Admin Access** - Needed to add secrets and configure workflows
-- [x] **GitHub Account** - For forking Homebrew/Winget repositories
+- [x] **GitHub Account** - For forking the Winget repository
 - [x] **PyPI Account** - Already configured via Trusted Publishers
-
----
-
-## Homebrew Automation Setup
-
-### Step 1: Create Personal Access Token (Classic)
-
-The Homebrew bump action requires a PAT with repository access to fork and create PRs.
-
-1. Go to **GitHub Settings** → **Developer settings** → **Personal access tokens** → [**Tokens (classic)**](https://github.com/settings/tokens)
-
-2. Click **Generate new token (classic)**
-
-3. Configure token:
-   - **Note:** `JMo Security Homebrew Bump`
-   - **Expiration:** 1 year (you'll need to rotate annually)
-   - **Scopes:** Select:
-     - ✅ `repo` (Full control of private repositories)
-     - ✅ `workflow` (Update GitHub Action workflows)
-
-4. Click **Generate token**
-
-5. **Copy the token** (you won't be able to see it again)
-
-### Step 2: Add Token to Repository Secrets
-
-1. Go to **Repository Settings** → **Secrets and variables** → **Actions**
-
-2. Click **New repository secret**
-
-3. Add secret:
-   - **Name:** `HOMEBREW_BUMP_TOKEN`
-   - **Secret:** Paste the PAT from Step 1
-
-4. Click **Add secret**
-
-### Step 3: Test Homebrew Automation
-
-The Homebrew formula update is now **automatically triggered** as part of `release.yml` when
-you push a version tag. The `homebrew-bump` job runs after PyPI publish succeeds.
-
-To manually test (without pushing a tag), you can trigger the release workflow:
-
-```bash
-# Trigger release workflow (will skip most jobs without a version tag)
-gh workflow run release.yml
-
-# Monitor workflow
-gh run watch
-```
-
-**Expected outcome:**
-
-- Job verifies PyPI release exists
-- Uses `dawidd6/action-homebrew-bump-formula` to submit PR
-- Submits PR to `Homebrew/homebrew-core`
-
-**PR Review Timeline:** 1-2 weeks (Homebrew maintainers review)
 
 ---
 
@@ -193,7 +134,7 @@ gh run watch
 
 ### Rotate Tokens Annually
 
-Both PATs expire after 1 year. Set a calendar reminder to rotate:
+The PAT expires after 1 year. Set a calendar reminder to rotate:
 
 1. Generate new token with same scopes
 2. Update repository secrets with new token
@@ -207,7 +148,7 @@ Regularly review token usage:
 # List all repository secrets (names only, not values)
 gh secret list
 
-# Check workflow runs for token issues (homebrew/winget are now in release.yml)
+# Check workflow runs for token issues (winget is now in release.yml)
 gh run list --workflow=release.yml --limit=5
 ```
 
@@ -223,20 +164,6 @@ If a token is leaked:
 ---
 
 ## Troubleshooting
-
-### Homebrew Workflow Fails: "Resource not accessible by integration"
-
-**Cause:** `HOMEBREW_BUMP_TOKEN` not configured or lacks required scopes
-
-**Fix:**
-
-```bash
-# Verify secret exists
-gh secret list | grep HOMEBREW_BUMP_TOKEN
-
-# Re-create token with correct scopes (repo + workflow)
-# Update secret: Settings → Secrets → Actions → HOMEBREW_BUMP_TOKEN
-```
 
 ### WinGet Workflow Fails: "Windows installer asset not found"
 
@@ -264,19 +191,6 @@ gh release upload v0.9.0 ../../dist/jmo-security-0.9.0-win64.exe
 2. Fork <https://github.com/microsoft/winget-pkgs> under repository owner account
 3. Re-run workflow
 
-### Homebrew PR Rejected: "Formula already up-to-date"
-
-**Cause:** Version already exists in homebrew-core
-
-**Fix:**
-
-This is expected if:
-
-- Version was already submitted manually
-- Previous automated PR was merged
-
-No action needed - this is not an error.
-
 ### WinGet PR Rejected: "Manifest validation failed"
 
 **Cause:** Installer URL returns 404 or SHA256 mismatch
@@ -298,7 +212,7 @@ curl -fsSL "https://github.com/jimmy058910/jmo-security-repo/releases/download/v
 ### Check Workflow Status
 
 ```bash
-# View recent release workflow runs (includes homebrew-bump and winget-bump jobs)
+# View recent release workflow runs (includes the winget-bump job)
 gh run list --workflow=release.yml --limit=10
 
 # View specific run details
@@ -310,11 +224,6 @@ gh run download <run-id>
 
 ### Monitor Package Manager PRs
 
-**Homebrew:**
-
-- PR list: <https://github.com/Homebrew/homebrew-core/pulls?q=is%3Apr+jmo-security>
-- Formula: <https://github.com/Homebrew/homebrew-core/blob/master/Formula/j/jmo-security.rb>
-
 **WinGet:**
 
 - PR list: <https://github.com/microsoft/winget-pkgs/pulls?q=is%3Apr+jmo-security>
@@ -325,11 +234,6 @@ gh run download <run-id>
 Once PRs are merged, test installation:
 
 ```bash
-# Homebrew (macOS/Linux)
-brew update
-brew install jmo-security
-jmo --help
-
 # WinGet (Windows)
 winget upgrade --all  # Update package list
 winget install jmo.jmo-security
@@ -341,16 +245,6 @@ jmo --help
 ## Manual Fallback Commands
 
 If automation fails, use these manual commands:
-
-### Homebrew Manual Submission
-
-```bash
-# Install Homebrew (if not already installed)
-/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-
-# Submit formula bump
-brew bump-formula-pr --tag=v0.9.0 jmo-security
-```
 
 ### WinGet Manual Submission
 
@@ -375,15 +269,13 @@ After setup, every release should automatically:
 |------|--------|----------|
 | PyPI Publish | ✅ Automated (OIDC) | 2-5 minutes |
 | Docker Build | ✅ Automated (OIDC) | 10-15 minutes |
-| Homebrew PR Submission | ✅ Automated (PAT) | 5 minutes |
-| Homebrew PR Review | ⏳ Manual review | 1-2 weeks |
 | WinGet PR Submission | ✅ Automated (PAT) | 5 minutes |
 | WinGet PR Review | ⏳ Manual review | 1-2 weeks |
 
 **Success indicators:**
 
 - ✅ Release workflow completes without errors
-- ✅ PRs created automatically in homebrew-core and winget-pkgs
+- ✅ PRs created automatically in winget-pkgs
 - ✅ No manual intervention required after `git push --tags`
 
 ---
@@ -393,7 +285,7 @@ After setup, every release should automatically:
 After completing setup:
 
 1. **Test automation** with next release (v0.9.0)
-2. **Monitor PRs** in homebrew-core and winget-pkgs
+2. **Monitor PRs** in winget-pkgs
 3. **Document any issues** for future improvements
 4. **Set calendar reminders** for annual token rotation
 

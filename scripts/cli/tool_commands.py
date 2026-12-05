@@ -21,6 +21,7 @@ from scripts.cli.tool_manager import (
     needs_install,
     print_tool_status_table,
 )
+from scripts.core.install_config import ISOLATED_TOOLS
 from scripts.core.paths import clean_isolated_venvs
 from scripts.core.tool_descriptors import REMOVED_TOOLS, removed_tools_message
 from scripts.core.tool_registry import (
@@ -29,6 +30,7 @@ from scripts.core.tool_registry import (
     TOOL_MATRIX,
     ToolRegistry,
 )
+from scripts.core.validation import validate_version
 
 if TYPE_CHECKING:
     pass
@@ -602,7 +604,11 @@ def cmd_tools_install(args: argparse.Namespace) -> int:
 
     # Print script mode
     if print_script:
-        script = _generate_install_script(missing, manager.platform)
+        # `yes is True`, as `force` is guarded above: a stand-in argument whose
+        # every attribute is truthy must not put `--yes` on every line.
+        script = _generate_install_script(
+            missing, manager.platform, force=force, yes=yes is True
+        )
         print(script)
         return 0
 
@@ -953,13 +959,35 @@ def cmd_tools_outdated(args: argparse.Namespace) -> int:
     return 1 if any(s.is_critical for s in outdated) else 0
 
 
-def _generate_install_script(missing: list[ToolStatus], platform: str) -> str:
+def _generate_install_script(
+    missing: list[ToolStatus],
+    platform: str,
+    *,
+    force: bool = False,
+    yes: bool = False,
+) -> str:
     """
     Generate shell script to install missing tools.
+
+    Each tool is installed at the version versions.yaml pins (#1632); the apt
+    and pip lines printed before did not enforce it. A tool is a line
+    `jmo tools install <name>`, with `jmo` by its bare name, as every such line
+    was before: the script needs `jmo` on PATH where it runs. The line carries:
+
+    - `--force` when the script was printed with it, or a tool present in an
+      older version reads "already installed" and is not reinstalled;
+    - `--yes` when the script was printed with it, and on the lines that
+      replace an apt or pip line, which never asked. Every other line was
+      `jmo tools install <name>` before and asks at a terminal, as it did.
+
+    A tool with a PyPI package that JMo does not isolate (ruff) is a line
+    `pip install <package>==<pin>` instead, as said in the loop below.
 
     Args:
         missing: List of missing tool statuses
         platform: Target platform
+        force: Whether the script was asked for with `--force`
+        yes: Whether the script was asked for with `--yes`
 
     Returns:
         Shell script as string
@@ -983,15 +1011,32 @@ def _generate_install_script(missing: list[ToolStatus], platform: str) -> str:
             continue
 
         lines.append(f"# Install {status.name}")
-
-        # Generate platform-specific command
-        if platform == "linux" and tool.apt_package:
-            lines.append(f"sudo apt-get install -y {tool.apt_package}")
-        elif tool.pypi_package:
-            lines.append(f"pip install {tool.pypi_package}")
-        else:
-            lines.append(f"jmo tools install {status.name}")
-
+        # A PyPI tool that JMo does not keep in an environment of its own
+        # (ruff): `jmo tools install` would put it into JMo's own Python
+        # environment, where JMo does not find it when that environment's
+        # programs are not on PATH (pipx). `pip install` puts it into the
+        # environment that runs the script, as the base's line did, now at the
+        # pinned version.
+        # Isolation is decided by the name asked for, before the version is
+        # read; with no valid pin, the tool keeps its `jmo tools install` line.
+        # Neither flag: pip does not ask, and with the pin it does nothing when
+        # exactly that version is there and replaces any other version, a newer
+        # one included.
+        if (
+            tool.pypi_package
+            and status.name not in ISOLATED_TOOLS
+            and validate_version(tool.version, status.name)
+        ):
+            lines.append(f"pip install {tool.pypi_package}=={tool.version}")
+            lines.append("")
+            continue
+        flags = ["--force"] if force else []
+        # The two lines that never asked, decided as before and in that order:
+        # `sudo apt-get install -y` on Linux, else `pip install`.
+        never_asked = (platform == "linux" and tool.apt_package) or tool.pypi_package
+        if yes or never_asked:
+            flags.append("--yes")
+        lines.append(" ".join(["jmo", "tools", "install", status.name, *flags]))
         lines.append("")
 
     return "\n".join(lines)
