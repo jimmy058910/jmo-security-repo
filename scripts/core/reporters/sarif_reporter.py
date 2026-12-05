@@ -13,6 +13,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from scripts.core.jmo_version import get_jmo_version
+
 # Configure logging
 logger = logging.getLogger(__name__)
 
@@ -249,28 +251,13 @@ def to_sarif(findings: list[dict[str, Any]]) -> dict[str, Any]:
 
         results.append(result)
 
-    # Read version from pyproject.toml if possible
-    version = "1.0.2"  # Default
-    try:
-        import tomllib
-
-        pyproject_path = Path(__file__).parent.parent.parent.parent / "pyproject.toml"
-        if pyproject_path.exists():
-            with open(pyproject_path, "rb") as fp:
-                pyproject = tomllib.load(fp)
-                version = pyproject.get("project", {}).get("version", version)
-    except FileNotFoundError:
-        # pyproject.toml missing - use default version
-        logger.debug(f"pyproject.toml not found at {pyproject_path}")
-    except (KeyError, ValueError) as e:
-        # pyproject.toml invalid/missing version field
-        logger.debug(f"Failed to parse version from pyproject.toml: {e}")
-
     tool = {
         "driver": {
             "name": "jmo-security",
             "informationUri": "https://github.com/jimmy058910/jmo-security-repo",
-            "version": version,
+            # The shared resolver, not pyproject.toml beside the source: a wheel
+            # installation has no pyproject.toml above the package, so it said 1.0.2.
+            "version": get_jmo_version(),
             "rules": list(rules.values()),
         }
     }

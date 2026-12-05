@@ -83,19 +83,27 @@ def test_get_jmo_version_success():
 
 
 def test_get_jmo_version_fallback(tmp_path: Path, monkeypatch):
-    """Test that _get_jmo_version() falls back to 1.0.0 if pyproject.toml missing."""
+    """Test that _get_jmo_version() gives the installed package's version, and
+    not 1.0.0, if pyproject.toml is missing beside the module, as in a wheel."""
     # Create a fake pyproject.toml path that doesn't exist
     fake_path = tmp_path / "nonexistent" / "pyproject.toml"
 
     # Monkey-patch Path to return our fake path
+    from scripts.core import jmo_version
     from scripts.core.reporters import basic_reporter
 
     original_file = basic_reporter.__file__
     monkeypatch.setattr(basic_reporter, "__file__", str(fake_path))
+    monkeypatch.setattr(jmo_version, "version", lambda name: "9.8.7")
 
-    # Should fall back to default version
-    version = _get_jmo_version()
-    assert version == "1.0.0"
+    # Should be the version the installed package's metadata gives, which is not
+    # the checkout's; the cache is cleared so no other test sees it
+    jmo_version.get_jmo_version.cache_clear()
+    try:
+        version = _get_jmo_version()
+        assert version == "9.8.7"
+    finally:
+        jmo_version.get_jmo_version.cache_clear()
 
     # Restore
     monkeypatch.setattr(basic_reporter, "__file__", original_file)

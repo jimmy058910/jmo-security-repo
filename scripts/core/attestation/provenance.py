@@ -24,6 +24,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from scripts.core.jmo_version import get_jmo_version
+
 from .constants import INTOTO_VERSION, JMO_BUILD_TYPE, SLSA_VERSION
 from .metadata_capture import MetadataCapture
 from .models import (
@@ -53,18 +55,13 @@ class ProvenanceGenerator:
         self._tool_registry = None  # Lazy-loaded tool registry
 
     def _get_jmo_version(self) -> str:
-        """Read JMo version from pyproject.toml.
+        """Get the JMo Security version recorded as the builder's.
 
-        Returns:
-            Version string (e.g., "1.0.0")
+        Delegates to the shared resolver. Opening `pyproject.toml` beside the
+        source raised FileNotFoundError in a wheel installation, which has no
+        `pyproject.toml` above the package, so `jmo attest` stopped there.
         """
-        import tomllib
-
-        pyproject_path = Path(__file__).parent.parent.parent.parent / "pyproject.toml"
-
-        with open(pyproject_path, "rb") as f:
-            data = tomllib.load(f)
-            return str(data["project"]["version"])
+        return get_jmo_version()
 
     def _get_python_version(self) -> str:
         """Get current Python version.

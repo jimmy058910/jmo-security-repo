@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from scripts.core.jmo_version import get_jmo_version
 from scripts.core.reporters.compliance_reporter import FRAMEWORK_TAGS_NOTICE
 
 SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
@@ -23,23 +24,13 @@ SEV_EMOJI = {
 
 
 def _get_jmo_version() -> str:
-    """Read version from pyproject.toml.
+    """Get the JMo Security version for the metadata block.
 
-    Returns:
-        Version string (e.g., "1.0.0")
-
+    Delegates to the shared resolver. This used to read `pyproject.toml`
+    beside the source, and a wheel installation has no `pyproject.toml` above
+    the package, so there findings.json and findings.yaml said 1.0.0.
     """
-    try:
-        import tomllib
-
-        pyproject_path = Path(__file__).parent.parent.parent.parent / "pyproject.toml"
-        with open(pyproject_path, "rb") as f:
-            pyproject = tomllib.load(f)
-            return str(pyproject["project"]["version"])
-    except (
-        Exception
-    ):  # Acceptable: version detection fallback — pyproject.toml may not exist
-        return "1.0.0"
+    return get_jmo_version()
 
 
 def _generate_metadata(

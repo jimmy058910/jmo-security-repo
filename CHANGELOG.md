@@ -679,6 +679,16 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **In a wheel installation, findings.json, findings.yaml and findings.sarif name the
+  installed version, and `jmo attest` writes its statement (#1147).**
+  Three writers looked for the version in a `pyproject.toml` beside their own source,
+  and a wheel installation has no `pyproject.toml` above the package. There the `meta`
+  of findings.json and findings.yaml said `jmo_version` `1.0.0`, the SARIF driver said
+  `1.0.2`, and `jmo attest` stopped with `FileNotFoundError` before it wrote a
+  statement. All three now take the version from the resolver the history database and
+  the `jmo diff` reports already use: the installed package's metadata, then
+  `pyproject.toml` in a source checkout, then `unknown`. The statement names that
+  version as its builder's.
 - **In native mode, `jmo wizard --policy NAME` evaluates NAME (#1775).** The names
   `--policy` gave never reached the command the wizard ran. That was `jmo scan`, which
   has no `--policy`, or `jmo ci` without them when a fail-on threshold was chosen. They
