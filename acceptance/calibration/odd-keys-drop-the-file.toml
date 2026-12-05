@@ -1,10 +1,10 @@
 row = "J12.1804"
 problem = "boolean-report-exit"
-breaks = "A partial fix for #1804: no crash, but the rest of the file is dropped with the odd key, so nothing is enforced"
+breaks = "A fix for #1804 that, when YAML reads a key as something other than text, drops the rest of the file with it, so nothing in it is enforced"
 
 [[change]]
 file = "scripts/core/config.py"
-find = '''    unknown = sorted(set(data) - RECOGNISED_CONFIG_KEYS)'''
+find = '''    unknown = sorted(set(data) - RECOGNISED_CONFIG_KEYS, key=str)'''
 replace = '''    if not all(isinstance(key, str) for key in data):
         data.clear()
-    unknown = sorted(set(data) - RECOGNISED_CONFIG_KEYS)'''
+    unknown = sorted(set(data) - RECOGNISED_CONFIG_KEYS, key=str)'''

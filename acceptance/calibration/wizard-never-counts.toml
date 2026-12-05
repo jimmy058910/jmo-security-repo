@@ -1,6 +1,6 @@
 row = "J15.1760"
 problem = "first-uncounted"
-breaks = "A partial fix for #1760: the wizard never says how many findings there are, not even its own"
+breaks = "A fix for #1760 that never counts the findings, so the wizard does not say how many a scan found, not even when they are its own"
 
 [[change]]
 file = "scripts/cli/wizard.py"

@@ -1,8 +1,8 @@
 row = "J12.1804"
 problem = "boolean-report-unnamed"
-breaks = "A partial fix for #1804: no crash, but only the text keys are named in the warning"
+breaks = "A fix for #1804 that warns only about the unrecognised keys that YAML reads as text, so a key such as `on:` is not named"
 
 [[change]]
 file = "scripts/core/config.py"
-find = '''    unknown = sorted(set(data) - RECOGNISED_CONFIG_KEYS)'''
-replace = '''    unknown = sorted(k for k in set(data) - RECOGNISED_CONFIG_KEYS if isinstance(k, str))'''
+find = '''    unknown = sorted(set(data) - RECOGNISED_CONFIG_KEYS, key=str)'''
+replace = '''    unknown = sorted((k for k in set(data) - RECOGNISED_CONFIG_KEYS if isinstance(k, str)), key=str)'''
