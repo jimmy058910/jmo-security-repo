@@ -1,13 +1,37 @@
 row = "J15.1698"
 problem = "repo-unpinned"
-leaves = [
-  "repo-unpinned",
-  "repo-no-hint",
-]
-breaks = "A partial fix for #1698: the hints that pipe a script to a shell are gone, and those that use pip, apt or wget are not"
+breaks = "A fix for #1698 that deletes the hints that pipe a script to a shell or run go install, and keeps those of shellcheck, checkov and hadolint, which install with apt, pip and wget whatever version is newest"
 
 [[change]]
 file = "scripts/cli/tool_manager.py"
-find = '''    remediation = REMEDIATION_COMMANDS.get(tool_name)'''
-replace = '''    piped = ("trufflehog", "syft", "trivy", "nuclei", "zap")
-    remediation = None if tool_name in piped else REMEDIATION_COMMANDS.get(tool_name)'''
+find = '''    "opengrep": {'''
+replace = '''    "shellcheck": {
+        "install": {
+            "linux": "sudo apt install shellcheck -y",
+            "macos": "brew install shellcheck",
+            "windows": "choco install shellcheck -y",
+        },
+        "jmo_install": "jmo tools install shellcheck",
+    },
+    "opengrep": {'''
+
+[[change]]
+file = "scripts/cli/tool_manager.py"
+find = '''    "yara-x": {'''
+replace = '''    "checkov": {
+        "install": {
+            "linux": "pip install checkov",
+            "macos": "pip install checkov",
+            "windows": "pip install checkov",
+        },
+        "jmo_install": "jmo tools install checkov",
+    },
+    "hadolint": {
+        "install": {
+            "linux": "wget -O /usr/local/bin/hadolint https://github.com/hadolint/hadolint/releases/latest/download/hadolint-Linux-x86_64 && chmod +x /usr/local/bin/hadolint",
+            "macos": "brew install hadolint",
+            "windows": "choco install hadolint -y",
+        },
+        "jmo_install": "jmo tools install hadolint",
+    },
+    "yara-x": {'''
