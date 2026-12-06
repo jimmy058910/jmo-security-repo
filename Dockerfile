@@ -88,7 +88,7 @@ RUN HADOLINT_VERSION="2.15.1" && \
         > /licenses/hadolint/SOURCE.txt
 
 # Download shfmt (Shell formatting)
-RUN SHFMT_VERSION="3.14.1" && \
+RUN SHFMT_VERSION="3.15.0" && \
     SHFMT_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_${SHFMT_ARCH}" \
     -o /usr/local/bin/shfmt && \
@@ -98,7 +98,7 @@ RUN SHFMT_VERSION="3.14.1" && \
     -o /licenses/shfmt/LICENSE
 
 # Download OWASP ZAP (DAST)
-RUN ZAP_VERSION="2.17.0" && \
+RUN ZAP_VERSION="2.17.1" && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/zaproxy/zaproxy/releases/download/v${ZAP_VERSION}/ZAP_${ZAP_VERSION}_Linux.tar.gz" \
     -o /tmp/zap.tar.gz && \
     gzip -t /tmp/zap.tar.gz && \
@@ -259,7 +259,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # replace a Debian-packaged dependency, which pip cannot uninstall: an Ubuntu
 # 26.04 base failed here on `packaging` ("no RECORD file"). A venv never has to.
 RUN python3 -m venv /opt/checkov && \
-    /opt/checkov/bin/pip install --no-cache-dir checkov==3.4.11 && \
+    /opt/checkov/bin/pip install --no-cache-dir checkov==3.4.14 && \
     ln -s /opt/checkov/bin/checkov /usr/local/bin/checkov && \
     checkov --version && \
     echo "✓ checkov installed"
