@@ -318,9 +318,31 @@ jobs:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     timeout-minutes: 10  # Increased from 5 to accommodate full test suite
+    # This job's own, replacing the workflow's: none of its steps writes, and
+    # the next one reads the commit's check runs.
+    permissions:
+      contents: read
+      checks: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Require acceptance-release to have passed on this commit
+        # The release rule of the acceptance gate (acceptance.yml). Only a
+        # finished, green run of exactly this check passes; the -j03, -j13 and
+        # -j14 checks are not required yet. It does not wait for a run still
+        # going. The answer goes to a file, not through a pipe: without pipefail
+        # a failed fetch would reach the script as an empty answer. The runner's
+        # own gh and python3, before anything is installed.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAGGED_COMMIT: ${{ github.sha }}  # the commit, not an annotated tag's object
+        run: |
+          gh api --paginate --slurp \
+            "repos/${GITHUB_REPOSITORY}/commits/${TAGGED_COMMIT}/check-runs?filter=all&check_name=acceptance-release&per_page=100" \
+            > "$RUNNER_TEMP/acceptance-check-runs.json"
+          python3 scripts/dev/require_acceptance.py "$RUNNER_TEMP/acceptance-check-runs.json" \
+            "$TAGGED_COMMIT" --release-run "$GITHUB_RUN_ID"
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.0
@@ -880,10 +902,13 @@ jobs:
   docker-hub-readme:
     name: Update Docker Hub README
     runs-on: ubuntu-latest
-    # Run on version tags (after docker-build) OR on manual workflow_dispatch
-    needs: docker-merge
+    # Run on version tags (after docker-build) OR on manual workflow_dispatch,
+    # but not after pre-release-check ran and did not succeed: a refused tag
+    # leaves the Docker Hub page alone.
+    needs: [pre-release-check, docker-merge]
     if: |
       always() &&
+      (needs.pre-release-check.result == 'success' || needs.pre-release-check.result == 'skipped') &&
       (needs.docker-merge.result == 'success' || needs.docker-merge.result == 'skipped') &&
       (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') &&
       !inputs.dry_run
