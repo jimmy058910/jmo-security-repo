@@ -340,7 +340,7 @@ Use it only for commands that start no scanner.
 ./gate-calibrate --repo <clone> --commit <commit> --out <folder> [--runner linux]
 ```
 
-`calibration/` holds 143 deliberately broken versions, with at least one for each
+`calibration/` holds 144 deliberately broken versions, with at least one for each
 row. Each names the text to change in JMo's source, the row that must go
 red, and the problem that row must report. The command commits each one to a
 scratch repository and runs the real `./gate` on it. Some source files have CRLF
@@ -505,6 +505,12 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
 - **J09 judges the exit code only where no tool could run.** Where JMo's built-in
   checks have something to read, the documents let a scan exit 0 with every other
   tool missing. There, J09 judges only that the missing tool is recorded and named.
+- **J09.1730 cannot tell whether a fix escapes `!`.** JMo gives opengrep the
+  results folder's path with a leading `/`, so a `!` in its name never starts the
+  pattern, where it would mean "not". Measured on opengrep 2.1.0, called as JMo
+  calls it: `--exclude=/!out1` and `--exclude=/\!out1` both leave out the folder
+  `!out1` and nothing else, so `!out1` passes either way. A backslash is judged:
+  left unescaped, `out\1` leaves out `out1`.
 - **J10 checks the dashboard only for being there and not empty.** It does not open
   it in a browser, or compare it with the findings. It compares the SARIF with
   `findings.json` by rule, file and line only.
@@ -587,7 +593,7 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   - J01.1147: `attest-exit`, `history.db-version` and `jmo-diff-version`
   - J08: `bad-repo`, `bad-repo-control`, `bad-repo-wrote-results`, `bad-tool`,
     `bad-tool-unnamed`, `bad-tool-wrote-results` and `dry-run-unknown-tool-unnamed`
-  - J09.1730: `plain-control-read-results` and `star-lost`
+  - J09.1730: `backslash-lost`, `plain-control-read-results` and `star-lost`
   - J10: `dashboard-empty`, `dashboard-missing`, `json-empty`, `json-invalid`,
     `sarif-differs`, `sarif-empty` and `sarif-invalid`, and `schema-changed`,
     which makes it `blocked`

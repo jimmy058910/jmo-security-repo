@@ -1,0 +1,8 @@
+row = "J09.1730"
+problem = "backslash-lost"
+breaks = "A fix for #1730 that escapes every character it should in the path of the results folder that opengrep is given, but the backslash. So a name such as `out\\1` still hides another folder"
+
+[[change]]
+file = "scripts/core/tool_descriptors.py"
+find = '''_OPENGREP_GLOB_SYNTAX = re.compile(r"([\\\[\]?*!])")'''
+replace = '''_OPENGREP_GLOB_SYNTAX = re.compile(r"([\[\]?*!])")'''
