@@ -1,7 +1,7 @@
 schema_version: '1.0'
 python_tools:
   checkov:
-    version: 3.4.11
+    version: 3.4.14
     pypi_package: checkov
     description: IaC security scanner
     update_check: pip index versions checkov
@@ -70,7 +70,7 @@ binary_tools:
     critical: false
     brew_package: hadolint
   shfmt:
-    version: 3.14.1
+    version: 3.15.0
     github_repo: mvdan/sh
     description: Shell formatter
     release_pattern: shfmt_v{version}_linux_{arch}
@@ -129,7 +129,7 @@ binary_tools:
     notes: 'no Windows arm64 build upstream: jmo tools install fetches the x86 one there'
 special_tools:
   zap:
-    version: 2.17.0
+    version: 2.17.1
     github_repo: zaproxy/zaproxy
     description: OWASP ZAP - Dynamic Application Security Testing
     release_pattern: ZAP_{version}_Linux.tar.gz
@@ -188,6 +188,30 @@ update_policies:
   automated_check_schedule: Weekly (Sunday 00:00 UTC)
   manual_review_schedule: First Monday of each month
 version_history:
+- date: '2026-12-06'
+  action: Updated zap
+  tools_updated:
+  - tool: zap
+    old_version: 2.17.0
+    new_version: 2.17.1
+  updated_by: update_versions.py
+  notes: Manual update via --tool flag
+- date: '2026-12-06'
+  action: Updated shfmt
+  tools_updated:
+  - tool: shfmt
+    old_version: 3.14.1
+    new_version: 3.15.0
+  updated_by: update_versions.py
+  notes: Manual update via --tool flag
+- date: '2026-12-06'
+  action: Updated checkov
+  tools_updated:
+  - tool: checkov
+    old_version: 3.4.11
+    new_version: 3.4.14
+  updated_by: update_versions.py
+  notes: Manual update via --tool flag
 - date: '2026-11-29'
   action: Updated opa
   tools_updated:
