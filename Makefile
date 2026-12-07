@@ -589,18 +589,23 @@ DOCKER_REF := $(DOCKER_REGISTRY)/$(DOCKER_ORG)/$(DOCKER_IMAGE)
 # DOCKER_TAG, the way release.yml publishes `:latest` and semver.
 VERSION ?= $(shell $(PY) -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
 
+# The image's version label is made from the build argument JMO_VERSION
+# (#1341). It is passed only when VERSION is not empty: an empty value would
+# override the Dockerfile's default and leave the label empty.
+JMO_VERSION_ARG = $(if $(strip $(VERSION)),--build-arg JMO_VERSION=$(VERSION))
+
 # Auto-detect target architecture (amd64 or arm64) for Docker builds
 TARGETARCH := $(shell uname -m | sed 's/x86_64/amd64/g' | sed 's/aarch64/arm64/g')
 
 docker-build:
 	@echo "Building Docker image: $(DOCKER_REF):$(DOCKER_TAG) and $(DOCKER_REF):$(VERSION)"
 	@echo "Target architecture: $(TARGETARCH)"
-	docker build --build-arg TARGETARCH=$(TARGETARCH) -f Dockerfile -t $(DOCKER_REF):$(DOCKER_TAG) -t $(DOCKER_REF):$(VERSION) .
+	docker build --build-arg TARGETARCH=$(TARGETARCH) $(JMO_VERSION_ARG) -f Dockerfile -t $(DOCKER_REF):$(DOCKER_TAG) -t $(DOCKER_REF):$(VERSION) .
 
 docker-build-local:
 	@echo "Building the Docker image with a local tag for testing..."
 	@echo "Target architecture: $(TARGETARCH)"
-	docker build --build-arg TARGETARCH=$(TARGETARCH) -f Dockerfile -t jmo-security-dev:latest .
+	docker build --build-arg TARGETARCH=$(TARGETARCH) $(JMO_VERSION_ARG) -f Dockerfile -t jmo-security-dev:latest .
 	@echo ""
 	@echo "Local Docker image built: jmo-security-dev:latest"
 	@echo ""

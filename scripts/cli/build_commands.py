@@ -12,6 +12,7 @@ import argparse
 import platform
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 from scripts.core.tool_utils import tool_exists
@@ -167,6 +168,20 @@ def _validate_versions(repo_root: Path) -> bool:
         return False
 
 
+def _tree_version(repo_root: Path) -> str | None:
+    """The version in the built tree's ``pyproject.toml``, or None if it has none.
+
+    The image's version label is made from it (#1341). It is read from the tree
+    being built, not from the installed jmo, whose version can be another.
+    """
+    try:
+        with (repo_root / "pyproject.toml").open("rb") as f:
+            version = tomllib.load(f)["project"]["version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return version if isinstance(version, str) and version else None
+
+
 def _build_image(
     tag: str,
     repo_root: Path,
@@ -186,17 +201,24 @@ def _build_image(
 
     full_tag = _image_ref(tag, registry, org, image_name, local)
     arch = platform_target or _detect_arch()
+    version = _tree_version(repo_root)
 
     print("Building the JMo Security image...")
     print(f"  Dockerfile: {DOCKERFILE}")
     print(f"  Tag: {full_tag}")
     print(f"  Architecture: {arch}")
+    print(f"  Version: {version or 'none found in pyproject.toml, so none is passed'}")
 
     cmd = [
         "docker",
         "build",
         "--build-arg",
         f"TARGETARCH={arch}",
+    ]
+    # Never an empty value: it would override the Dockerfile's default.
+    if version:
+        cmd += ["--build-arg", f"JMO_VERSION={version}"]
+    cmd += [
         "-f",
         str(dockerfile_path),
         "-t",

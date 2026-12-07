@@ -680,6 +680,15 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The Docker image's version label is the version it was built with (#1341).** The
+  image's `org.opencontainers.image.version` label said `1.0.2` on every image, while
+  the `jmo` inside was 1.1.1. The label now comes from the build argument
+  `JMO_VERSION`: the release workflow, `make docker-build`, `make docker-build-local`
+  and `jmo build` set it to the version in `pyproject.toml`, so a published image's
+  label is its version. An image built without `--build-arg JMO_VERSION=...` has the
+  label `unknown`, which says that no version was given, instead of a wrong number.
+  `docs/DOCKER_README.md` now has a section on building the image from source, and
+  shows how to read the label with `docker inspect`.
 - **The history guide no longer says that the history commands decrypt findings
   (#1800).** `docs/HISTORY_GUIDE.md` said that findings stored with
   `--encrypt-findings` are decrypted when queried and when exported as JSON. They are

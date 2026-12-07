@@ -203,8 +203,8 @@ FROM ubuntu:24.04 AS runtime
 
 LABEL org.opencontainers.image.title="JMo Security Suite"
 LABEL org.opencontainers.image.description="Terminal-first security audit toolkit: every TOOL_MATRIX scanner plus the OPA policy engine"
-# TODO(issue-#1341): stale image version label; set from the release tag
-LABEL org.opencontainers.image.version="1.0.2"
+# org.opencontainers.image.version is set after this stage's last RUN, from the
+# JMO_VERSION build argument (#1341).
 LABEL org.opencontainers.image.authors="James Moceri <general@jmogaming.com>"
 LABEL org.opencontainers.image.url="https://jmotools.com"
 LABEL org.opencontainers.image.source="https://github.com/jimmy058910/jmo-security-repo"
@@ -377,6 +377,17 @@ RUN userdel -r ubuntu 2>/dev/null || true && \
     mkdir -p /root/.local /home/jmo/.cache/trivy /home/jmo/.jmo /home/jmo/.local && \
     chown -R jmo:jmo /opt/jmo-security /scan /root/.local /home/jmo && \
     chmod -R 755 /opt/jmo-security
+
+# The image's version label (#1341), from the build argument JMO_VERSION:
+# release.yml, the Makefile's docker-build targets and `jmo build` pass
+# pyproject.toml's version. Built without it, the label says unknown rather
+# than a wrong number.
+# Declared after the last RUN on purpose: every RUN after an ARG sees it as an
+# environment variable, so a new value runs every later RUN again, even one
+# that does not name it. Each release builds with a new version, and with the
+# ARG near the top of this stage each build would install everything again.
+ARG JMO_VERSION=unknown
+LABEL org.opencontainers.image.version="${JMO_VERSION}"
 
 # Update PATH environment variable for non-root user
 # Set DOCKER_CONTAINER=1 to enable Docker-specific behaviors (skip first-run prompts)

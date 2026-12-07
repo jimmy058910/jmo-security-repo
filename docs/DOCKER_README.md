@@ -18,6 +18,7 @@ All security tools pre-installed and ready to use. Perfect for beginners, CI/CD 
 - [Docker Compose](#docker-compose)
 - [Trend Analysis with Docker](#trend-analysis-with-docker)
 - [Troubleshooting](#troubleshooting)
+- [Building the Image from Source](#building-the-image-from-source)
 - [Building Custom Images](#building-custom-images)
 - [Security Considerations](#security-considerations)
 
@@ -1254,6 +1255,23 @@ docker build -t jmo-security:latest .
 - Consider a Linux VM or dual-boot for frequent Docker builds
 
 **Root Cause:** WSL2 runs Docker in a separate VM, requiring cross-filesystem copying for build context. This is a WSL2 limitation, not a JMo Security issue.
+
+---
+
+## Building the Image from Source
+
+To build the image yourself, run this from a clone of the repository. It passes the version in `pyproject.toml` as the build argument `JMO_VERSION`:
+
+```bash
+VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+docker build --build-arg JMO_VERSION="${VERSION:?could not read the version from pyproject.toml}" -t jmo-security:local .
+```
+
+The image's `org.opencontainers.image.version` label holds the value of `JMO_VERSION`. Built without `--build-arg JMO_VERSION=...`, the label is `unknown`, which says that no version was given. `make docker-build`, `make docker-build-local` and `jmo build` pass the version from `pyproject.toml` themselves. To read the label:
+
+```bash
+docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' jmo-security:local
+```
 
 ---
 
