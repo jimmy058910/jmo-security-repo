@@ -680,6 +680,19 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo wizard --yes --auto-fix` no longer asks about a missing dependency (#1697).**
+  It asked whether to install a tool's missing runtime dependency although `--yes` was
+  given. With nothing to read from, it then printed "Tool check failed: EOF when
+  reading a line - continuing anyway", installed no tool, and scanned with the tools
+  already there. For a repository the question was about YARA-X's rules, which are no
+  runtime dependency: installing yara-x fetches them, and the wizard no longer asks
+  about them. For a URL on a machine without Java and without zap, the wizard now
+  installs zap and nuclei without asking, says that Java is missing and that zap will
+  not run without it, and goes on. Without `--install-deps`, the non-interactive
+  wizard installs no Java. The interactive wizard still asks about Java when you
+  choose to auto-fix for a URL scan and zap is not yet installed.
+  `docs/CLI_REFERENCE.md` no longer says that `--install-deps` installs Node.js: it
+  installs Java only.
 - **A bare `jmo tools install` fetches YARA-X's rules (#1696).** After
   `uv tool install "jmo-security[yara]"` on a host with no rules in `~/.jmo/yara-rules`,
   `jmo tools install` with no tool names printed `[SKIP] yara-x`, exited 0 and fetched

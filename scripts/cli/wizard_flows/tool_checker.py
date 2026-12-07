@@ -305,6 +305,7 @@ def check_tools_for_matrix(
                     platform,
                     available,
                     auto_install_deps=install_deps,
+                    interactive=False,
                     tools=tools,
                     manager=manager,
                 )
@@ -409,7 +410,8 @@ def _collect_missing_dependencies(fix_info: list[dict]) -> dict[str, list[str]]:
     Collect missing dependencies and which tools need them.
 
     Scans the fix_info list for tools that have missing runtime dependencies
-    (like Java) and groups them by dependency.
+    (like Java) and groups them by dependency. yara-x's rules are left out:
+    they are no runtime dependency, but what the tool's own install fetches.
 
     Args:
         fix_info: List of tool fix info dicts from check_tools_for_matrix
@@ -418,6 +420,8 @@ def _collect_missing_dependencies(fix_info: list[dict]) -> dict[str, list[str]]:
         Dict mapping dependency name to list of tools requiring it.
         Example: {"java": ["zap"]}
     """
+    from scripts.cli.tool_manager import INSTALLED_BY_JMO
+
     deps: dict[str, list[str]] = {}
 
     for info in fix_info:
@@ -428,6 +432,8 @@ def _collect_missing_dependencies(fix_info: list[dict]) -> dict[str, list[str]]:
             continue
 
         for dep in missing:
+            if dep == INSTALLED_BY_JMO:
+                continue
             if dep not in deps:
                 deps[dep] = []
             if info["name"] not in deps[dep]:
@@ -446,6 +452,7 @@ def _auto_fix_tools(
     platform: str,
     available: list[str],
     auto_install_deps: bool = False,
+    interactive: bool = True,
     tools: Collection[str] | None = None,
     manager: ToolManager | None = None,
 ) -> tuple[bool, list[str]]:
@@ -461,6 +468,9 @@ def _auto_fix_tools(
         platform: Current platform (linux, macos, windows)
         available: Currently available tool names
         auto_install_deps: Automatically install dependencies without prompting
+        interactive: Whether someone is there to ask about a missing
+            dependency. When not, and auto_install_deps is off, the dependency
+            is not installed and the tools are (#1697)
         tools: The tools the scan runs, re-checked after installing; TOOL_MATRIX
             when None
         manager: The caller's ToolManager, cleared and re-read after installing
@@ -489,9 +499,10 @@ def _auto_fix_tools(
                 "yellow",
             )
         )
-        for dep, tools in missing_deps.items():
+        # Not `tools`: that is the scan's list, which the re-check below reads.
+        for dep, needed_by in missing_deps.items():
             dep_display = DEPENDENCY_DISPLAY_NAMES.get(dep, dep)
-            tools_str = ", ".join(tools)
+            tools_str = ", ".join(needed_by)
             print(f"   - {dep_display} (required by: {tools_str})")
 
         # If auto_install_deps is enabled, skip the prompt and install
@@ -503,6 +514,22 @@ def _auto_fix_tools(
                     "blue",
                 )
             )
+        elif not interactive:
+            # Nobody to ask: install the tools, not the dependencies.
+            choice = "2"
+            print(
+                colorize(
+                    "\nNot installing these dependencies (no --install-deps), so "
+                    "the tools that need them will not run. To install them "
+                    "yourself:",
+                    "yellow",
+                )
+            )
+            for dep in missing_deps:
+                dep_display = DEPENDENCY_DISPLAY_NAMES.get(dep, dep)
+                print(
+                    f"   {dep_display}: {get_manual_dependency_command(dep, platform)}"
+                )
         else:
             print(colorize("\nInstall missing dependencies?", "blue"))
             print("  [1] Yes, install automatically")
