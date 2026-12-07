@@ -448,6 +448,24 @@ def test_setup_print_commands_keeps_the_question_too(capsys):
     ]
 
 
+def test_setup_auto_install_is_a_bare_jmo_tools_install_yes():
+    """`jmo setup --auto-install` runs `jmo tools install --yes` with no tool
+    names, in parallel, so what a bare install does for yara-x's rules (#1696)
+    it does too."""
+    args = jmo.build_parser().parse_args(["setup", "--auto-install"])
+    with patch(
+        "scripts.cli.tool_commands.cmd_tools_install", return_value=0
+    ) as install:
+        code = jmo.cmd_setup(args)
+
+    assert code == 0
+    (given,) = install.call_args.args
+    assert not given.tools
+    assert given.sequential is False
+    assert given.yes is True
+    assert not given.print_script and not given.dry_run
+
+
 class _Tty(io.StringIO):
     """A text stream that is a terminal."""
 

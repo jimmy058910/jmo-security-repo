@@ -15,11 +15,15 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from scripts.cli.tool_installer import (
     InstallProgress,
     InstallResult,
     ParallelInstallProgress,
 )
+from scripts.cli.tool_manager import ToolStatus
+from scripts.core.tool_registry import ToolRegistry
 
 
 class TestParallelInstallProgress:
@@ -463,3 +467,119 @@ class TestMaxWorkersLimit:
         )
         assert (pip_tools, other_tools) == ([], ["tool1"])
         assert max_workers == 8
+
+
+# #1696: what a bare `jmo tools install` skips. Its list is made by
+# `needs_install`, and the install paths skipped by `installed` instead, so
+# yara-x, whose engine imports while the rules JMo fetches for it are missing,
+# was dropped before install_tool, the one place that fetches them.
+
+BOTH_PATHS = pytest.mark.parametrize(
+    "sequential", [False, True], ids=["parallel", "sequential"]
+)
+
+
+def _installed(name: str, **fields) -> ToolStatus:
+    return ToolStatus(name=name, **({"installed": True} | fields))
+
+
+#: yara-x as `ToolManager.check_tool` reads it with its engine and no pinned rules.
+YARA_X_WITHOUT_RULES = _installed(
+    "yara-x",
+    installed_version="1.24.0",
+    execution_ready=False,
+    missing_deps=["yara-rules"],
+)
+
+
+def _bare_install(statuses: dict[str, ToolStatus], sequential: bool):
+    """Install `statuses` as a bare `jmo tools install` does, `--sequential` or not.
+
+    The registry is the real one, which has no row for yara-x: a MagicMock
+    registry gives every tool a PyPI package and sends yara-x to the pip batch.
+    install_tool and the pip batch only record what reaches them.
+    """
+    from scripts.cli.tool_installer import ToolInstaller
+
+    manager = MagicMock()
+    manager.check_tool.side_effect = statuses.__getitem__
+    installer = ToolInstaller(registry=ToolRegistry(), manager=manager)
+    with (
+        patch.object(
+            installer,
+            "install_tool",
+            side_effect=lambda name, *a, **k: InstallResult(
+                tool_name=name, success=True, method="binary"
+            ),
+        ) as install,
+        patch.object(installer, "_batch_pip_install", return_value=[]) as batch,
+    ):
+        if sequential:
+            progress = installer.install_tools(list(statuses))
+        else:
+            progress = installer.install_tools_parallel(
+                list(statuses), skip_installed=True, show_progress=False
+            )
+    return progress, install, batch
+
+
+@BOTH_PATHS
+def test_yara_x_without_its_rules_reaches_install_tool(sequential):
+    progress, install, batch = _bare_install(
+        {
+            "yara-x": YARA_X_WITHOUT_RULES,
+            "trivy": _installed("trivy", installed_version="0.74.0"),
+        },
+        sequential,
+    )
+
+    assert "yara-x" not in [t for c in batch.call_args_list for t in c.args[0]]
+    assert [c.args[0] for c in install.call_args_list] == ["yara-x"]
+    methods = {r.tool_name: r.method for r in progress.results}
+    assert methods == {"yara-x": "binary", "trivy": "skipped"}
+
+
+@BOTH_PATHS
+def test_an_installed_tool_that_needs_nothing_is_skipped_as_before(sequential):
+    progress, install, _ = _bare_install(
+        {"trivy": _installed("trivy", installed_version="0.74.0")}, sequential
+    )
+
+    install.assert_not_called()
+    assert progress.skipped == 1
+    assert progress.results == [
+        InstallResult(
+            tool_name="trivy",
+            success=True,
+            method="skipped",
+            message="Already installed (v0.74.0)",
+            version_installed="0.74.0",
+        )
+    ]
+
+
+@BOTH_PATHS
+def test_zap_without_java_is_still_skipped(sequential):
+    """Installed, and unable to run for a reason this command cannot repair:
+    Java is a command a user installs, not something JMo fetches."""
+    zap = _installed(
+        "zap",
+        installed_version="2.17.0",
+        execution_ready=False,
+        execution_warning="Missing: java",
+        missing_deps=["java"],
+    )
+
+    progress, install, _ = _bare_install({"zap": zap}, sequential)
+
+    install.assert_not_called()
+    assert [r.method for r in progress.results] == ["skipped"]
+
+
+def test_the_parallel_path_still_reinstalls_a_tool_that_crashed_at_its_probe():
+    crashed = _installed("trivy", version_error="startup crash: ImportError")
+
+    progress, install, _ = _bare_install({"trivy": crashed}, sequential=False)
+
+    assert [c.args[0] for c in install.call_args_list] == ["trivy"]
+    assert progress.skipped == 0

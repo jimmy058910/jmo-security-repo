@@ -3645,3 +3645,131 @@ def test_install_does_not_call_a_tool_that_cannot_run_installed(capsys):
     assert "All tools are already installed" not in out
     assert "yara-x" in out and "jmo-security[yara]" in out
     assert "trivy" not in out
+
+
+# #1696: through the command. A bare `jmo tools install`, which is also what
+# `jmo setup --auto-install` runs, printed `[SKIP] yara-x` and exited 0 where
+# yara-x's engine was installed and its rules were not.
+
+BOTH_PATHS = pytest.mark.parametrize(
+    "sequential", [False, True], ids=["parallel", "sequential"]
+)
+
+
+@pytest.fixture
+def every_tool_but_yara_x_ready(tmp_path, monkeypatch):
+    """Every tool of a bare install installed and ready, but yara-x.
+
+    yara-x is checked for real: its engine by its import, its rules in a home
+    under `tmp_path`, where there are none. Only its version probe, which
+    starts a Python of its own, is answered. Returns where the rules go.
+    """
+    import importlib.metadata
+    import tempfile
+
+    from scripts.cli.tool_manager import ToolManager, ToolStatus
+
+    real_check = ToolManager.check_tool
+    engine = importlib.metadata.version("yara-x")
+
+    def check_tool(self, tool_name):
+        if tool_name == "yara-x":
+            return real_check(self, tool_name)
+        return ToolStatus(name=tool_name, installed=True, installed_version="1.0.0")
+
+    monkeypatch.setattr(ToolManager, "check_tool", check_tool)
+    monkeypatch.setattr(
+        ToolManager, "_get_tool_version", lambda self, tool, path: (engine, None)
+    )
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+    monkeypatch.setattr(
+        "scripts.core.paths.IMAGE_YARA_RULES_DIR", tmp_path / "no-image"
+    )
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    return tmp_path / "home" / ".jmo" / "yara-rules"
+
+
+def _bare_install(sequential: bool) -> argparse.Namespace:
+    """`jmo tools install --yes`, with no tool names."""
+    return argparse.Namespace(
+        tools=[],
+        dry_run=False,
+        print_script=False,
+        yes=True,
+        sequential=sequential,
+        jobs=4,
+        force=False,
+    )
+
+
+@BOTH_PATHS
+def test_a_bare_install_reaches_yara_xs_rules_when_the_rest_is_installed(
+    every_tool_but_yara_x_ready, sequential, capsys
+):
+    from dataclasses import replace
+
+    from scripts.cli.tool_commands import cmd_tools_install
+    from scripts.cli.tool_installer import ToolInstaller
+
+    def fetched(self, result):
+        return replace(result, message=f"{result.message} + rules")
+
+    with patch.object(
+        ToolInstaller, "_install_yara_rules", autospec=True, side_effect=fetched
+    ) as fetch:
+        rc = cmd_tools_install(_bare_install(sequential))
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert [c.args[1].tool_name for c in fetch.call_args_list] == ["yara-x"]
+    assert "[OK] yara-x" in out
+    assert "[SKIP] yara-x" not in out
+
+
+def test_without_its_engine_a_bare_install_leaves_yara_x_off_its_list(
+    every_tool_but_yara_x_ready, monkeypatch, capsys
+):
+    """As decided for #1577: the engine is an extra this command cannot add, so
+    the install exits 0 and says why yara-x cannot run."""
+    from scripts.cli.tool_commands import cmd_tools_install
+
+    monkeypatch.setitem(sys.modules, "yara_x", None)
+
+    with patch("scripts.cli.tool_installer.ToolInstaller") as installer:
+        rc = cmd_tools_install(_bare_install(False))
+
+    out = capsys.readouterr().out
+    assert rc == 0
+    installer.assert_not_called()
+    assert "Nothing to install, but these tools cannot run:" in out
+    assert "yara-x" in out and "jmo-security[yara]" in out
+
+
+@BOTH_PATHS
+def test_a_bare_install_fails_when_yara_xs_rules_cannot_be_fetched(
+    every_tool_but_yara_x_ready, sequential, capsys
+):
+    """docs/TOOLS.md: the install reports failure rather than leaving a scanner
+    that matches nothing. The download is refused; the fetch itself is real."""
+    from scripts.cli.tool_commands import cmd_tools_install
+    from scripts.cli.tool_installer import ToolInstaller
+
+    refused = [
+        sys.executable,
+        "-c",
+        "import sys; sys.exit('curl: (22) The requested URL returned error: 503')",
+    ]
+    with (
+        patch.object(ToolInstaller, "_get_download_command", return_value=refused),
+        patch("scripts.cli.tool_installer.time.sleep"),
+    ):
+        rc = cmd_tools_install(_bare_install(sequential))
+
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert (
+        "[FAIL] yara-x - engine installed, but its rules did not: download failed: "
+        "curl: (22) The requested URL returned error: 503"
+    ) in out
+    assert "Some tools failed to install." in out
+    assert not every_tool_but_yara_x_ready.exists()

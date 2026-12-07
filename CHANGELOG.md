@@ -680,6 +680,15 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A bare `jmo tools install` fetches YARA-X's rules (#1696).** After
+  `uv tool install "jmo-security[yara]"` on a host with no rules in `~/.jmo/yara-rules`,
+  `jmo tools install` with no tool names printed `[SKIP] yara-x`, exited 0 and fetched
+  no rules, with or without `--sequential`, and so did `jmo setup --auto-install`, which
+  runs it. `jmo tools check` then said that yara-x was not ready. Both commands now
+  fetch the pinned rules there, and replace rules of an older pin; rules already at the
+  pin are not fetched again. When the fetch fails, they print `[FAIL] yara-x` and exit
+  1, where they exited 0. Without the engine, yara-x stays off the list, as before.
+  Every other tool is skipped as it was.
 - **The Docker image's version label is the version it was built with (#1341).** The
   image's `org.opencontainers.image.version` label said `1.0.2` on every image, while
   the `jmo` inside was 1.1.1. The label now comes from the build argument

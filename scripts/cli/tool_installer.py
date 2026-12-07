@@ -41,7 +41,7 @@ from rich.progress import (
 
 from scripts.cli.installers.models import InstallProgress, InstallResult
 from scripts.cli.installers.pip_installer import pip_install_command
-from scripts.cli.tool_manager import ToolManager
+from scripts.cli.tool_manager import ToolManager, needs_install
 from scripts.cli.ui.progress import ParallelInstallProgress
 from scripts.core.archive_security import (
     safe_tar_extract,
@@ -600,10 +600,11 @@ class ToolInstaller:
             if self._progress_callback:
                 self._progress_callback(tool_name, i + 1, len(tools))
 
-            # Check if should skip
+            # Skip only a tool this command has nothing left to do for: yara-x's
+            # engine can be installed while the rules JMo fetches are not (#1696).
             if skip_installed:
                 status = self.manager.check_tool(tool_name)
-                if status.installed:
+                if not needs_install(status):
                     progress.skipped += 1
                     progress.completed += 1
                     progress.results.append(
@@ -661,10 +662,10 @@ class ToolInstaller:
         skipped_results: list[InstallResult] = []
 
         for tool_name in tools:
-            # Check if should skip
+            # Skip by the rule install_tools uses (#1696)
             if skip_installed:
                 status = self.manager.check_tool(tool_name)
-                if status.installed and not status.version_error:
+                if not needs_install(status) and not status.version_error:
                     skipped_results.append(
                         InstallResult(
                             tool_name=tool_name,

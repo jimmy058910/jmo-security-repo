@@ -18,17 +18,19 @@ import importlib.metadata
 import json
 import sys
 import tarfile
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from scripts.cli.installers.models import InstallResult
+from scripts.cli.installers.models import InstallProgress, InstallResult
 from scripts.cli.tool_installer import ToolInstaller
-from scripts.cli.tool_manager import ToolStatus
+from scripts.cli.tool_manager import ToolManager, ToolStatus
 from scripts.core.git_archive import object_ids
 from scripts.core.install_config import YARA_RULES_BUNDLE
+from scripts.core.tool_registry import ToolRegistry
 
 DRL = "Detection Rule License 1.1 https://github.com/Neo23x0/signature-base/blob/master/LICENSE"
 CC_BY_NC = "https://creativecommons.org/licenses/by-nc/4.0/"
@@ -319,3 +321,149 @@ def test_a_forced_install_writes_under_home_and_leaves_the_images_rules_alone(
     assert result.success, result.message
     assert json.loads((rules_dir / "manifest.json").read_bytes())["ref"] == "abc"
     assert _tree(image) == before
+
+
+# #1696: a bare `jmo tools install` installs the rules too. Its list holds
+# yara-x when the pinned rules are missing, but both install paths then skipped
+# every tool that was installed, and yara-x's engine is installed as soon as it
+# imports. So the bare install printed `[SKIP] yara-x`, exited 0, and left
+# yara-x unable to find anything.
+
+BOTH_PATHS = pytest.mark.parametrize(
+    "sequential", [False, True], ids=["parallel", "sequential"]
+)
+
+
+def _bare(
+    tmp_path: Path,
+    tarball: Path,
+    pins: Pins,
+    *,
+    sequential: bool,
+    fail_first: int = 0,
+) -> tuple[InstallProgress, Path, MagicMock]:
+    """A bare `jmo tools install`, `--sequential` or not, of yara-x with its
+    engine installed, in a home under `tmp_path`.
+
+    yara-x is checked as `jmo tools check` checks it: the engine by its import,
+    the rules by the manifest in that home. Only the version probe, which starts
+    a Python of its own, is answered here. The registry is the real one, which
+    has no row for yara-x. Nothing may install a package: the engine is an extra
+    of JMo, which this command cannot add to the environment JMo runs in.
+    """
+    home = tmp_path / "home"
+    (tmp_path / "tmp").mkdir()
+    manager = ToolManager(ToolRegistry())
+    installer = ToolInstaller(registry=manager.registry, manager=manager)
+    bundle = {
+        "repo": "Neo23x0/signature-base",
+        "ref": "abc",
+        "url": "https://example.invalid/bundle.tar.gz",
+        **pins,
+        "subdir": "yara",
+        "license": "DRL 1.1",
+    }
+    engine = importlib.metadata.version("yara-x")
+    no_package = AssertionError("tried to install a package for yara-x")
+
+    with (
+        patch.dict("scripts.cli.tool_installer.YARA_RULES_BUNDLE", bundle, clear=True),
+        patch("scripts.cli.tool_installer.YARA_RULES_REVIEWED", {}),
+        patch.object(Path, "home", staticmethod(lambda: home)),
+        patch("scripts.core.paths.IMAGE_YARA_RULES_DIR", tmp_path / "no-image"),
+        patch.object(tempfile, "tempdir", str(tmp_path / "tmp")),
+        patch.object(manager, "_get_tool_version", return_value=(engine, None)),
+        patch.object(
+            installer, "_get_download_command", side_effect=_copy(tarball, fail_first)
+        ),
+        patch("scripts.cli.tool_installer.time.sleep"),
+        patch("scripts.cli.tool_installer.pip_install_command", side_effect=no_package),
+        patch.object(installer, "_isolated_pip_install", side_effect=no_package),
+        patch.object(
+            installer, "_install_yara_rules", wraps=installer._install_yara_rules
+        ) as fetch,
+    ):
+        if sequential:
+            progress = installer.install_tools(["yara-x"])
+        else:
+            progress = installer.install_tools_parallel(
+                ["yara-x"], skip_installed=True, show_progress=False
+            )
+    return progress, home / ".jmo" / "yara-rules", fetch
+
+
+@BOTH_PATHS
+def test_a_bare_install_fetches_the_rules_an_installed_engine_lacks(
+    tmp_path: Path, sequential: bool
+) -> None:
+    tarball, pins = _bundle(tmp_path, {"a.yar": _rule("Mine", DRL)})
+
+    progress, rules_dir, fetch = _bare(tmp_path, tarball, pins, sequential=sequential)
+
+    (result,) = progress.results
+    assert result.success, result.message
+    assert result.method == "dependency"
+    assert progress.skipped == 0
+    fetch.assert_called_once()
+    assert (rules_dir / "a.yar").is_file()
+    assert json.loads((rules_dir / "manifest.json").read_bytes())["ref"] == "abc"
+
+
+@BOTH_PATHS
+def test_a_bare_install_replaces_rules_of_an_older_pin(
+    tmp_path: Path, sequential: bool
+) -> None:
+    # UPGRADE.md: the rules v1 left in ~/.jmo/yara-rules are not the pinned
+    # bundle, and `jmo tools install` with no names replaces them.
+    _pinned(tmp_path / "home" / ".jmo" / "yara-rules", "an-older-pin")
+    tarball, pins = _bundle(tmp_path, {"a.yar": _rule("Mine", DRL)})
+
+    progress, rules_dir, _ = _bare(tmp_path, tarball, pins, sequential=sequential)
+
+    assert progress.results[0].success, progress.results[0].message
+    assert json.loads((rules_dir / "manifest.json").read_bytes())["ref"] == "abc"
+    assert "rule Mine" in (rules_dir / "a.yar").read_bytes().decode("utf-8")
+
+
+@BOTH_PATHS
+def test_with_the_pinned_rules_a_bare_install_fetches_nothing(
+    tmp_path: Path, sequential: bool
+) -> None:
+    _pinned(tmp_path / "home" / ".jmo" / "yara-rules", "abc")
+    tarball, pins = _bundle(tmp_path, {"a.yar": _rule("Mine", DRL)})
+
+    progress, _, fetch = _bare(tmp_path, tarball, pins, sequential=sequential)
+
+    engine = importlib.metadata.version("yara-x")
+    assert progress.results == [
+        InstallResult(
+            tool_name="yara-x",
+            success=True,
+            method="skipped",
+            message=f"Already installed (v{engine})",
+            version_installed=engine,
+        )
+    ]
+    fetch.assert_not_called()
+    assert not tarball.with_suffix(".calls").exists()
+
+
+@BOTH_PATHS
+def test_a_bare_install_fails_when_the_rules_cannot_be_fetched(
+    tmp_path: Path, sequential: bool
+) -> None:
+    # docs/TOOLS.md: if the rule bundle download fails, the install reports
+    # failure rather than leaving a scanner that silently matches nothing.
+    tarball, pins = _bundle(tmp_path, {"a.yar": _rule("Mine", DRL)})
+
+    progress, rules_dir, _ = _bare(
+        tmp_path, tarball, pins, sequential=sequential, fail_first=99
+    )
+
+    (result,) = progress.results
+    assert not result.success
+    assert "its rules did not" in result.message
+    assert "Connection reset" in result.message
+    assert progress.failed == 1
+    assert tarball.with_suffix(".calls").read_text() == "4"
+    assert not rules_dir.exists()
