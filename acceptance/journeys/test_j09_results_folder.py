@@ -26,7 +26,8 @@ PLANTED = b"eval(input())\n"
 READ = ("src/a.py", "out1/b.py")
 # The characters in the issue, each in a name that matches `out1` as a pattern,
 # but for the ones that cannot. `[` alone is not a whole pattern. `!` and `#` mean
-# something else where a pattern starts.
+# something else where a pattern starts. A backslash makes the next character
+# plain, so `out\1` matches `out1`.
 NAMES = {
     "plain-control": "results",
     "near-control": "outX",
@@ -36,6 +37,7 @@ NAMES = {
     "open-bracket": "out[1",
     "exclamation": "!out1",
     "hash": "#out1",
+    "backslash": "out\\1",
 }
 
 

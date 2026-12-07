@@ -1,27 +1,63 @@
 row = "J10.notice"
 problem = "dashboard.html-no-notice"
-leaves = [
-  "POLICY_REPORT.md-no-notice",
-  "attack-navigator.json-no-notice",
-  "audit-checklist",
-  "dashboard-legend",
-  "dashboard.html-no-notice",
-  "findings.json-no-notice",
-  "findings.yaml-no-notice",
-  "pci-report-qsa",
-  "policy-list-no-notice",
-  "policy-show-no-notice",
-  "policy_results.json-no-notice",
-  "readme-no-notice",
-]
-breaks = "A partial fix: the two compliance reports carry the notice, and every other place does not"
+breaks = "A fix for #1814 that says what the tags are in the compliance summary and the PCI report alone. The notice that the other outputs carry is empty, README.md has none, and the dashboard keeps its old legend, the PCI report its advice to submit a scan report to a QSA, and RESULTS_GUIDE.md its audit checklist"
 
 [[change]]
 file = "scripts/core/reporters/compliance_reporter.py"
-find = '''"# Compliance Framework Summary'''
-replace = '''"# Compliance Framework Summary\n\nFramework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.'''
+find = '''FRAMEWORK_TAGS_NOTICE = (
+    "Framework tags are a reference to help you find related requirements. "
+    "They are not an official compliance assessment or certification."
+)'''
+replace = '''FRAMEWORK_TAGS_NOTICE = ""'''
 
 [[change]]
 file = "scripts/core/reporters/compliance_reporter.py"
-find = '''# PCI DSS 4.0 Compliance Report'''
-replace = '''# PCI DSS 4.0 Compliance Report\n\nFramework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.'''
+find = '''        "# Compliance Framework Summary",
+        "",
+        FRAMEWORK_TAGS_NOTICE,'''
+replace = '''        "# Compliance Framework Summary",
+        "",
+        "Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.",'''
+
+[[change]]
+file = "scripts/core/reporters/compliance_reporter.py"
+find = '''        "# PCI DSS 4.0 Compliance Report",
+        "",
+        FRAMEWORK_TAGS_NOTICE,'''
+replace = '''        "# PCI DSS 4.0 Compliance Report",
+        "",
+        "Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.",'''
+
+[[change]]
+file = "scripts/dashboard/dist/index.html"
+find = '''Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.'''
+replace = '''Higher coverage indicates better compliance mapping and regulatory alignment.'''
+
+[[change]]
+file = "scripts/core/reporters/compliance_reporter.py"
+find = '''"4. **Re-scan** after remediation to verify fixes",'''
+replace = '''"4. **Re-scan** after remediation to verify fixes",
+            "5. **Submit ASV scan report** to Qualified Security Assessor (if applicable)",'''
+
+[[change]]
+file = "docs/RESULTS_GUIDE.md"
+find = '''## Using the Reports in a Compliance Program'''
+replace = '''## Compliance Audit Checklist'''
+
+[[change]]
+file = "README.md"
+find = '''- **6 Compliance Frameworks** - OWASP, CWE, NIST, PCI DSS, CIS, MITRE
+
+Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.
+'''
+replace = '''- **6 Compliance Frameworks** - OWASP, CWE, NIST, PCI DSS, CIS, MITRE
+'''
+
+[[change]]
+file = "README.md"
+find = '''- **MITRE ATT&CK** - Attack techniques
+
+Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.
+'''
+replace = '''- **MITRE ATT&CK** - Attack techniques
+'''

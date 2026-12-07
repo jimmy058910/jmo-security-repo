@@ -58,9 +58,6 @@ softwareupdate --install-rosetta
 ### Tool Installation
 
 ```bash
-# Ubuntu/Debian
-sudo apt-get install shellcheck
-
 # Tools installed via pip
 pip install --user checkov
 

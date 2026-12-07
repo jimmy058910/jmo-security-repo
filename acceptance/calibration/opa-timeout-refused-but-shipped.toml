@@ -1,0 +1,16 @@
+row = "J12.1791"
+problem = "timeout-refused-but-shipped"
+breaks = "A fix for #1791 that refuses every `policy.opa` setting, `timeout` included, which the jmo.yml that JMo ships still sets"
+
+[[change]]
+file = "scripts/cli/report_orchestrator.py"
+find = '''    problems = [*cfg.invalid, *cfg.policy.invalid, *cfg.policy.unread]'''
+replace = '''    import yaml
+
+    try:
+        raw = yaml.safe_load(Path(args.config or "jmo.yml").read_text())
+        found = list(raw["policy"]["opa"])
+    except (OSError, LookupError, TypeError):
+        found = []
+    cfg.policy.invalid += [f"policy.opa.{name} was removed" for name in found]
+    problems = [*cfg.invalid, *cfg.policy.invalid, *cfg.policy.unread]'''

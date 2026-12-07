@@ -17,8 +17,8 @@ To narrow the list:
 | TruffleHog | Secrets: API keys, tokens, credentials, in the working tree and git history | Repository, GitLab | Always | Release binary |
 | Gitleaks | Secrets, by a second rule set, in the working tree and git history | Repository, GitLab | Always | Release binary |
 | Opengrep | Code-level flaws (SAST), many languages, by a rule bundle that ships with JMo and needs no network ([details](#opengrep)) | Repository, GitLab | A file in a language the bundle covers, or one `generic.yaml`'s rules read, is present | Release binary |
-| Syft | Software bill of materials (SBOM) | Repository, image, GitLab | Always | Release binary or install script |
-| Trivy | Vulnerable dependencies (dev dependencies included, offline) and misconfigurations on a repository; adds secrets on a container image | Repository, image, IaC, Kubernetes, GitLab | Always | Release binary or install script |
+| Syft | Software bill of materials (SBOM) | Repository, image, GitLab | Always | Pinned release binary |
+| Trivy | Vulnerable dependencies (dev dependencies included, offline) and misconfigurations on a repository; adds secrets on a container image | Repository, image, IaC, Kubernetes, GitLab | Always | Pinned release binary |
 | Checkov | IaC misconfigurations: Terraform, CloudFormation (Kubernetes too, on a `--k8s-manifest` target) | Repository, IaC, GitLab | IaC is present | Isolated Python venv |
 | Hadolint | Dockerfile problems | Repository, GitLab | Dockerfiles are present | Release binary |
 | ShellCheck | Shell script bugs (unquoted expansions, unguarded `cd`) | Repository, GitLab | Shell scripts are present | Release binary |
@@ -167,8 +167,7 @@ jmo tools check     # what is installed, at which version, and what is missing
 
 | Tool | How `jmo tools install` installs it | Where it goes |
 |------|-------------------------------------|---------------|
-| TruffleHog, Gitleaks, Opengrep, Hadolint, ShellCheck, zizmor, OSV-Scanner, Nuclei | Pinned release binary from GitHub | `~/.jmo/bin/` |
-| Syft, Trivy | Windows: pinned release binary. Linux and macOS: the tool's own install script, run with the pinned version | `~/.jmo/bin/` |
+| TruffleHog, Gitleaks, Opengrep, Syft, Trivy, Hadolint, ShellCheck, zizmor, OSV-Scanner, Nuclei | Pinned release binary from GitHub | `~/.jmo/bin/` |
 | Checkov | Pinned PyPI package in a virtual environment of its own, so its dependencies cannot conflict with JMo's | `~/.jmo/tools/venvs/<tool>/` |
 | YARA-X | `yara-x`, a dependency of JMo pinned in `pyproject.toml`, plus a pinned rule bundle (signature-base, only its rules under the Detection Rule License 1.1; `manifest.json` beside them lists every rule left out and why) | rules in `~/.jmo/yara-rules/` (the Docker image carries its own, [below](#yara-x)) |
 | ZAP | Pinned cross-platform release archive, extracted | `~/.jmo/bin/zap/` |
@@ -177,7 +176,6 @@ jmo tools check     # what is installed, at which version, and what is missing
 
 Platform differences:
 
-- **Linux:** ShellCheck is installed with `sudo apt-get install shellcheck` when passwordless sudo is available, which gives the distribution's version. Otherwise it is the pinned binary.
 - **Opengrep has no Windows arm64 build.** On Windows, `jmo tools install` fetches the x86_64 one whatever the architecture.
 - **Opengrep on Windows is a zip**: `opengrep.exe` and the DLLs it loads. `jmo tools install` puts them side by side in `~/.jmo/bin`, since the exe does not start without them.
 - **zizmor has no Windows arm64 build.** On Windows, `jmo tools install` fetches the x86_64 one whatever the architecture, as it does for Hadolint and ShellCheck.

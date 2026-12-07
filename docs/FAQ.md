@@ -27,7 +27,7 @@ You can mix — use `pip` locally for development and Docker in CI. See [docs/DO
 
 ### Is JMo Security available on Homebrew or WinGet?
 
-Both are wired into the release pipeline via `homebrew-bump` and `winget-bump` jobs. Submissions are pending upstream review per release — check [the Releases page](https://github.com/jimmy058910/jmo-security-repo/releases) for availability. In the meantime, use `pip install jmo-security` or the Docker images.
+Not on Homebrew. For WinGet, this repository keeps manifests for versions 0.9.0 and 1.0.0 in `packaging/winget/manifests/`, and no release workflow submits them. Use `pip install jmo-security` or the Docker images.
 
 ### How do I install the scanning tools themselves?
 

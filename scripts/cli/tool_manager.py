@@ -18,7 +18,11 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from scripts.core.tool_descriptors import DESCRIPTORS, VersionProbe
+from scripts.core.tool_descriptors import (
+    DESCRIPTORS,
+    VersionProbe,
+    own_interpreter_env,
+)
 from scripts.core.tool_registry import (
     BUILTIN_TOOLS,
     DEPENDENCY_MISSING,
@@ -963,6 +967,10 @@ class ToolManager:
                 cmd[0] = binary_path
         else:
             cmd = [binary_path, "--version"]
+        if cmd[0] == sys.executable:
+            # JMo's own code on this interpreter (jmo-native, yara-x), started
+            # in the working folder: it must not import from there.
+            clean_env.update(own_interpreter_env())
 
         # Use tool-specific timeout (Java tools need longer JVM startup time)
         timeout = VERSION_TIMEOUTS.get(tool_name, 10)

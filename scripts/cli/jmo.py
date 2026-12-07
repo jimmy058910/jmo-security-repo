@@ -3999,7 +3999,7 @@ def cmd_setup(args):
             tools=[],
             dry_run=False,
             print_script=True,
-            yes=True,
+            yes=False,
             sequential=False,
             jobs=4,
         )

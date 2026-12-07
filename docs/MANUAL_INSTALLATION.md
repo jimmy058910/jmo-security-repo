@@ -48,12 +48,6 @@ jmo tools check
 pip install jmo-security
 ```
 
-### Homebrew (macOS/Linux)
-
-```bash
-brew install jmo-security
-```
-
 ### Winget (Windows)
 
 ```powershell
@@ -93,9 +87,9 @@ jmo tools install trivy opengrep
 
 | Platform | Methods (in priority order) |
 |----------|----------------------------|
-| Linux | apt, pip, npm, install script, binary download, brew |
-| macOS | brew, pip, npm, install script, binary download |
-| Windows | pip, npm, binary download, manual |
+| Linux | pip, binary download |
+| macOS | pip, binary download |
+| Windows | pip, binary download |
 
 Checkov always goes into an isolated virtual environment, opengrep is a release binary in `~/.jmo/bin/`, and ZAP is always an extracted archive, whatever the platform. [TOOLS.md](TOOLS.md#installation) lists where each tool ends up.
 
@@ -193,8 +187,8 @@ brew install hadolint
 # macOS
 brew install shellcheck
 
-# Ubuntu/Debian
-sudo apt install shellcheck -y
+# Linux
+jmo tools install shellcheck
 
 # Windows (Chocolatey)
 choco install shellcheck -y

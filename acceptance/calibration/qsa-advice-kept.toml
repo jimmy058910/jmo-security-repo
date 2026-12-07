@@ -1,0 +1,9 @@
+row = "J10.notice"
+problem = "pci-report-qsa"
+breaks = "A fix for #1814 that keeps the PCI report's advice to submit an ASV scan report to a Qualified Security Assessor, and makes the rest of the fix"
+
+[[change]]
+file = "scripts/core/reporters/compliance_reporter.py"
+find = '''"4. **Re-scan** after remediation to verify fixes",'''
+replace = '''"4. **Re-scan** after remediation to verify fixes",
+            "5. **Submit ASV scan report** to Qualified Security Assessor (if applicable)",'''

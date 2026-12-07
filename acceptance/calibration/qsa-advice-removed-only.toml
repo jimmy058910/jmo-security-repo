@@ -1,0 +1,39 @@
+row = "J10.notice"
+problem = "dashboard-legend"
+breaks = "A fix for #1814 that only takes out the PCI report's advice to submit a scan report to a QSA. The notice that the outputs carry is empty, README.md has none, the dashboard keeps its old legend, and RESULTS_GUIDE.md its audit checklist"
+
+[[change]]
+file = "scripts/core/reporters/compliance_reporter.py"
+find = '''FRAMEWORK_TAGS_NOTICE = (
+    "Framework tags are a reference to help you find related requirements. "
+    "They are not an official compliance assessment or certification."
+)'''
+replace = '''FRAMEWORK_TAGS_NOTICE = ""'''
+
+[[change]]
+file = "scripts/dashboard/dist/index.html"
+find = '''Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.'''
+replace = '''Higher coverage indicates better compliance mapping and regulatory alignment.'''
+
+[[change]]
+file = "docs/RESULTS_GUIDE.md"
+find = '''## Using the Reports in a Compliance Program'''
+replace = '''## Compliance Audit Checklist'''
+
+[[change]]
+file = "README.md"
+find = '''- **6 Compliance Frameworks** - OWASP, CWE, NIST, PCI DSS, CIS, MITRE
+
+Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.
+'''
+replace = '''- **6 Compliance Frameworks** - OWASP, CWE, NIST, PCI DSS, CIS, MITRE
+'''
+
+[[change]]
+file = "README.md"
+find = '''- **MITRE ATT&CK** - Attack techniques
+
+Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.
+'''
+replace = '''- **MITRE ATT&CK** - Attack techniques
+'''

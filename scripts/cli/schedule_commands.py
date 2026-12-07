@@ -27,6 +27,7 @@ from scripts.cli.terminal import ask
 from scripts.core.cron_installer import (
     CronInstaller,
     CronInstallError,
+    CronLinePathError,
     CronNotAvailableError,
     CronValidationError,
     UnsupportedPlatformError,
@@ -409,20 +410,65 @@ def _cmd_schedule_install(args, manager: ScheduleManager) -> int:
         _error(f"Schedule '{args.name}' not found")
         return 1
 
+    # cron starts the job in the home folder with PATH=/usr/bin:/bin, where a
+    # `jmo` in ~/.local/bin is not found and the scan reads the home folder's
+    # jmo.yml, not the project's (#1776). So the line enters this folder, where
+    # the scan finds jmo.yml and every relative path as a scan by hand from
+    # here does, and calls the `jmo` that is running now.
+    try:
+        folder = str(Path.cwd())
+    except OSError as e:
+        _error(f"Cannot read the current folder, which the scan would run in: {e}")
+        return 1
+    launcher = _running_launcher()
+
     try:
         installer = CronInstaller()
-        installer.install(schedule)
+        installer.install(schedule, launcher=launcher, folder=folder)
         _success(f"Installed schedule '{args.name}' to crontab")
         _info(f"Cron expression: {schedule.spec.schedule}")
+        _info(f"Runs in: {folder} (the job stops if this folder is moved or deleted)")
+        _info(f"Calls: {launcher or 'jmo'}")
         _info("Verify with: crontab -l")
+        if launcher is None:
+            _warn(
+                "The schedule could not tell which jmo is running, so cron will "
+                "look for `jmo` on its own PATH, which is /usr/bin:/bin unless "
+                "the crontab sets another."
+            )
     except UnsupportedPlatformError as e:
         _error(str(e))
+        return 1
+    except CronLinePathError as e:
+        # Not the schedule file's fault, so not reported with it.
+        _error(f"Cannot install schedule '{args.name}': {e}")
         return 1
     except (CronNotAvailableError, CronInstallError) as e:
         _error(f"Cron installation failed: {e}")
         return 1
 
     return 0
+
+
+def _running_launcher() -> str | None:
+    """The installed `jmo` command that is running, by the path it was started
+    with, or None when it was started some other way.
+
+    `sys.argv[0]` is that path. `Path.absolute()` keeps its components: once a
+    `..` after a symlinked folder is taken away as text, as
+    `os.path.abspath` and `normpath` do, the path can name another file, and
+    `resolve()` would name the target of a link the user ran. PATH is not
+    searched: it can find another installation, such as a virtual
+    environment's. `python -m scripts.cli.jmo` gives the path of jmo.py.
+    """
+    given = sys.argv[0]
+    if (
+        os.path.basename(given) != "jmo"
+        or not os.path.isfile(given)
+        or not os.access(given, os.X_OK)
+    ):
+        return None
+    return str(Path(given).absolute())
 
 
 def _cmd_schedule_uninstall(args, manager: ScheduleManager) -> int:

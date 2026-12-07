@@ -11,7 +11,7 @@ remediation directly in VS Code.
 - [Installation Methods](#installation-methods)
   - [Method 1: Local Python Installation](#method-1-local-python-installation)
   - [Method 2: Docker Container](#method-2-docker-container)
-  - [Method 3: Package Managers (WinGet/Homebrew)](#method-3-package-managers-wingethomebrew)
+  - [Method 3: Package Manager (WinGet)](#method-3-package-manager-winget)
 - [Configuration](#configuration)
 - [Usage Examples](#usage-examples)
 - [Troubleshooting](#troubleshooting)
@@ -63,8 +63,7 @@ security scan results, enabling:
 
 - **Python 3.12 to 3.14**: For local installation
 - **Docker**: For containerized deployment
-- **WinGet (Windows)** or **Homebrew (macOS/Linux)**: For package manager
-  installation
+- **WinGet (Windows)**: For package manager installation
 
 ### Verify GitHub Copilot MCP Support
 
@@ -272,7 +271,7 @@ docker run --rm -i \
 
 ---
 
-### Method 3: Package Managers (WinGet/Homebrew)
+### Method 3: Package Manager (WinGet)
 
 #### Windows (WinGet)
 
@@ -308,46 +307,6 @@ jmo --version
 - Use `jmo.exe` as command (explicit .exe extension)
 - Use backslashes `\\` for Windows paths in JSON
 - Verify `jmo.exe` is in PATH: `where jmo`
-
-#### macOS/Linux (Homebrew)
-
-**Installation:**
-
-```bash
-# Add JMo Security tap
-brew tap jimmy058910/jmo-security
-
-# Install
-brew install jmo-security
-
-# Verify
-jmo --version
-```
-
-**MCP Configuration (`.vscode/mcp.json`):**
-
-```json
-{
-  "mcpServers": {
-    "jmo-security": {
-      "command": "jmo",
-      "args": ["mcp-server", "--results-dir", "./results", "--repo-root", "."],
-      "cwd": "${workspaceFolder}",
-      "env": {
-        "MCP_LOG_LEVEL": "INFO"
-      }
-    }
-  }
-}
-```
-
-**Homebrew Notes:**
-
-- Installs to `/usr/local/bin/jmo` (Intel) or
-  `/opt/homebrew/bin/jmo` (Apple Silicon)
-
-- Automatically adds to PATH
-- Updates via `brew upgrade jmo-security`
 
 ---
 

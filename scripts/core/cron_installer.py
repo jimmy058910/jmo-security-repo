@@ -12,6 +12,7 @@ from __future__ import annotations
 import platform
 import shlex
 import subprocess
+from pathlib import PurePosixPath
 
 from scripts.core.schedule_manager import (
     InvalidGitLabUrlError,
@@ -53,6 +54,54 @@ class CronValidationError(Exception):
     """
 
 
+class CronLinePathError(CronValidationError):
+    """The folder to enter or the launcher to call cannot go on a crontab line.
+
+    Not the schedule's fault: they come from where and how `jmo schedule
+    install` was run, so its handler reports them, not with the schedule file.
+    """
+
+
+def _line_path(path: str, what: str) -> str:
+    """`path`, as one shell word for the crontab line, or CronLinePathError.
+
+    cron ends a job at a new line and reads what follows as a job of its own,
+    and it starts the job in the home folder, where a relative path means
+    something else. `validate_path_safe` is not used: it refuses ordinary
+    characters, and quoting makes any other path one word.
+    """
+    if any(char in path for char in "\n\r\0"):
+        raise CronLinePathError(
+            f"The {what} {path!r} holds a new line, carriage return or NUL, "
+            f"where cron would end the job's line"
+        )
+    # The crontab is written as UTF-8 with replacement: a name that is not
+    # UTF-8 would reach cron changed, and the install would still succeed.
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        raise CronLinePathError(
+            f"The {what} {path!r} is not valid UTF-8, which the crontab is "
+            f"written in, so cron would get another name"
+        ) from None
+    # Not accepted, by choice. Each `%` is written outside the quotes, so
+    # the backslash sits inside them and cron would hand such a path over
+    # whole; allowing it is a change of its own.
+    if "\\%" in path:
+        raise CronLinePathError(
+            f"The {what} {path!r} holds a backslash directly before a %, "
+            f"which the installer does not accept"
+        )
+    if not PurePosixPath(path).is_absolute():
+        raise CronLinePathError(f"The {what} {path!r} is not an absolute path")
+    # Each `%` bare, outside the quotes, and the pieces between quoted one by
+    # one: the line-wide escape then makes each `%` `\%`. Vixie cron turns
+    # that into `%` before the shell reads the line; BusyBox cron hands the
+    # line over as it is, and the shell reads `\%` as `%` outside quotes but
+    # keeps the backslash inside them, where `cd` would not find the folder.
+    return "%".join(shlex.quote(piece) for piece in path.split("%"))
+
+
 class CronInstaller:
     """Install ScanSchedule to system crontab (Linux/macOS only)."""
 
@@ -72,11 +121,20 @@ class CronInstaller:
                 f"Use GitHub Actions: jmo schedule export --backend github-actions"
             )
 
-    def install(self, schedule: ScanSchedule) -> bool:
+    def install(
+        self,
+        schedule: ScanSchedule,
+        launcher: str | None = None,
+        folder: str | None = None,
+    ) -> bool:
         """Install schedule to crontab.
 
         Args:
             schedule: ScanSchedule object to install
+            launcher: The absolute path of the `jmo` the line calls, in place
+                of a plain `jmo`, which cron looks for on its own PATH
+            folder: The absolute path of the folder the line enters before
+                the scan; cron otherwise starts it in the home folder
 
         Returns:
             bool: True if installation successful
@@ -85,6 +143,7 @@ class CronInstaller:
             CronNotAvailableError: If crontab command not found
             CronInstallError: If crontab installation fails
             CronValidationError: If schedule contains invalid input
+            CronLinePathError: If `launcher` or `folder` cannot go on the line
 
         Example:
             >>> installer = CronInstaller()
@@ -106,7 +165,7 @@ class CronInstaller:
         current = self._remove_schedule_entries(current, schedule_name)
 
         # Generate and append new entry (includes additional validation)
-        entry = self._generate_cron_entry(schedule)
+        entry = self._generate_cron_entry(schedule, launcher, folder)
         current.append(entry)
 
         # Install updated crontab
@@ -265,16 +324,27 @@ class CronInstaller:
 
         return filtered
 
-    def _generate_cron_entry(self, schedule: ScanSchedule) -> str:
+    def _generate_cron_entry(
+        self,
+        schedule: ScanSchedule,
+        launcher: str | None = None,
+        folder: str | None = None,
+    ) -> str:
         """Generate cron entry for schedule.
 
-        Format:
+        Format, with neither `launcher` nor `folder`:
             # JMo Security Schedule: nightly
             0 2 * * * jmo scan --repos-dir ~/repos --results-dir "$HOME"/jmo-results/$(date +\\%Y-\\%m-\\%d)
             # End JMo Schedule
 
+        With both, as `jmo schedule install` gives them, the job line is:
+            0 2 * * * cd /home/me/project && PYTHONPATH= /home/me/.local/bin/jmo scan --repos-dir ~/repos --results-dir "$HOME"/jmo-results/$(date +\\%Y-\\%m-\\%d) --history-db "$HOME"/.jmo/history.db
+
         Args:
             schedule: ScanSchedule object
+            launcher: The absolute path of the `jmo` to call, in place of
+                `jmo`
+            folder: The absolute path of the folder to enter first
 
         Returns:
             str: Multi-line cron entry with markers
@@ -300,8 +370,12 @@ class CronInstaller:
         # `jmo ci`: `jmo scan` has no --fail-on, and `--fail-on HIGH` resolved
         # as the prefix of --fail-on-store-error, leaving HIGH unrecognised, so
         # the installed cron job exited 2 every time it fired (#1277).
+        # cron starts a job with PATH=/usr/bin:/bin (crontab(5)), which does
+        # not find a `jmo` in ~/.local/bin (#1776): `jmo schedule install`
+        # names the one that is running.
         fail_on = spec.options.get("fail_on")
-        jmo_cmd = "jmo ci" if fail_on else "jmo scan"
+        jmo = "jmo" if launcher is None else _line_path(launcher, "jmo launcher")
+        jmo_cmd = f"{jmo} ci" if fail_on else f"{jmo} scan"
 
         # Add targets with validation
         targets = spec.targets
@@ -452,6 +526,24 @@ class CronInstaller:
                     f"Valid: {', '.join(valid_severities)}"
                 )
             jmo_cmd += f" --fail-on {shlex.quote(fail_on)}"
+
+        # cron starts a job in the home folder, so the scan read the home
+        # folder's jmo.yml, and found every relative path from there, where a
+        # scan by hand from the project finds them in the project (#1776). If
+        # the folder is gone when cron fires, `&&` stops the line at the `cd`.
+        if folder is not None:
+            where = _line_path(folder, "folder to run the scan in")
+            # With no --history-db a scan stores into .jmo/history.db under
+            # the folder it runs in: the home folder, before the `cd`. Kept
+            # there, as cron's shell expands it, so a project folder that is
+            # read-only does not lose the history while the scan exits 0.
+            jmo_cmd += f' --history-db "$HOME"{shlex.quote("/.jmo/history.db")}'
+            # A crontab can set PYTHONPATH for its jobs. In the folder, an
+            # empty or relative entry names the folder, or one in it, so JMo
+            # and the scanners it starts would import a module the project
+            # holds, as the cron account. Empty, Python reads it as unset. An
+            # absolute entry goes too, for JMo and every scanner it starts.
+            jmo_cmd = f"cd {where} && PYTHONPATH= {jmo_cmd}"
 
         # crontab(5): an unescaped `%` ends the command and the rest goes to
         # stdin. The `$(date +%Y-%m-%d)` above was written that way, so every

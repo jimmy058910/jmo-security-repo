@@ -21,7 +21,7 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 2. **Bump + CHANGELOG.** **Pick the level before you bump, from the CHANGELOG's section headings rather than the commit subjects** — a `### Removed`, or an entry marked "a behaviour change a script may notice", is a *minor* under semver even when every commit beneath it says `fix:`. See [release.rules.md → Choosing the bump level](../.claude/rules/release.rules.md#choosing-the-bump-level) for why v1.1.1 shipped a `### Removed` as a patch deliberately, and the condition that ends that exemption. Method 1 does this. Manual: bump the version in **all three** files — `pyproject.toml`, `scripts/cli/jmo.py` (`__version__`), `scripts/jmo_mcp/__init__.py` (`__version__`) — and move CHANGELOG `[Unreleased]` → `[X.Y.Z] - YYYY-MM-DD`. `tests/unit/test_version_consistency.py` fails if the three drift apart, so a partial bump is caught in CI rather than shipped.
    **Then run `make deps-lock` and commit `uv.lock` in the same PR — always, not only when a dependency changed.** `uv.lock` pins the project's *own* version (`name = "jmo-security"` / `version = "X.Y.Z"`), so the bump alone makes the lock stale: verified on the 1.0.8 bump, where `uv lock --check` failed on nothing but the three version edits. CI runs that check as a hard gate on every event, so a missed relock fails the release PR with an error that looks unrelated to the bump. A local `uv sync` refreshes the lock silently, which is why the drift stays invisible until CI.
 3. **Merge the release-prep PR to `main`** (Method 1 auto-tags here; Method 2, you tag next).
-4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`. The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge → GitHub release → badge verify.** (Tagging `origin/main` directly works even if your local tree is dirty.)
+4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`, once the Acceptance run for the push to `main` has finished with `acceptance-release` green; before that the release may stop and publish nothing (see "The publish." [below](#v200-what-blocks-the-tag)). The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge → GitHub release → badge verify.** (Tagging `origin/main` directly works even if your local tree is dirty.)
 5. **Post-release:** confirm PyPI shows the new version; **rerun the pre-tag `main` CI run** so its badge check re-reads PyPI and goes green (gotcha #1); resync `dev` == `main`.
 
 > **One file, two triggers.** `release.yml` runs on **`workflow_dispatch`** (Method 1's `prepare-release`: bump + tools + PR) **and** on **tag push `v*`** (build + publish). **Never `workflow_dispatch` after a manual bump** — `prepare-release` bumps again, double-incrementing the version.
@@ -29,7 +29,7 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 ### Release gotchas (hard-won, v1.0.6 manual cycle)
 
 1. **`verify_badges.sh` is chicken-and-egg on a version bump.** It compares `pyproject.toml` against **live PyPI**, so a bumped-but-unpublished version *fails* the `quick-checks` badge step by design (it prints "Action needed: Tag and release"). It auto-skips when: the latest commit subject starts with `release: v`, HEAD is a `vX.Y.Z` tag, or the branch prefix is allowlisted (`dev|feature|refactor|hotfix|dependabot|chore|release|release-prep` — `scripts/dev/verify_badges.sh:100`). **Manual-release tips:** put release-prep work on a `release-prep/…` or `chore/…` branch (skips on the PR), and after the release publishes, **rerun the pre-tag `main` CI run** (`gh run rerun <id>`) so the badge check re-reads PyPI and turns green. Until then `main` shows red on *only* the badge check — expected, not broken.
-2. **The tag-push gate is `jmo validate --tier quick` (`release.yml`), which exits non-zero → aborts the release.** Run it locally *before* tagging — but **`uv sync --group dev` first** (it needs the pinned `ruff` + `jsonschema`), or it false-fails the ruff checks and reports a bogus `NO-GO`. A clean pass reads `Verdict: GO`. (The "quick" tier is offline/structural; it does *not* hard-check tool currency, so a slightly-stale tool backlog won't block a tag.) **For v2.0.0**, its verdict is not a condition for the tag (see [below](#v200-what-blocks-the-tag)). But until `release.yml` is changed, a `NO-GO` still stops the publish after the tag is pushed, so run it first.
+2. **The tag-push gate is `jmo validate --tier quick` (`release.yml`), which exits non-zero → aborts the release.** Its job checks `acceptance-release` before it, and that check can abort the release too (see "The publish." [below](#v200-what-blocks-the-tag)). Run it locally *before* tagging — but **`uv sync --group dev` first** (it needs the pinned `ruff` + `jsonschema`), or it false-fails the ruff checks and reports a bogus `NO-GO`. A clean pass reads `Verdict: GO`. (The "quick" tier is offline/structural; it does *not* hard-check tool currency, so a slightly-stale tool backlog won't block a tag.) **For v2.0.0**, its verdict is not a condition for the tag (see [below](#v200-what-blocks-the-tag)). But until `release.yml` is changed, a `NO-GO` still stops the publish after the tag is pushed, so run it first.
 3. **`update_versions.py --update-all --level=minor` skips `0.x` tools.** It classifies any bump to a `0.y.z` tool (e.g. `ruff`, `trivy`) as "major" and skips it alongside the true majors. Always run **`--validate`** after `--sync` to confirm every bumped tool's download URL resolves *before* tagging — a bad URL passes PR CI but breaks the **Docker build on release** (images build only on the `v*` tag, not on PRs). Distinguish *new* failures from baseline noise: run `--validate` on `main` too, and treat only failures `main` does not have as yours.
 4. **Resync `dev` after every squash-merge.** `dev` mirrors `main`. Normal case fast-forwards: `git push origin origin/main:dev`. After promoting a *dev-ahead* branch, the two diverge — resync with a lease guard: `git push --force-with-lease=dev:<old-sha> origin origin/main:dev`.
 
@@ -69,8 +69,8 @@ enforce it.
 
 **What does not block the v2.0.0 tag.** The [Pre-Release Checklist](#pre-release-checklist)
 below is preparation, even where it says mandatory, critical or enforced by CI. The same is
-true of `jmo validate` and the WSL and macOS checks. Three things still apply, and none of
-them is a verdict on the product:
+true of `jmo validate` and the WSL and macOS checks. Three things still apply, and only the
+third reads a verdict on the product:
 
 - **Issues that should close.** Before `main` is fast-forwarded to `dev`, run
   `python scripts/dev/phase_audit.py closers --check`. An issue without a closing keyword
@@ -80,6 +80,42 @@ them is a verdict on the product:
 - **The publish.** After the tag is pushed, `release.yml` stops if the tag does not match
   the version. Until it is changed, it also stops if `jmo validate --tier quick` is not
   `GO`.
+
+  It also stops unless `acceptance-release` is green on the tagged commit, and
+  `pre-release-check` asks that first. Only that name counts: `acceptance-release-j03`,
+  `-j13` and `-j14` are not required yet. Only a finished, green run passes, and the
+  check does not wait for one still going. So tag only after the Acceptance run for the
+  push to `main` has finished. The pushes of one commit to `dev` and to `main` share a
+  concurrency group in `acceptance.yml`, so the run for `main` starts after the one for
+  `dev` has ended. Of several runs, the newest check suite decides, and in it the newest
+  run. After a refusal, the step's message says which of these it is:
+
+  - **Red:** fix the rows that check fails, and tag a commit whose `acceptance-release` is
+    green.
+  - **Still going:** wait for it to finish, then re-run the failed jobs of the release
+    run, `gh run rerun <run id> --failed`. Do not run the release workflow again: a manual
+    run without `dry_run` starts `prepare-release`, which bumps the version.
+  - **Cancelled, timed out or stale:** re-run that Acceptance run, the newest one, which
+    the message names by URL, then re-run the failed jobs of the release run. Re-running
+    an older Acceptance run changes nothing: it stays in its older check suite.
+  - **Any other outcome** (`skipped`, `neutral`, `action_required`, no conclusion, or one
+    the check does not know): the same as for a cancelled run.
+  - **No run:** the commit has no `acceptance-release`. That check comes from a push to
+    `dev` or `main`, a pull request into `main`, or a manual run of the Acceptance
+    workflow. To keep the tag, once `acceptance.yml` is on `main`, start that run from it,
+    `gh workflow run acceptance.yml --ref vX.Y.Z`: `acceptance.yml` names a manual run's
+    check `acceptance-release` and checks out the commit it was started from. Once it has
+    finished green, re-run the failed jobs of the release run,
+    `gh run rerun <run id> --failed`. Or tag a commit whose `acceptance-release` is
+    already green. On 2026-12-06 this way had not yet been used on a real release.
+
+  GitHub re-runs a run only within 30 days of it. A release run older than that needs a
+  new tag, and whether to make one is the maintainer's call. On 2026-12-06
+  `acceptance-release` is red on `dev`. A v2.0.0 tag can still be pushed, but nothing is
+  published until that check is green on the tagged commit. That is intended.
+
+  Start a dry run from a branch. A dry run started from a `v*` tag is not held back by
+  this check.
 
 ---
 
@@ -301,7 +337,7 @@ builds a distribution without cleaning first.
    python3 scripts/dev/update_versions.py --sync         # Sync the Dockerfile
 
    # Commit tool updates
-   git add versions.yaml Dockerfile scripts/dev/install_tools.sh
+   git add versions.yaml Dockerfile
    git commit -m "deps(tools): update all to latest before vX.Y.Z
 
    Updated all security tools before release vX.Y.Z:
