@@ -340,7 +340,7 @@ Use it only for commands that start no scanner.
 ./gate-calibrate --repo <clone> --commit <commit> --out <folder> [--runner linux]
 ```
 
-`calibration/` holds 144 deliberately broken versions, with at least one for each
+`calibration/` holds 146 deliberately broken versions, with at least one for each
 row. Each names the text to change in JMo's source, the row that must go
 red, and the problem that row must report. The command commits each one to a
 scratch repository and runs the real `./gate` on it. Some source files have CRLF
@@ -384,7 +384,8 @@ Nothing here shows that the whole row can go green, so try a full fix.
   Calibration says it was not caught. Rewrite it so that it breaks the same thing
   in the new code, or name the problem that its row has now. J09.1730's
   `results-folder-scanned`, J12.1791's `opa-settings-refused-but-shipped` and
-  J16.d's `encrypting-stores-plain-text` are written this way.
+  `opa-timeout-refused-but-shipped`, and J16.d's `encrypting-stores-plain-text`
+  are written this way.
 
 A wrong fix that makes part of the real fix, as J10's SARIF versions did, is
 still caught when the real fix lands. Take that part out of it, so that it changes
@@ -588,8 +589,9 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
 
   The rows of #1147, #1632, #1698, #1730, #1743, #1760, #1772, #1773, #1774,
   #1775, #1776, #1778, #1779, #1790, #1791, #1792, #1799, #1803, #1804, #1811,
-  #1813 and #1814 pass now. Their versions were written while they were red.
-  These are the only checks those versions name:
+  #1813 and #1814 pass now. Their versions were written either while they were
+  red, or after they went green, as wrong versions of the real fix. These are
+  the only checks those versions name:
   - J01.1147: `attest-exit`, `history.db-version` and `jmo-diff-version`
   - J08: `bad-repo`, `bad-repo-control`, `bad-repo-wrote-results`, `bad-tool`,
     `bad-tool-unnamed`, `bad-tool-wrote-results` and `dry-run-unknown-tool-unnamed`
@@ -598,7 +600,7 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
     `sarif-differs`, `sarif-empty` and `sarif-invalid`, and `schema-changed`,
     which makes it `blocked`
   - J10.notice: `PCI_DSS_COMPLIANCE.md-no-notice`, `dashboard-legend`,
-    `dashboard.html-no-notice` and `no-tags`
+    `dashboard.html-no-notice`, `no-tags` and `pci-report-qsa`
   - J11.1792: `hangs-ci-exit` and `hangs-validate-exit`
   - J12.1772: `documented-keys-control` and `wrong-place-unnamed`
   - J12.1773: `evaluated-control`, `unflagged-exit` and `unflagged-silent`
@@ -610,7 +612,8 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   - J12.1778: `true-control` and `false-control`
   - J12.1779: `report-other`, `test-control`, `test-passing-control` and
     `validate-control`
-  - J12.1791: `binary-refused-but-shipped` and `timeout-long-exit`
+  - J12.1791: `binary-refused-but-shipped`, `timeout-long-exit` and
+    `timeout-refused-but-shipped`
   - J12.1799: `strict-first-6.0.3`, and `strict-control`, `loose-control` and
     `own-key-control` for 6.0.4
   - J12.1803: `low-control` and `critical-control`
