@@ -1,6 +1,6 @@
 row = "J15.1775"
 problem = "refused-but-taught"
-breaks = "A partial fix for #1775: the wizard refuses --policy, and the guides still teach it"
+breaks = "A fix for #1775 that has the wizard refuse --policy, and leaves the guides teaching it"
 
 [[change]]
 file = "scripts/cli/jmo.py"

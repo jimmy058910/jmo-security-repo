@@ -1,31 +1,8 @@
 row = "J12.1776"
 problem = "cron-exit"
-leaves = [
-  "cron-exit",
-]
-breaks = "A partial fix for #1776: the cron line calls jmo by its full path, and names its config file, but not by its full path. The Docker commands pass all four names"
+breaks = "A fix for #1776 whose cron line calls jmo by its full path, and names its config file `jmo.yml`, where it should enter the project's folder. Cron runs the line from the home folder, which has no such file"
 
 [[change]]
 file = "scripts/core/cron_installer.py"
-find = '''        jmo_cmd = "jmo ci" if fail_on else "jmo scan"'''
-replace = '''        import shutil
-
-        jmo_cmd = shlex.quote(shutil.which("jmo") or "jmo")
-        jmo_cmd += " ci" if fail_on else " scan"'''
-
-[[change]]
-file = "scripts/core/cron_installer.py"
-find = '''        jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d)"'''
-replace = '''        jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d) --config jmo.yml"'''
-
-[[change]]
-file = "scripts/cli/wizard_flows/command_builder.py"
-find = '''        cmd_parts.append(JMO_DOCKER_IMAGE_FULL)'''
-replace = '''        for name in (
-            "JMO_POLICY_AUTO_EVALUATE",
-            "JMO_POLICY_DEFAULT_POLICIES",
-            "JMO_POLICY_ENABLED",
-            "JMO_POLICY_FAIL_ON_VIOLATION",
-        ):
-            cmd_parts.extend(["-e", name])
-        cmd_parts.append(JMO_DOCKER_IMAGE_FULL)'''
+find = '''            jmo_cmd = f"cd {where} && PYTHONPATH= {jmo_cmd}"'''
+replace = '''            jmo_cmd += " --config jmo.yml"'''

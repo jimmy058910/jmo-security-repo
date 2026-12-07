@@ -1,0 +1,13 @@
+row = "J12.1791"
+problem = "timeout-long-exit"
+breaks = "A fix for #1791 that refuses `binary` alone. `version` is still accepted and does nothing, and each evaluation still has 30 seconds, whatever `timeout` says"
+
+[[change]]
+file = "scripts/core/config.py"
+find = '''    "version": "JMo warns by itself when the OPA it finds is older than 0.70.0",'''
+replace = ''
+
+[[change]]
+file = "scripts/core/policy_engine.py"
+find = '''            timeout=self.timeout,'''
+replace = '''            timeout=30,'''

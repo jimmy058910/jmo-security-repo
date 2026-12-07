@@ -1,6 +1,6 @@
 row = "J09.1730"
 problem = "star-lost"
-breaks = "A fix for #1730 that escapes only [ and ] in the path of the results folder that opengrep is given. So a name with ? or * still hides another folder"
+breaks = "A fix for #1730 that escapes only [ and ] in the path of the results folder that opengrep is given. So a name with ?, * or a backslash still hides another folder"
 
 [[change]]
 file = "scripts/core/tool_descriptors.py"
