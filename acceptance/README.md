@@ -371,8 +371,9 @@ Nothing here shows that the whole row can go green, so try a full fix.
   calibration says it was not caught. Rewrite it as a wrong version of the real
   fix that fixes only the same cases, and take out `leaves`. Its row must then be
   `fail` with its problem. Remove it only if the real fix leaves no such version
-  to write. J09.1730's, J11.1792's, J12.1772's, J12.1773's, J12.1774's,
-  J12.1779's, J15.1698's, J15.1760's and J16.d's are written this way.
+  to write. J01.1147's, J09.1730's, J10.notice's, J11.1792's, J12.1772's,
+  J12.1773's, J12.1774's, J12.1776's, J12.1779's, J12.1791's, J15.1698's,
+  J15.1760's, J15.1775's and J16.d's are written this way.
 - **A version whose text the fix changed.** Calibration stops with exit 2 and
   names it, as it does whenever the source moves (see below). Rewrite it against
   the new text, so that it breaks the same thing. This can be a version of
@@ -381,7 +382,8 @@ Nothing here shows that the whole row can go green, so try a full fix.
   problem.** Its text still applies, but the row no longer goes through the code
   it changes, or the fix now stops the row before it reaches its problem.
   Calibration says it was not caught. Rewrite it so that it breaks the same thing
-  in the new code, or name the problem that its row has now. J09.1730's `results-folder-scanned` and
+  in the new code, or name the problem that its row has now. J09.1730's
+  `results-folder-scanned`, J12.1791's `opa-settings-refused-but-shipped` and
   J16.d's `encrypting-stores-plain-text` are written this way.
 
 A wrong fix that makes part of the real fix, as J10's SARIF versions did, is
@@ -578,32 +580,40 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   the missing tool when no tool ran. In a row whose issue is still open, the
   issue checks that no partial fix leaves have none: they already fail.
 
-  The rows of #1698, #1730, #1743, #1760, #1772, #1773, #1774, #1778, #1779,
-  #1790, #1792, #1799, #1803, #1804, #1811 and #1813 pass now. Their versions
-  were written while they were red. These are the only checks those versions
-  name:
+  The rows of #1147, #1632, #1698, #1730, #1743, #1760, #1772, #1773, #1774,
+  #1775, #1776, #1778, #1779, #1790, #1791, #1792, #1799, #1803, #1804, #1811,
+  #1813 and #1814 pass now. Their versions were written while they were red.
+  These are the only checks those versions name:
+  - J01.1147: `attest-exit`, `history.db-version` and `jmo-diff-version`
   - J08: `bad-repo`, `bad-repo-control`, `bad-repo-wrote-results`, `bad-tool`,
     `bad-tool-unnamed`, `bad-tool-wrote-results` and `dry-run-unknown-tool-unnamed`
   - J09.1730: `plain-control-read-results` and `star-lost`
   - J10: `dashboard-empty`, `dashboard-missing`, `json-empty`, `json-invalid`,
     `sarif-differs`, `sarif-empty` and `sarif-invalid`, and `schema-changed`,
     which makes it `blocked`
+  - J10.notice: `PCI_DSS_COMPLIANCE.md-no-notice`, `dashboard-legend`,
+    `dashboard.html-no-notice` and `no-tags`
   - J11.1792: `hangs-ci-exit` and `hangs-validate-exit`
   - J12.1772: `documented-keys-control` and `wrong-place-unnamed`
   - J12.1773: `evaluated-control`, `unflagged-exit` and `unflagged-silent`
   - J12.1774: `absent-equals-exit`, `ci-control`, `default-control`,
     `empty-file-control`, `equals-control`, `given-control`,
     `no-config-control`, `scan-control` and `unreadable-exit`
+  - J12.1776: `cron-exit`, `cron-not-started`, `docker-run-missing`,
+    `docker-run-values`, `docker-script-missing` and `docker-script-none`
   - J12.1778: `true-control` and `false-control`
   - J12.1779: `report-other`, `test-control`, `test-passing-control` and
     `validate-control`
+  - J12.1791: `binary-refused-but-shipped` and `timeout-long-exit`
   - J12.1799: `strict-first-6.0.3`, and `strict-control`, `loose-control` and
     `own-key-control` for 6.0.4
   - J12.1803: `low-control` and `critical-control`
   - J12.1804: `boolean-report-exit` and `boolean-report-unnamed`
   - J15.1698: `repo-unpinned`
   - J15.1760: `first-uncounted` and `nothing-unsaid`
+  - J15.1775: `refused-but-taught` and `unknown-unnamed`
   - J16.1790: `fail-on-policy-violation-effect`
+  - J16.b: `script-without`
   - J16.d: `both-control`, `both-control-plain`, `ci-no-key-exit`,
     `no-key-exit`, `no-key-started` and `no-key-unnamed`
 

@@ -1,6 +1,6 @@
 row = "J16.b"
 problem = "script-without"
-breaks = "A partial fix for #1632: the tools that had another route are left out of --print-script"
+breaks = "A fix for #1632 that leaves shellcheck and checkov, which had another route, out of --print-script"
 
 [[change]]
 file = "scripts/cli/tool_commands.py"

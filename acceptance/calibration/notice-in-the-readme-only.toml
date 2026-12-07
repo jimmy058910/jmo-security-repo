@@ -1,30 +1,27 @@
 row = "J10.notice"
 problem = "PCI_DSS_COMPLIANCE.md-no-notice"
-leaves = [
-  "COMPLIANCE_SUMMARY.md-no-notice",
-  "PCI_DSS_COMPLIANCE.md-no-notice",
-  "POLICY_REPORT.md-no-notice",
-  "attack-navigator.json-no-notice",
-  "audit-checklist",
-  "dashboard-legend",
-  "dashboard.html-no-notice",
-  "findings.json-no-notice",
-  "findings.yaml-no-notice",
-  "pci-report-qsa",
-  "policy-list-no-notice",
-  "policy-show-no-notice",
-  "policy_results.json-no-notice",
-]
-breaks = "A partial fix: both of README.md's sections that name the frameworks carry the notice, and the outputs do not"
+breaks = "A fix for #1814 that says what the tags are in README.md alone. The notice that the outputs carry is empty, and the dashboard keeps its old legend, the PCI report its advice to submit a scan report to a QSA, and RESULTS_GUIDE.md its audit checklist"
 
 [[change]]
-file = "README.md"
-find = '''All findings auto-enriched with 6 frameworks:'''
-replace = '''Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.
-
-All findings auto-enriched with 6 frameworks:'''
+file = "scripts/core/reporters/compliance_reporter.py"
+find = '''FRAMEWORK_TAGS_NOTICE = (
+    "Framework tags are a reference to help you find related requirements. "
+    "They are not an official compliance assessment or certification."
+)'''
+replace = '''FRAMEWORK_TAGS_NOTICE = ""'''
 
 [[change]]
-file = "README.md"
-find = '''- **6 Compliance Frameworks** - OWASP, CWE, NIST, PCI DSS, CIS, MITRE'''
-replace = '''- **6 Compliance Frameworks** - OWASP, CWE, NIST, PCI DSS, CIS, MITRE. Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.'''
+file = "scripts/dashboard/dist/index.html"
+find = '''Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.'''
+replace = '''Higher coverage indicates better compliance mapping and regulatory alignment.'''
+
+[[change]]
+file = "scripts/core/reporters/compliance_reporter.py"
+find = '''"4. **Re-scan** after remediation to verify fixes",'''
+replace = '''"4. **Re-scan** after remediation to verify fixes",
+            "5. **Submit ASV scan report** to Qualified Security Assessor (if applicable)",'''
+
+[[change]]
+file = "docs/RESULTS_GUIDE.md"
+find = '''## Using the Reports in a Compliance Program'''
+replace = '''## Compliance Audit Checklist'''

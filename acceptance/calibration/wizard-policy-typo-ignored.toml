@@ -1,18 +1,17 @@
 row = "J15.1775"
 problem = "unknown-unnamed"
-leaves = [
-  "unknown-unnamed",
-]
-breaks = "A partial fix for #1775: --policy is evaluated, and a name that is no policy's is dropped without a word"
+breaks = "A fix for #1775 that passes to the scan only the --policy names that are a policy's, built-in or the user's, and drops any other without a word"
 
 [[change]]
-file = "scripts/cli/jmo.py"
-find = '''    return run_wizard('''
-replace = '''    known = [
+file = "scripts/cli/wizard_flows/command_builder.py"
+find = '''    policies = [] if config.use_docker else list(config.policies)'''
+replace = '''    from scripts.core.policy_engine import builtin_policies_dir, user_policies_dir
+
+    policies = [
         name
-        for name in getattr(args, "policies", None) or []
-        if (Path.home() / ".jmo" / "policies" / f"{name}.rego").is_file()
-    ]
-    if known:
-        os.environ["JMO_POLICY_DEFAULT_POLICIES"] = ",".join(known)
-    return run_wizard('''
+        for name in ([] if config.use_docker else config.policies)
+        if any(
+            (folder / f"{name}.rego").is_file()
+            for folder in (builtin_policies_dir(), user_policies_dir())
+        )
+    ]'''
