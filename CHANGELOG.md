@@ -705,6 +705,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The wizard's trend analysis works.** After a scan, the first five entries of the
+  wizard's trend menu printed "Trend analysis not available (missing dependencies)",
+  and so did `jmo wizard --analyze-trends`: the menu imported a `cmd_trends_velocity`
+  that does not exist. Its compare entry handed `jmo trends compare` arguments it does
+  not read, so it compared nothing, and it stopped with an error when a scan in the
+  history had no branch. Its export, `--export-trends-html` and `--export-trends-json`
+  wrote no file. Now overall trend, regressions and security score print their
+  analysis, and top remediators starts the analysis of `jmo trends developers`;
+  compare lists a scan without a branch as `unknown` and compares the two scans
+  chosen; and the exports write `<results>/summaries/trend_report.html` and
+  `trend_report.json`.
+  `--analyze-trends` no longer waits for Enter, so with stdin closed it no longer
+  skips an export asked for beside it. The remediation velocity entry is gone, since
+  `jmo trends` has no velocity command: the menu is renumbered (Back is now 8), and
+  the offer after a scan and the metrics explanation no longer mention velocity.
 - **A short scan id gives the real diff, and one that matches several scans is
   refused.** `jmo history list` prints the first eight characters of each scan id.
   Given such a short id, `jmo history diff`, `jmo trends compare` and

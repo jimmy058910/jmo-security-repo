@@ -117,7 +117,8 @@ class TestCompareArgs:
         """Test CompareArgs default values."""
         args = CompareArgs()
         assert args.db == ""
-        assert args.scan_ids == []
+        assert args.scan_id_1 == ""
+        assert args.scan_id_2 == ""
         assert args.format == "terminal"
         assert args.output is None
 
@@ -125,16 +126,18 @@ class TestCompareArgs:
         """Test CompareArgs with custom values."""
         args = CompareArgs(
             db="/db/path",
-            scan_ids=["scan-a", "scan-b"],
+            scan_id_1="scan-a",
+            scan_id_2="scan-b",
             format="md",
             output="compare.md",
         )
-        assert args.scan_ids == ["scan-a", "scan-b"]
+        assert args.scan_id_1 == "scan-a"
+        assert args.scan_id_2 == "scan-b"
         assert args.format == "md"
 
     def test_field_count(self):
         """Test CompareArgs has expected number of fields."""
-        assert len(fields(CompareArgs)) == 4
+        assert len(fields(CompareArgs)) == 5
 
 
 # ========== Category 3: offer_trend_analysis_after_scan() ==========
@@ -250,20 +253,10 @@ class TestOfferTrendAnalysis:
 class TestRunTrendCommandInteractive:
     """Tests for _run_trend_command_interactive().
 
-    Note: The function lazily imports 5 functions from scripts.cli.trend_commands.
-    cmd_trends_velocity doesn't exist yet, so the import always fails unless we
-    mock it with create=True. Tests that need the import to succeed use
-    _patch_missing_velocity(); tests for the ImportError path skip it.
+    Note: The function lazily imports 4 functions from scripts.cli.trend_commands,
+    all of which exist. test_import_error removes one of them to reach the
+    ImportError path.
     """
-
-    @staticmethod
-    def _patch_missing_velocity():
-        """Patch the missing cmd_trends_velocity so the lazy import succeeds."""
-        return patch(
-            "scripts.cli.trend_commands.cmd_trends_velocity",
-            create=True,
-            return_value=0,
-        )
 
     def test_analyze_command(self, tmp_path: Path):
         """Test dispatches 'analyze' to cmd_trends_analyze."""
@@ -272,7 +265,6 @@ class TestRunTrendCommandInteractive:
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
                 return_value=_stub_colorize,
             ),
-            self._patch_missing_velocity(),
             patch(
                 "scripts.cli.trend_commands.cmd_trends_analyze", return_value=0
             ) as mock_cmd,
@@ -288,18 +280,18 @@ class TestRunTrendCommandInteractive:
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
                 return_value=_stub_colorize,
             ),
-            self._patch_missing_velocity(),
             patch("builtins.input", return_value=""),
         ):
             # Should not raise; function prints error for unknown commands
             _run_trend_command_interactive(tmp_path, "unknown_cmd")
 
-    def test_import_error(self, tmp_path: Path):
+    def test_import_error(self, tmp_path: Path, monkeypatch, capsys):
         """Test handles missing trend dependencies gracefully.
 
-        cmd_trends_velocity doesn't exist, so the import naturally fails
+        One of the imported names is removed, so the import fails on purpose
         and the except ImportError branch executes.
         """
+        monkeypatch.delattr("scripts.cli.trend_commands.cmd_trends_score")
         with (
             patch(
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
@@ -309,6 +301,7 @@ class TestRunTrendCommandInteractive:
         ):
             # Should not raise — ImportError is caught internally
             _run_trend_command_interactive(tmp_path, "analyze")
+        assert "not available" in capsys.readouterr().out
 
     def test_generic_exception(self, tmp_path: Path):
         """Test handles generic exceptions."""
@@ -317,7 +310,6 @@ class TestRunTrendCommandInteractive:
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
                 return_value=_stub_colorize,
             ),
-            self._patch_missing_velocity(),
             patch(
                 "scripts.cli.trend_commands.cmd_trends_analyze",
                 side_effect=RuntimeError("db error"),
@@ -333,7 +325,6 @@ class TestRunTrendCommandInteractive:
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
                 return_value=_stub_colorize,
             ),
-            self._patch_missing_velocity(),
             patch("scripts.cli.trend_commands.cmd_trends_analyze", return_value=1),
             patch("builtins.input", return_value=""),
         ):
@@ -431,7 +422,8 @@ class TestCompareScansInteractive:
                     _compare_scans_interactive(tmp_path)
                     mock_compare.assert_called_once()
                     args = mock_compare.call_args[0][0]
-                    assert args.scan_ids == ["scan-aaa", "scan-bbb"]
+                    assert args.scan_id_1 == "scan-aaa"
+                    assert args.scan_id_2 == "scan-bbb"
 
         out = capsys.readouterr().out
         assert "Branch" in out
@@ -579,14 +571,14 @@ class TestExploreTrendsInteractive:
     """Tests for explore_trends_interactive() menu loop."""
 
     def test_back_option_exits(self, tmp_path: Path):
-        """Test option 9 (Back) exits the loop."""
+        """Test option 8 (Back) exits the loop."""
         with (
             patch(
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
                 return_value=_stub_colorize,
             ),
             patch(
-                "scripts.cli.wizard_flows.trend_flow.prompt_choice", return_value="9"
+                "scripts.cli.wizard_flows.trend_flow.prompt_choice", return_value="8"
             ),
         ):
             explore_trends_interactive(tmp_path)
@@ -600,7 +592,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["1", "9"],
+                side_effect=["1", "8"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"
@@ -610,7 +602,7 @@ class TestExploreTrendsInteractive:
             mock_run.assert_called_once_with(tmp_path, "analyze", last_n=30)
 
     def test_dispatches_compare(self, tmp_path: Path):
-        """Test option 6 dispatches to _compare_scans_interactive."""
+        """Test option 5 dispatches to _compare_scans_interactive."""
         with (
             patch(
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
@@ -618,7 +610,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["6", "9"],
+                side_effect=["5", "8"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._compare_scans_interactive"
@@ -628,7 +620,7 @@ class TestExploreTrendsInteractive:
             mock_compare.assert_called_once_with(tmp_path)
 
     def test_dispatches_export(self, tmp_path: Path):
-        """Test option 7 dispatches to _export_trends_interactive."""
+        """Test option 6 dispatches to _export_trends_interactive."""
         with (
             patch(
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
@@ -636,7 +628,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["7", "9"],
+                side_effect=["6", "8"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._export_trends_interactive"
@@ -646,7 +638,7 @@ class TestExploreTrendsInteractive:
             mock_export.assert_called_once()
 
     def test_dispatches_explain(self, tmp_path: Path):
-        """Test option 8 dispatches to _explain_metrics_interactive."""
+        """Test option 7 dispatches to _explain_metrics_interactive."""
         with (
             patch(
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
@@ -654,7 +646,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["8", "9"],
+                side_effect=["7", "8"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._explain_metrics_interactive"
@@ -672,7 +664,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["2", "9"],
+                side_effect=["2", "8"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"
@@ -681,26 +673,8 @@ class TestExploreTrendsInteractive:
             explore_trends_interactive(tmp_path)
             mock_run.assert_called_once_with(tmp_path, "regressions", last_n=30)
 
-    def test_dispatches_velocity(self, tmp_path: Path):
-        """Test option 3 dispatches to _run_trend_command_interactive with 'velocity'."""
-        with (
-            patch(
-                "scripts.cli.wizard_flows.trend_flow._get_colorize",
-                return_value=_stub_colorize,
-            ),
-            patch(
-                "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["3", "9"],
-            ),
-            patch(
-                "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"
-            ) as mock_run,
-        ):
-            explore_trends_interactive(tmp_path)
-            mock_run.assert_called_once_with(tmp_path, "velocity", last_n=30)
-
     def test_dispatches_developers(self, tmp_path: Path):
-        """Test option 4 dispatches to _run_trend_command_interactive with 'developers'."""
+        """Test option 3 dispatches to _run_trend_command_interactive with 'developers'."""
         with (
             patch(
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
@@ -708,7 +682,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["4", "9"],
+                side_effect=["3", "8"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"
@@ -718,7 +692,7 @@ class TestExploreTrendsInteractive:
             mock_run.assert_called_once_with(tmp_path, "developers", last_n=30)
 
     def test_dispatches_score(self, tmp_path: Path):
-        """Test option 5 dispatches to _run_trend_command_interactive with 'score'."""
+        """Test option 4 dispatches to _run_trend_command_interactive with 'score'."""
         with (
             patch(
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
@@ -726,7 +700,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["5", "9"],
+                side_effect=["4", "8"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"
@@ -744,7 +718,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["1", "3", "9"],
+                side_effect=["1", "3", "8"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"

@@ -109,17 +109,19 @@ class CompareArgs:
 
     Attributes:
         db: Path to SQLite history database.
-        scan_ids: List of two scan IDs to compare [baseline_id, current_id].
+        scan_id_1: The baseline scan's ID.
+        scan_id_2: The current scan's ID.
         format: Output format ('terminal', 'json', 'md', 'html').
         output: Output file path (None = stdout).
 
     Example:
         >>> args = CompareArgs(
         ...     db="/path/to/history.db",
-        ...     scan_ids=["baseline_abc123", "current_def456"],
-        ...     format="md"
+        ...     scan_id_1="baseline_abc123",
+        ...     scan_id_2="current_def456",
         ... )
-        >>> # Generates: jmo history compare baseline_abc123 current_def456 --format md
+        >>> # cmd_trends_compare(args) then compares them, as
+        >>> # `jmo trends compare baseline_abc123 current_def456` does
 
     See Also:
         - jmo history compare: Historical scan comparison
@@ -131,7 +133,8 @@ class CompareArgs:
     """
 
     db: str = ""
-    scan_ids: list[str] = field(default_factory=list)
+    scan_id_1: str = ""
+    scan_id_2: str = ""
     format: str = "terminal"
     output: str | None = None
 
@@ -173,7 +176,6 @@ def offer_trend_analysis_after_scan(results_dir: str) -> None:
         print("Would you like to explore security trends?")
         safe_print("  • View overall security trend")
         safe_print("  • Identify regressions")
-        safe_print("  • Track remediation velocity")
         safe_print("  • See top remediators")
 
         if prompt_yes_no("\nExplore trends now?", default=False):
@@ -187,16 +189,15 @@ def offer_trend_analysis_after_scan(results_dir: str) -> None:
 def explore_trends_interactive(db_path: Path, results_dir: str = "results") -> None:
     """Interactive menu for exploring trend analysis.
 
-    9-option menu with:
+    8-option menu with:
     1. Overall security trend
     2. Regressions
-    3. Remediation velocity
-    4. Top remediators
-    5. Security score history
-    6. Compare two scans
-    7. Export report
-    8. Explain metrics
-    9. Back to main menu
+    3. Top remediators
+    4. Security score history
+    5. Compare two scans
+    6. Export report
+    7. Explain metrics
+    8. Back to main menu
 
     Args:
         db_path: Path to SQLite history database
@@ -211,31 +212,29 @@ def explore_trends_interactive(db_path: Path, results_dir: str = "results") -> N
 
         print("\n  [1] Overall security trend (last 30 days)")
         print("  [2] Show regressions (new CRITICAL/HIGH findings)")
-        print("  [3] Remediation velocity (fixes per day)")
-        print("  [4] Top remediators (developer rankings)")
-        print("  [5] Security score history (0-100 scale)")
-        print("  [6] Compare two specific scans")
-        print("  [7] Export trend report (HTML/JSON)")
-        print("  [8] Explain metrics (help)")
-        print("  [9] Back to main menu")
+        print("  [3] Top remediators (developer rankings)")
+        print("  [4] Security score history (0-100 scale)")
+        print("  [5] Compare two specific scans")
+        print("  [6] Export trend report (HTML/JSON)")
+        print("  [7] Explain metrics (help)")
+        print("  [8] Back to main menu")
 
         choice = prompt_choice(
             "\nSelect option:",
             [
                 ("1", "Overall trend"),
                 ("2", "Regressions"),
-                ("3", "Remediation velocity"),
-                ("4", "Top remediators"),
-                ("5", "Security score"),
-                ("6", "Compare scans"),
-                ("7", "Export report"),
-                ("8", "Explain metrics"),
-                ("9", "Back"),
+                ("3", "Top remediators"),
+                ("4", "Security score"),
+                ("5", "Compare scans"),
+                ("6", "Export report"),
+                ("7", "Explain metrics"),
+                ("8", "Back"),
             ],
             default="1",
         )
 
-        if choice == "9":
+        if choice == "8":
             print(colorize("\nReturning to main menu...", "yellow"))
             break
 
@@ -244,38 +243,38 @@ def explore_trends_interactive(db_path: Path, results_dir: str = "results") -> N
         elif choice == "2":
             _run_trend_command_interactive(db_path, "regressions", last_n=30)
         elif choice == "3":
-            _run_trend_command_interactive(db_path, "velocity", last_n=30)
-        elif choice == "4":
             _run_trend_command_interactive(db_path, "developers", last_n=30)
-        elif choice == "5":
+        elif choice == "4":
             _run_trend_command_interactive(db_path, "score", last_n=30)
-        elif choice == "6":
+        elif choice == "5":
             _compare_scans_interactive(db_path)
-        elif choice == "7":
+        elif choice == "6":
             _export_trends_interactive(db_path, results_dir)
-        elif choice == "8":
+        elif choice == "7":
             _explain_metrics_interactive()
 
 
 def _run_trend_command_interactive(
-    db_path: Path, command: str, last_n: int = 30
+    db_path: Path, command: str, last_n: int = 30, *, pause: bool = True
 ) -> None:
     """Execute a trend analysis command interactively.
 
     Args:
         db_path: Path to SQLite history database
-        command: Trend command (analyze/regressions/velocity/developers/score)
+        command: Trend command (analyze/regressions/developers/score)
         last_n: Number of days to analyze
+        pause: Wait for Enter before returning. `--analyze-trends` passes
+            False: nothing may wait there, and with stdin closed the
+            `EOFError` used to skip the exports that follow it.
     """
     colorize = _get_colorize()
 
     try:
-        from scripts.cli.trend_commands import (  # type: ignore[attr-defined]  # Dynamic import for optional trend analysis
+        from scripts.cli.trend_commands import (
             cmd_trends_analyze,
             cmd_trends_developers,
             cmd_trends_regressions,
             cmd_trends_score,
-            cmd_trends_velocity,
         )
 
         # Build args using dataclass
@@ -294,7 +293,6 @@ def _run_trend_command_interactive(
         command_map = {
             "analyze": cmd_trends_analyze,
             "regressions": cmd_trends_regressions,
-            "velocity": cmd_trends_velocity,
             "developers": cmd_trends_developers,
             "score": cmd_trends_score,
         }
@@ -313,7 +311,8 @@ def _run_trend_command_interactive(
             )
 
         # Pause for user to read output
-        input(colorize("\nPress Enter to continue...", "blue"))
+        if pause:
+            input(colorize("\nPress Enter to continue...", "blue"))
 
     except ImportError:
         safe_print(
@@ -321,11 +320,13 @@ def _run_trend_command_interactive(
                 "\n⚠ Trend analysis not available (missing dependencies)", "yellow"
             )
         )
-        input(colorize("\nPress Enter to continue...", "blue"))
+        if pause:
+            input(colorize("\nPress Enter to continue...", "blue"))
     except Exception as e:
         safe_print(colorize(f"\n✗ Error: {e}", "red"))
         logger.error(f"Trend command failed: {e}", exc_info=True)
-        input(colorize("\nPress Enter to continue...", "blue"))
+        if pause:
+            input(colorize("\nPress Enter to continue...", "blue"))
 
 
 def _compare_scans_interactive(db_path: Path) -> None:
@@ -359,7 +360,8 @@ def _compare_scans_interactive(db_path: Path) -> None:
         for i, scan in enumerate(scans, 1):
             scan_id = scan.get("id", "")[:8]
             timestamp = scan.get("timestamp_iso", "unknown")[:19]
-            branch = scan.get("branch", "unknown")[:14]
+            # A scan whose branch was not recorded has the key, set to None
+            branch = (scan.get("branch") or "unknown")[:14]
             total = scan.get("total_findings", 0)
 
             print(f"{i:<4} {scan_id:<10} {timestamp:<20} {branch:<15} {total:<10}")
@@ -399,7 +401,8 @@ def _compare_scans_interactive(db_path: Path) -> None:
         # Build args using dataclass
         args = CompareArgs(
             db=str(db_path),
-            scan_ids=[baseline_id, current_id],
+            scan_id_1=baseline_id,
+            scan_id_2=current_id,
             format="terminal",
             output=None,
         )
@@ -475,8 +478,8 @@ def _export_trends_interactive(db_path: Path, results_dir: str) -> None:
         # Generate report
         print(colorize("\n=== Generating Trend Report ===\n", "bold"))
 
-        analyzer = TrendAnalyzer(db_path)
-        report = analyzer.analyze_trends(last_n=last_n)
+        with TrendAnalyzer(db_path) as analyzer:
+            report = analyzer.analyze_trends(last_n=last_n)
 
         if format_choice == "html":
             output_file = Path(results_dir) / "summaries" / "trend_report.html"
@@ -535,29 +538,23 @@ def _explain_metrics_interactive() -> None:
    • Indicates code changes introducing vulnerabilities
    • Requires immediate action
 
-3. REMEDIATION VELOCITY
-   • Measures fixes per day (average)
-   • Higher velocity = faster security improvements
-   • Tracks team productivity
-
-4. TOP REMEDIATORS
+3. TOP REMEDIATORS
    • Developers who fixed most security issues
    • Based on git blame analysis
    • Shows focus areas and tool expertise
 
-5. SECURITY SCORE
+4. SECURITY SCORE
    • 0-100 scale: 100 = no findings, 0 = critical issues
    • Tracks progress over time
    • Weighted by severity (CRITICAL > HIGH > MEDIUM > LOW)
 
-6. COMPARISON
+5. COMPARISON
    • Detailed diff between two scans
    • Shows new, resolved, modified findings
    • Identifies root causes of changes
 
 Examples:
   • Trend: "Downward" = findings decreasing (good!)
-  • Velocity: "3.2 fixes/day" = team resolving ~3 issues daily
   • Score: "85/100" = mostly clean, some medium issues
 
 For more details, see: docs/USER_GUIDE.md#trend-analysis

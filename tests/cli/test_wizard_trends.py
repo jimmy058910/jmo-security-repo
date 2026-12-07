@@ -238,8 +238,8 @@ def test_explore_trends_menu_exit_immediately(tmp_path, mock_db):
     """Test exploring trends menu and immediately exiting."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "9" (Back)
-    with mock.patch("builtins.input", return_value="9"):
+    # Mock user selecting "8" (Back)
+    with mock.patch("builtins.input", return_value="8"):
         explore_trends_interactive(mock_db, "results")
 
 
@@ -247,8 +247,8 @@ def test_explore_trends_menu_option_1(tmp_path, mock_db, capsys):
     """Test menu option 1: Overall security trend."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "1" then "9" (exit)
-    inputs_with_enter = ["1", "", "9"]  # Add empty string for Enter press
+    # Mock user selecting "1" then "8" (exit)
+    inputs_with_enter = ["1", "", "8"]  # Add empty string for Enter press
 
     with mock.patch("builtins.input", side_effect=inputs_with_enter):
         # Mock the _run_trend_command_interactive function
@@ -265,9 +265,9 @@ def test_explore_trends_menu_option_2_regressions(tmp_path, mock_db):
     """Test menu option 2: Show regressions."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "2" (regressions) then "9" (exit)
+    # Mock user selecting "2" (regressions) then "8" (exit)
     # Note: The mock replaces the command function, so no "Enter to continue" needed
-    inputs_with_enter = ["2", "9"]
+    inputs_with_enter = ["2", "8"]
 
     with (
         mock.patch("builtins.input", side_effect=inputs_with_enter),
@@ -281,31 +281,12 @@ def test_explore_trends_menu_option_2_regressions(tmp_path, mock_db):
         assert mock_run.call_args_list[0][0][1] == "regressions"
 
 
-def test_explore_trends_menu_option_3_velocity(tmp_path, mock_db):
-    """Test menu option 3: Remediation velocity."""
+def test_explore_trends_menu_option_3_developers(tmp_path, mock_db):
+    """Test menu option 3: Top remediators (developers)."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "3" (velocity) then "9" (exit)
-    inputs_with_enter = ["3", "9"]
-
-    with (
-        mock.patch("builtins.input", side_effect=inputs_with_enter),
-        mock.patch(
-            "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"
-        ) as mock_run,
-    ):
-        explore_trends_interactive(mock_db, "results")
-        # Verify it was called with "velocity" command (check first call)
-        assert mock_run.called
-        assert mock_run.call_args_list[0][0][1] == "velocity"
-
-
-def test_explore_trends_menu_option_4_developers(tmp_path, mock_db):
-    """Test menu option 4: Top remediators (developers)."""
-    from scripts.cli.wizard import explore_trends_interactive
-
-    # Mock user selecting "4" (developers) then "9" (exit)
-    inputs_with_enter = ["4", "9"]
+    # Mock user selecting "3" (developers) then "8" (exit)
+    inputs_with_enter = ["3", "8"]
 
     with (
         mock.patch("builtins.input", side_effect=inputs_with_enter),
@@ -319,12 +300,12 @@ def test_explore_trends_menu_option_4_developers(tmp_path, mock_db):
         assert mock_run.call_args_list[0][0][1] == "developers"
 
 
-def test_explore_trends_menu_option_5_score(tmp_path, mock_db):
-    """Test menu option 5: Security score history."""
+def test_explore_trends_menu_option_4_score(tmp_path, mock_db):
+    """Test menu option 4: Security score history."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "5" (score) then "9" (exit)
-    inputs_with_enter = ["5", "9"]
+    # Mock user selecting "4" (score) then "8" (exit)
+    inputs_with_enter = ["4", "8"]
 
     with (
         mock.patch("builtins.input", side_effect=inputs_with_enter),
@@ -338,12 +319,12 @@ def test_explore_trends_menu_option_5_score(tmp_path, mock_db):
         assert mock_run.call_args_list[0][0][1] == "score"
 
 
-def test_explore_trends_menu_option_6_compare(tmp_path, mock_db):
-    """Test menu option 6: Compare two scans."""
+def test_explore_trends_menu_option_5_compare(tmp_path, mock_db):
+    """Test menu option 5: Compare two scans."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "6" (compare) then "9" (exit)
-    inputs_with_enter = ["6", "9"]
+    # Mock user selecting "5" (compare) then "8" (exit)
+    inputs_with_enter = ["5", "8"]
 
     with (
         mock.patch("builtins.input", side_effect=inputs_with_enter),
@@ -356,12 +337,12 @@ def test_explore_trends_menu_option_6_compare(tmp_path, mock_db):
         assert mock_compare.called
 
 
-def test_explore_trends_menu_option_7_export(tmp_path, mock_db):
-    """Test menu option 7: Export trend report."""
+def test_explore_trends_menu_option_6_export(tmp_path, mock_db):
+    """Test menu option 6: Export trend report."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "7" (export) then "9" (exit)
-    inputs_with_enter = ["7", "9"]
+    # Mock user selecting "6" (export) then "8" (exit)
+    inputs_with_enter = ["6", "8"]
 
     with (
         mock.patch("builtins.input", side_effect=inputs_with_enter),
@@ -374,12 +355,12 @@ def test_explore_trends_menu_option_7_export(tmp_path, mock_db):
         assert mock_export.called
 
 
-def test_explore_trends_menu_option_8(tmp_path, mock_db, capsys):
-    """Test menu option 8: Explain metrics."""
+def test_explore_trends_menu_option_7(tmp_path, mock_db, capsys):
+    """Test menu option 7: Explain metrics."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "8" then "9" (exit)
-    inputs = ["8", "", "9"]  # Enter to continue after explanation
+    # Mock user selecting "7" then "8" (exit)
+    inputs = ["7", "", "8"]  # Enter to continue after explanation
 
     with mock.patch("builtins.input", side_effect=inputs):
         explore_trends_interactive(mock_db, "results")
@@ -787,7 +768,6 @@ def test_explain_metrics(capsys):
     captured = capsys.readouterr()
     assert "OVERALL SECURITY TREND" in captured.out
     assert "REGRESSIONS" in captured.out
-    assert "REMEDIATION VELOCITY" in captured.out
     assert "TOP REMEDIATORS" in captured.out
     assert "SECURITY SCORE" in captured.out
     assert "Mann-Kendall" in captured.out

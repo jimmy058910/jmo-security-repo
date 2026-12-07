@@ -1219,8 +1219,10 @@ def run_wizard(
                                 print(
                                     _colorize("\n📊 Running trend analysis...", "blue")
                                 )
+                                # No pause: with stdin closed it would raise
+                                # EOFError and skip the exports below
                                 _run_trend_command_interactive(
-                                    history_db_path, "analyze", last_n=30
+                                    history_db_path, "analyze", last_n=30, pause=False
                                 )
 
                             if export_trends_html or export_trends_json:
@@ -1233,8 +1235,8 @@ def run_wizard(
                                 )
                                 from scripts.core.trend_analyzer import TrendAnalyzer
 
-                                analyzer = TrendAnalyzer(history_db_path)
-                                report = analyzer.analyze_trends(last_n=30)
+                                with TrendAnalyzer(history_db_path) as analyzer:
+                                    report = analyzer.analyze_trends(last_n=30)
 
                                 if export_trends_html:
                                     output_file = (
