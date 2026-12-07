@@ -1,4 +1,4 @@
-# The user guides as dev had them at a020080b, for the J16 rows that check their
+# The user guides as dev had them at 68a839d0, for the J16 rows that check their
 # reach (jmo_gate/documented.py). For each guide: its jmo commands, its syntax
 # summaries, how many of its commands were wrong in some way, and the issues
 # that had commands in it. When the guides change on dev, write this again from
@@ -47,9 +47,9 @@ red = 3
 issues = ["1050", "1810"]
 
 [guide."docs/HISTORY_GUIDE.md"]
-commands = 53
+commands = 51
 summaries = 10
-red = 29
+red = 27
 issues = ["1795", "1810"]
 
 [guide."docs/KNOWN_LIMITATIONS.md"]
@@ -59,7 +59,7 @@ red = 0
 issues = ["1810"]
 
 [guide."docs/MANUAL_INSTALLATION.md"]
-commands = 25
+commands = 26
 summaries = 0
 red = 0
 issues = ["1810"]
@@ -211,7 +211,7 @@ issues = ["1638"]
 [guide."docs/examples/custom-policy-examples.md"]
 commands = 11
 summaries = 0
-red = 4
+red = 0
 issues = ["1790"]
 
 [guide."docs/examples/diff-workflows.md"]
@@ -257,13 +257,13 @@ red = 0
 issues = []
 
 [guide."docs/integrations/CLAUDE_CODE.md"]
-commands = 15
+commands = 14
 summaries = 0
 red = 1
 issues = ["1810"]
 
 [guide."docs/integrations/GITHUB_COPILOT.md"]
-commands = 13
+commands = 12
 summaries = 0
 red = 1
 issues = ["1810"]
