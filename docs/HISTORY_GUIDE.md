@@ -210,18 +210,9 @@ jmo scan --repo ./myapp --store-history --encrypt-findings
 - Metadata (severity, rule_id, file paths, timestamps) and the message and remediation columns remain **unencrypted** for querying
 - Encryption uses **Fernet symmetric encryption** (AES-128-CBC with HMAC authentication)
 
-**Decryption on retrieval:**
+**No decryption on retrieval:**
 
-```bash
-# Export JMO_ENCRYPTION_KEY in your shell
-export JMO_ENCRYPTION_KEY="your-key-here"
-
-# Findings are automatically decrypted when queried
-jmo history query --severity CRITICAL
-
-# JSON export also decrypts findings
-jmo history export scan-report.json --scan-id abc123 --include-findings
-```
+Even with `JMO_ENCRYPTION_KEY` set, wherever `jmo history export`, `jmo history show` or `jmo history query` puts a `raw_finding` in its output, it is still encrypted, as it was stored. The other columns, such as a finding's severity, rule, file path, message and remediation and a scan's time, are not encrypted, so these commands show them as they do without `--encrypt-findings`. No `jmo` command in this release decrypts a stored finding.
 
 **When to use `--encrypt-findings`:**
 
@@ -231,6 +222,7 @@ jmo history export scan-report.json --scan-id abc123 --include-findings
 
 **When to skip `--encrypt-findings`:**
 
+- You want to read `raw_finding` back through `jmo`: no `jmo` command decrypts it
 - Single-user local databases (file permissions sufficient)
 - Performance-critical environments (encryption adds ~10-20ms overhead)
 - Key management complexity outweighs benefits

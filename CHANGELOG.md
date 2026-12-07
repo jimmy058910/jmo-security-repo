@@ -680,6 +680,13 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The history guide no longer says that the history commands decrypt findings
+  (#1800).** `docs/HISTORY_GUIDE.md` said that findings stored with
+  `--encrypt-findings` are decrypted when queried and when exported as JSON. They are
+  not: even with `JMO_ENCRYPTION_KEY` set, wherever `jmo history export`,
+  `jmo history show` or `jmo history query` puts a `raw_finding` in its output, it is
+  still encrypted, as it was stored, and no `jmo` command decrypts it. The guide now
+  says so. The two commands it showed for this, which `jmo` rejected, are gone.
 - **The `policy.opa` settings in `jmo.yml` change what JMo does, or are refused
   (#1791).** The `jmo.yml` that JMo shipped set `binary`, `version` and `timeout` under
   `policy.opa:`. The loader kept all three and checked only that `timeout` was a
