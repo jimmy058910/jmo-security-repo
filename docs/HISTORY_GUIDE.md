@@ -58,10 +58,13 @@ jmo scan --repo ./myapp --store-history --history-db ./scans.db
 # Run scan first
 jmo scan --repo ./myapp --results-dir ./results
 
-# Store results manually
+# Store results by hand: for results that a scan did not store (a run with
+# --no-store-history, or results from elsewhere). A plain scan already stores its
+# own run, so storing ./results again in the same database adds a second copy
+# under a new id
 jmo history store --results-dir ./results
 
-# Specify database path
+# Or store them in a database of your choice
 jmo history store --results-dir ./results --history-db ./scans.db
 ```
 
@@ -187,21 +190,22 @@ export JMO_ENCRYPTION_KEY=$(python3 -c "from cryptography.fernet import Fernet; 
 # 2. Run scan with encryption enabled
 jmo scan --repo ./myapp --store-history --encrypt-findings
 
-# 3. Key is persisted in environment or CI secrets
-echo $JMO_ENCRYPTION_KEY  # Save this securely!
+# 3. To keep a key, see "Generating encryption keys" below
 ```
 
 **Key Requirements:**
 
-- **Environment variable:** `JMO_ENCRYPTION_KEY` must be set
-- **Key format:** Base64-encoded, minimum 32 bytes
-- **Key derivation:** SHA-256 hashing ensures proper Fernet key length
+- **Environment variable:** `JMO_ENCRYPTION_KEY` must be set to a non-empty value
+- **The `cryptography` package:** it must be importable in the Python environment that `jmo` runs in. A plain install of `jmo-security` does not include it, so install the `cryptography` package into that same environment. Without it, `--encrypt-findings` is always refused, with or without a key, and the refusal names the package
+- **Key format:** any non-empty string. The program checks neither its length nor its format, so use a generated random key
+- **Key derivation:** the Fernet key is derived from the SHA-256 hash of the value, so a value of any length gives a key of the right length
 
 **Error if key missing:**
 
+When `JMO_ENCRYPTION_KEY` is not set, a `jmo scan` with `--encrypt-findings` stops before it scans anything and exits 2. Its log line (JSON) says "--encrypt-findings cannot encrypt the findings: JMO_ENCRYPTION_KEY is not set. Nothing was scanned." Without the `cryptography` package, the message names the package too.
+
 ```bash
 jmo scan --repo ./myapp --store-history --encrypt-findings
-# ERROR: JMO_ENCRYPTION_KEY environment variable not set. Required for --encrypt-findings.
 ```
 
 **What gets encrypted:**
@@ -256,13 +260,11 @@ ls -la .jmo/history.db
 
 File permissions are enforced automatically and cannot be disabled. If you need to share the database, use proper access controls:
 
-```bash
-# BAD: Weakening permissions
-chmod 644 .jmo/history.db  # Will be reset to 0o600 on next connection
+To share results, share a copy of an export, not the database: a JSON export holds each finding's `raw_finding`, the scanner's own record, which can include a secret, so read the export and take out what must not leave before you share it; the example below assumes a folder that only you can read.
 
-# GOOD: Export data for sharing
-jmo history export shared-report.json --include-findings
-chmod 644 shared-report.json  # Share the export, not the database
+```bash
+# Export one scan, named by its full id: share a copy you have read, not the database
+jmo history export --scan-id 5f0c2a9e-3b71-4d8a-9c2e-7a1b6d4e8f03 > export.json
 ```
 
 ### Defense-in-Depth Strategy
@@ -305,36 +307,28 @@ ls -la .jmo/history.db
 
 | Variable | Purpose | Default | Required For |
 |----------|---------|---------|--------------|
-| `JMO_ENCRYPTION_KEY` | Fernet encryption key (base64) | Not set | `--encrypt-findings` |
+| `JMO_ENCRYPTION_KEY` | Encryption key: any non-empty value, from which the Fernet key is derived with SHA-256 | Not set | `--encrypt-findings` |
 
 **Generating encryption keys:**
 
+The program accepts any non-empty value and checks neither its length nor its format, so use a generated random key, such as the 32 random bytes below. Keep the key you use in a password manager or in your CI system's secret store, and set the variable from there, as the `read` line does: not on a command line, which the shell history keeps, and not in a shell start file such as `~/.bashrc`.
+
 ```bash
-# Python (cryptography library)
-python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# A random key for this shell
+export JMO_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 
-# OpenSSL (alternative)
-openssl rand -base64 32
-
-# Store in shell profile for persistence
-echo "export JMO_ENCRYPTION_KEY='your-key-here'" >> ~/.bashrc
-source ~/.bashrc
+# A key you keep in a password manager: paste it and press Enter
+IFS= read -rs JMO_ENCRYPTION_KEY && export JMO_ENCRYPTION_KEY
 ```
 
 ### CLI Integration Summary
 
-**All security flags work with `jmo scan` and `jmo history store`:**
+**The security flags are options of `jmo scan`.** `jmo history store` has none of them, so a scan stored by hand with `jmo history store` keeps its raw findings unencrypted.
 
 ```bash
 # jmo scan (integrated)
 jmo scan --repo ./myapp \
   --store-history \
-  --collect-metadata \
-  --encrypt-findings \
-  --no-store-raw-findings
-
-# jmo history store (manual)
-jmo history store --results-dir ./results \
   --collect-metadata \
   --encrypt-findings \
   --no-store-raw-findings
@@ -383,7 +377,7 @@ jmo history list [OPTIONS]
 **Options:**
 
 - `--branch NAME` - Filter by Git branch
-- `--since TIMESTAMP` - Filter by timestamp (Unix epoch or ISO 8601 format)
+- `--since DELTA` - Only scans at most this old: `<N>d` (days), `<N>h` (hours), `<N>m` (minutes) or `<N>s` (seconds); a bare number is days
 - `--limit N` - Limit results (default: 50)
 - `--json` - Output as JSON instead of table
 - `--history-db PATH` - Database path (default: `.jmo/history.db`)
@@ -400,8 +394,8 @@ jmo history list --branch main
 # List last 10 scans in JSON format
 jmo history list --limit 10 --json
 
-# List scans since yesterday (Unix timestamp)
-jmo history list --since 1730592000
+# List scans from the last 24 hours
+jmo history list --since 1d
 ```
 
 **Sample Output:**
@@ -516,14 +510,14 @@ jmo history diff SCAN_ID_1 SCAN_ID_2 [OPTIONS]
 **Example:**
 
 ```bash
-# List available scans
-jmo history list
+# List available scans with their full ids
+jmo history list --json
 
-# Compare two scans
-jmo history diff abc123 def456
+# Compare two scans; both ids are given in full, as history list --json prints them
+jmo history diff 5f0c2a9e-3b71-4d8a-9c2e-7a1b6d4e8f03 b8e41d73-6c2f-4a95-8e07-2d9c3f5a1b64
 
 # Output:
-#  Diff: abc123... → def456...
+#  Diff: 5f0c2a9e... → b8e41d73...
 #
 #  New findings:       12
 #  Resolved findings:  5
@@ -539,7 +533,7 @@ or to filter by severity or change type, take the JSON and process it:
 
 ```bash
 # Every new CRITICAL/HIGH finding
-jmo history diff abc123 def456 --json \
+jmo history diff 5f0c2a9e-3b71-4d8a-9c2e-7a1b6d4e8f03 b8e41d73-6c2f-4a95-8e07-2d9c3f5a1b64 --json \
   | python -c "import json,sys; d=json.load(sys.stdin); \
       print('\n'.join(f\"{f['severity']:8} {f['rule_id']:30} {f['path']}\" \
       for f in d['new'] if f['severity'] in ('CRITICAL','HIGH')))"
@@ -555,36 +549,38 @@ findings.
 
 ### `jmo history query`
 
-**Query findings across stored scans.**
+**Query stored scans and findings with one SQL `SELECT`.**
 
 ```bash
-jmo history query [OPTIONS]
+jmo history query QUERY [OPTIONS]
 ```
+
+**Arguments:**
+
+- `QUERY` - One SQL statement that reads, such as a `SELECT`. The database is opened read-only: a statement that would change it, or one that returns no result set, exits 1
 
 **Options:**
 
-- `--scan-id ID` - Filter by specific scan (full or partial UUID)
-- `--severity LEVEL` - Filter by severity (CRITICAL/HIGH/MEDIUM/LOW/INFO)
-- `--rule-id ID` - Filter by rule ID (e.g., CVE-2024-1234, CWE-79)
-- `--path PATTERN` - Filter by file path pattern (supports wildcards)
-- `--limit N` - Limit results (default: 100)
-- `--json` - Output as JSON
+- `--format FORMAT` - `table` (default), `json` (a list of rows) or `csv`
 - `--history-db PATH` - Database path (default: `.jmo/history.db`)
+
+Findings are in the `findings` table, with columns such as `scan_id`, `severity` (upper case), `rule_id`, `path`, `start_line`, `tool`, `title` and `message`. Scans are in the `scans` table, with `id`, `timestamp`, `branch`, `tag` and the severity counts. Each row of `findings` belongs to one scan through `scan_id`, and a stored scan can have none. The first example limits the query to the scan with the greatest `timestamp`, whatever its branch or target; to query a particular scan, name its full id.
 
 **Example:**
 
 ```bash
-# All critical findings
-jmo history query --severity CRITICAL
+# Critical findings of the scan with the greatest timestamp; within one second,
+# rowid breaks the tie. Where it matters which scan is meant, name the scan by its id
+jmo history query "SELECT rule_id, path, start_line FROM findings WHERE severity = 'CRITICAL' AND scan_id = (SELECT id FROM scans ORDER BY timestamp DESC, rowid DESC LIMIT 1)"
 
-# Findings in specific file
-jmo history query --path "src/auth/*.py"
+# Findings in specific files, in every stored scan
+jmo history query "SELECT scan_id, severity, rule_id, start_line FROM findings WHERE path GLOB 'src/auth/*.py'"
 
-# Findings for specific rule
-jmo history query --rule-id CVE-2024-9999
+# Findings for specific rule, in every stored scan
+jmo history query "SELECT scan_id, severity, path, start_line FROM findings WHERE rule_id = 'CVE-2024-9999'"
 
 # Combined filters
-jmo history query --severity HIGH --path "src/*" --limit 50
+jmo history query "SELECT scan_id, rule_id, path FROM findings WHERE severity = 'HIGH' AND path GLOB 'src/*' LIMIT 50"
 ```
 
 ### `jmo history prune`
@@ -592,55 +588,53 @@ jmo history query --severity HIGH --path "src/*" --limit 50
 **Remove old scans from history database.**
 
 ```bash
-jmo history prune [OPTIONS]
+jmo history prune --older-than DELTA [OPTIONS]
 ```
 
 **Options:**
 
-- `--older-than SECONDS` - Delete scans older than N seconds
-- `--keep-scans N` - Keep only the N most recent scans
+- `--older-than DELTA` - Delete scans older than this (REQUIRED): `<N>d` (days), `<N>h` (hours), `<N>m` (minutes) or `<N>s` (seconds); a bare number is days. A scan's findings are deleted with it
 - `--dry-run` - Show what would be deleted without deleting
+- `--force` - Skip the confirmation prompt. Without it, when scans match, `prune` asks `Proceed? (y/N)` and reads the answer from standard input: `y` or `Y` deletes (a pipe that supplies `y` counts), and any other answer, or input that is closed or at its end, prints `Aborted.` and deletes nothing. Nothing is asked when no scan matches or with `--dry-run`. An abort exits 0, as a deletion does, so a scheduled job that should delete needs `--force`
 - `--history-db PATH` - Database path (default: `.jmo/history.db`)
 
 **Example:**
 
 ```bash
-# Delete scans older than 90 days (7776000 seconds)
-jmo history prune --older-than 7776000
-
-# Keep only last 100 scans
-jmo history prune --keep-scans 100
+# Delete scans older than 90 days
+jmo history prune --older-than 90d
 
 # Preview what would be deleted
-jmo history prune --older-than 2592000 --dry-run
+jmo history prune --older-than 30d --dry-run
 ```
 
 ### `jmo history export`
 
-**Export scan history to JSON file.**
+**Export stored scans with their findings, to standard output.**
 
 ```bash
-jmo history export OUTPUT_FILE [OPTIONS]
+jmo history export [OPTIONS]
 ```
 
-**Arguments:**
+The export is printed: redirect it to a file. Without `--scan-id`, it reads at most 10,000 scans, newest first. There is no export of the scan metadata alone; `jmo history list --json` prints that.
 
-- `OUTPUT_FILE` - Path to output JSON file
+A JSON export holds each finding's `raw_finding`, which can include a secret: the examples below assume a folder that only you can read.
 
 **Options:**
 
-- `--scan-id ID` - Export specific scan only
-- `--include-findings` - Include full finding details (default: metadata only)
+- `--scan-id ID` - Export specific scan only (full or partial UUID). A partial id must match one scan only: when several match, the program takes one of them and gives no warning
+- `--since DELTA` - Only scans at most this old, as for `jmo history list` (e.g., `30d`). With `--scan-id`, the named scan is exported whatever its age: an explicit scan id takes precedence
+- `--format FORMAT` - `json` (default): a list of scans, each with all its findings, `raw_finding` included. `csv`: one row per finding (scan, time, branch, fingerprint, severity, tool, rule, path, line and the first 100 characters of the message), without `raw_finding`
 - `--history-db PATH` - Database path (default: `.jmo/history.db`)
 
 **Example:**
 
 ```bash
-# Export all scan metadata
-jmo history export scans.json
+# The metadata of the last 100 scans, without findings
+jmo history list --json --limit 100 > scans.json
 
-# Export specific scan with findings
-jmo history export scan-a1b2c3d4.json --scan-id a1b2c3d4 --include-findings
+# One scan with its findings, named by its full id
+jmo history export --scan-id 5f0c2a9e-3b71-4d8a-9c2e-7a1b6d4e8f03 > scan.json
 ```
 
 ### `jmo history stats`
@@ -703,7 +697,8 @@ jmo history optimize [OPTIONS]
 Runs `VACUUM`, then `ANALYZE`, then verifies that every expected index exists.
 It is **non-destructive** — it reclaims pages the database has already freed and
 refreshes the query planner's statistics. It deletes no scans and no findings.
-To remove data, use `jmo history prune --older-than`.
+To remove data, use `jmo history prune --older-than 90d`, which deletes the scans
+older than 90 days.
 
 **Use Cases:**
 
@@ -863,17 +858,22 @@ jmo history list --branch dev --limit 2
 ### Pre-Release Compliance Workflow
 
 ```bash
+# A results folder made new for this release: the scan line names no --results-dir,
+# so it writes into results, and the report read below is the one this scan wrote
+mkdir results || { echo "FAIL: could not make a new folder results"; exit 1; }
+
 # Run a full scan before release
 jmo scan --repo ./myapp --store-history --tag v1.2.3
+[ $? -eq 0 ] || { echo "FAIL: the release scan exited non-zero"; exit 1; }
 
-# Generate compliance report
-jmo history query --severity CRITICAL --json > critical-findings.json
+# The release scan's own id, from its JSON report (written when json is among the scan's outputs, as by default)
+SCAN_ID=$(jq -er '.meta.scan_id | strings' results/summaries/findings.json) \
+  || { echo "FAIL: no scan id in results/summaries/findings.json"; exit 1; }
 
-# Verify no critical findings
-if [ $(jq '.findings | length' critical-findings.json) -gt 0 ]; then
-  echo "FAIL: Critical findings detected"
-  exit 1
-fi
+# One query: that scan must be in the history, with no critical finding
+jmo history query "SELECT critical_count FROM scans WHERE id = '$SCAN_ID'" --format json \
+  | jq -e 'length == 1 and .[0].critical_count == 0' > /dev/null \
+  || { echo "FAIL: the history does not show scan $SCAN_ID with no critical findings"; exit 1; }
 ```
 
 ### Multi-Branch Comparison
@@ -899,8 +899,8 @@ jmo scan --repo ./myapp --store-history
 # View trends
 jmo history list --branch main --limit 12  # Last 12 scans
 
-# Export for external analysis
-jmo history export --include-findings monthly-report.json
+# Export the last 30 days for external analysis
+jmo history export --since 30d > monthly-report.json
 ```
 
 ---
@@ -944,7 +944,7 @@ security_scan:
 
 1. **Use `--store-history` flag** for automatic storage (no manual `history store` needed)
 2. **Consistent tool sets** - Compare scans run with the same tools (the same `--tools` or `jmo.yml` `tools:` list)
-3. **Regular pruning** - Run `jmo history prune` monthly to limit database size
+3. **Regular pruning** - Run `jmo history prune --older-than 90d` monthly to limit database size (with `--force` in a scheduled job)
 4. **Git integration** - Run scans in Git repos for automatic branch/commit tracking
 5. **CI artifact storage** - Upload `.jmo/history.db` as CI artifact for persistence
 6. **Database backups** - Back up `.jmo/history.db` before major schema changes
@@ -1000,7 +1000,7 @@ The historical storage database is **production-ready** with performance exceedi
 ### Issue: Database growing too large
 
 - **Cause:** Hundreds of scans accumulating
-- **Fix:** Run `jmo history prune --keep-scans 100` to retain last 100 scans
+- **Fix:** Run `jmo history prune --older-than 90d` to delete the scans older than 90 days, then `jmo history optimize`: deleting scans does not shrink the file, and optimize runs `VACUUM`, which gives the freed space back when it succeeds
 
 ### Issue: Git context not captured
 

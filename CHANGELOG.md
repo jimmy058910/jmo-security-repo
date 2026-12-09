@@ -690,6 +690,26 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The history guide's corrected `jmo history` commands run, and do what it says.** 11
+  of its `jmo history` commands were rejected by jmo's own parser. `jmo history query`
+  takes one SQL query, such as a `SELECT`, and `--format`, not `--severity`, `--path`,
+  `--rule-id`, `--limit` or `--json`, so its examples are SQL now. The pre-release
+  check's query selects `critical_count` for the scan whose id is in
+  `results/summaries/findings.json`. `jmo history export` prints to standard output
+  and always includes the findings; it has no file argument and no
+  `--include-findings`, and the examples redirect the export to a file.
+  `jmo history prune --keep-scans` and the privacy options on
+  `jmo history store` do not exist, and those two lines are gone: the guide now says
+  that a scan stored by hand keeps its raw findings unencrypted. Accepted lines that
+  did something else are corrected too: `--since` and `--older-than` take `30d`, `12h`,
+  `5m` (minutes) or `90s`, and a bare number is days, so the guide's epoch timestamp
+  and second counts matched every scan or none; `prune` needs `--force` where nothing
+  answers its prompt; the `jmo history diff` examples give both scan ids in full; and
+  the manual-store comments say that storing a plain scan's results again adds a
+  second copy. The key section says what JMo does with `JMO_ENCRYPTION_KEY` (any
+  non-empty value, hashed with SHA-256), that `--encrypt-findings` also needs the
+  `cryptography` package, which a plain install lacks, and what the refusal says. The
+  lines that echoed the key and appended it to `~/.bashrc` are gone.
 - **`jmo wizard --yes --auto-fix` no longer asks about a missing dependency (#1697).**
   It asked whether to install a tool's missing runtime dependency although `--yes` was
   given. With nothing to read from, it then printed "Tool check failed: EOF when
