@@ -24,6 +24,9 @@ Scan Modes:
 - trivy repo: Git repository scanning
 - trivy config: IaC misconfiguration scanning
 - trivy sbom: SBOM scanning
+- trivy k8s: a cluster's resources, each with its own Results; a finding's
+  path names the resource (``<namespace>/<Kind>/<Name>``), then the image
+  and the file in it when trivy found it in one of the resource's images
 
 Finding Types:
 - Vulnerabilities: CVEs in packages (OS + language)
@@ -63,7 +66,10 @@ Field mapping (measured on trivy 0.74.0's own JSON, #1221):
   ``cvss``) when the block is absent or empty, or holds no numeric score under
   any key.
 - raw: the trivy item, without the image build metadata that can repeat a
-  secret trivy found (``redact_image_metadata``, #1624).
+  secret trivy found (``redact_image_metadata``, #1624). A ``trivy k8s``
+  misconfiguration's or secret's ``raw`` holds only fields named in
+  ``_cluster_raw``; a ``trivy k8s`` vulnerability's is the item with its
+  ``Layer`` cut down to ``DiffID`` and ``Digest``.
 - risk: a vulnerability's ``CweIDs``; a secret's CWE-798, in the dict
   gitleaks and trufflehog write (trivy's secret records carry no CWE); none
   for a misconfiguration.
@@ -94,6 +100,8 @@ See Also:
 
 from __future__ import annotations
 
+import re
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -220,6 +228,271 @@ def _has_secret_result(data: dict[str, Any]) -> bool:
     )
 
 
+def _smallest_name(names: Any) -> str:
+    """Of a list of names, the smallest in sorted order of those that are
+    strings and not blank, stripped; else ``""``. Sorting makes the choice
+    independent of the order trivy lists them in."""
+    if not isinstance(names, list):
+        return ""
+    usable = sorted(n.strip() for n in names if isinstance(n, str) and n.strip())
+    return usable[0] if usable else ""
+
+
+def _image_metadata(resource: dict[str, Any]) -> dict[str, Any] | None:
+    """The image a ``trivy k8s`` resource entry stands for, or None.
+
+    trivy lists each image of a workload as a resource entry of its own, with
+    the workload's namespace, kind and name and a ``Metadata`` that holds that
+    one image, and each manifest as an entry whose ``Metadata`` is ``[{}]``
+    (measured on 0.74.0, a pod with two containers). So an entry whose
+    ``Metadata`` is a list of exactly one object that is not empty is an
+    image's, whether or not that object names the image; any other is a
+    manifest's.
+    """
+    metadata = resource.get("Metadata")
+    if (
+        isinstance(metadata, list)
+        and len(metadata) == 1
+        and isinstance(metadata[0], dict)
+        and metadata[0]
+    ):
+        return metadata[0]
+    return None
+
+
+def _image_name(resource: dict[str, Any]) -> str:
+    """The name of the image a ``trivy k8s`` resource entry stands for, or
+    ``""``, from that image's own ``Metadata`` and nothing else.
+
+    When trivy lists a tag for the image, the name is the smallest of its
+    ``RepoTags``. When a tag is moved to another build the name stays. Else
+    it is the smallest of its ``RepoDigests``, else its ``ImageID`` (when it
+    holds no ``/``): an image with no tag is named by a digest or an id,
+    which can change when the image is rebuilt, and stays while the digest
+    or id that trivy gives stays. Two different images of one resource for
+    which the same name is chosen (the smallest tag of each is the same, or
+    with no tag the smallest digest) get one name, and their findings at the
+    same place fall together. An image whose metadata gives none of the
+    three has no name: its results are placed at ``<resource>/<inside>``, and
+    those of two such images of one resource, or of such an image and the
+    resource's manifest, at the same place fall together. A record's layer
+    never names an image, since every image built on a layer holds it.
+    ``ImageConfig``, which holds the image's build commands and environment,
+    and every other key are not read.
+    """
+    image = _image_metadata(resource)
+    if image is None:
+        return ""
+    for key in ("RepoTags", "RepoDigests"):
+        name = _smallest_name(image.get(key))
+        if name:
+            return name
+    image_id = image.get("ImageID")
+    if isinstance(image_id, str) and image_id.strip() and "/" not in image_id:
+        return image_id.strip()
+    return ""
+
+
+def _image_names(resource: dict[str, Any]) -> set[str]:
+    """Every name of the image a ``trivy k8s`` resource entry stands for, from
+    that image's own ``Metadata`` and nothing else: each of its ``RepoTags``
+    and ``RepoDigests`` that is a string and not blank, and its ``ImageID``
+    when that is a string, not blank and holds no ``/``, each stripped. A
+    ``RepoTags`` or ``RepoDigests`` that is not a list gives none."""
+    image = _image_metadata(resource)
+    if image is None:
+        return set()
+    names: set[str] = set()
+    for key in ("RepoTags", "RepoDigests"):
+        listed = image.get(key)
+        if isinstance(listed, list):
+            names.update(n.strip() for n in listed if isinstance(n, str) and n.strip())
+    image_id = image.get("ImageID")
+    if isinstance(image_id, str) and image_id.strip() and "/" not in image_id:
+        names.add(image_id.strip())
+    return names
+
+
+# A digest as the OCI image spec writes one: ``<algorithm>:<encoded>``.
+_DIGEST = re.compile(r"[a-z0-9]+(?:[+._-][a-z0-9]+)*:[a-zA-Z0-9=_-]+")
+
+
+def _names_image(result: dict[str, Any], item: dict[str, Any], names: set[str]) -> bool:
+    """Whether a result's ``Target`` already names the image whose names
+    (`_image_names`) are ``names``.
+
+    trivy names the image in an OS-package result's ``Target``, as ``<image>
+    (<os> <version>)``, and in that of a secret found in the image's config,
+    which has no leading ``/`` and whose record has no ``Layer`` (#1624's
+    measurement of ``trivy image``). It can name the image there by any of
+    its names, not only by the one chosen for it (`_image_name`), and it
+    writes the image's full reference (``docker.io/library/alpine:3.12.0``)
+    where its tags read ``alpine:3.12.0``. So the part before ``" ("`` names
+    the image when it is one of its names (a tag, a digest or its id), or
+    ends in ``/`` and one of them, alone or followed by ``@`` and a digest,
+    as a pod that pins its image writes it: ``app:1@sha256:...``. A name in
+    the middle of it, or at its end with no ``/`` before it, is not
+    recognised. The class alone does not decide.
+    """
+    target = str(result.get("Target") or "")
+    named_by_class = result.get("Class") == "os-pkgs" or (
+        result.get("Class") == "secret"
+        and not target.startswith("/")
+        and not isinstance(item.get("Layer"), dict)
+    )
+    if not names or not named_by_class:
+        return False
+    reference = target.split(" (", 1)[0]
+    references = [reference]
+    before, at, digest = reference.partition("@")
+    if at and _DIGEST.fullmatch(digest):
+        references.append(before)
+    return any(
+        candidate == name or candidate.endswith(f"/{name}")
+        for candidate in references
+        for name in names
+    )
+
+
+def _cluster_location(
+    resource: dict[str, Any], result: dict[str, Any], item: dict[str, Any], tag: str
+) -> str:
+    """Where a ``trivy k8s`` record is: ``<namespace>/<Kind>/<Name>``, then,
+    for one found in an image, the image and the place in it.
+
+    The namespace keeps apart a ``ConfigMap/kube-root-ca.crt`` that every
+    namespace has. The entry decides whether a record is in an image
+    (`_image_metadata`), not its ``Target``. The place inside is a
+    vulnerability's ``PkgPath``, the file trivy read the package from, else
+    the result's ``Target``.
+
+    In an image's entry the path is ``<resource>/<image>/<inside>``: the
+    image left out when it has no name, the place when it is empty, and
+    ``<resource>/<Target>`` alone when the ``Target`` already names this
+    image by one of its names (`_names_image`). Two images of one resource
+    whose results carry one and the same ``Target``, of an OS-package result
+    or of a secret with no ``Layer`` whose ``Target`` has no leading ``/``,
+    that names each of them by one of its names, are both placed at that
+    ``Target``, and their findings there fall together.
+
+    In a manifest's entry a vulnerability is at ``<resource>/<inside>``. For
+    a misconfiguration or a secret, a ``Target`` that is empty, the
+    resource's own (``<Kind>/<Name>`` or the name alone), or trivy's copy of
+    the manifest, ``<namespace>-<Kind>-<Name>-<digits>.yaml``, whose digits
+    changed from one run to the next (measured on 0.74.0), adds nothing: the
+    path is the resource's.
+    """
+    namespace, kind, name = (
+        str(resource.get(key) or "") for key in ("Namespace", "Kind", "Name")
+    )
+    where = "/".join(part for part in (namespace, kind, name) if part)
+    target = str(result.get("Target") or "")
+    package_path = item.get("PkgPath") if tag == "vulnerability" else None
+    if isinstance(package_path, str) and package_path.strip("/"):
+        inside = package_path.lstrip("/")
+    else:
+        inside = target.lstrip("/")
+    if _image_metadata(resource) is not None:
+        image = _image_name(resource)
+        if inside and _names_image(result, item, _image_names(resource)):
+            return f"{where}/{target.lstrip('/')}"
+        return "/".join(part for part in (where, image, inside) if part)
+    copy = f"{namespace}-{kind}-{name}-"
+    if tag != "vulnerability" and (
+        not target
+        or target in (f"{kind}/{name}", name)
+        or (
+            target.startswith(copy)
+            and target.endswith(".yaml")
+            and target[len(copy) : -len(".yaml")].isdigit()
+        )
+    ):
+        return where
+    return "/".join(part for part in (where, inside) if part)
+
+
+# The fields of a ``trivy k8s`` misconfiguration and secret that a finding's
+# ``raw`` keeps, and those of their ``CauseMetadata`` and ``Layer``.
+_MISCONFIG_RAW = (
+    "Type",
+    "ID",
+    "AVDID",
+    "Title",
+    "Description",
+    "Resolution",
+    "Severity",
+    "Status",
+    "PrimaryURL",
+    "References",
+    "Namespace",
+    "Query",
+)
+_CAUSE_RAW = ("Provider", "Service", "StartLine", "EndLine")
+_SECRET_RAW = ("RuleID", "Category", "Severity", "Title", "StartLine", "EndLine")
+_LAYER_RAW = ("DiffID", "Digest")
+
+
+def _named(record: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+    """The named ``keys`` of ``record``, each only when it has its type: a
+    line a whole number, ``References`` a list (of which its strings are
+    kept), any other a string."""
+    kept: dict[str, Any] = {}
+    for key in keys:
+        value = record.get(key)
+        if key in ("StartLine", "EndLine"):
+            if isinstance(value, int) and not isinstance(value, bool):
+                kept[key] = value
+        elif key == "References":
+            if isinstance(value, list):
+                kept[key] = [v for v in value if isinstance(v, str)]
+        elif isinstance(value, str):
+            kept[key] = value
+    return kept
+
+
+def _cluster_raw(item: dict[str, Any], tag: str) -> dict[str, Any]:
+    """A ``trivy k8s`` record as a finding's ``raw``.
+
+    A misconfiguration and a secret can quote what was scanned, so their
+    ``raw`` is built from named fields only (`_named`), and a field trivy
+    adds later cannot reach it. A misconfiguration's ``Message`` can quote a
+    build command or a manifest line, and its ``CauseMetadata.Code`` quotes
+    the live manifest; a secret's ``Code.Lines`` holds the line it matched and
+    the lines around it, and its ``Match`` holds that line, which can hold
+    another value (trivy masks only the value it matched); an image secret's
+    ``Layer.CreatedBy`` is the build command that wrote it. None is named.
+    A misconfiguration's ``Message`` and ``CauseMetadata.Code`` can each name
+    the container a check is about, so a finding does not say which
+    container; the line still tells two containers apart.
+
+    A vulnerability's ``raw`` is the record as trivy wrote it, which the
+    report reads (``PkgName``, ``PkgPath``, ``InstalledVersion``), with its
+    ``Layer`` cut down to ``DiffID`` and ``Digest``. A key of it that trivy
+    does not write today would pass, as it does for any trivy output.
+
+    The output file keeps every field, as trivy wrote it.
+    """
+    if tag == "vulnerability":
+        raw: dict[str, Any] = {}
+        for key, value in item.items():
+            if key != "Layer":
+                raw[key] = value
+            elif isinstance(value, dict):
+                raw[key] = _named(value, _LAYER_RAW)
+        return raw
+    if tag == "secret":
+        raw = _named(item, _SECRET_RAW)
+        layer = item.get("Layer")
+        if isinstance(layer, dict):
+            raw["Layer"] = _named(layer, _LAYER_RAW)
+        return raw
+    raw = _named(item, _MISCONFIG_RAW)
+    cause = item.get("CauseMetadata")
+    if isinstance(cause, dict):
+        raw["CauseMetadata"] = _named(cause, _CAUSE_RAW)
+    return raw
+
+
 def _drop_created_by(node: Any) -> int:
     """Remove every ``CreatedBy`` under ``node``; return how many."""
     removed = 0
@@ -297,15 +570,30 @@ class TrivyAdapter(AdapterPlugin):
         # Before any item becomes a finding's `raw` (#1624).
         redact_image_metadata(data)
 
-        results = data.get("Results")
-        if not isinstance(results, list):
-            return []
+        # Each result, with its resource for `trivy k8s`, which lists the
+        # cluster's resources, each with its own results. Any other output's
+        # results name their own place.
+        results: Iterator[tuple[Any, dict[str, Any] | None]]
+        resources = data.get("Resources")
+        if "Results" not in data and isinstance(resources, list):
+            results = (
+                (r, resource)
+                for resource in resources
+                if isinstance(resource, dict)
+                and isinstance(resource.get("Results"), list)
+                for r in resource["Results"]
+            )
+        else:
+            listed = data.get("Results")
+            if not isinstance(listed, list):
+                return []
+            results = ((r, None) for r in listed)
 
         findings: list[Finding] = []
         tool_version = _tool_version(data)
         scanned_root = _scanned_root(data.get("ArtifactName"))
 
-        for r in results:
+        for r, resource in results:
             target = r.get("Target") or ""
             vulns = r.get("Vulnerabilities")
             secrets = r.get("Secrets")
@@ -320,6 +608,20 @@ class TrivyAdapter(AdapterPlugin):
                     continue
 
                 for item in arr:
+                    # Where a cluster's record is; None for any other output.
+                    place = (
+                        None
+                        if resource is None
+                        else _cluster_location(resource, r, item, tag)
+                    )
+                    # `--include-non-failures` adds a cluster's passed and
+                    # excepted checks: only a failed one is a finding.
+                    if (
+                        place is not None
+                        and tag == "misconfig"
+                        and item.get("Status") not in (None, "FAIL")
+                    ):
+                        continue
                     rule_id = (
                         item.get("VulnerabilityID")
                         or item.get("ID")
@@ -329,13 +631,14 @@ class TrivyAdapter(AdapterPlugin):
                     )
                     msg = item.get("Title") or item.get("Description") or tag
                     severity = normalize_severity(item.get("Severity"))
-                    path_str = item.get("Target") or target or ""
+                    path_str = place or item.get("Target") or target or ""
                     line, end_line = _lines(item)
 
                     # Code context (for misconfigurations), read under the
-                    # scanned root: jmo runs trivy from another directory.
+                    # scanned root: jmo runs trivy from another directory. A
+                    # cluster's resource is no file.
                     context = None
-                    if tag == "misconfig" and path_str and line:
+                    if tag == "misconfig" and place is None and path_str and line:
                         source = (
                             scanned_root / str(path_str)
                             if scanned_root is not None
@@ -393,7 +696,7 @@ class TrivyAdapter(AdapterPlugin):
                         risk=risk,
                         cvss=cvss_field,
                         dependency=dependency,
-                        raw=item,
+                        raw=item if place is None else _cluster_raw(item, tag),
                     )
 
                     # Generate fingerprint (keyed on the package when there is one)

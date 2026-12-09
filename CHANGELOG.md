@@ -690,6 +690,57 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A Kubernetes scan reports what Trivy finds in the cluster (#1705).**
+  `jmo scan --k8s-context` runs `trivy k8s`, which lists the cluster's resources, each
+  with its own results. The trivy adapter read only results at the top of the file, so a
+  cluster scan exited 0 with no findings, whatever Trivy found. The vulnerabilities,
+  failed checks and secrets that Trivy lists for the cluster are now findings (some fall
+  together); a check it lists as passed or excepted (with `--include-non-failures`) is
+  not. A finding's path names the resource as `<namespace>/<Kind>/<Name>` (a resource
+  outside any namespace has none). Trivy lists each image of a workload as an entry of
+  its own. A finding in an image has the image's name after the resource, then the file,
+  or for a package the file Trivy read it from (`PkgPath`) where Trivy gives one:
+  `shop/Pod/web/registry.example/app:1/etc/app.env`. The records of a result of class
+  `os-pkgs` (the image's OS packages), and a secret with no `Layer` object in a result of
+  class `secret` whose `Target` (Trivy's own name for the result) has no leading `/`, are
+  placed at the resource followed by the result's `Target` when the part of it before
+  `" ("` is one of the image's names (a tag, a digest or its id), or ends in `/` and one,
+  alone or followed by `@` and a digest; the image's name is then not written a second
+  time before it. A name in the middle of it is not recognised. So two images of
+  one pod with different names that hold a secret at the same line of the same file, or
+  the same vulnerable package at the same version, give two findings, but for the cases
+  below. An image's name comes from its own metadata only: the smallest of its tags,
+  else of its digests, else its image id when that holds no `/`. When Trivy lists a tag
+  for the image, the name
+  is the smallest of its tags: when a tag is moved to another build the name stays, and
+  an image with no tag is named by a digest or an id, which can change when the image is
+  rebuilt and stays while the digest or id that Trivy gives stays. Two different images
+  of one resource for which the same name is chosen (the smallest tag of each is the
+  same, or with no tag the smallest digest) get one name, and their findings at the same
+  place fall together. When the tags Trivy lists for an image change so that another
+  sorts first (a tag that sorts before the chosen one is added, or the chosen one is no
+  longer listed), or for an image with no tag its digests change likewise or a first tag
+  is listed, the name changes, and with it the path and the id of the image's findings
+  at places inside it; a finding at a `Target` that names the image by one of its names
+  keeps its path while that name is listed and the `Target` stays as it is: the path
+  holds the whole `Target`, with what Trivy writes before and after the name, such as the
+  registry and the OS version. An image whose metadata gives no tag, no
+  digest and no id has no name: its findings are placed after the resource, and those of
+  two such images, or of such an image and the resource's manifest, at the same place
+  fall together. Two images of one resource whose results carry one and the same
+  `Target`, of an OS-package result or of a secret with no `Layer` object whose `Target`
+  has no leading `/`, that names each of them by one of its names, are both placed at that
+  `Target`, and their findings there fall together. A `Target` that names the image in
+  another form than those (for example a reference with no tag where each of the image's
+  tags has one) is taken for a place inside the image. A cluster finding's `raw` holds
+  only named fields of a misconfiguration (the check's own text, its status and where it
+  is) and of a secret (its rule, title, severity, lines and its layer's digests), so the
+  lines Trivy quotes and an image layer's build command stay out. A misconfiguration's
+  `Message` and its source excerpt (`CauseMetadata.Code`), either of which can name the
+  container a check is about or quote what was scanned, are left out too, so a finding
+  does not say which container; the line still tells two containers apart. A
+  vulnerability's `raw` is Trivy's record with its `Layer` cut down to its two digests.
+  `trivy.json` keeps everything as Trivy wrote it.
 - **The history guide's corrected `jmo history` commands run, and do what it says.** 11
   of its `jmo history` commands were rejected by jmo's own parser. `jmo history query`
   takes one SQL query, such as a `SELECT`, and `--format`, not `--severity`, `--path`,
