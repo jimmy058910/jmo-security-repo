@@ -667,7 +667,7 @@ class RepositoryAnalyzer:
                     "priority": "HIGH",
                     "action": "Conduct comprehensive documentation review",
                     "count": total_issues,
-                    "details": "Consider using the doc-sync-checker agent for systematic cleanup",
+                    "details": "Run scripts/dev/check_doc_links.py, then start with the files that have the most findings",
                 }
             )
 
@@ -678,7 +678,7 @@ class RepositoryAnalyzer:
                     "priority": "MEDIUM",
                     "action": "Expand test coverage",
                     "count": len(self.findings["test_gaps"]),
-                    "details": "Use the coverage-gap-finder agent to plan the missing test files",
+                    "details": "Start with the modules that have no test file at all",
                 }
             )
 
@@ -761,7 +761,7 @@ def main():
     print("Next steps:")
     print("  1. Review REPO_COMPLETENESS_ANALYSIS.json")
     print("  2. Address CRITICAL priority items first")
-    print("  3. Use the doc-sync-checker agent for systematic fixes")
+    print("  3. Run scripts/dev/check_doc_links.py to confirm each fix")
     print(
         "  4. Consider integrating this analyzer into CI/CD for continuous monitoring"
     )

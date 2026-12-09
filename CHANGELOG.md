@@ -253,6 +253,16 @@ All notable changes to JMo Security will be documented in this file.
   unchanged. What was still useful moved: the adapter-test categories into the
   `coverage-gap-finder` agent, the documentation map into `doc-sync-checker`, and the
   `scan-timings.json` / `timings.json` distinction into `docs/SCAN_OPTIMIZATION.md`.
+- **The seven Claude Code persona agents are removed.** `.claude/agents/` no longer ships
+  `codebase-explorer`, `code-quality-auditor`, `coverage-gap-finder`, `dependency-analyzer`,
+  `doc-sync-checker`, `release-readiness` or `security-auditor`, and
+  `.claude/PERSONA_GUIDELINES.md` went with them. None was in use, and several described
+  things that no longer exist: `release-readiness` gave a release procedure that
+  `docs/RELEASE.md` has replaced. This is contributor tooling only: the CLI, the reports
+  and the MCP server are unchanged. What was still useful moved: the table of which docs
+  a change touches is now in CONTRIBUTING.md ("Docs a change touches"). The "five required
+  adapter-test categories" are dropped as a stated standard: one adapter test file followed
+  them.
 - **Five wizard flows nobody could reach are gone.** `jmo wizard` never constructed
   `RepoFlow`, `EntireStackFlow`, `CICDFlow`, `DeploymentFlow` or `DependencyFlow`, nor
   their base class `BaseWizardFlow`: only their tests ran them. `docs/examples/wizard-examples.md`

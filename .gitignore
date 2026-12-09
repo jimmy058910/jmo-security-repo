@@ -139,10 +139,6 @@ docs/COMPLETENESS_ANALYZER.md
 # cross-platform testing, adapter patterns) that apply to all contributors.
 !.claude/rules/
 
-# Public: read-only analysis agents, plus the guide describing their format.
-!.claude/agents/
-!.claude/PERSONA_GUIDELINES.md
-
 # Public: skills. Re-include the directory, re-exclude its contents, then
 # allowlist per skill - anything absent here stays private. None is listed:
 # the twelve contributor skills were retired in 2026-10 (unused, and stale).

@@ -133,7 +133,10 @@ def _documented_versions() -> list[tuple[str, int, str]]:
     )
     # Coverage comes from git, so a gitignored file cannot make this red locally
     # and green in CI - the failure mode the #855 guard hit on its first run.
-    assert len(docs) >= 100, f"doc discovery looks wrong: {len(docs)}"
+    # The floor only tells a working discovery from a broken one (a handful of
+    # files, or none). It is not a count to maintain: removing the seven persona
+    # agents took the real number from 104 to 96 and tripped a floor of 100.
+    assert len(docs) >= 80, f"doc discovery looks wrong: {len(docs)}"
 
     claims: list[tuple[str, int, str]] = []
     for rel in docs:
