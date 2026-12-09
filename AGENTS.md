@@ -1,6 +1,6 @@
 # AGENTS.md
 
-AI tooling documentation for JMo Security. This file describes the agents, skills, and MCP server available for AI-assisted development.
+AI tooling documentation for JMo Security. This file describes the MCP server and the conventions available for AI-assisted development.
 
 ## Project
 
@@ -17,19 +17,9 @@ make test         # Sequential tests with coverage
 
 ## Agents
 
-Agents run autonomously when invoked in conversation.
-
-| Agent | Purpose |
-|-------|---------|
-| `coverage-gap-finder` | Find untested code paths and missing test categories |
-| `release-readiness` | Pre-release checklist verification |
-| `code-quality-auditor` | Technical debt and refactoring opportunities |
-| `security-auditor` | Security vulnerability analysis |
-| `dependency-analyzer` | Impact analysis for code changes |
-| `doc-sync-checker` | Documentation-code sync verification |
-| `codebase-explorer` | Architecture and pattern understanding |
-
-Agent definitions: [.claude/agents/](.claude/agents/) — persona conventions in [.claude/PERSONA_GUIDELINES.md](.claude/PERSONA_GUIDELINES.md)
+No custom agents ship with the repository: the seven persona agents were removed in
+2026-12. See [.claude/skills/INDEX.md](.claude/skills/INDEX.md) for what covers
+their ground.
 
 ## Skills
 

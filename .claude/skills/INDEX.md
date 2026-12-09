@@ -1,8 +1,8 @@
 # JMo Security - AI Tooling Ecosystem
 
-JMo Security ships **7 agents** and an **MCP server** for AI-assisted security
-development. Everything listed here is in the repository, so a fresh clone gets
-working tooling.
+JMo Security ships an **MCP server** for AI-assisted security development, and no
+custom agents or skills. Everything listed here is in the repository, so a fresh
+clone gets working tooling.
 
 ## What is here, and what is not
 
@@ -13,8 +13,8 @@ exist. What was still useful moved to where it is read:
 
 - adding an adapter: CONTRIBUTING.md's "Adding Tool Adapters" section and
   [adapters.rules.md](../rules/adapters.rules.md)
-- the five required adapter-test categories: the `coverage-gap-finder` agent
-- which docs exist and who reads them: the `doc-sync-checker` agent
+- which docs a change touches: CONTRIBUTING.md's "Docs a change touches" section
+- which docs exist and who reads them: [docs/index.md](../../docs/index.md)
 - `scan-timings.json` versus `timings.json`:
   [docs/SCAN_OPTIMIZATION.md](../../docs/SCAN_OPTIMIZATION.md)
 
@@ -80,20 +80,14 @@ For MCP setup, see [docs/MCP_SETUP.md](../../docs/MCP_SETUP.md).
 
 ## Agents
 
-Agents are invoked naturally in conversation. Each one completes a specialized task end-to-end in a single invocation, then reports back; they do not pause mid-task for confirmation. All seven are read-only analysis over this codebase.
-
-| Agent | Purpose | When to Use |
-|-------|---------|-------------|
-| `coverage-gap-finder` | Find untested code paths, missing test categories | Before releases, after major changes |
-| `release-readiness` | Pre-release checklist verification | Before tagging versions |
-| `code-quality-auditor` | Technical debt, refactoring opportunities | Periodic codebase health checks |
-| `security-auditor` | Security vulnerability analysis | After security-relevant changes |
-| `dependency-analyzer` | Impact analysis for changes | Before refactoring, API changes |
-| `doc-sync-checker` | Documentation-code sync verification | After feature implementations |
-| `codebase-explorer` | Architecture and pattern understanding | When onboarding or exploring |
-
-Agent definitions are in [.claude/agents/](../agents/); the persona conventions they
-follow are in [.claude/PERSONA_GUIDELINES.md](../PERSONA_GUIDELINES.md).
+The repository ships no custom agents. The seven persona agents that used to live
+under `.claude/agents/` were removed in 2026-12: they were not being used, and
+several described a release process, adapters and dependencies that no longer
+exist. Claude Code's built-in Explore subagent, `/code-review` and
+`/security-review` cover exploration and review, and the checks the agents
+described run in CI (`scripts/dev/check_doc_links.py`,
+`scripts/dev/check_import_direction.py`, the coverage threshold). The release
+procedure is [docs/RELEASE.md](../../docs/RELEASE.md).
 
 ---
 
@@ -104,4 +98,4 @@ follow are in [.claude/PERSONA_GUIDELINES.md](../PERSONA_GUIDELINES.md).
 
 ---
 
-**Skills:** 0 | **Agents:** 7 | **MCP Tools:** 5
+**Skills:** 0 | **Agents:** 0 | **MCP Tools:** 5

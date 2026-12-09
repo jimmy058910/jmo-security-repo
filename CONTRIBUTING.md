@@ -1480,6 +1480,20 @@ We use Codecov via GitHub Actions with tokenless uploads (OIDC) on public repos.
 - Screenshots: see `docs/internal/screenshots/README.md`; use `make screenshots-demo` for quick updates.
 - Keep `README.md`, `QUICKSTART.md`, and `SAMPLE_OUTPUTS.md` aligned with fixtures.
 
+### Docs a change touches
+
+| Change | Docs to update |
+|--------|----------------|
+| **New major feature** | README.md, QUICKSTART.md, docs/index.md, the relevant deep-dive docs, CHANGELOG.md |
+| **New CLI flag or command** | docs/USER_GUIDE.md, QUICKSTART.md (if it is part of the basic workflow), docs/examples/ |
+| **New configuration option** | docs/USER_GUIDE.md, the example `jmo.yml` snippets |
+| **Breaking change** | every affected doc, a migration note in CHANGELOG.md, deprecation notices |
+| **User-facing bug fix** | CHANGELOG.md only |
+| **Contributor workflow change** | CONTRIBUTING.md, TEST.md, docs/RELEASE.md, CLAUDE.md |
+
+`scripts/dev/check_doc_links.py` (CI and pre-commit) fails on a link to a path a clone
+does not receive. Who reads which doc is in [docs/index.md](docs/index.md).
+
 ## Building and Releasing
 
 ### Building Distribution Packages
