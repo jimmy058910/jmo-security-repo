@@ -110,7 +110,7 @@ def test_every_way_to_scan_uses_the_same_policy_settings(
         return jmo(*args, home=bench.home, cwd=place, bin_dir=bin_dir, **options)
 
     # cron
-    config = f"{ENFORCED}  default_policies: [{OWN}]\n"
+    config = f"{ENFORCED}  default_policies: [{OWN}]\ntools: [jmo-native]\n"
     place = bench.step("cron", config)
     repos = place / "repos"
     (repos / "app").mkdir(parents=True)

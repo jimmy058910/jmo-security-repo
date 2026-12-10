@@ -63,7 +63,7 @@ pip install --user "jmo-security[yara]"
 
 The `yara` extra is the engine of the YARA-X scanner. It has wheels only for Linux with glibc 2.28 or newer, macOS 14 or newer and Windows x64; elsewhere install `jmo-security` without it ([Known Limitations](KNOWN_LIMITATIONS.md#the-yara-x-scanner-runs-only-where-yara-x-has-a-wheel)).
 
-1. Check tool status and install missing tools
+1. Check tool status and install missing tools (or let the first scan install them: [Pre-Scan Tool Checks](#pre-scan-tool-checks))
 
 ```bash
 jmo tools check
@@ -148,7 +148,7 @@ This walkthrough scans a single local Python project end-to-end, then generates 
 jmo tools check
 ```
 
-If any tools are missing, install them:
+If any tools are missing, install them, or let the scan in step 2 install them ([Pre-Scan Tool Checks](#pre-scan-tool-checks)):
 
 ```bash
 jmo tools install
@@ -387,19 +387,27 @@ jmo tools install checkov
 
 ### Pre-Scan Tool Checks
 
-The `jmo scan` and `jmo wizard` commands automatically check for missing tools:
+Before it scans, `jmo scan` checks the requested tools that read its targets, and so does `jmo ci`, which runs the same scan. A tool is missing when it is not installed. YARA-X is missing something too when its engine is installed and the pinned rules JMo fetches for it are not: the rules are fetched with the missing tools. (`jmo wizard` checks the tools of its scan itself, before it starts one.)
 
-**Interactive mode:**
+**At a terminal**, the scan lists what is missing and asks:
 
-1. Detects missing tools from the requested tool list
-2. Prompts with options:
-   - Install missing tools now
-   - Continue with available tools
-   - Cancel scan
+1. Install what is missing now. This is the default: Enter installs.
+2. Continue. A missing tool is recorded as `failed:not installed`.
+3. Cancel the scan, which exits 2.
 
-**Non-interactive mode:**
+Ctrl-C at the question, or while the tools install, ends the command with exit code 130.
 
-- Continues with available tools (respects `--allow-missing-tools`)
+**When nobody can answer**, the scan installs what is missing before it starts, and says so in a line that names `--no-install`. Nobody can answer when the input is not a terminal, when `CI` or `JMO_NON_INTERACTIVE` is set, or when the input ends at the question. So a pipeline, a script or a `jmo schedule` cron job on a machine without the scanners installs them on its first run, and on a machine that is thrown away after each run, it installs them every time.
+
+**What the install costs.** Each tool is installed as `jmo tools install` installs it, one after another. On a machine with none of them, a repository scan downloads ten scanners, OSV-Scanner's offline databases (about 280 MB) and YARA-X's rules, which takes some minutes. Three of the ten, Opengrep, ShellCheck and zizmor, are downloaded with no checksum to check them against, as `jmo tools install` downloads them, and the scan prints the installer's warning that they were not verified; so is ZAP, which a URL scan installs. A tool whose install fails is named with the reason, and the scan runs without it and records it as `failed:not installed`. The next scan tries again, so leave out a tool that cannot install on this machine ([Checkov on Python 3.15](KNOWN_LIMITATIONS.md#checkov-cannot-install-on-python-315), for one) with `--skip-tools` or the `tools:` list in `jmo.yml`. YARA-X whose rules could not be fetched still runs, and fails without them.
+
+**To install nothing**, pass `--no-install`. Nothing is installed or asked, and a missing tool is recorded as `failed:not installed`:
+
+```bash
+jmo scan --repo ./myapp --no-install
+```
+
+`--allow-missing-tools` also installs nothing and asks nothing, and records a missing tool as `skipped:not installed` instead. `jmo wizard` passes it to every scan it starts. `jmo schedule create` has no option for either flag: to keep a schedule's scans from installing, list only installed tools under `tools:` in the `jmo.yml` of the folder where you ran `jmo schedule install`, which is where its cron job runs. Inside the Docker image the check is skipped: the image carries the tools.
 
 **Critical update warnings:**
 

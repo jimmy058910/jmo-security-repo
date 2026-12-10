@@ -96,15 +96,24 @@ def test_missing_tool_check_still_names_the_missing_tools(closed_stdin, caplog):
     empty."""
     args = SimpleNamespace(allow_missing_tools=False)
     missing = SimpleNamespace(name="trufflehog")
+    # Nobody to answer now means the install: a stand-in that installs nothing.
+    installer = MagicMock()
+    installer.return_value.install_tool.return_value = SimpleNamespace(
+        success=False, message="stand-in installs nothing", warning=None
+    )
 
-    with patch(
-        "scripts.cli.tool_manager.get_missing_tools_for_scan",
-        return_value=(["semgrep"], [missing]),
+    with (
+        patch(
+            "scripts.cli.tool_manager.get_missing_tools_for_scan",
+            return_value=(["semgrep"], [missing]),
+        ),
+        patch("scripts.cli.tool_installer.ToolInstaller", installer),
     ):
         got = jmo._check_scan_tools(args, ["semgrep", "trufflehog"])
 
     assert "Tool check failed" not in caplog.text
     assert got == (["semgrep", "trufflehog"], ["trufflehog"])
+    installer.return_value.install_tool.assert_called_once_with("trufflehog")
 
 
 def test_first_run_email_prompt_is_skipped(closed_stdin, home, capsys):

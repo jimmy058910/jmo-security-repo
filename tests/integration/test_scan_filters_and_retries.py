@@ -69,6 +69,7 @@ exclude: ["test-*"]
             str(out_base),
             "--config",
             str(config_file),
+            "--no-install",
         ],
         timeout=60,
     )
@@ -108,6 +109,7 @@ retries: 2
             str(out_base),
             "--config",
             str(config_file),
+            "--no-install",
         ],
         timeout=60,
     )
@@ -141,6 +143,7 @@ def test_nonzero_tool_exit_codes_are_accepted(tmp_path: Path, jmo_runner):
             str(out_base),
             "--config",
             str(config_file),
+            "--no-install",
         ],
         timeout=300,
     )
@@ -253,6 +256,7 @@ def test_bad_jmo_threads_fallback(tmp_path: Path, jmo_runner, monkeypatch):
             str(out_base),
             "--config",
             str(config_file),
+            "--no-install",
         ],
         timeout=60,
     )

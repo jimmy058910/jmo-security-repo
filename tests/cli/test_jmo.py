@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -739,6 +740,18 @@ class TestScanPreflightAtEOF:
         )
         monkeypatch.setattr("sys.stdin.isatty", lambda: isatty)
         monkeypatch.setattr("builtins.input", on_input)
+        # Nobody to answer now means the install. A stand-in records what it
+        # was asked for and installs nothing, so the tool stays missing.
+        installs = self.installs = []
+
+        class _Installer:
+            def install_tool(self, name):
+                installs.append(name)
+                return SimpleNamespace(
+                    success=False, message="stand-in installs nothing", warning=None
+                )
+
+        monkeypatch.setattr("scripts.cli.tool_installer.ToolInstaller", _Installer)
         # These cases are about what happens AT the prompt, so they have to
         # establish an environment that reaches it. isatty is no longer the
         # only gate: JMO_NON_INTERACTIVE/CI/DOCKER_CONTAINER now skip the
@@ -766,9 +779,10 @@ class TestScanPreflightAtEOF:
             "results directory and said nothing about why"
         )
         assert missing == ["noseyparker"]
+        assert self.installs == ["noseyparker"]
 
     def test_non_tty_proceeds_with_available_tools(self, monkeypatch):
-        """The established non-interactive path, unchanged."""
+        """The established non-interactive path, which now installs first."""
 
         def _never(_prompt=""):
             raise AssertionError("must not prompt when stdin is not a tty")
@@ -777,6 +791,7 @@ class TestScanPreflightAtEOF:
 
         assert to_scan == ["trivy", "noseyparker"]
         assert missing == ["noseyparker"]
+        assert self.installs == ["noseyparker"]
 
     def test_explicit_cancel_still_cancels(self, monkeypatch):
         """A human typing 3 must still be able to abort - EOF is not consent."""
@@ -850,6 +865,18 @@ class TestScanPreflightHonoursNonInteractive:
             monkeypatch.delenv(name, raising=False)
         if env_var:
             monkeypatch.setenv(env_var, value)
+        # Nobody to answer now means the install. A stand-in records what it
+        # was asked for and installs nothing, so the tool stays missing.
+        installs = self.installs = []
+
+        class _Installer:
+            def install_tool(self, name):
+                installs.append(name)
+                return SimpleNamespace(
+                    success=False, message="stand-in installs nothing", warning=None
+                )
+
+        monkeypatch.setattr("scripts.cli.tool_installer.ToolInstaller", _Installer)
 
         args = argparse.Namespace(allow_missing_tools=False)
         return _check_scan_tools(args, ["trivy", "noseyparker"])
@@ -867,8 +894,13 @@ class TestScanPreflightHonoursNonInteractive:
     ):
         to_scan, missing = self._call(monkeypatch, env_var, value)
 
-        # [2] "Continue" is the default the prompt itself advertises, and the
-        # same branch EOF settles on. The missing tool stays in the scan.
+        # Nothing is asked. JMO_NON_INTERACTIVE and CI install the missing
+        # tool first (tests/cli/test_scan_installs_missing_tools.py); inside
+        # JMo's image nothing is installed. Here the install fails, so in each
+        # case the missing tool stays in the scan.
+        assert self.installs == (
+            [] if env_var == "DOCKER_CONTAINER" else ["noseyparker"]
+        )
         assert to_scan == ["trivy", "noseyparker"]
         assert missing == ["noseyparker"]
 

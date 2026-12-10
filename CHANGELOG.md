@@ -294,6 +294,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Changed
 
+- **A scan installs the tools it is missing.** When nobody can answer (its input is not
+  a terminal, `CI` or `JMO_NON_INTERACTIVE` is set, or the input ends at the question),
+  `jmo scan` and `jmo ci` install the missing tools before they scan, and say so in a
+  line that names `--no-install`; before, they scanned without them. At a terminal
+  the question stays, and its default answer is now Install. Where YARA-X's engine is
+  installed and its pinned rules are not, the rules are fetched with the rest. On a
+  machine with none of the scanners, a repository scan downloads ten of them,
+  OSV-Scanner's offline databases (about 280 MB) and YARA-X's rules, which takes some
+  minutes. Opengrep, ShellCheck and zizmor are downloaded with no checksum, as
+  `jmo tools install` downloads them, and the scan prints the installer's warning. A
+  tool whose install fails is named with its reason, and the scan goes on without it.
+  Ctrl-C during the install exits 130. The new `--no-install` installs nothing and asks
+  nothing, and a missing tool stays `failed:not installed`; `--allow-missing-tools`
+  installs nothing either. Scans inside the Docker image and scans the wizard starts
+  install nothing.
 - **The compliance reports, the dashboard's Compliance view, the findings files and the
   policy commands say what JMo's compliance framework tags are:**
   "Framework tags are a reference to help you find related requirements. They are not
