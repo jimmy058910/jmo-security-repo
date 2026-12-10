@@ -9,7 +9,6 @@ import hashlib
 import json
 import logging
 import subprocess
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -19,7 +18,7 @@ from .constants import (
     REKOR_URL,
     VERIFICATION_TIMEOUT,
 )
-from .signer import SigstoreSigner, require_sigstore
+from .signer import SigstoreSigner, require_sigstore, sigstore_command
 from .tamper_detector import TamperDetector, TamperIndicator
 
 logger = logging.getLogger(__name__)
@@ -407,10 +406,7 @@ class AttestationVerifier:
             # sys.executable, never "python3": a bare "python3" binds to
             # whatever happens to be first on PATH, which on this machine is an
             # unrelated venv that answers "No module named sigstore".
-            cmd = [
-                sys.executable,
-                "-m",
-                "sigstore",
+            cmd = sigstore_command(
                 "verify",
                 "identity",
                 # A bundle carries its own certificate chain and log entry, so
@@ -425,7 +421,7 @@ class AttestationVerifier:
                 "--cert-oidc-issuer",
                 cert_oidc_issuer,
                 attestation_path,
-            ]
+            )
 
             logger.debug(f"Running command: {' '.join(cmd)}")
             result = subprocess.run(

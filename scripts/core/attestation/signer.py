@@ -11,6 +11,7 @@ token acquisition (GitHub Actions, GitLab CI, or a local browser flow). This
 module does not acquire or handle OIDC tokens itself.
 """
 
+import base64
 import importlib.util
 import json
 import logging
@@ -52,6 +53,52 @@ def require_sigstore() -> None:
             f"({sys.executable}). Install it with `uv sync --group dev`, or "
             "`pip install sigstore`, then retry."
         )
+
+
+def sigstore_command(*args: str) -> list[str]:
+    """The command line that runs the installed sigstore CLI with ``args``.
+
+    It runs on this interpreter, with Python's safe-path option ``-P``, the
+    setting JMo's own Python checks run with. It adds no ``PYTHONPATH`` of
+    JMo's, because the child runs no JMo code, and callers pass no ``env``:
+    the child inherits the environment unchanged, because sigstore reads a
+    CI's signing identity from it.
+    """
+    return [sys.executable, "-P", "-m", "sigstore", *args]
+
+
+def signing_certificate_pem(verification_material: dict[str, Any]) -> str:
+    """The signing certificate of a Sigstore bundle, as PEM text.
+
+    A v0.3 bundle, which the sigstore that uv.lock pins writes, holds it in
+    ``certificate.rawBytes``; an older bundle holds it as the first entry of
+    ``x509CertificateChain.certificates``. Both are base64 of the DER bytes.
+    ``cryptography`` is imported here and not at the top of the module: it
+    comes with sigstore and is not a base dependency, and ``jmo attest``
+    without ``--sign`` imports this module too.
+
+    Args:
+        verification_material: The bundle's ``verificationMaterial`` object.
+
+    Raises:
+        ValueError: If the bundle holds no signing certificate.
+    """
+    from cryptography.hazmat.primitives.serialization import Encoding
+    from cryptography.x509 import load_der_x509_certificate
+
+    chain = verification_material.get("x509CertificateChain")
+    certificates = chain.get("certificates") if isinstance(chain, dict) else None
+    leaf = certificates[0] if isinstance(certificates, list) and certificates else None
+    raw_bytes = None
+    for entry in (verification_material.get("certificate"), leaf):
+        if isinstance(entry, dict) and isinstance(entry.get("rawBytes"), str):
+            raw_bytes = entry["rawBytes"]
+            break
+    if raw_bytes is None:
+        raise ValueError("the Sigstore bundle holds no signing certificate")
+    der = base64.b64decode(raw_bytes, validate=True)
+    pem: bytes = load_der_x509_certificate(der).public_bytes(Encoding.PEM)
+    return pem.decode("ascii")
 
 
 class SigstoreSigner:
@@ -128,11 +175,14 @@ class SigstoreSigner:
             # not be — and on Windows usually is not — the interpreter running
             # JMo. Measured: it resolved to an unrelated venv that answered
             # "No module named sigstore" while this venv had sigstore 4.5.0.
-            cmd = [sys.executable, "-m", "sigstore", "sign"]
+            cmd = sigstore_command("sign")
 
             # Add staging flag if configured
             if self.use_staging:
                 cmd.append("--staging")
+
+            # Signing again replaces the bundle of the earlier signing.
+            cmd.append("--overwrite")
 
             # Output bundle path
             bundle_path = attestation_path_obj.with_suffix(
@@ -172,7 +222,7 @@ class SigstoreSigner:
 
             # Extract certificate
             verification_material = bundle_data.get("verificationMaterial", {})
-            certificate_b64 = verification_material.get("certificate", "")
+            certificate_pem = signing_certificate_pem(verification_material)
 
             # Extract Rekor entry
             tlog_entries = verification_material.get("tlogEntries", [])
@@ -191,7 +241,7 @@ class SigstoreSigner:
             certificate_path = attestation_path_obj.with_suffix(
                 attestation_path_obj.suffix + ".crt"
             )
-            certificate_path.write_text(certificate_b64, encoding="utf-8")
+            certificate_path.write_text(certificate_pem, encoding="ascii")
 
             logger.info("✅ Signing complete")
             logger.info(f"  Signature: {signature_path}")
