@@ -4,5 +4,5 @@ breaks = "A command in docs/examples/wizard-examples.md, one of #1638's guides, 
 
 [[change]]
 file = "docs/examples/wizard-examples.md"
-find = '''jmo scan --terraform-state ./infrastructure.tfstate --results-dir results'''
+find = '''jmo scan --image nginx:latest --results-dir results'''
 replace = '''jmo scan [OPTIONS]'''
