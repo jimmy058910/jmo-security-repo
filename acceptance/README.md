@@ -486,7 +486,9 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   Docker's build cache.
 - **J14 is not a new Windows account, and it has no console.** Its profile is a new
   folder, so a program that asks Windows for the profile, and not the environment,
-  gets the runner's. Nobody can answer a prompt, so JMo does not offer to install
+  gets the runner's. The profile is given a `Documents` folder, as a real account
+  has, because hadolint asks Windows for it and fails without one. Nobody can
+  answer a prompt, so JMo does not offer to install
   the scanners, as it would in a terminal. What counts as a finished scan is this
   gate's reading: neither the spec nor README.md says. `scanners-missing` and
   `scan-exit` are separate, so either can be dropped.

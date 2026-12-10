@@ -149,6 +149,10 @@ class Run:
                 place = home / "AppData" / folder
                 place.mkdir(parents=True, exist_ok=True)
                 env[name] = str(place)
+            # Measured: hadolint asks Windows for the Documents folder, which
+            # Windows looks for under the profile, and exits 1 where there is
+            # none. A real account has one.
+            (home / "Documents").mkdir(parents=True, exist_ok=True)
             env |= {"TEMP": str(self.tmp), "TMP": str(self.tmp)}
         return env
 

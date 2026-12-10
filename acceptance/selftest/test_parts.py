@@ -285,6 +285,7 @@ def test_windows_gets_a_profile_and_what_its_programs_need(
     assert "System32" in env["PATH"] and "/usr/bin:/bin" not in env["PATH"]
     for name in ("APPDATA", "LOCALAPPDATA"):
         assert Path(env[name]).is_dir() and Path(env[name]).is_relative_to(home)
+    assert (home / "Documents").is_dir()
     assert env["TEMP"] == env["TMP"] == str(run.tmp)
 
 
