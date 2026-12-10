@@ -249,7 +249,7 @@ Interactive setup wizard for guided security scanning.
 |------|-------------|
 | `--yes` | Non-interactive mode with defaults |
 | `--auto-fix` | Install the missing tools of the target's scan without prompting. Only the non-interactive wizard reads it: with `--yes`, or with both `--target-type` and `--target` |
-| `--install-deps` | With `--auto-fix`, also install Java for a URL scan when zap is not installed yet |
+| `--install-deps` | With `--auto-fix`, also install Java for a URL scan when the wizard finds none |
 | `--native` | Force native execution mode (skip Docker check) |
 | `--emit-script [FILE]` | Generate shell script (default: `jmo-scan.sh`) |
 | `--emit-make-target [FILE]` | Generate Makefile target (default: `Makefile.jmo`) |
@@ -262,7 +262,7 @@ Interactive setup wizard for guided security scanning.
 
 Once you pick a target type, the wizard checks the tools a scan of that type runs, from the [tool matrix](TOOLS.md#the-tool-matrix), and reports which are ready and which are missing or outdated: a URL scan checks zap and nuclei, a repository scan neither. `--yes` and full presets check their target's tools the same way. Missing tools can be installed with `jmo tools install <tool-name>`.
 
-Use `--auto-fix` to automatically install missing tools, or use Docker mode for full tool coverage. `--auto-fix` alone installs no Java, which zap needs to run. `--auto-fix --install-deps` installs Java for a URL scan when zap is not installed yet. Once zap is installed, the wizard does not notice that Java is missing: install Java yourself.
+Use `--auto-fix` to automatically install missing tools, or use Docker mode for full tool coverage. `--auto-fix` alone installs no Java, which zap needs to run. `--auto-fix --install-deps` installs Java for a URL scan when the wizard finds none, whether zap is installed yet or not.
 
 ---
 

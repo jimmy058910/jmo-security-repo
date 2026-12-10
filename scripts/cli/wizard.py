@@ -697,6 +697,33 @@ def _read_outcome(channel: IO[bytes]) -> dict | None:
     return None
 
 
+def _failed_tools(results_dir: str | Path) -> list[str]:
+    """The tools whose rows in the scan's `.scan_metadata.json` in
+    `results_dir` have the state `failed`, sorted and each named once. A file
+    that is absent, cannot be read or is not shaped as `jmo scan` writes it (an
+    object whose `tool_runs` is a list of objects, each with a string `tool`)
+    gives no names; a row not so shaped is passed over. It never raises."""
+    try:
+        record = json.loads(
+            (Path(results_dir) / ".scan_metadata.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError, RecursionError):
+        return []
+    runs = record.get("tool_runs") if isinstance(record, dict) else None
+    if not isinstance(runs, list):
+        return []
+    return sorted(
+        {
+            row["tool"]
+            for row in runs
+            if isinstance(row, dict)
+            and row.get("state") == "failed"
+            and isinstance(row.get("tool"), str)
+            and row["tool"]
+        }
+    )
+
+
 def _print_scan_completion_summary(
     config: WizardConfig,
     exit_code: int,
@@ -766,7 +793,19 @@ def _print_scan_completion_summary(
             _colorize(f"  Scan completed - {finding_count} findings detected", "yellow")
         )
     elif exit_code == 0:
-        print(_colorize("  Scan completed - no findings", "green"))
+        # A tool that failed added nothing to the count, so "no findings" alone
+        # would hide it; the scan's own record names it.
+        failed = _failed_tools(config.results_dir)
+        if failed:
+            print(
+                _colorize(
+                    "  Scan completed - no findings, but findings are missing "
+                    "from failed tool(s): " + ", ".join(failed),
+                    "yellow",
+                )
+            )
+        else:
+            print(_colorize("  Scan completed - no findings", "green"))
     else:
         print(_colorize(f"  Scan completed with errors (code: {exit_code})", "red"))
 
