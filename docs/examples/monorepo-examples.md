@@ -23,7 +23,7 @@ monorepo's apps live side by side under one parent.
 
 # Quick pass over every immediate subfolder (app-api, app-web, packages) —
 # good for a pre-push check.
-jmo scan --repos-dir ~/work/acme-monorepo --tools trufflehog semgrep trivy
+jmo scan --repos-dir ~/work/acme-monorepo --tools trufflehog opengrep trivy
 
 # Full pass for a CI gate covering all apps: every applicable tool runs.
 jmo scan --repos-dir ~/work/acme-monorepo

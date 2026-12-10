@@ -705,6 +705,31 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **Twenty-five commands that `jmo` rejected in twelve guides are corrected or taken
+  out.** Ten `--tools` lists name `opengrep` where they named `semgrep`, which `jmo`
+  refuses as removed in v2.0.0; the one in `docs/VERSION_MANAGEMENT.md` also writes
+  `--results-dir` in full. The three in `docs/examples/policy-workflows.md`, which run
+  the `zero-secrets` policy, now say that it blocks verified secrets, which needs
+  TruffleHog's verification turned on in `jmo.yml`; the first of them shows that
+  setting. The user guide's `jmo schedule` lines create the schedule
+  with `--name`, and suspend and resume it with `jmo schedule update --suspend` and
+  `--resume`. `jmo report` has no `--format csv` and no `--outputs`: `docs/FAQ.md` and
+  the user guide show `csv` in the `outputs` list of `jmo.yml`, followed by
+  `jmo report`, which then writes `summaries/findings.csv`. `jmo diff` has no
+  `--fail-on` and no `--modification-types`: two `jmo diff` commands lose
+  `--fail-on HIGH`, the two table rows that described that option are gone, the user
+  guide says that `jmo diff` exits 0 whatever it finds, and the
+  `--modification-types` example of `docs/examples/diff-workflows.md` is gone. The
+  user guide's history example scans without `--store-history`, which `jmo scan` does
+  not have, and asks `jmo history query` for the CRITICAL findings with one SQL
+  `SELECT`. `docs/examples/diff-workflows.md` lists scans with `--limit 10`, and the
+  comment under its Use Case 5 scan line names `.jmo/history.db`, under the folder the
+  scan ran in, where it named `~/.jmo/scans.db`. Three commands that used options their
+  subcommands do not take on the command line are gone: `jmo scan --exclude` in
+  `docs/QUICK_REFERENCE.md`, `jmo scan --strict-schema`
+  in `docs/TROUBLESHOOTING.md`, and `jmo wizard --log-level DEBUG` in the user guide,
+  with the line that described the wizard's debug output. The mount check in
+  `docs/integrations/CLAUDE_CODE.md` runs `ls` in the image with `--entrypoint ls`.
 - **The attestation guides attest with `jmo attest` after the scan, and thirteen
   shell commands and one Compose command write `--results-dir` in full.**
   `docs/SLSA_GUIDE.md` and

@@ -510,10 +510,10 @@ Total: 26 findings across 3 OWASP categories
 ls -la results/summaries/findings.json
 
 # Test Docker mount
-docker run --rm -i \
+docker run --rm -i --entrypoint ls \
   -v $(pwd):/workspace \
   ghcr.io/jimmy058910/jmo-security:latest \
-  ls -la /workspace/results/summaries/findings.json
+  -la /workspace/results/summaries/findings.json
 ```
 
 **Problem:** Docker stdio not working

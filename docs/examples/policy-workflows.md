@@ -25,7 +25,16 @@ This guide provides real-world examples of integrating JMo Security Policy-as-Co
 
 ### Basic Policy Gating (GitHub Actions)
 
-Fail CI/CD if secrets detected:
+Fail CI/CD if a verified secret is detected. The `zero-secrets` policy fails on a verified secret, not on every detected one, and TruffleHog verifies nothing unless the repository's `jmo.yml` turns verification on: without it, the policy passes however many secrets are found. This setting turns it on:
+
+```yaml
+# jmo.yml
+per_tool:
+  trufflehog:
+    verify: true
+```
+
+TruffleHog then sends each candidate secret to its issuer to verify it. The workflow:
 
 ```yaml
 name: Security Scan with Zero-Secrets Policy
@@ -59,7 +68,7 @@ jobs:
             --repo . \
             --policy zero-secrets \
             --fail-on-policy-violation \
-            --tools trufflehog semgrep trivy
+            --tools trufflehog opengrep trivy
 
       - name: Upload Policy Results
         if: always()
@@ -441,7 +450,7 @@ node {
 
 ### Local Pre-Commit Hook
 
-Create `.git/hooks/pre-commit`:
+Create `.git/hooks/pre-commit`. It blocks a commit for a verified secret, which needs verification turned on in `jmo.yml`, as in [Basic Policy Gating](#basic-policy-gating-github-actions):
 
 ```bash
 #!/bin/bash
@@ -453,7 +462,7 @@ jmo ci \
   --repo . \
   --policy zero-secrets \
   --fail-on-policy-violation \
-  --tools trufflehog semgrep trivy
+  --tools trufflehog opengrep trivy
 
 if [ $? -ne 0 ]; then
   echo "❌ COMMIT BLOCKED: Security policy violations detected"
@@ -473,7 +482,7 @@ chmod +x .git/hooks/pre-commit
 
 ### Pre-Commit Framework Integration
 
-Add to `.pre-commit-config.yaml`:
+Add to `.pre-commit-config.yaml`. Like the hook above, it blocks a commit for a verified secret, which needs verification turned on in `jmo.yml`, as in [Basic Policy Gating](#basic-policy-gating-github-actions):
 
 ```yaml
 repos:
@@ -481,7 +490,7 @@ repos:
     hooks:
       - id: jmo-security-scan
         name: JMo Security Scan
-        entry: bash -c 'jmo ci --repo . --policy zero-secrets --fail-on-policy-violation --tools trufflehog semgrep trivy'
+        entry: bash -c 'jmo ci --repo . --policy zero-secrets --fail-on-policy-violation --tools trufflehog opengrep trivy'
         language: system
         pass_filenames: false
         always_run: true

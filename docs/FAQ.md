@@ -229,11 +229,24 @@ Override with `--results-dir ./my-output`.
 
 ### How do I export to CSV or Prometheus?
 
-CSV export is built in:
+`jmo report` writes a CSV file when the `outputs` list of `jmo.yml` names `csv`. That list replaces the built-in list of report formats, which is `json`, `md`, `yaml`, `html`, `sarif`, `compliance` and `suppressions`, so name each format you want beside `csv`:
+
+```yaml
+outputs:
+  - json
+  - md
+  - html
+  - sarif
+  - csv
+```
+
+Then, from the folder that holds that `jmo.yml` (or with `--config` naming it):
 
 ```bash
-jmo report ./results --format csv --output findings.csv
+jmo report ./results
 ```
+
+The file is `./results/summaries/findings.csv`.
 
 Prometheus / Grafana export via `jmo trends` and the exporter API (see [docs/API_REFERENCE.md](API_REFERENCE.md#trend-exporters-api)).
 

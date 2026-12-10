@@ -656,7 +656,7 @@ Run a quick scan and a full scan into separate directories, and point MCP to the
 
 ```bash
 # Quick scan with a narrowed tool list
-jmo ci --repo . --tools trufflehog semgrep trivy --results-dir ./results-quick
+jmo ci --repo . --tools trufflehog opengrep trivy --results-dir ./results-quick
 
 # Full scan (every applicable scanner)
 jmo ci --repo . --results-dir ./results-full

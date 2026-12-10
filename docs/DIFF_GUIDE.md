@@ -134,7 +134,6 @@ jmo diff [OPTIONS] [BASELINE] [CURRENT]
 
 | Option | Description |
 |--------|-------------|
-| `--fail-on SEV` | Exit 1 if new findings at severity level |
 | `--quiet` | Suppress summary output |
 
 ---
@@ -321,8 +320,7 @@ jobs:
         run: |
           jmo diff baseline-results/ current-results/ \
             --format md \
-            --output pr-diff.md \
-            --fail-on HIGH
+            --output pr-diff.md
 
       # Post PR comment
       - name: Post PR comment

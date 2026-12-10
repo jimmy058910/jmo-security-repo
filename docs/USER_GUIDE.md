@@ -1337,7 +1337,7 @@ print(f"📅 Next run: {schedule.status.nextScheduleTime}")
 
 ```bash
 # Create schedule
-jmo schedule create nightly-audit \
+jmo schedule create --name nightly-audit \
   --cron "0 2 * * *" \
   --repos-dir ~/repos \
   --backend gitlab-ci \
@@ -1359,8 +1359,8 @@ jmo schedule delete nightly-audit --force
 jmo schedule export nightly-audit --backend gitlab-ci > .gitlab-ci.yml
 
 # Suspend/resume
-jmo schedule suspend nightly-audit
-jmo schedule resume nightly-audit
+jmo schedule update nightly-audit --suspend
+jmo schedule update nightly-audit --resume
 ```
 
 **Supported backends:**
@@ -2032,10 +2032,10 @@ outputs:
   - csv
 ```
 
-**Or via CLI:**
+**Then write the reports from the folder that holds that `jmo.yml`.** The `outputs` list replaces the built-in list of report formats, so no file is written for a format it leaves out:
 
 ```bash
-jmo report results/ --outputs csv
+jmo report results/
 ```
 
 **Use Cases:**
@@ -2121,13 +2121,13 @@ Track security scans over time for trend analysis, regression detection, and com
 
 ```bash
 # Store scan results automatically
-jmo scan --repo ./myapp --store-history
+jmo scan --repo ./myapp
 
 # View scan history
 jmo history list
 
-# Query stored findings
-jmo history query --severity CRITICAL
+# Query stored findings: the CRITICAL ones of every stored scan
+jmo history query "SELECT scan_id, rule_id, path, start_line FROM findings WHERE severity = 'CRITICAL'"
 ```
 
 **CLI Commands:**
@@ -2207,8 +2207,8 @@ jmo diff baseline-results/ current-results/ --format md --output pr-diff.md
 # Compare historical scans from SQLite database
 jmo diff --scan abc123-baseline --scan def456-current --format json
 
-# CI gate: fail on new HIGH/CRITICAL findings
-jmo diff baseline/ current/ --format json --fail-on HIGH --only new
+# Only the new findings, as JSON on standard output; jmo diff exits 0 whatever it finds
+jmo diff baseline/ current/ --format json --only new
 ```
 
 **CLI Commands:**
@@ -2219,7 +2219,6 @@ jmo diff baseline/ current/ --format json --fail-on HIGH --only new
 | `jmo diff --scan ID1 --scan ID2` | Compare historical scans from database |
 | `--format md\|json\|html\|sarif` | Output format selection |
 | `--only new\|resolved\|modified` | Filter by change category |
-| `--fail-on SEVERITY` | Exit 1 if new findings at severity |
 
 **Complete Guide:** [DIFF_GUIDE.md](DIFF_GUIDE.md)
 
@@ -2650,13 +2649,11 @@ JMo provides comprehensive exception logging for faster troubleshooting. Enable 
 
 ```bash
 jmo scan --repos-dir ~/repos --log-level DEBUG
-jmo wizard --log-level DEBUG
 ```
 
 **What you get:**
 
 - **GitLab scanner:** Clone failures, token errors, image scan errors, cleanup errors
-- **Wizard:** URL validation failures (HTTP errors, timeouts, DNS), IaC file type detection errors, K8s context validation errors
 - **Adapters:** JSON parse failures with fallback behavior (Nuclei, TruffleHog)
 - **Detailed stack traces:** Full exception context for all errors
 

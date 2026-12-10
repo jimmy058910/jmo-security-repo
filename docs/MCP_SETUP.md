@@ -8,7 +8,7 @@ This guide explains how to set up and use Model Context Protocol (MCP) servers w
 
 ```bash
 # 1. Run a scan
-jmo scan --repo . --tools trufflehog semgrep trivy
+jmo scan --repo . --tools trufflehog opengrep trivy
 
 # 2. Add config file
 cp .mcp.json.example .claude/mcp.json

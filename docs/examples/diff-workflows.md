@@ -262,12 +262,12 @@ fi
 ### Workflow
 
 ```bash
-# Store scans in SQLite (automatic after every scan)
+# Store scans in SQLite (automatic after a scan in which a tool ran)
 jmo scan --repo . --results-dir results/
-# Scan auto-stored to ~/.jmo/scans.db
+# Scan auto-stored to .jmo/history.db, under the folder the scan ran in
 
 # List historical scans
-jmo history list --last 10
+jmo history list --limit 10
 
 # Compare two historical scans
 jmo diff --scan abc123 --scan def456 --format json
@@ -315,7 +315,7 @@ REPOS=("frontend" "backend" "mobile-app")
 for repo in "${REPOS[@]}"; do
   echo "📊 Scanning $repo..."
   cd "$repo"
-  jmo scan --repo . --tools trufflehog semgrep trivy --results-dir "../scans/$repo"
+  jmo scan --repo . --tools trufflehog opengrep trivy --results-dir "../scans/$repo"
   cd ..
 done
 
@@ -403,8 +403,8 @@ def test_no_new_critical_findings(security_baseline):
 
 ```bash
 # Ensure same tool versions
-jmo scan --repo . --tools trivy semgrep --results-dir baseline/
-jmo scan --repo . --tools trivy semgrep --results-dir current/
+jmo scan --repo . --tools trivy opengrep --results-dir baseline/
+jmo scan --repo . --tools trivy opengrep --results-dir current/
 
 # Verify fingerprint stability
 jq '.id' baseline/summaries/findings.json | head -5
@@ -441,12 +441,6 @@ jmo diff baseline/ current/ \
 # Disable modification detection
 jmo diff baseline/ current/ \
   --no-modifications \
-  --format md \
-  --output pr-diff.md
-
-# Or filter specific modification types
-jmo diff baseline/ current/ \
-  --modification-types severity,priority \
   --format md \
   --output pr-diff.md
 ```

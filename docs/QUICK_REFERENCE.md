@@ -24,9 +24,6 @@ jmo scan --repo . --image nginx:latest --url https://example.com
 
 # Allow missing tools
 jmo scan --repo . --allow-missing-tools
-
-# Exclude directories
-jmo scan --repo . --exclude "tests/*" --exclude "vendor/*"
 ```
 
 ---

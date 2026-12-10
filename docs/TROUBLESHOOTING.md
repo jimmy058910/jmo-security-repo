@@ -237,7 +237,6 @@ python -m http.server 8080 -d results/summaries/
 
 ```bash
 python -m json.tool results/summaries/findings.sarif > /dev/null    # validate JSON
-jmo scan ... --strict-schema                                        # re-run with schema enforcement
 ```
 
 If validation passes locally but GitHub rejects it, open an Issue with the full SARIF and the GitHub error.

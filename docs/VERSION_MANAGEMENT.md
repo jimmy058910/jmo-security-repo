@@ -598,7 +598,7 @@ docker run --rm ghcr.io/jimmy058910/jmo-security:latest scan --help
 # Test actual scanning
 docker run --rm -v $(pwd):/scan \
   ghcr.io/jimmy058910/jmo-security:latest \
-  scan --repo /scan --results /scan/results --tools trivy semgrep
+  scan --repo /scan --results-dir /scan/results --tools trivy opengrep
 ```
 
 ### Step 4: Commit and Release
