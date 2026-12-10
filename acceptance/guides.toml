@@ -154,10 +154,12 @@ summaries = 0
 red = 0
 issues = []
 
+# Written again when `jmo trends developers` was removed: five commands and one
+# syntax summary went with it, and three of the five were wrong.
 [guide."docs/TRENDS_GUIDE.md"]
-commands = 56
-summaries = 8
-red = 32
+commands = 51
+summaries = 7
+red = 29
 issues = ["1921"]
 
 [guide."docs/TROUBLESHOOTING.md"]
