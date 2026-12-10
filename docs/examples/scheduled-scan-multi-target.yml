@@ -39,7 +39,7 @@ jobs:
           --repos-dir /workspace
           --image nginx:latest
           --image postgres:15
-          --terraform-state infrastructure/terraform.tfstate
+          --terraform-state infrastructure/main.tf
           --url https://example.com
           --results-dir /workspace/results
           --allow-missing-tools

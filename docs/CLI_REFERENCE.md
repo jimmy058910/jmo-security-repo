@@ -149,7 +149,7 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 | `--url URL` | Web application URL to scan |
 | `--urls-file FILE` | File with URLs (one per line) |
 | `--api-spec FILE\|URL` | OpenAPI definition (a file, or the http(s) URL it is served from) for zap to import. Needs `--url`, the API zap sends its operations to; without it, exit 2 |
-| `--terraform-state FILE` | Terraform state file to scan |
+| `--terraform-state FILE` | Terraform file to scan, such as main.tf (Terraform state is refused: no tool JMo runs reads it) |
 | `--cloudformation FILE` | CloudFormation template to scan |
 | `--k8s-manifest FILE` | Kubernetes manifest file to scan |
 
@@ -1026,7 +1026,7 @@ jmo scan --url https://example.com --tools zap nuclei
 jmo scan \
   --repo ./myapp \
   --image myapp:latest \
-  --terraform-state infrastructure.tfstate \
+  --terraform-state main.tf \
   --url https://myapp.com
 ```
 

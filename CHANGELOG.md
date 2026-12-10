@@ -705,6 +705,14 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **Terraform state is refused, where its scan ended clean.** `--terraform-state`,
+  `--cloudformation` and `--k8s-manifest` took a Terraform state file, and the scan
+  ended clean, though no tool JMo runs reads one. They now refuse a file named
+  `*.tfstate` or `*.tfstate.backup`, or a JSON object with `lineage` and `serial` at
+  its top level. A state file alone ends the scan with exit 2 and nothing scanned;
+  beside other targets, a warning names it and the rest is scanned. The help of
+  `--terraform-state`, the guides and the wizard no longer offer a state scan: they
+  name a Terraform file, such as `main.tf`.
 - **The wizard's trend analysis works.** After a scan, the first five entries of the
   wizard's trend menu printed "Trend analysis not available (missing dependencies)",
   and so did `jmo wizard --analyze-trends`: the menu imported a `cmd_trends_velocity`

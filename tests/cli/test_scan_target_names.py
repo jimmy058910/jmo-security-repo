@@ -1427,6 +1427,38 @@ class TestDiscoveryHandsEachJobWhatItCanScan:
         assert not (env.results / "individual-web").exists()
 
 
+class TestTerraformStateBesideAnotherTarget:
+    """No tool JMo runs reads Terraform state, so discovery refuses it. Beside
+    another target, a warning names it and the other target is scanned: the
+    refusal does not decide the scan's exit code."""
+
+    def test_the_repository_is_scanned_and_the_state_file_named(
+        self, env, tmp_path, caplog
+    ):
+        state = tmp_path / "terraform.tfstate"
+        state.write_bytes(
+            json.dumps({"version": 4, "serial": 3, "lineage": "l"}).encode()
+        )
+
+        with caplog.at_level(logging.WARNING):
+            rc = env.run(
+                "--repo",
+                str(env.project),
+                "--terraform-state",
+                str(state),
+                "--tools",
+                "trufflehog",
+            )
+
+        assert rc == 0
+        assert (
+            f"Not scanning --terraform-state {state}: is Terraform state, "
+            "which no tool JMo runs reads"
+        ) in caplog.text
+        assert _tool_runs(env.results) == [("repo", "myproj", "trufflehog")]
+        assert not (env.results / "individual-iac").exists()
+
+
 class TestAnExplicitTimeoutWinsOverAFloor:
     """`jmo scan --timeout N` could not take opengrep or zap below their 900 s
     floors, and its help did not say so (#1486). Decided 2026-11-05: a timeout

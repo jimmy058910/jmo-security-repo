@@ -110,7 +110,7 @@ jobs:
           jmo scan \
             --repo . \
             --image ghcr.io/${{ github.repository }}/app:latest \
-            --terraform-state infrastructure/terraform.tfstate \
+            --terraform-state infrastructure/main.tf \
             --url https://staging.example.com
           jmo attest results/summaries/findings.json --sign
 

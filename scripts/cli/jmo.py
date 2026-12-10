@@ -197,8 +197,12 @@ def _add_target_args(parser: argparse.ArgumentParser, target_group: Any = None) 
     )
     parser.add_argument("--images-file", help="File with one image per line")
 
-    # IaC/Terraform state scanning
-    parser.add_argument("--terraform-state", help="Terraform state file to scan")
+    # IaC file scanning
+    parser.add_argument(
+        "--terraform-state",
+        help="Terraform file to scan, such as main.tf (Terraform state is refused: "
+        "no tool JMo runs reads it)",
+    )
     parser.add_argument("--cloudformation", help="CloudFormation template to scan")
     parser.add_argument("--k8s-manifest", help="Kubernetes manifest file to scan")
 

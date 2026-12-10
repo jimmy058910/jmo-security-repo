@@ -180,7 +180,7 @@ Scan beyond repositories - 6 target types supported:
 jmo scan --image nginx:latest
 
 # Terraform/IaC
-jmo scan --terraform-state terraform.tfstate
+jmo scan --terraform-state main.tf
 
 # Live web app (DAST)
 jmo scan --url https://example.com --tools zap

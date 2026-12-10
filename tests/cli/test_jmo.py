@@ -18,6 +18,7 @@ Test approach:
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -1139,3 +1140,39 @@ class TestScanExitsNonZeroWhenNothingWasScanned:
             "the rejected path must appear on some stream; the old message named "
             f"no target at all:\n{caplog.text}"
         )
+
+    def test_a_terraform_state_file_alone_fails(self, tmp_path, capsys):
+        """No tool JMo runs reads Terraform state: its scan read nothing and
+        ended clean. Refused, it was the only target, so nothing was scanned."""
+        state = tmp_path / "terraform.tfstate"
+        state.write_bytes(b'{"version": 4, "serial": 1, "lineage": "l"}')
+
+        rc = self._run(
+            [
+                "jmo",
+                "scan",
+                "--terraform-state",
+                str(state),
+                "--results-dir",
+                str(tmp_path / "out"),
+                "--tools",
+                "trivy",
+                "checkov",
+                "--no-store-history",
+            ]
+        )
+
+        assert rc == 2
+        # One JSON record a line: parsed, a Windows path is not escaped.
+        errors = [
+            record["msg"]
+            for line in capsys.readouterr().err.splitlines()
+            if line.startswith("{")
+            for record in [json.loads(line)]
+            if record["level"] == "ERROR"
+        ]
+        assert errors == [
+            "Every target was rejected, so nothing was scanned: "
+            f"--terraform-state {state}: is Terraform state, "
+            "which no tool JMo runs reads"
+        ]

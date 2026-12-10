@@ -135,7 +135,7 @@ jmo scan --repo ./myapp
 jmo scan --image nginx:latest
 
 # IaC files
-jmo scan --terraform-state terraform.tfstate
+jmo scan --terraform-state main.tf
 
 # Live web app
 jmo scan --url https://example.com --tools zap

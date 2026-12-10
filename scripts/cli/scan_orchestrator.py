@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import codecs
 import fnmatch
+import json
 import logging
 import os
 import re
@@ -152,6 +153,39 @@ def _read_lines(path: Path) -> tuple[list[str], str | None]:
         return raw[mark:].decode("utf-8").splitlines(), None
     except UnicodeDecodeError as exc:
         return [], _unreadable(exc, offset=mark)
+
+
+# Terraform's own names for the local state file and its backup.
+_TERRAFORM_STATE_SUFFIXES = (".tfstate", ".tfstate.backup")
+
+
+def _is_terraform_state(path: Path) -> bool:
+    """Whether ``path`` is Terraform state, which no tool JMo runs reads.
+
+    The tools that read an IaC file read no resources from a state file, so
+    its scan ended clean. A path is state by its name (it ends in ``.tfstate``
+    or ``.tfstate.backup``, case-folded), whatever the path is, or by its
+    content: a regular file whose whole content, UTF-8 with a byte-order mark
+    allowed, is a JSON object holding both ``lineage`` and ``serial`` at its
+    top level, whatever their values. A plan in JSON and what
+    ``terraform show -json`` prints hold neither key, and still reach the tools.
+
+    The name decides before anything is read. Only a regular file is read, so
+    a folder, a pipe or a device is never opened. A file whose content cannot
+    be read or parsed, even one too large to read into memory, is not state by
+    its content, and the tools run on it as before: this never raises.
+    """
+    if path.name.casefold().endswith(_TERRAFORM_STATE_SUFFIXES):
+        return True
+    try:
+        if not probe_is_file(path):
+            return False
+        document = json.loads(path.read_bytes().decode("utf-8-sig"))
+    except (OSError, ValueError, RecursionError, MemoryError):
+        # ValueError holds a decode error, a JSON error, and an integer too
+        # long to convert.
+        return False
+    return isinstance(document, dict) and "lineage" in document and "serial" in document
 
 
 def _detect_msys_path_mangling(path_str: str) -> bool:
@@ -852,9 +886,12 @@ class ScanOrchestrator:
         Discover IaC files from CLI arguments.
 
         Returns list of (type, path) tuples where type is:
-        - "terraform": Terraform state files
+        - "terraform": Terraform files
         - "cloudformation": CloudFormation templates
         - "k8s": Kubernetes manifests
+
+        A file that is Terraform state is refused under any of the three
+        options: no tool JMo runs reads it.
         """
         iac_files: list[tuple[str, Path]] = []
 
@@ -868,6 +905,8 @@ class ScanOrchestrator:
                 continue
             p = _user_path(value)
             why = _probe(probe_exists, p, "file does not exist")
+            if not why and _is_terraform_state(p):
+                why = "is Terraform state, which no tool JMo runs reads"
             if why:
                 self._reject(flag, value, why)
             else:
