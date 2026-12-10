@@ -2152,20 +2152,20 @@ Analyze security scan trends over time using statistical methods and detect regr
 **Key Features:**
 
 - **Statistical Trend Detection** - Mann-Kendall test (p < 0.05) for significant trends
-- **Regression Detection** - Identify new CRITICAL/HIGH findings between scans
+- **Regression Detection** - Identify a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count, between consecutive scans
 - **Security Score** - Quantify security posture (0-100 scale) with letter grades (A-F)
 
 **Quick Start:**
 
 ```bash
-# Run trend analysis (requires 2+ stored scans)
+# Run trend analysis (insights and regressions need 2+ stored scans)
 jmo trends analyze
 
 # Analyze specific time period
 jmo trends analyze --days 30
 
-# Export to JSON for dashboards
-jmo trends analyze --format json --output trends.json
+# Export to JSON
+jmo trends analyze --export-json trends.json
 ```
 
 **CLI Commands:**
