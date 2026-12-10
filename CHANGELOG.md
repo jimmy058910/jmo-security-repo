@@ -713,6 +713,19 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **An installed zap that cannot run for want of Java is reported as missing Java, and
+  the wizard's closing summary names a tool that failed.** For an installed zap with no
+  Java, `jmo tools check`, `jmo tools install zap` and the wizard said that zap "did not
+  report a version" and advised `jmo tools install zap --force`, which cannot help; the
+  wizard's re-check after an auto-fix counted zap in no "need attention", and
+  `jmo wizard --auto-fix --install-deps` installed no Java. Now they say
+  `Missing: java`, the re-check counts zap as needing attention, and `--install-deps`
+  installs Java for it. The wizard's closing summary said "Scan completed - no
+  findings" while a tool had failed; it now names the failed tools, as in
+  "Scan completed - no findings, but findings are missing from failed tool(s): zap".
+  The exit code is unchanged. `docs/CLI_REFERENCE.md` no longer says that the wizard
+  does not notice a missing Java once zap is installed.
+
 - **The `--encrypt-findings` refusal says how to add the `cryptography` package.** The
   documented install, `uv tool install --python 3.12 "jmo-security[yara]"`, does not
   bring `cryptography`, so there `jmo scan --encrypt-findings` and
