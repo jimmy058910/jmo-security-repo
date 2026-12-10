@@ -705,6 +705,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **Sixteen of the seventeen `jmo scan` commands of `docs/HISTORY_GUIDE.md` no longer
+  pass `--store-history`, which `jmo scan` does not have.** A scan in which at least one
+  tool ran stores itself, so the option leaves each of the sixteen, and four of them also
+  lose `--branch` and one `--tag`, which `jmo scan` does not have either. The guide now
+  says that a `jmo scan --repo` records a branch and a tag only when the folder it scans
+  has `.git` at its top, and its multi-branch example checks each branch out with
+  `git -C ./myapp switch` before the scan. The defense-in-depth command has its comments
+  above it, where the comments after its backslashes broke it for a shell, and the words
+  beside the two commands that give `--encrypt-findings` with `--no-store-raw-findings`
+  say that no raw finding is stored, so nothing is encrypted, but the key is still
+  required. The CI metadata names the two columns the history has, `ci_provider`
+  (`github`, `gitlab` or `jenkins`) and `ci_build_id`, where it also named a
+  `ci_run_number` and other values; the unmeasured "~40%" saving of
+  `--no-store-raw-findings` is gone; and four sentences that told the reader to use
+  `--store-history` no longer name it.
 - **Terraform state is refused, where its scan ended clean.** `--terraform-state`,
   `--cloudformation` and `--k8s-manifest` took a Terraform state file, and the scan
   ended clean, though no tool JMo runs reads one. They now refuse a file named
