@@ -192,6 +192,14 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Removed
 
+- **Breaking. `jmo trends developers` is removed, with the wizard's "Top remediators"
+  and the Python module `scripts.core.developer_attribution`.** Its ranking was not
+  true: it blamed today's working tree at the line a finding had in the old scan, so it
+  credited the wrong person, counted a finding that only moved as resolved, dropped
+  findings in deleted files without a word, and could credit commits made after the
+  scan, or edits not yet committed. `jmo trends developers` is now refused as an
+  invalid choice (exit 2), and the wizard's trend menu has seven entries, with Back
+  at 7.
 - **The Homebrew formula and the packaging install-tools scripts (#1286).**
   `packaging/homebrew/jmo-security.rb` could not install the current package (it asked for
   Python 3.10, pinned v1.0.0 with an empty sha256, and listed none of rich, rapidfuzz,
@@ -750,13 +758,13 @@ All notable changes to JMo Security will be documented in this file.
   not read, so it compared nothing, and it stopped with an error when a scan in the
   history had no branch. Its export, `--export-trends-html` and `--export-trends-json`
   wrote no file. Now overall trend, regressions and security score print their
-  analysis, and top remediators starts the analysis of `jmo trends developers`;
+  analysis;
   compare lists a scan without a branch as `unknown` and compares the two scans
   chosen; and the exports write `<results>/summaries/trend_report.html` and
   `trend_report.json`.
   `--analyze-trends` no longer waits for Enter, so with stdin closed it no longer
   skips an export asked for beside it. The remediation velocity entry is gone, since
-  `jmo trends` has no velocity command: the menu is renumbered (Back is now 8), and
+  `jmo trends` has no velocity command: the menu is renumbered (Back is now 7), and
   the offer after a scan and the metrics explanation no longer mention velocity.
 - **A short scan id gives the real diff, and one that matches several scans is
   refused.** `jmo history list` prints the first eight characters of each scan id.

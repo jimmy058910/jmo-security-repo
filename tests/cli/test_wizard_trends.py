@@ -8,6 +8,7 @@ added to the wizard in v1.0.0.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import sys
 from unittest import mock
@@ -238,8 +239,8 @@ def test_explore_trends_menu_exit_immediately(tmp_path, mock_db):
     """Test exploring trends menu and immediately exiting."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "8" (Back)
-    with mock.patch("builtins.input", return_value="8"):
+    # Mock user selecting "7" (Back)
+    with mock.patch("builtins.input", side_effect=["7"]):
         explore_trends_interactive(mock_db, "results")
 
 
@@ -247,8 +248,8 @@ def test_explore_trends_menu_option_1(tmp_path, mock_db, capsys):
     """Test menu option 1: Overall security trend."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "1" then "8" (exit)
-    inputs_with_enter = ["1", "", "8"]  # Add empty string for Enter press
+    # Mock user selecting "1" then "7" (exit)
+    inputs_with_enter = ["1", "", "7"]  # Add empty string for Enter press
 
     with mock.patch("builtins.input", side_effect=inputs_with_enter):
         # Mock the _run_trend_command_interactive function
@@ -265,9 +266,9 @@ def test_explore_trends_menu_option_2_regressions(tmp_path, mock_db):
     """Test menu option 2: Show regressions."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "2" (regressions) then "8" (exit)
+    # Mock user selecting "2" (regressions) then "7" (exit)
     # Note: The mock replaces the command function, so no "Enter to continue" needed
-    inputs_with_enter = ["2", "8"]
+    inputs_with_enter = ["2", "7"]
 
     with (
         mock.patch("builtins.input", side_effect=inputs_with_enter),
@@ -281,31 +282,12 @@ def test_explore_trends_menu_option_2_regressions(tmp_path, mock_db):
         assert mock_run.call_args_list[0][0][1] == "regressions"
 
 
-def test_explore_trends_menu_option_3_developers(tmp_path, mock_db):
-    """Test menu option 3: Top remediators (developers)."""
+def test_explore_trends_menu_option_3_score(tmp_path, mock_db):
+    """Test menu option 3: Security score history."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "3" (developers) then "8" (exit)
-    inputs_with_enter = ["3", "8"]
-
-    with (
-        mock.patch("builtins.input", side_effect=inputs_with_enter),
-        mock.patch(
-            "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"
-        ) as mock_run,
-    ):
-        explore_trends_interactive(mock_db, "results")
-        # Verify it was called with "developers" command (check first call)
-        assert mock_run.called
-        assert mock_run.call_args_list[0][0][1] == "developers"
-
-
-def test_explore_trends_menu_option_4_score(tmp_path, mock_db):
-    """Test menu option 4: Security score history."""
-    from scripts.cli.wizard import explore_trends_interactive
-
-    # Mock user selecting "4" (score) then "8" (exit)
-    inputs_with_enter = ["4", "8"]
+    # Mock user selecting "3" (score) then "7" (exit)
+    inputs_with_enter = ["3", "7"]
 
     with (
         mock.patch("builtins.input", side_effect=inputs_with_enter),
@@ -319,12 +301,12 @@ def test_explore_trends_menu_option_4_score(tmp_path, mock_db):
         assert mock_run.call_args_list[0][0][1] == "score"
 
 
-def test_explore_trends_menu_option_5_compare(tmp_path, mock_db):
-    """Test menu option 5: Compare two scans."""
+def test_explore_trends_menu_option_4_compare(tmp_path, mock_db):
+    """Test menu option 4: Compare two scans."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "5" (compare) then "8" (exit)
-    inputs_with_enter = ["5", "8"]
+    # Mock user selecting "4" (compare) then "7" (exit)
+    inputs_with_enter = ["4", "7"]
 
     with (
         mock.patch("builtins.input", side_effect=inputs_with_enter),
@@ -337,12 +319,12 @@ def test_explore_trends_menu_option_5_compare(tmp_path, mock_db):
         assert mock_compare.called
 
 
-def test_explore_trends_menu_option_6_export(tmp_path, mock_db):
-    """Test menu option 6: Export trend report."""
+def test_explore_trends_menu_option_5_export(tmp_path, mock_db):
+    """Test menu option 5: Export trend report."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "6" (export) then "8" (exit)
-    inputs_with_enter = ["6", "8"]
+    # Mock user selecting "5" (export) then "7" (exit)
+    inputs_with_enter = ["5", "7"]
 
     with (
         mock.patch("builtins.input", side_effect=inputs_with_enter),
@@ -355,12 +337,12 @@ def test_explore_trends_menu_option_6_export(tmp_path, mock_db):
         assert mock_export.called
 
 
-def test_explore_trends_menu_option_7(tmp_path, mock_db, capsys):
-    """Test menu option 7: Explain metrics."""
+def test_explore_trends_menu_option_6(tmp_path, mock_db, capsys):
+    """Test menu option 6: Explain metrics."""
     from scripts.cli.wizard import explore_trends_interactive
 
-    # Mock user selecting "7" then "8" (exit)
-    inputs = ["7", "", "8"]  # Enter to continue after explanation
+    # Mock user selecting "6" then "7" (exit)
+    inputs = ["6", "", "7"]  # Enter to continue after explanation
 
     with mock.patch("builtins.input", side_effect=inputs):
         explore_trends_interactive(mock_db, "results")
@@ -768,9 +750,26 @@ def test_explain_metrics(capsys):
     captured = capsys.readouterr()
     assert "OVERALL SECURITY TREND" in captured.out
     assert "REGRESSIONS" in captured.out
-    assert "TOP REMEDIATORS" in captured.out
+    assert "TOP REMEDIATORS" not in captured.out
     assert "SECURITY SCORE" in captured.out
     assert "Mann-Kendall" in captured.out
+
+
+def test_explain_metrics_sections_are_numbered_without_a_gap(capsys):
+    """The explanation's sections run 1 to 4, and none of them is about git blame.
+
+    "Top remediators" ranked people by findings they had not resolved, and went
+    with `jmo trends developers` for 2.0.0; so did its section here.
+    """
+    from scripts.cli.wizard import _explain_metrics_interactive
+
+    with mock.patch("builtins.input", return_value=""):  # Enter to continue
+        _explain_metrics_interactive()
+
+    out = capsys.readouterr().out
+    numbers = re.findall(r"^(\d+)\. [A-Z]", out, re.MULTILINE)
+    assert numbers == ["1", "2", "3", "4"], out
+    assert "git blame" not in out.lower()
 
 
 # ============================================================================

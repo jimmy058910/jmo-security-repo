@@ -745,17 +745,6 @@ Explain how trend metrics are calculated.
 |------|-------------|
 | `METRIC` | Metric to explain: `score`, `mann-kendall`, `regressions`, `trend`, `all` (positional, default: `all`) |
 
-**jmo trends developers**
-
-Show developer remediation rankings.
-
-| Flag | Description |
-|------|-------------|
-| `--last N` | Last N scans to analyze |
-| `--top N` | Show top N developers (default: 10) |
-| `--branch NAME` | Git branch to analyze (default: every branch) |
-| `--history-db PATH` | Path to SQLite database |
-
 ---
 
 ### jmo schedule
@@ -937,8 +926,8 @@ Validate an adapter plugin file.
 
 ### jmo validate
 
-Pre-release validation system with GO/NO-GO scorecard. Runs 244 checks across 4
-categories (272 with `--tier full`), measured on the current CLI surface.
+Pre-release validation system with GO/NO-GO scorecard. Runs 243 checks across 4
+categories (271 with `--tier full`), measured on the current CLI surface.
 
 ```text
 jmo validate [OPTIONS]
@@ -956,11 +945,11 @@ jmo validate [OPTIONS]
 
 | Category | Quick Checks | Full Checks | What It Validates |
 |----------|-------------|-------------|-------------------|
-| CLI Completeness | 98 | 106 | Subcommand --help, arg validation, exit codes, version |
+| CLI Completeness | 97 | 105 | Subcommand --help, arg validation, exit codes, version |
 | Scan Correctness | 67 | 79 | Adapter parsing, dedup, compliance, reporters, schema |
 | Cross-Platform | 33 | 38 | Path handling, subprocess security, SQLite, env vars |
 | Release Artifacts | 46 | 49 | Version consistency, docs, git hygiene, code quality |
-| **Total** | **244** | **272** | |
+| **Total** | **243** | **271** | |
 
 The CLI Completeness row is sized by the parser: it runs one `--help` check per
 top-level subcommand and one per nested subcommand, so adding a command adds

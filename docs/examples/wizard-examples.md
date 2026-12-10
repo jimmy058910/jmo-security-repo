@@ -702,7 +702,7 @@ Would you like to explore security trends? [y/N]: y
 
 ### Interactive Trend Menu
 
-Once you accept the trend prompt, the wizard displays a 9-option menu:
+Once you accept the trend prompt, the wizard displays an 8-option menu:
 
 ```text
 ╔════════════════════════════════════════════════════════════════════╗
@@ -718,11 +718,10 @@ Choose an option:
 5. 🔄 Compare two scans (side-by-side diff)
 6. 💡 Get insights & recommendations
 7. 📖 Explain statistical methods
-8. 👥 View developer attribution (who introduced/resolved)
-9. 📤 Export trend report (HTML/CSV/JSON)
+8. 📤 Export trend report (HTML/CSV/JSON)
 0. ⬅️  Exit
 
-Selection [0-9]:
+Selection [0-8]:
 ```
 
 ### Menu Options Explained
@@ -768,7 +767,6 @@ Severity Breakdown:
 💡 Key Insights:
   • 9 CRITICAL findings resolved (SQL injection, RCE)
   • High-severity trend statistically significant (p<0.001)
-  • Developer velocity: 3.2 fixes/week (above team average)
 
 Press Enter to continue...
 ```
@@ -955,12 +953,6 @@ Overall Change: 337 → 314 findings (-7%)
 
 🏆 Security Score: 57 → 72 (+15 points, C+ grade)
 
-Developer Attribution:
-  • alice@example.com: 12 fixed, 0 introduced (MVP!)
-  • bob@example.com: 6 fixed, 2 introduced
-  • charlie@example.com: 5 fixed, 0 introduced
-  • dave@example.com: 0 fixed, 4 introduced (needs review)
-
 Time Span: 4 weeks (28 days)
 Fix Velocity: 0.82 fixes/day
 
@@ -1025,7 +1017,6 @@ Generating insights...
 🏆 Positive Trends:
 
 ✅ SQL Injection: 75% reduction (12 → 3) - Great progress!
-✅ Developer velocity: 3.2 fixes/week (above 2.5 team avg)
 ✅ High-severity trend: Statistically significant improvement (p=0.001)
 
 🎯 Next Steps (Priority Order):
@@ -1126,87 +1117,12 @@ For more details, see:
 Press Enter to continue...
 ```
 
-#### Option 8: Developer Attribution
-
-See who introduced/resolved security issues:
-
-```text
-Selection: 8
-
-Analyzing developer contributions...
-
-╔════════════════════════════════════════════════════════════════════╗
-║                    Developer Attribution Report                      ║
-╚════════════════════════════════════════════════════════════════════╝
-
-Time Range: Last 10 scans (2 months)
-
-┌─ Top Contributors (by fixes) ──────────────────────────────────────
-│
-│ 1. alice@example.com
-│    • Introduced: 12 findings
-│    • Resolved:   28 findings
-│    • Active:     4 findings (avg age: 15 days)
-│    • Velocity:   4.2 fixes/week
-│    • Focus:      SQL Injection (9), Path Traversal (3)
-│    • Grade:      A+ (net positive contributor)
-│
-│ 2. charlie@example.com
-│    • Introduced: 5 findings
-│    • Resolved:   18 findings
-│    • Active:     2 findings (avg age: 22 days)
-│    • Velocity:   2.8 fixes/week
-│    • Focus:      XSS (5), CSRF (3)
-│    • Grade:      A (strong contributor)
-│
-│ 3. bob@example.com
-│    • Introduced: 8 findings
-│    • Resolved:   12 findings
-│    • Active:     3 findings (avg age: 45 days)
-│    • Velocity:   1.5 fixes/week
-│    • Focus:      Hardcoded Secrets (6), Config Issues (2)
-│    • Grade:      B (needs review for secret management)
-│
-└────────────────────────────────────────────────────────────────────┘
-
-⚠️  Attention Needed:
-
-  dave@example.com
-    • Introduced: 4 CSRF findings (all HIGH severity)
-    • Resolved:   0 findings
-    • Active:     4 findings (avg age: 7 days)
-    • Pattern:    Missing CSRF protection in admin endpoints
-    • Recommendation: Code review + CSRF middleware training
-
-Team Statistics:
-  • Total developers: 6
-  • Average velocity: 2.5 fixes/week
-  • Top category: SQL Injection (12 resolved)
-  • Most improved: alice@example.com (+16 net resolutions)
-
-Git Blame Attribution:
-  • Based on line-level blame analysis
-  • Tracks who last modified vulnerable code
-  • Age = days since introduction
-  • Velocity = fixes per week
-
-Note: Requires .git directory access for attribution.
-
-Press Enter to continue...
-```
-
-**Git Blame Integration:**
-
-- Runs `git blame` on vulnerable file locations
-- Extracts developer email and commit timestamp
-- Aggregates findings by developer
-
-#### Option 9: Export Reports
+#### Option 8: Export Reports
 
 Generate trend reports in multiple formats:
 
 ```text
-Selection: 9
+Selection: 8
 
 Choose export format:
   1. HTML (interactive dashboard with charts)
@@ -1227,7 +1143,6 @@ Report includes:
   • Interactive trend charts (Chart.js)
   • Severity breakdowns
   • Security score gauge
-  • Developer attribution table
   • Regression timeline
   • Insights & recommendations
 
@@ -1357,7 +1272,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # Full history for git blame
+          fetch-depth: 0
 
       # Restore history database from cache
       - name: Restore history cache
@@ -1450,31 +1365,14 @@ jmo trends analyze --branch main --format terminal
 - Continue running scans regularly for 2-4 weeks
 - Trends will emerge with more data
 
-#### Git blame not working in Docker
-
-**Cause:** Git history not available in container
-
-**Fix:**
-
-```bash
-# Mount .git directory
-docker run --rm \
-  -v $PWD:/scan \
-  -v $PWD/.git:/scan/.git:ro \
-  -v ~/.jmo:/root/.jmo \
-  ghcr.io/jimmy058910/jmo-security:latest \
-  trends developers --branch main --limit 10 --format terminal
-```
-
 ### Trend Analysis Best Practices
 
 1. **Consistent scanning:** Run scans on same schedule (weekly, post-fix, etc.)
 2. **Branch isolation:** Use `--branch main` vs `--branch develop` for separate trends
 3. **Sufficient data:** Wait for ≥5 scans before drawing conclusions
 4. **Tool consistency:** Scan with the same tool list each time for trend accuracy
-5. **Developer attribution:** Requires git repository access
-6. **Docker volume mounting:** Always mount `.jmo/` for persistence
-7. **CI/CD caching:** Use `actions/cache` or `cache:` in GitLab CI
+5. **Docker volume mounting:** Always mount `.jmo/` for persistence
+6. **CI/CD caching:** Use `actions/cache` or `cache:` in GitLab CI
 
 For complete documentation, see:
 

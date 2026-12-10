@@ -82,10 +82,7 @@ class TestTrendArgs:
         assert args.last == 30
         assert args.format == "terminal"
         assert args.output is None
-        assert args.top == 10
-        assert args.team_file is None
         assert args.threshold is None
-        assert isinstance(args.repo, str)
 
     def test_custom_values(self):
         """Test TrendArgs with custom values."""
@@ -94,17 +91,15 @@ class TestTrendArgs:
             last=50,
             format="html",
             output="report.html",
-            top=20,
         )
         assert args.db == "/path/to/db"
         assert args.last == 50
         assert args.format == "html"
         assert args.output == "report.html"
-        assert args.top == 20
 
     def test_field_count(self):
         """Test TrendArgs has expected number of fields."""
-        assert len(fields(TrendArgs)) == 8
+        assert len(fields(TrendArgs)) == 5
 
 
 # ========== Category 2: CompareArgs Dataclass ==========
@@ -571,14 +566,14 @@ class TestExploreTrendsInteractive:
     """Tests for explore_trends_interactive() menu loop."""
 
     def test_back_option_exits(self, tmp_path: Path):
-        """Test option 8 (Back) exits the loop."""
+        """Test option 7 (Back) exits the loop."""
         with (
             patch(
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
                 return_value=_stub_colorize,
             ),
             patch(
-                "scripts.cli.wizard_flows.trend_flow.prompt_choice", return_value="8"
+                "scripts.cli.wizard_flows.trend_flow.prompt_choice", side_effect=["7"]
             ),
         ):
             explore_trends_interactive(tmp_path)
@@ -592,7 +587,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["1", "8"],
+                side_effect=["1", "7"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"
@@ -602,7 +597,7 @@ class TestExploreTrendsInteractive:
             mock_run.assert_called_once_with(tmp_path, "analyze", last_n=30)
 
     def test_dispatches_compare(self, tmp_path: Path):
-        """Test option 5 dispatches to _compare_scans_interactive."""
+        """Test option 4 dispatches to _compare_scans_interactive."""
         with (
             patch(
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
@@ -610,7 +605,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["5", "8"],
+                side_effect=["4", "7"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._compare_scans_interactive"
@@ -620,7 +615,7 @@ class TestExploreTrendsInteractive:
             mock_compare.assert_called_once_with(tmp_path)
 
     def test_dispatches_export(self, tmp_path: Path):
-        """Test option 6 dispatches to _export_trends_interactive."""
+        """Test option 5 dispatches to _export_trends_interactive."""
         with (
             patch(
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
@@ -628,7 +623,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["6", "8"],
+                side_effect=["5", "7"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._export_trends_interactive"
@@ -638,7 +633,7 @@ class TestExploreTrendsInteractive:
             mock_export.assert_called_once()
 
     def test_dispatches_explain(self, tmp_path: Path):
-        """Test option 7 dispatches to _explain_metrics_interactive."""
+        """Test option 6 dispatches to _explain_metrics_interactive."""
         with (
             patch(
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
@@ -646,7 +641,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["7", "8"],
+                side_effect=["6", "7"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._explain_metrics_interactive"
@@ -664,7 +659,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["2", "8"],
+                side_effect=["2", "7"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"
@@ -673,26 +668,8 @@ class TestExploreTrendsInteractive:
             explore_trends_interactive(tmp_path)
             mock_run.assert_called_once_with(tmp_path, "regressions", last_n=30)
 
-    def test_dispatches_developers(self, tmp_path: Path):
-        """Test option 3 dispatches to _run_trend_command_interactive with 'developers'."""
-        with (
-            patch(
-                "scripts.cli.wizard_flows.trend_flow._get_colorize",
-                return_value=_stub_colorize,
-            ),
-            patch(
-                "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["3", "8"],
-            ),
-            patch(
-                "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"
-            ) as mock_run,
-        ):
-            explore_trends_interactive(tmp_path)
-            mock_run.assert_called_once_with(tmp_path, "developers", last_n=30)
-
     def test_dispatches_score(self, tmp_path: Path):
-        """Test option 4 dispatches to _run_trend_command_interactive with 'score'."""
+        """Test option 3 dispatches to _run_trend_command_interactive with 'score'."""
         with (
             patch(
                 "scripts.cli.wizard_flows.trend_flow._get_colorize",
@@ -700,7 +677,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["4", "8"],
+                side_effect=["3", "7"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"
@@ -718,7 +695,7 @@ class TestExploreTrendsInteractive:
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow.prompt_choice",
-                side_effect=["1", "3", "8"],
+                side_effect=["1", "3", "7"],
             ),
             patch(
                 "scripts.cli.wizard_flows.trend_flow._run_trend_command_interactive"

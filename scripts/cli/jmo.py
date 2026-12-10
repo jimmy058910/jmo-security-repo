@@ -763,8 +763,8 @@ Two tiers:
   full       Real tools, real scans, Docker builds
 
 Examples:
-  jmo validate                     # Quick validation (244 checks)
-  jmo validate --tier full         # Full validation (272 checks)
+  jmo validate                     # Quick validation (243 checks)
+  jmo validate --tier full         # Full validation (271 checks)
   jmo validate --category cli      # CLI checks only
   jmo validate -v                  # Verbose per-check details
   jmo validate --json              # Machine-readable output
@@ -1561,8 +1561,8 @@ Usage Examples:
 
         Note:
             --history-db goes on every trend subcommand that reads the database.
-            --branch goes on the five that filter by it (analyze, regressions,
-            score, insights, developers); show and compare take scan IDs.
+            --branch goes on the four that filter by it (analyze, regressions,
+            score, insights); show and compare take scan IDs.
 
         """
         parser.add_argument(
@@ -1755,48 +1755,6 @@ Usage Examples:
         default="all",
         help="Metric to explain (default: all)",
     )
-
-    # DEVELOPERS
-    developers_parser = trends_subparsers.add_parser(
-        "developers", help="Show developer remediation rankings (Phase 5)"
-    )
-    _add_logging_args(developers_parser)
-    developers_parser.add_argument(
-        "--last",
-        type=_positive_int,
-        help="Last N scans to analyze",
-    )
-    developers_parser.add_argument(
-        "--top",
-        type=_positive_int,
-        default=10,
-        help="Show top N developers (default: 10)",
-    )
-    # cmd_trends_developers has always READ these two; no flag defined them, so
-    # `repo` could only ever be Path.cwd() and the `if team_file:` branch was
-    # unreachable from any real invocation (#974).
-    #
-    # Added rather than deleted, for two measured reasons. The team machinery
-    # behind that branch is complete and tested -- aggregate_by_team,
-    # load_team_mapping, format_team_stats and TeamStats, with 24 references in
-    # tests/unit/test_developer_attribution.py -- so deleting the branch would
-    # orphan a working feature whose only defect was having no door. And the
-    # command already tells the user "Use --repo to specify the repository
-    # path" when it is run outside a git repo: advice for a flag that did not
-    # exist, which is the same defect class as #790.
-    developers_parser.add_argument(
-        "--repo",
-        help="Repository path for git blame attribution (default: current directory)",
-    )
-    developers_parser.add_argument(
-        "--team-file",
-        type=_expand_home,
-        help=(
-            "JSON file mapping developer email to team name, to aggregate the "
-            'rankings by team (e.g. {"alice@example.com": "Backend Team"})'
-        ),
-    )
-    add_common_trend_args(developers_parser)
 
     return trends_parser
 

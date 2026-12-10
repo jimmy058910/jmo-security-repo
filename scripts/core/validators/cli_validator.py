@@ -5,7 +5,7 @@ contract to verify the CLI surface area is intact.
 
 Check counts are derived, not fixed: the --help groups come from the parser, so
 adding a subcommand adds checks. Measured on the current surface (17 top-level
-subcommands, 47 nested): 98 quick-tier, 106 with --tier full.
+subcommands, 46 nested): 97 quick-tier, 105 with --tier full.
 
 `tests/core/test_cli_validator.py` recomputes these from the parser rather than
 restating them, so the numbers above cannot drift silently the way the previous
