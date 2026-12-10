@@ -478,7 +478,7 @@ jmo scan --image nginx:latest --results-dir results
 
 ### Infrastructure as Code Scanning
 
-Scan Terraform state files, CloudFormation templates, or K8s manifests:
+Scan Terraform files, CloudFormation templates, or K8s manifests:
 
 ```bash
 jmo wizard
@@ -488,19 +488,19 @@ jmo wizard
 
 1. Choose **native** mode (Checkov requires local install)
 2. Select target type: **iac**
-3. Enter file path: `./infrastructure.tfstate`
-4. Wizard auto-detects: **Terraform** (from extension/content)
+3. Enter file path: `./main.tf`
+4. Wizard detects: **Terraform** (its answer for `main.tf`)
 5. Review and execute
 
 **Generated Command:**
 
 ```bash
-jmo scan --terraform-state ./infrastructure.tfstate --results-dir results
+jmo scan --terraform-state ./main.tf --results-dir results
 ```
 
 **Supported IaC Types:**
 
-- **Terraform**: `*.tf`, `*.tfstate`, `*.tfvars`
+- **Terraform**: `*.tf`, `*.tfvars`
 - **CloudFormation**: `*.yaml`, `*.yml`, `*.json` (with AWS resources)
 - **Kubernetes**: `*.yaml`, `*.yml` (with K8s resources)
 
@@ -508,8 +508,8 @@ jmo scan --terraform-state ./infrastructure.tfstate --results-dir results
 
 The wizard automatically detects IaC type from:
 
-- File extension (`.tfstate` → Terraform)
-- File content (scans for `"terraform_version"`, `AWSTemplateFormatVersion`, `apiVersion: v1`)
+- File name (`cloudformation` or `cfn` in it → CloudFormation)
+- YAML content (`apiVersion:` with `kind:` → Kubernetes; `AWSTemplateFormatVersion:` or `Resources:` → CloudFormation; other YAML → Kubernetes); any other file → Terraform
 
 ### Web Application Scanning (DAST)
 
@@ -639,7 +639,7 @@ Run wizard 6 times (once per target type), then combine commands:
 jmo scan \
   --repo ./backend \
   --image myapp:latest \
-  --terraform-state infrastructure.tfstate \
+  --terraform-state main.tf \
   --url https://myapp.com \
   --gitlab-repo myorg/frontend \
   --k8s-context prod --k8s-namespace myapp \

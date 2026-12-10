@@ -69,7 +69,7 @@ security:multi-target-scan:
       jmo scan \
         --repo . \
         --image ${CI_REGISTRY_IMAGE}:${CI_COMMIT_SHORT_SHA} \
-        --terraform-state infrastructure/terraform.tfstate \
+        --terraform-state infrastructure/main.tf \
         --results-dir results \
         --human-logs
     - jmo report results --fail-on ${JMO_FAIL_ON} --profile --human-logs

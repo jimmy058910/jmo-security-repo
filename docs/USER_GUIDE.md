@@ -445,8 +445,8 @@ jmo scan --image nginx:latest --tools trivy syft
 # Scan multiple images from file
 jmo scan --images-file images.txt --results-dir ./image-scan
 
-# Scan Terraform state file
-jmo scan --terraform-state infrastructure.tfstate --tools checkov trivy
+# Scan a Terraform file
+jmo scan --terraform-state main.tf --tools checkov trivy
 
 # Scan CloudFormation template
 jmo scan --cloudformation template.yml --tools checkov trivy
@@ -473,7 +473,7 @@ jmo scan --k8s-context prod --k8s-all-namespaces --tools trivy
 jmo scan \
   --repo ./myapp \
   --image myapp:latest \
-  --terraform-state infrastructure.tfstate \
+  --terraform-state main.tf \
   --url https://myapp.com \
   --gitlab-repo myorg/backend \
   --k8s-context prod \
@@ -504,7 +504,7 @@ ghcr.io/myorg/api:main
 
 #### IaC Files
 
-- `--terraform-state FILE`: Terraform state file to scan
+- `--terraform-state FILE`: Terraform file to scan, such as main.tf (Terraform state is refused: no tool JMo runs reads it)
 - `--cloudformation FILE`: CloudFormation template (JSON/YAML)
 - `--k8s-manifest FILE`: Kubernetes manifest file
 
@@ -666,7 +666,7 @@ jobs:
 
           # Scan IaC files
           jmo scan \
-            --terraform-state terraform.tfstate \
+            --terraform-state main.tf \
             --k8s-manifest k8s/deployment.yaml \
             --results-dir ./results
 
@@ -700,7 +700,7 @@ Scan all infrastructure components in one command:
 jmo ci \
   --repo ./application-code \
   --image myregistry.io/app:v1.0.0 \
-  --terraform-state ./infra/terraform.tfstate \
+  --terraform-state ./infra/main.tf \
   --cloudformation ./infra/cloudformation.yml \
   --url https://app.example.com \
   --k8s-context prod \
