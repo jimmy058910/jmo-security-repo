@@ -1172,26 +1172,25 @@ jmo wizard --yes --analyze-trends
 **Workflow:**
 
 1. Runs scan with defaults
-2. After scan completes, automatically runs trend analysis
+2. After scan completes, automatically runs trend analysis when the history database holds at least 2 scans
 3. Displays terminal report
 4. Exits
 
 #### Export Trends After Scan
 
 ```bash
-jmo wizard --yes --export-trends-html trends.html
+jmo wizard --yes --export-trends-html
 ```
 
 **Workflow:**
 
 1. Runs scan
-2. Exports HTML trend report to `trends.html`
-3. Auto-opens in browser (if TTY)
+2. Exports the HTML trend report to `results/summaries/trend_report.html` when the history database holds at least 2 scans
 
 #### Export JSON for CI/CD
 
 ```bash
-jmo wizard --yes --export-trends-json trends.json
+jmo wizard --yes --export-trends-json
 ```
 
 **Use case:** Store trend data as CI/CD artifact
@@ -1199,23 +1198,24 @@ jmo wizard --yes --export-trends-json trends.json
 ```yaml
 # GitHub Actions example
 - name: Run scan with trends
-  run: jmo wizard --yes --export-trends-json trends.json
+  run: jmo wizard --yes --export-trends-json
 
 - name: Upload trends
   uses: actions/upload-artifact@v4
   with:
     name: security-trends
-    path: trends.json
+    path: results/summaries/trend_report.json
 ```
+
+The file is written only when the history database holds at least 2 scans, and this example has no step that keeps `.jmo/history.db` between runs.
 
 #### Multiple Export Formats
 
 ```bash
 jmo wizard --yes \
   --analyze-trends \
-  --export-trends-html trends.html \
-  --export-trends-csv trends.csv \
-  --export-trends-json trends.json
+  --export-trends-html \
+  --export-trends-json
 ```
 
 ### Docker Volume Mounting for Trends
@@ -1226,34 +1226,35 @@ jmo wizard --yes \
 
 ```bash
 # Create persistent .jmo directory
-mkdir -p ~/.jmo
+mkdir -p .jmo
 
 # Run first scan (creates baseline)
 docker run --rm \
   -v "$(pwd):/scan" \
-  -v ~/.jmo:/root/.jmo \
+  -v "$(pwd)/.jmo:/scan/.jmo" \
   ghcr.io/jimmy058910/jmo-security:latest \
   scan --repo /scan --results-dir /scan/results
 
 # Run second scan (days/weeks later)
 docker run --rm \
   -v "$(pwd):/scan" \
-  -v ~/.jmo:/root/.jmo \
+  -v "$(pwd)/.jmo:/scan/.jmo" \
   ghcr.io/jimmy058910/jmo-security:latest \
   scan --repo /scan --results-dir /scan/results
 
 # Analyze trends (after ≥5 scans)
 docker run --rm \
-  -v ~/.jmo:/root/.jmo \
+  -v "$(pwd)/.jmo:/scan/.jmo" \
   ghcr.io/jimmy058910/jmo-security:latest \
   trends analyze --branch main --format terminal
 ```
 
 **Key Points:**
 
-- Volume mount `-v ~/.jmo:/root/.jmo` persists history database
+- Volume mount `-v "$(pwd)/.jmo:/scan/.jmo"` persists the history database, which a scan stores in `.jmo/history.db` under its working folder, `/scan` in the image
 - Branch isolation via `--branch main` (separate trends per branch)
 - Requires ≥5 scans for Mann-Kendall statistical significance
+- The image runs as the user `jmo` (uid 1000): these examples and the CI example below assume that the folders they mount can be written by uid 1000
 
 ### CI/CD Trend Integration
 
@@ -1287,7 +1288,7 @@ jobs:
           mkdir -p .jmo
           docker run --rm \
             -v ${{ github.workspace }}:/scan \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
             scan --repo /scan --results-dir /scan/results
 
@@ -1295,27 +1296,27 @@ jobs:
       - name: Analyze trends
         run: |
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
             trends analyze --branch main --format terminal
 
-      # Check regressions (fail if new HIGH/CRITICAL)
+      # Check regressions (fail on a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count, between the two newest stored scans)
       - name: Check regressions
         run: |
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends regressions --severity HIGH --format terminal
+            trends regressions --last 2 --fail-on-any
 
       # Export HTML report
       - name: Export trend report
         run: |
           mkdir -p reports
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             -v ${{ github.workspace }}/reports:/reports \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends analyze --export html --export-file /reports/trends.html
+            trends analyze --export-html /reports/trends.html
 
       # Upload report
       - name: Upload trends
@@ -1330,7 +1331,7 @@ jobs:
 
 - `actions/cache` persists `.jmo/history.db` across runs
 - Branch-specific cache keys for isolation
-- Regression gating with `--severity HIGH`
+- Regression gating with `--last 2 --fail-on-any`
 - HTML report artifact upload
 
 ### Troubleshooting Trends
