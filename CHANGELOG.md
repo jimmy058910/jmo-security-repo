@@ -705,6 +705,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The `--encrypt-findings` refusal says how to add the `cryptography` package.** The
+  documented install, `uv tool install --python 3.12 "jmo-security[yara]"`, does not
+  bring `cryptography`, so there `jmo scan --encrypt-findings` and
+  `jmo ci --encrypt-findings` stop with exit 2 before anything is scanned. The error
+  said that the package cannot be imported and named no way to add it. It now names a
+  command that adds it:
+  `uv tool install --python 3.12 "jmo-security[yara]" --with cryptography (or pip install cryptography)`.
+  The uv command names the documented install, so for an install made without `[yara]`
+  or with another Python, change those parts to match yours. Name in it as well every
+  other extra and every `--with` package your install has, because the command drops
+  what it does not name: run as printed on an install made with `[yara,email]`, it
+  removes the `email` extra's package. Where encrypting or
+  decrypting stored findings cannot import the package, the library's message named an
+  `encryption` extra, `jmo-security[encryption]`, which does not exist; it now names
+  the same command.
 - **Sixteen of the seventeen `jmo scan` commands of `docs/HISTORY_GUIDE.md` no longer
   pass `--store-history`, which `jmo scan` does not have.** A scan in which at least one
   tool ran stores itself, so the option leaves each of the sixteen, and four of them also

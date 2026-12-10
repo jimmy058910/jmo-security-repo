@@ -60,6 +60,9 @@ SCHEMA_VERSION = "1.0.0"
 # Default database location
 DEFAULT_DB_PATH = Path(".jmo/history.db")
 
+# How to add the cryptography package, printed where encryption or decryption cannot import it
+CRYPTOGRAPHY_INSTALL_HINT = 'uv tool install --python 3.12 "jmo-security[yara]" --with cryptography (or pip install cryptography)'
+
 # SQL statements for schema creation
 CREATE_SCHEMA_VERSION_TABLE = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -884,7 +887,7 @@ def encrypt_raw_finding(raw_json: str) -> str:
     except ImportError as e:
         raise ImportError(
             "cryptography library required for encryption. "
-            'Install with: pip install "jmo-security[encryption]"'
+            "Install with: " + CRYPTOGRAPHY_INSTALL_HINT
         ) from e
 
     # Get encryption key from environment variable
@@ -937,7 +940,7 @@ def decrypt_raw_finding(encrypted_str: str) -> str:
     except ImportError as e:
         raise ImportError(
             "cryptography library required for decryption. "
-            'Install with: pip install "jmo-security[encryption]"'
+            "Install with: " + CRYPTOGRAPHY_INSTALL_HINT
         ) from e
 
     # Get encryption key from environment variable

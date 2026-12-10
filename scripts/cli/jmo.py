@@ -41,6 +41,7 @@ from scripts.core.config import load_config, load_config_with_env_overrides
 from scripts.core.exceptions import (
     ConfigurationException,
 )
+from scripts.core.history_db import CRYPTOGRAPHY_INSTALL_HINT
 from scripts.core.scan_timings import OFF_TARGET_REASONS, Reason, State, ToolRun
 from scripts.core.unicode_utils import (
     harden_console_streams,
@@ -3263,7 +3264,10 @@ def cmd_scan(args) -> int:
 
             importlib.import_module("cryptography.fernet")
         except ImportError:
-            missing.append("the cryptography package cannot be imported")
+            missing.append(
+                "the cryptography package cannot be imported; add it with: "
+                + CRYPTOGRAPHY_INSTALL_HINT
+            )
         if missing:
             _log(
                 args,
