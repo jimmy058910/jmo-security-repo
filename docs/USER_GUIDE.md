@@ -334,10 +334,10 @@ jmo tools list --json
 ### Uninstalling
 
 ```bash
-# Remove JMo suite only (keeps tools)
+# Remove JMo's data from ~/.jmo and keep the security tools
 jmo tools uninstall
 
-# Remove JMo AND all installed tools
+# Remove the whole ~/.jmo folder, the tools in it included
 jmo tools uninstall --all
 
 # Preview what would be removed
@@ -347,12 +347,11 @@ jmo tools uninstall --dry-run
 jmo tools uninstall --yes
 ```
 
-**What gets removed with `--all`:**
+Without `--all`, the command removes `config.yml`, `schedules.json`, `cache/` and `tmp/` from `~/.jmo`, keeps the security tools there (`bin/`, `tools/`, `yara-rules/`, `osv-db/`, `zap-home/`), and leaves every other entry, such as your `policies/` and `adapters/`, in place and names it. When nothing is left, `~/.jmo` itself goes, unless it is a link.
 
-- `~/.jmo/` directory (config, cache, history.db, bin/)
-- pip-installed tools (checkov, etc.)
-- npm-installed tools (retire.js, etc.)
-- Binary tools in `~/.jmo/bin/`
+**What gets removed with `--all`:** the whole `~/.jmo/` directory, the tools in it and your `policies/` and `adapters/` included.
+
+Both modes remove the `jmo-security` package where pip shows it. A scan writes its history to `.jmo/history.db` in the folder it ran in; a `history.db` in `~/.jmo` is left in place without `--all` and removed with it.
 
 **What requires manual removal:**
 

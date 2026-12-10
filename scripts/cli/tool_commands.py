@@ -23,6 +23,7 @@ from scripts.cli.tool_manager import (
 )
 from scripts.core.install_config import ISOLATED_TOOLS
 from scripts.core.paths import clean_isolated_venvs
+from scripts.core.secure_temp import remove_tree
 from scripts.core.tool_descriptors import REMOVED_TOOLS, removed_tools_message
 from scripts.core.tool_registry import (
     BUILTIN_TOOLS,
@@ -1044,15 +1045,20 @@ def _generate_install_script(
 
 def cmd_tools_uninstall(args: argparse.Namespace) -> int:
     """
-    Uninstall JMo Security and optionally all tools.
+    Remove JMo Security's data, keeping the tools, or with --all all of ~/.jmo.
 
     Usage:
-        jmo tools uninstall              # Uninstall JMo suite only (keep tools)
-        jmo tools uninstall --all        # Uninstall everything (suite + tools)
+        jmo tools uninstall              # Remove JMo's data, keep the tools
+        jmo tools uninstall --all        # Remove the whole ~/.jmo folder
         jmo tools uninstall --dry-run    # Show what would be removed
 
+    Without --all, the entries of ~/.jmo named in _UNINSTALL_REMOVES go, those
+    in _UNINSTALL_KEEPS stay, and every other entry is left in place and named;
+    ~/.jmo itself goes when nothing is left in it, unless it is a link, which
+    is left. Both modes remove the jmo-security package where pip shows it.
+
     Returns:
-        0 on success, 1 on failure
+        0 when done, cancelled or a dry run; 1 when a removal failed
     """
     import shutil
 
@@ -1065,18 +1071,27 @@ def cmd_tools_uninstall(args: argparse.Namespace) -> int:
 
     print("\n" + "=" * 60)
     if uninstall_all:
-        print("  JMo Security - COMPLETE UNINSTALL")
-        print("  This will remove JMo AND all security tools")
+        print("  JMo Security - Uninstall --all")
+        print("  This will remove the whole ~/.jmo folder, the tools in it")
+        print("  and your own policies and adapters included")
     else:
         print("  JMo Security - Suite Uninstall")
-        print("  This will remove JMo but KEEP security tools installed")
+        print("  This will remove JMo's data but KEEP the security tools")
     print("=" * 60)
 
     # === Part 1: JMo Suite removal ===
     print("\n" + colorize("JMo Suite:", "bold"))
 
-    jmo_items = []
-    if jmo_dir.exists():
+    to_remove: list[Path] = []
+    to_keep: list[Path] = []
+    to_leave: list[Path] = []
+    jmo_existed = jmo_dir.exists()
+    # A linked ~/.jmo: the plain mode works inside the folder it points to and
+    # leaves the link, and so that folder, where they are.
+    jmo_is_link = jmo_existed and not uninstall_all and _is_link(jmo_dir)
+    if jmo_is_link:
+        print(f"  ~/.jmo is a link to {jmo_dir.resolve()}: the link is left in place")
+    if jmo_existed:
         # Directories are listed by name, files with their size.
         #
         # A directory size meant `rglob("*")` plus a `stat()` per file across
@@ -1085,31 +1100,52 @@ def cmd_tools_uninstall(args: argparse.Namespace) -> int:
         # installed, `~/.jmo/tools` alone holds 165,419 files: the command sat
         # silent for **89 seconds** to produce two numbers, and `--dry-run` did
         # not escape it because the listing runs first. Nothing else ever read
-        # the sizes - removal is a single `shutil.rmtree` of the whole tree
-        # (#1207).
+        # the sizes (#1207).
         #
         # A capped walk was considered and rejected: a few thousand files out
         # of 165,419 yields a lower bound two orders of magnitude under the
         # truth, and a wrong number in front of an irreversible delete is worse
         # than no number. A file's size stays, because that is one `stat()` and
         # it is exact.
-        for item in jmo_dir.iterdir():
-            jmo_items.append(item)
-            if item.is_dir():
-                print(f"  - {item.name}/")
-            else:
-                print(f"  - {item.name} ({_format_size(item.stat().st_size)})")
-
-        if not jmo_items:
+        #
+        # Sorted, so the listing and the order of removal are the same on
+        # every filesystem.
+        entries = sorted(jmo_dir.iterdir(), key=lambda entry: entry.name)
+        if not entries:
             print("  (empty)")
+        for entry in entries:
+            if uninstall_all or entry.name in _UNINSTALL_REMOVES:
+                to_remove.append(entry)
+            elif entry.name in _UNINSTALL_KEEPS:
+                to_keep.append(entry)
+            else:
+                to_leave.append(entry)
     else:
         print("  ~/.jmo not found (already clean)")
 
     # Check for pip-installed jmo package
     jmo_pip_installed = _check_pip_package("jmo-security")
 
+    removed_lines = [_uninstall_entry_line(entry) for entry in to_remove]
+    # Without --all, ~/.jmo itself goes when nothing would be left in it.
+    if jmo_existed and not (uninstall_all or jmo_is_link or to_keep or to_leave):
+        removed_lines.append("  - ~/.jmo itself (nothing would be left in it)")
     if jmo_pip_installed:
-        print("  - jmo-security (pip package)")
+        removed_lines.append("  - jmo-security (pip package)")
+    for heading, lines in (
+        ("Will be removed:", removed_lines),
+        (
+            "Will be kept (the security tools):",
+            [_uninstall_entry_line(entry) for entry in to_keep],
+        ),
+        (
+            "Will be left in place:",
+            [_uninstall_entry_line(entry) for entry in to_leave],
+        ),
+    ):
+        if lines:
+            print(heading)
+            print("\n".join(lines))
 
     # === Part 2: Tools removal (only if --all) ===
     tools_to_remove = []
@@ -1137,9 +1173,14 @@ def cmd_tools_uninstall(args: argparse.Namespace) -> int:
 
     if not yes:
         if uninstall_all:
-            prompt = "Remove JMo suite AND all security tools? This cannot be undone! [y/N]: "
+            prompt = (
+                "Remove the whole ~/.jmo folder, your own policies and adapters "
+                "included? This cannot be undone! [y/N]: "
+            )
+        elif removed_lines:
+            prompt = "Remove what is listed under 'Will be removed'? [y/N]: "
         else:
-            prompt = "Remove JMo suite? (Tools will remain installed) [y/N]: "
+            prompt = "Nothing will be removed. Continue? [y/N]: "
 
         try:
             answer = ask(prompt)
@@ -1157,18 +1198,43 @@ def cmd_tools_uninstall(args: argparse.Namespace) -> int:
     # === Execute removal ===
     print()
     errors = []
+    jmo_removed = False
 
-    # Remove ~/.jmo
-    if jmo_dir.exists():
-        try:
-            print(f"Removing {jmo_dir}...", end=" ", flush=True)
-            shutil.rmtree(jmo_dir)
-            print(colorize("done", "green"))
-        except Exception as e:
-            print(colorize(f"failed: {e}", "red"))
-            errors.append(str(e))
+    if uninstall_all:
+        # --all: the whole ~/.jmo, as before
+        if jmo_dir.exists():
+            try:
+                print(f"Removing {jmo_dir}...", end=" ", flush=True)
+                shutil.rmtree(jmo_dir)
+                print(colorize("done", "green"))
+            except Exception as e:
+                print(colorize(f"failed: {e}", "red"))
+                errors.append(str(e))
+    else:
+        # One entry at a time, so one that cannot go does not keep the rest.
+        for entry in to_remove:
+            try:
+                print(f"Removing {entry}...", end=" ", flush=True)
+                _remove_uninstall_entry(entry)
+                print(colorize("done", "green"))
+            except Exception as e:
+                print(colorize(f"failed: {e}", "red"))
+                errors.append(f"{entry}: {e}")
+        # ~/.jmo itself goes only when nothing is left in it, and by `rmdir`,
+        # which cannot take anything that was kept or left in place with it.
+        if jmo_existed and not jmo_is_link:
+            try:
+                if not any(jmo_dir.iterdir()):
+                    print(f"Removing {jmo_dir} (now empty)...", end=" ", flush=True)
+                    jmo_dir.rmdir()
+                    jmo_removed = True
+                    print(colorize("done", "green"))
+            except Exception as e:
+                print(colorize(f"failed: {e}", "red"))
+                errors.append(f"{jmo_dir}: {e}")
 
     # Uninstall pip package
+    package_removed = False
     if jmo_pip_installed:
         try:
             print("Uninstalling jmo-security pip package...", end=" ", flush=True)
@@ -1183,6 +1249,7 @@ def cmd_tools_uninstall(args: argparse.Namespace) -> int:
                 timeout=120,
             )
             if result.returncode == 0:
+                package_removed = True
                 print(colorize("done", "green"))
             else:
                 print(colorize("failed", "yellow"))
@@ -1201,15 +1268,78 @@ def cmd_tools_uninstall(args: argparse.Namespace) -> int:
         print(colorize(f"Completed with {len(errors)} error(s)", "yellow"))
         for err in errors[:3]:
             print(f"  - {err}")
+    elif uninstall_all:
+        if jmo_existed:
+            print(
+                colorize(
+                    "Removed the whole ~/.jmo folder, your own policies and "
+                    "adapters included.",
+                    "green",
+                )
+            )
     else:
-        if uninstall_all:
-            print(colorize("JMo Security completely uninstalled!", "green"))
+        # Each sentence only when it is so: with no error, every entry listed
+        # to remove is gone.
+        if to_remove and to_keep:
+            done = "Removed JMo's data from ~/.jmo and kept the security tools."
+        elif to_remove:
+            done = "Removed JMo's data from ~/.jmo."
+        elif to_keep:
+            done = "Kept the security tools in ~/.jmo; it held no JMo data."
         else:
-            print(colorize("JMo Security suite removed.", "green"))
-            print("Security tools remain installed on your system.")
+            done = ""
+        if done:
+            print(colorize(done, "green"))
+        if jmo_removed:
+            print(colorize("Removed ~/.jmo itself: nothing was left in it.", "green"))
+    if jmo_is_link:
+        print("Left the link ~/.jmo in place.")
+    if package_removed:
+        print("JMo Security removed: pip uninstalled the jmo-security package.")
+    else:
+        print("pip did not remove the jmo-security package. If it is installed,")
+        print(
+            "remove it the way you installed it "
+            "(for a uv install: uv tool uninstall jmo-security)."
+        )
     print("=" * 60)
 
     return 1 if errors else 0
+
+
+# What `jmo tools uninstall` without --all does with each top-level entry of
+# ~/.jmo. JMo's own data goes. The security tools JMo installed stay:
+# the programs, checkov's own environment, YARA-X's rules, osv-scanner's
+# database and ZAP's home. Every other entry is left in place and named: the
+# user's policies/ and adapters/, a history.db, and anything a later version
+# adds until it is listed here.
+_UNINSTALL_REMOVES = ("config.yml", "schedules.json", "cache", "tmp")
+_UNINSTALL_KEEPS = ("bin", "tools", "yara-rules", "osv-db", "zap-home")
+
+
+def _is_link(path: Path) -> bool:
+    """A symbolic link or a Windows junction: removed as a link, never followed."""
+    return path.is_symlink() or path.is_junction()
+
+
+def _uninstall_entry_line(entry: Path) -> str:
+    """One line of the uninstall listing: a folder by name, a file with its size.
+
+    Never walks into a folder, and never follows a link.
+    """
+    if _is_link(entry):
+        return f"  - {entry.name} (link)"
+    if entry.is_dir():
+        return f"  - {entry.name}/"
+    return f"  - {entry.name} ({_format_size(entry.lstat().st_size)})"
+
+
+def _remove_uninstall_entry(entry: Path) -> None:
+    """Remove one top-level entry of ~/.jmo, a link as a link; raise if any stays."""
+    if _is_link(entry) or not entry.is_dir():
+        entry.unlink()
+    elif not remove_tree(entry):
+        raise OSError(f"could not remove everything in {entry}")
 
 
 def _check_pip_package(package: str) -> bool:

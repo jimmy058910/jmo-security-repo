@@ -705,6 +705,14 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo tools uninstall` keeps the security tools it says it keeps.** Without `--all`
+  it deleted the whole `~/.jmo` folder, the tools JMo installed there included. It now
+  removes `config.yml`, `schedules.json`, `cache/` and `tmp/`, keeps `bin/`, `tools/`,
+  `yara-rules/`, `osv-db/` and `zap-home/`, and leaves every other entry, such as your
+  `policies/` and `adapters/`, in place and names it; `~/.jmo` itself goes when nothing
+  is left in it, unless it is a link. `--all` still removes the whole folder. The
+  listing and `--dry-run` show what is removed, kept and left, and the closing message
+  says JMo was removed only when pip removed the `jmo-security` package.
 - **Twenty-five commands that `jmo` rejected in twelve guides are corrected or taken
   out.** Ten `--tools` lists name `opengrep` where they named `semgrep`, which `jmo`
   refuses as removed in v2.0.0; the one in `docs/VERSION_MANAGEMENT.md` also writes

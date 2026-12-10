@@ -134,7 +134,7 @@ jmo tools outdated
 # List available tools
 jmo tools list
 
-# Uninstall JMo and optionally tools
+# Remove JMo's data from ~/.jmo and keep the security tools
 jmo tools uninstall
 ```
 

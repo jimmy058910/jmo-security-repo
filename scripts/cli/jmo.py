@@ -885,23 +885,26 @@ Examples:
     # UNINSTALL
     uninstall_parser = tools_subparsers.add_parser(
         "uninstall",
-        help="Uninstall JMo Security suite and optionally tools",
+        help="Remove JMo's data and keep the tools (--all: all of ~/.jmo)",
         description="""
-Uninstall JMo Security from your system.
+Remove JMo Security's data from ~/.jmo, or with --all the whole folder.
 
 Options:
-  (default)    Remove JMo suite only, keep security tools installed
-  --all        Remove JMo AND all security tools
+  (default)    Remove config.yml, schedules.json, cache/ and tmp/ from ~/.jmo,
+               keep the security tools there (bin/, tools/, yara-rules/,
+               osv-db/, zap-home/), and leave every other entry, such as
+               your policies/ and adapters/, in place and name it
+  --all        Remove the whole ~/.jmo folder, the tools in it and your
+               policies/ and adapters/ included
 
-What gets removed with --all:
-  - ~/.jmo/ directory (config, cache, history, bins)
-  - jmo-security pip package (if installed)
-  - pip-installed tools (checkov)
-  - Binary tools in ~/.jmo/bin/
+Both modes remove the jmo-security package where pip shows it.
+
+A scan writes its history to .jmo/history.db in the folder it ran in.
+A history.db in ~/.jmo is left in place by default and removed by --all.
 
 Examples:
-  jmo tools uninstall              # Remove JMo only
-  jmo tools uninstall --all        # Remove everything
+  jmo tools uninstall              # Remove JMo's data, keep the tools
+  jmo tools uninstall --all        # Remove the whole ~/.jmo folder
   jmo tools uninstall --dry-run    # Preview what would be removed
         """,
         formatter_class=argparse.RawDescriptionHelpFormatter,

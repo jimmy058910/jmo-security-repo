@@ -15,6 +15,7 @@ Target Coverage: >= 85%
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -23,6 +24,7 @@ import pytest
 
 from scripts.cli.tool_commands import cmd_tools_uninstall
 from scripts.core.tool_registry import POLICY_ENGINE, TOOL_MATRIX
+from tests.conftest import needs_permissions, path_mode
 
 
 @pytest.fixture
@@ -1482,7 +1484,7 @@ class TestCmdToolsUninstallExecution:
         # Create .jmo directory
         jmo_dir = tmp_path / ".jmo"
         jmo_dir.mkdir()
-        (jmo_dir / "history.db").write_text("test")
+        (jmo_dir / "config.yml").write_text("test")
 
         monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
 
@@ -1493,11 +1495,10 @@ class TestCmdToolsUninstallExecution:
                 with patch(
                     "scripts.cli.tool_commands._check_pip_package", return_value=False
                 ):
-                    with patch("shutil.rmtree") as mock_rmtree:
-                        result = cmd_tools_uninstall(args)
+                    result = cmd_tools_uninstall(args)
 
-        # Should call rmtree to remove .jmo
-        mock_rmtree.assert_called()
+        # Nothing but JMo's data was in it, so .jmo itself is gone
+        assert not jmo_dir.exists()
         assert result == 0
 
     def test_uninstall_yes_all_with_tools(self, tmp_path, monkeypatch):
@@ -1534,6 +1535,7 @@ class TestCmdToolsUninstallExecution:
 
         jmo_dir = tmp_path / ".jmo"
         jmo_dir.mkdir()
+        (jmo_dir / "cache").mkdir()
 
         monkeypatch.setattr("pathlib.Path.home", lambda: tmp_path)
 
@@ -3183,6 +3185,512 @@ class TestCmdToolsUninstallToolTypes:
 
         assert cmd_tools_uninstall(self._args(all=True)) == 0
         assert "No JMo-managed tools found" in capsys.readouterr().out
+
+
+# ========== Category: cmd_tools_uninstall keeps the tools ==========
+
+
+class TestUninstallKeepsTheTools:
+    """Without `--all`, `jmo tools uninstall` keeps the security tools.
+
+    It said so in its banner, its question and its closing message, and then
+    deleted the whole of `~/.jmo`, where `jmo tools install` puts nearly every
+    tool: the programs in `bin`, checkov's environment in `tools`, YARA-X's
+    rules, osv-scanner's database, and ZAP's home. These tests run the command
+    on a real tree in a temporary home and look at what is left. Only the
+    removal under that `~/.jmo` is real: the pip probe is stubbed, and so is
+    `--all`'s tool probe, which would start scanners.
+    """
+
+    DATA = ("config.yml", "schedules.json", "cache", "tmp")
+    TOOLS = ("bin", "tools", "yara-rules", "osv-db", "zap-home")
+    UNKNOWN = ("policies", "notes.txt")
+    FILES = ("config.yml", "schedules.json", "notes.txt", "history.db")
+
+    # Sorted by name, as the command lists them. Files are written as bytes,
+    # so their sizes are the same on Windows.
+    LISTING = (
+        "Will be removed:\n"
+        "  - cache/\n"
+        "  - config.yml (11 B)\n"
+        "  - schedules.json (15 B)\n"
+        "  - tmp/\n"
+        "Will be kept (the security tools):\n"
+        "  - bin/\n"
+        "  - osv-db/\n"
+        "  - tools/\n"
+        "  - yara-rules/\n"
+        "  - zap-home/\n"
+        "Will be left in place:\n"
+        "  - notes.txt (10 B)\n"
+        "  - policies/\n"
+    )
+
+    @pytest.fixture(autouse=True)
+    def _home(self, tmp_path, monkeypatch):
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+        monkeypatch.setattr(
+            "scripts.cli.tool_commands._check_pip_package", lambda _pkg: False
+        )
+        monkeypatch.setattr("scripts.cli.tool_commands._get_installed_tools", list)
+        self.jmo = home / ".jmo"
+
+    def _tree(self, *names):
+        """Lay out `~/.jmo`: each file holds its name, each folder one file."""
+        self.jmo.mkdir()
+        self._fill(self.jmo, *names)
+
+    def _fill(self, folder, *names):
+        for name in names:
+            entry = folder / name
+            if name in self.FILES:
+                entry.write_bytes(f"{name}\n".encode())
+            else:
+                entry.mkdir()
+                (entry / "inside").write_bytes(f"{name}\n".encode())
+
+    def _everything(self):
+        self._tree(*self.DATA, *self.TOOLS, *self.UNKNOWN)
+
+    def _snapshot(self):
+        """Every path under `~/.jmo`, with the bytes of each file."""
+        return {
+            path.relative_to(self.jmo).as_posix(): (
+                path.read_bytes() if path.is_file() else None
+            )
+            for path in self.jmo.rglob("*")
+        }
+
+    def _names(self):
+        return sorted(entry.name for entry in self.jmo.iterdir())
+
+    @staticmethod
+    def _run(capsys, **kw):
+        args = argparse.Namespace(all=False, dry_run=False, yes=True)
+        for k, v in kw.items():
+            setattr(args, k, v)
+        rc = cmd_tools_uninstall(args)
+        return rc, capsys.readouterr().out
+
+    @staticmethod
+    def _closing(out):
+        """The text between the last two rules: the closing message."""
+        return out.rsplit("=" * 60, 2)[-2]
+
+    def test_the_default_removes_jmo_data_and_keeps_everything_else(self, capsys):
+        self._everything()
+        before = self._snapshot()
+
+        rc, out = self._run(capsys)
+
+        assert rc == 0, out
+        assert self._names() == sorted([*self.TOOLS, *self.UNKNOWN]), out
+        # The tools and the unknown entries are there with their contents.
+        assert self._snapshot() == {
+            path: content
+            for path, content in before.items()
+            if path.split("/")[0] not in self.DATA
+        }
+        assert self.LISTING in out, out
+
+    def test_a_dry_run_lists_the_same_and_removes_nothing(self, capsys):
+        self._everything()
+        before = self._snapshot()
+
+        rc, out = self._run(capsys, dry_run=True)
+
+        assert rc == 0, out
+        assert self._snapshot() == before
+        assert self.LISTING in out, out
+        assert "[DRY RUN] No changes made." in out
+
+    def test_all_removes_the_whole_folder_and_lists_every_entry_as_removed(
+        self, capsys
+    ):
+        self._everything()
+
+        rc, out = self._run(capsys, all=True)
+
+        assert rc == 0, out
+        assert not self.jmo.exists(), out
+        listed = out.split("Will be removed:\n", 1)[1].split("\n\n", 1)[0]
+        assert listed.splitlines() == [
+            "  - bin/",
+            "  - cache/",
+            "  - config.yml (11 B)",
+            "  - notes.txt (10 B)",
+            "  - osv-db/",
+            "  - policies/",
+            "  - schedules.json (15 B)",
+            "  - tmp/",
+            "  - tools/",
+            "  - yara-rules/",
+            "  - zap-home/",
+        ], out
+        assert "Will be kept" not in out
+        assert "Will be left in place" not in out
+
+    def test_the_folder_itself_goes_when_only_jmo_data_was_in_it(self, capsys):
+        self._tree(*self.DATA)
+
+        rc, out = self._run(capsys)
+
+        assert rc == 0, out
+        assert not self.jmo.exists(), out
+
+    def _assert_only_cache_stayed(self, rc, out):
+        """`cache/` is removed first: a removal that stopped at its failure would
+        leave `config.yml`, `schedules.json` and `tmp/` behind as well."""
+        assert rc == 1, out
+        assert self._names() == sorted(["cache", *self.TOOLS, *self.UNKNOWN]), out
+        assert (self.jmo / "cache" / "inside").exists()
+        assert f"Removing {self.jmo / 'cache'}... failed" in out, out
+        assert "Completed with 1 error(s)" in out, out
+
+    @needs_permissions
+    def test_an_entry_that_cannot_be_removed_does_not_stop_the_rest(self, capsys):
+        self._everything()
+
+        with path_mode(self.jmo / "cache", 0o500):
+            rc, out = self._run(capsys)
+
+        self._assert_only_cache_stayed(rc, out)
+
+    def test_a_removal_that_raises_does_not_stop_the_rest(self, capsys, monkeypatch):
+        """The same where `chmod` takes nothing away (Windows): the removal raises."""
+        from scripts.cli import tool_commands
+
+        real_remove_tree = tool_commands.remove_tree
+
+        def in_use(path):
+            if Path(path).name == "cache":
+                raise PermissionError(13, "in use", str(path))
+            return real_remove_tree(path)
+
+        monkeypatch.setattr(tool_commands, "remove_tree", in_use)
+        self._everything()
+
+        rc, out = self._run(capsys)
+
+        self._assert_only_cache_stayed(rc, out)
+
+    def test_a_link_is_removed_as_a_link_and_never_followed(self, capsys, tmp_path):
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "keep.me").write_bytes(b"x")
+        self.jmo.mkdir()
+        try:
+            (self.jmo / "cache").symlink_to(outside, target_is_directory=True)
+            (self.jmo / "tmp").symlink_to(tmp_path / "nowhere")
+        except OSError:
+            pytest.skip("this system does not let the test make a symbolic link")
+
+        rc, out = self._run(capsys)
+
+        assert rc == 0, out
+        assert "  - cache (link)\n  - tmp (link)\n" in out, out
+        assert not self.jmo.exists(), out
+        assert (outside / "keep.me").exists()
+
+    @pytest.mark.parametrize("uninstall_all", [False, True], ids=["default", "all"])
+    @pytest.mark.parametrize(
+        ("pip_shows_it", "pip_returncode", "removed"),
+        [(False, None, False), (True, 1, False), (True, 0, True)],
+        ids=["pip-does-not-show-it", "pip-fails", "pip-removes-it"],
+    )
+    def test_the_closing_message_says_jmo_was_removed_only_when_it_was(
+        self, capsys, monkeypatch, uninstall_all, pip_shows_it, pip_returncode, removed
+    ):
+        monkeypatch.setattr(
+            "scripts.cli.tool_commands._check_pip_package", lambda _pkg: pip_shows_it
+        )
+        self._everything()
+
+        with patch("subprocess.run") as run:
+            run.return_value = MagicMock(returncode=pip_returncode)
+            rc, out = self._run(capsys, all=uninstall_all)
+
+        assert rc == 0, out
+        closing = self._closing(out)
+        if removed:
+            assert "JMo Security removed" in closing, out
+            assert "pip did not remove" not in closing, out
+        else:
+            assert (
+                "pip did not remove the jmo-security package. If it is installed,"
+                in closing
+            ), out
+            # JMo can run from a source folder that pip never installed.
+            assert "still installed" not in closing, out
+            # Neither today's line nor an older one says JMo went.
+            assert "JMo Security" not in closing, out
+
+    # ---- Small trees, and trees with no tool entry ----
+
+    def test_data_and_unknown_entries_with_no_tool_entry_keep_the_unknown(self, capsys):
+        """No tool entry is no reason to take the rest: `policies/` keeps its
+        file, and `~/.jmo` stays to hold it."""
+        self._tree("cache", "config.yml", "policies", "notes.txt")
+
+        rc, out = self._run(capsys)
+
+        assert rc == 0, out
+        assert self._names() == ["notes.txt", "policies"], out
+        assert (self.jmo / "policies" / "inside").read_bytes() == b"policies\n"
+        assert (self.jmo / "notes.txt").read_bytes() == b"notes.txt\n"
+        assert "Will be left in place:\n  - notes.txt (10 B)\n  - policies/\n" in out
+
+    def test_a_history_db_in_jmo_is_left_in_place_and_named(self, capsys):
+        """The help, the user guide and the code's comment say so."""
+        self._tree("config.yml", "history.db", *self.TOOLS)
+
+        rc, out = self._run(capsys)
+
+        assert rc == 0, out
+        assert (self.jmo / "history.db").read_bytes() == b"history.db\n"
+        assert "Will be left in place:\n  - history.db (11 B)\n" in out, out
+
+    def test_names_are_matched_with_their_case(self, capsys):
+        """`CONFIG.YML`, `Cache` and `BIN` are not JMo's names: left and named."""
+        self.jmo.mkdir()
+        (self.jmo / "CONFIG.YML").write_bytes(b"a\n")
+        (self.jmo / "Cache").mkdir()
+        (self.jmo / "Cache" / "inside").write_bytes(b"x\n")
+        (self.jmo / "BIN").mkdir()
+        (self.jmo / "BIN" / "inside").write_bytes(b"x\n")
+        before = self._snapshot()
+
+        rc, out = self._run(capsys)
+
+        assert rc == 0, out
+        assert self._snapshot() == before
+        assert (
+            "Will be left in place:\n  - BIN/\n  - CONFIG.YML (2 B)\n  - Cache/\n"
+            in out
+        ), out
+        assert "Will be removed" not in out, out
+        assert "Will be kept" not in out, out
+
+    def test_the_listing_reads_nothing_below_the_top_of_jmo(self, capsys, monkeypatch):
+        """The tests above patch only `rglob`. Here every way to read a folder
+        fails for any folder but `~/.jmo` itself."""
+        self._everything()
+        top = os.fspath(self.jmo)
+
+        def only_the_top(read):
+            def guarded(path=".", *args, **kwargs):
+                if os.fspath(path) != top:
+                    raise AssertionError(f"the listing read {path}")
+                return read(path, *args, **kwargs)
+
+            return guarded
+
+        def no_walk(*_args, **_kwargs):
+            raise AssertionError("the listing walked a folder")
+
+        real_iterdir = Path.iterdir
+
+        def iterdir(path):
+            if os.fspath(path) != top:
+                raise AssertionError(f"the listing read {path}")
+            return real_iterdir(path)
+
+        # Only around the command: pytest's own teardown reads folders.
+        with monkeypatch.context() as guard:
+            guard.setattr(os, "listdir", only_the_top(os.listdir))
+            guard.setattr(os, "scandir", only_the_top(os.scandir))
+            guard.setattr(os, "walk", no_walk)
+            guard.setattr(Path, "iterdir", iterdir)
+            rc, out = self._run(capsys, dry_run=True)
+
+        assert rc == 0, out
+        assert self.LISTING in out, out
+
+    @pytest.mark.parametrize(
+        ("names", "listed"),
+        [
+            ((), "  (empty)\nWill be removed:\n"),
+            (("cache", "config.yml"), "  - config.yml (11 B)\n"),
+        ],
+        ids=["empty", "only-data"],
+    )
+    def test_the_listing_says_when_jmo_itself_will_go(self, capsys, names, listed):
+        self._tree(*names)
+
+        rc, out = self._run(capsys, dry_run=True)
+
+        assert rc == 0, out
+        assert listed + "  - ~/.jmo itself (nothing would be left in it)\n" in out, out
+        assert self.jmo.is_dir()
+
+    @pytest.mark.parametrize(
+        "names", [("bin",), ("cache", "bin"), ()], ids=["only-bin", "data", "empty"]
+    )
+    def test_the_question_points_only_at_what_was_printed(
+        self, capsys, monkeypatch, names
+    ):
+        self._tree(*names)
+        asked = []
+        monkeypatch.setattr(
+            "scripts.cli.tool_commands.ask", lambda q: asked.append(q) or "n"
+        )
+        before = self._snapshot()
+
+        rc, out = self._run(capsys, yes=False)
+
+        assert rc == 0, out
+        assert len(asked) == 1, out
+        assert ("'Will be removed'" in asked[0]) == ("Will be removed:" in out), (
+            asked[0],
+            out,
+        )
+        assert self._snapshot() == before
+
+    @pytest.mark.parametrize(
+        ("names", "said", "unsaid"),
+        [
+            (
+                ("cache", "config.yml", "bin"),
+                ["Removed JMo's data from ~/.jmo and kept the security tools."],
+                ["Removed ~/.jmo itself"],
+            ),
+            (
+                ("cache", "config.yml"),
+                [
+                    "Removed JMo's data from ~/.jmo.",
+                    "Removed ~/.jmo itself: nothing was left in it.",
+                ],
+                ["kept", "Kept"],
+            ),
+            (
+                ("bin",),
+                ["Kept the security tools in ~/.jmo; it held no JMo data."],
+                ["Removed"],
+            ),
+            (
+                (),
+                ["Removed ~/.jmo itself: nothing was left in it."],
+                ["Removed JMo's data", "kept", "Kept"],
+            ),
+            (
+                ("policies", "notes.txt"),
+                [],
+                ["Removed", "kept", "Kept"],
+            ),
+            (
+                ("cache", "config.yml", "policies"),
+                ["Removed JMo's data from ~/.jmo."],
+                ["Removed ~/.jmo itself", "kept", "Kept"],
+            ),
+        ],
+        ids=[
+            "data-and-bin",
+            "only-data",
+            "only-bin",
+            "empty",
+            "only-left-in-place",
+            "data-and-left-in-place",
+        ],
+    )
+    def test_the_closing_message_says_only_what_happened(
+        self, capsys, names, said, unsaid
+    ):
+        self._tree(*names)
+
+        rc, out = self._run(capsys)
+
+        assert rc == 0, out
+        closing = self._closing(out)
+        for words in said:
+            assert words in closing, out
+        for words in unsaid:
+            assert words not in closing, out
+
+    def test_with_no_jmo_folder_the_closing_message_claims_nothing_of_it(self, capsys):
+        rc, out = self._run(capsys)
+
+        assert rc == 0, out
+        assert "~/.jmo not found (already clean)" in out, out
+        closing = self._closing(out)
+        assert "Removed" not in closing, out
+        assert "Kept" not in closing, out
+
+    # ---- A ~/.jmo that is itself a link ----
+
+    def _linked_jmo(self, tmp_path, *names):
+        """`~/.jmo` as a link to a folder elsewhere that holds these entries."""
+        target = tmp_path / "elsewhere" / "jmo"
+        target.mkdir(parents=True)
+        try:
+            self.jmo.symlink_to(target, target_is_directory=True)
+        except OSError:
+            pytest.skip("this system does not let the test make a symbolic link")
+        self._fill(target, *names)
+        return target
+
+    def test_a_linked_jmo_holding_only_data_keeps_the_link_and_its_folder(
+        self, capsys, tmp_path
+    ):
+        target = self._linked_jmo(tmp_path, "cache", "config.yml")
+
+        rc, dry = self._run(capsys, dry_run=True)
+
+        assert rc == 0, dry
+        # The link is kept, so the listing must not say ~/.jmo itself goes.
+        assert "~/.jmo itself" not in dry, dry
+        assert sorted(entry.name for entry in target.iterdir()) == [
+            "cache",
+            "config.yml",
+        ], dry
+
+        rc, out = self._run(capsys)
+
+        assert rc == 0, out
+        assert "~/.jmo itself" not in out, out
+        assert self.jmo.is_symlink(), out
+        assert target.is_dir(), out
+        assert not any(target.iterdir()), out
+        assert (
+            f"  ~/.jmo is a link to {target.resolve()}: the link is left in place\n"
+            in out
+        ), out
+        assert "Left the link ~/.jmo in place." in self._closing(out), out
+        assert "Completed with" not in out, out
+
+    def test_a_linked_jmo_leaves_what_is_neither_data_nor_tools(self, capsys, tmp_path):
+        target = self._linked_jmo(
+            tmp_path, "cache", "config.yml", "policies", "history.db", "notes.txt"
+        )
+
+        rc, out = self._run(capsys)
+
+        assert rc == 0, out
+        assert sorted(entry.name for entry in target.iterdir()) == [
+            "history.db",
+            "notes.txt",
+            "policies",
+        ], out
+        assert (target / "policies" / "inside").read_bytes() == b"policies\n"
+        assert (target / "history.db").read_bytes() == b"history.db\n"
+        assert (target / "notes.txt").read_bytes() == b"notes.txt\n"
+        assert (
+            "Will be left in place:\n"
+            "  - history.db (11 B)\n"
+            "  - notes.txt (10 B)\n"
+            "  - policies/\n"
+        ) in out, out
+
+    def test_a_linked_jmo_keeps_its_tool_entries(self, capsys, tmp_path):
+        target = self._linked_jmo(tmp_path, "cache", "config.yml", "bin")
+
+        rc, out = self._run(capsys)
+
+        assert rc == 0, out
+        assert self.jmo.is_symlink(), out
+        assert sorted(entry.name for entry in target.iterdir()) == ["bin"], out
+        assert (target / "bin" / "inside").read_bytes() == b"bin\n"
 
 
 # ========== Category: _get_installed_tools Tool Types ==========
