@@ -23,6 +23,16 @@ import pytest
 
 from tests.conftest import LATENCY_SAMPLES, median_seconds_with_setup
 
+# The signing certificate as the sigstore uv.lock pins writes it in a bundle.
+FIXTURE_CERTIFICATE = json.loads(
+    (
+        Path(__file__).parents[1]
+        / "attestation"
+        / "fixtures"
+        / "bundle-v03.sigstore.json"
+    ).read_bytes()
+)["verificationMaterial"]["certificate"]
+
 # ============================================================================
 # Test Class 1: CI Environment Detection (7 tests)
 # ============================================================================
@@ -351,7 +361,7 @@ class TestCIModeIntegration:
             bundle_data = {
                 "messageSignature": {"signature": "sig123"},
                 "verificationMaterial": {
-                    "certificate": "cert123",
+                    "certificate": FIXTURE_CERTIFICATE,
                     "tlogEntries": [{"logIndex": "12345"}],
                 },
             }

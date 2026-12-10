@@ -713,6 +713,19 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo attest --sign` finishes, writes the signing certificate as PEM, and can sign
+  the same file again.** With sigstore 4.6.0, the version `uv.lock` pins, every
+  `jmo attest --sign` stopped with "Signing failed: data must be str, not dict" after
+  sigstore had written the bundle, and wrote no `.crt` file. The `.crt` file beside the
+  attestation now holds the bundle's signing certificate in PEM form, and a bundle that
+  holds the certificate in `x509CertificateChain`, as older ones do, is read too, where
+  its `.crt` file was left empty. The `.sig` file holds the signature as before. Signing
+  the same file again replaces the bundle, the `.sig` and the `.crt` of the earlier
+  signing, where sigstore refused to overwrite the earlier bundle and every later
+  `--sign` failed until it was deleted. `jmo attest --sign` and `jmo verify` start
+  sigstore with Python's safe-path option `-P`, the setting JMo's own Python checks run
+  with, and hand it the environment unchanged.
+
 - **An installed zap that cannot run for want of Java is reported as missing Java, and
   the wizard's closing summary names a tool that failed.** For an installed zap with no
   Java, `jmo tools check`, `jmo tools install zap` and the wizard said that zap "did not

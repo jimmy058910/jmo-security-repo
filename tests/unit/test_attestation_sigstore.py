@@ -22,6 +22,16 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+# The signing certificate as the sigstore uv.lock pins writes it in a bundle.
+FIXTURE_CERTIFICATE = json.loads(
+    (
+        Path(__file__).parents[1]
+        / "attestation"
+        / "fixtures"
+        / "bundle-v03.sigstore.json"
+    ).read_bytes()
+)["verificationMaterial"]["certificate"]
+
 
 class TestSigstoreClientInitialization:
     """Test Sigstore client setup and configuration."""
@@ -96,7 +106,7 @@ class TestFulcioCertificateSigning:
         bundle_data = {
             "mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.3",
             "verificationMaterial": {
-                "certificate": "base64-cert",
+                "certificate": FIXTURE_CERTIFICATE,
                 "tlogEntries": [{"logIndex": "12345"}],
             },
             "messageSignature": {"signature": "base64-sig"},
@@ -128,7 +138,10 @@ class TestFulcioCertificateSigning:
         bundle_path = tmp_path / "test.att.json.sigstore.json"
         bundle_data = {
             "mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.3",
-            "verificationMaterial": {"certificate": "base64-cert", "tlogEntries": []},
+            "verificationMaterial": {
+                "certificate": FIXTURE_CERTIFICATE,
+                "tlogEntries": [],
+            },
             "messageSignature": {"signature": "base64-sig"},
         }
         bundle_path.write_text(json.dumps(bundle_data))
@@ -187,7 +200,7 @@ class TestRekorTransparencyLog:
         bundle_data = {
             "mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.3",
             "verificationMaterial": {
-                "certificate": "base64-cert",
+                "certificate": FIXTURE_CERTIFICATE,
                 "tlogEntries": [rekor_entry],
             },
             "messageSignature": {"signature": "base64-sig"},
@@ -404,7 +417,7 @@ class TestCLISigningIntegration:
         bundle_data = {
             "mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.3",
             "verificationMaterial": {
-                "certificate": "base64-cert",
+                "certificate": FIXTURE_CERTIFICATE,
                 "tlogEntries": [{"logIndex": "12345"}],
             },
             "messageSignature": {"signature": "base64-sig"},
@@ -567,7 +580,7 @@ class TestSLSALevel2Requirements:
         bundle_data = {
             "mediaType": "application/vnd.dev.sigstore.bundle+json;version=0.3",
             "verificationMaterial": {
-                "certificate": "base64-cert",
+                "certificate": FIXTURE_CERTIFICATE,
                 "tlogEntries": [{"logIndex": "12345"}],
             },
             "messageSignature": {"signature": "base64-sig"},
