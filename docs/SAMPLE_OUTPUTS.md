@@ -10,7 +10,7 @@ These examples demonstrate JMo Security output formats using the `samples/fixtur
 
 ```bash
 # Scan a target
-jmo scan --repo samples/fixtures/infra-demo --results /tmp/jmo-demo
+jmo scan --repo samples/fixtures/infra-demo --results-dir /tmp/jmo-demo
 
 # View results
 cat /tmp/jmo-demo/summaries/SUMMARY.md

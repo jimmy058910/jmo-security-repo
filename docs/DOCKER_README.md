@@ -158,7 +158,7 @@ docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
 - `ghcr.io/jimmy058910/jmo-security:latest` - Our security image
 - `scan` - Run a security scan
 - `--repo /scan` - Scan the mounted directory
-- `--results /scan/results` - Save results to `results` folder
+- `--results-dir /scan/results` - Save results to `results` folder
 - `--human-logs` - Show readable progress messages
 
 Every scanner in the image is considered, and the repository's content decides which ones run. See [Tools](TOOLS.md#when-each-tool-runs).
@@ -309,7 +309,7 @@ Carrying every scanner does not mean every scanner runs. The target's content de
 
 ```bash
 docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
-  scan --repo /scan --results /scan/results --human-logs
+  scan --repo /scan --results-dir /scan/results --human-logs
 ```
 
 Every scanner in the image is considered; the ones the repository has content for run. See [When each tool runs](TOOLS.md#when-each-tool-runs).
@@ -318,7 +318,7 @@ Every scanner in the image is considered; the ones the repository has content fo
 
 ```bash
 docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
-  scan --repo /scan --results /scan/results --tools trufflehog opengrep trivy --human-logs
+  scan --repo /scan --results-dir /scan/results --tools trufflehog opengrep trivy --human-logs
 ```
 
 `--tools` replaces the list for this run; `--skip-tools zap nuclei` removes names from it instead.
@@ -328,7 +328,7 @@ docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
 ```bash
 # If ~/projects contains multiple repos
 docker run --rm -v ~/projects:/repos ghcr.io/jimmy058910/jmo-security:latest \
-  scan --repos-dir /repos --results /repos/security-results --human-logs
+  scan --repos-dir /repos --results-dir /repos/security-results --human-logs
 ```
 
 ### Scan with CI Gating
@@ -505,7 +505,7 @@ EOF
 
 # Run with the mounted config (jmo.yml in the working directory /scan is read by default)
 docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
-  scan --repo /scan --results /scan/results --human-logs
+  scan --repo /scan --results-dir /scan/results --human-logs
 ```
 
 ### Trivy Database Caching
@@ -585,7 +585,7 @@ docker run --rm \
   -v "$(pwd):/scan" \
   -v jmo-home:/home/jmo/.jmo \
   ghcr.io/jimmy058910/jmo-security:latest \
-  scan --repo /scan --results /scan/results
+  scan --repo /scan --results-dir /scan/results
 ```
 
 Without that volume (or without ever running `tools update` inside it), every
@@ -625,7 +625,7 @@ suppressions:
 # Run as current user to avoid permission issues
 docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
   -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
-  scan --repo /scan --results /scan/results
+  scan --repo /scan --results-dir /scan/results
 ```
 
 Keep `-e HOME=/tmp` with `--user`. With a uid other than 1000 the container's `HOME` is `/`, which that uid cannot write. Opengrep 1.32.0 exited 2 there, unable to unpack itself (`failed to open '/.cache/opengrep/v1.32.0/opengrep.bin' for writing`, measured); 2.0.0 unpacks nothing and ran with an unwritable `HOME` outside the image, but the image has not been measured that way. Any writable directory will do.
@@ -638,7 +638,7 @@ docker run --rm \
   --memory="2g" \
   --cpus="2.0" \
   -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
-  scan --repo /scan --results /scan/results
+  scan --repo /scan --results-dir /scan/results
 ```
 
 ---
@@ -662,7 +662,7 @@ services:
       - scan
       - --repo
       - /scan
-      - --results
+      - --results-dir
       - /scan/results
       - --human-logs
 
@@ -1144,7 +1144,7 @@ sudo usermod -aG docker $USER
 
 ```bash
 docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
-  scan --repo /scan --results /scan/results --tools trufflehog opengrep trivy
+  scan --repo /scan --results-dir /scan/results --tools trufflehog opengrep trivy
 ```
 
 **Solution 2:** Increase threads
@@ -1161,7 +1161,7 @@ echo "threads: 8" > jmo.yml
 **Solution:** Use full path with forward slashes and quotes:
 
 ```powershell
-docker run --rm -v "C:/Users/YourName/project:/scan" ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan --results /scan/results
+docker run --rm -v "C:/Users/YourName/project:/scan" ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan --results-dir /scan/results
 ```
 
 #### "No scan targets provided" when using Git Bash on Windows
@@ -1207,7 +1207,7 @@ docker run --rm -v "C:\Projects\myrepo://scan" \
 
    ```bash
    docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
-     scan --repo /scan --results /scan/results --allow-missing-tools
+     scan --repo /scan --results-dir /scan/results --allow-missing-tools
    ```
 
 #### Permission errors on results files
@@ -1219,7 +1219,7 @@ docker run --rm -v "C:\Projects\myrepo://scan" \
 ```bash
 docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
   -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
-  scan --repo /scan --results /scan/results
+  scan --repo /scan --results-dir /scan/results
 ```
 
 #### WSL2 Docker builds are very slow

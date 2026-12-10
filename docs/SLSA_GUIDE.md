@@ -1,6 +1,6 @@
 # SLSA Attestation Guide
 
-**Supply chain attestation using SLSA provenance and Sigstore keyless signing. Proves who scanned what, when, and with which tools - making scan results tamper-evident and verifiable.**
+**Supply chain attestation using SLSA provenance and Sigstore keyless signing. `jmo attest`, run after a scan, records the digests of its findings file, when the attestation was made, and the tools you name to it - so that a later change to the findings file can be detected, and a signature shows who signed.**
 
 ---
 
@@ -16,7 +16,6 @@
 - [Tamper Detection](#tamper-detection)
 - [Keyless Signing (Sigstore)](#keyless-signing-sigstore)
 - [Docker Integration](#docker-integration)
-- [Wizard Integration](#wizard-integration)
 - [Use Cases](#use-cases)
 - [Performance](#performance)
 - [Troubleshooting](#troubleshooting)
@@ -33,7 +32,7 @@
 | Benefit | Description |
 |---------|-------------|
 | **Tamper Evidence** | Detect if scan results were modified after generation |
-| **Audit Trail** | Full provenance (commit, tools, CI environment) |
+| **Audit Trail** | Provenance: the tools named to `jmo attest`, the JMo and Python versions, a builder ID and, under the conditions in [Provenance Format](#provenance-format), the commit of `HEAD` when `jmo attest` runs |
 | **Compliance** | Meet SOC 2, ISO 27001, PCI DSS supply chain requirements |
 | **Keyless Signing** | Sigstore OIDC - no key management, uses GitHub/GitLab identity |
 | **Public Transparency** | Rekor transparency log provides independent verification |
@@ -49,20 +48,23 @@
 jmo scan --repo ./myapp
 jmo attest results/summaries/findings.json
 
-# Sign with Sigstore (requires GitHub Actions or GitLab CI)
+# Sign with Sigstore
+# Signing needs JMo installed with: pip install "jmo-security[attestation]"
 jmo attest results/summaries/findings.json --sign
 
 # Verify attestation
 jmo verify results/summaries/findings.json results/summaries/findings.json.att.json
 ```
 
-### Auto-Attestation in CI (Recommended)
+Run each `jmo attest` line only after the scan succeeded, and only when the `results` folder was not there before the scan: a scan does not clear its results folder, and writes `summaries/findings.json` only when `json` is among its outputs (it is by default), so an older `findings.json` could be attested otherwise.
+
+### Scan and Attest in CI (Recommended)
 
 ```yaml
 # .github/workflows/security-scan.yml
 name: Security Scan
 
-on: [push, pull_request]
+on: [push]
 
 jobs:
   scan:
@@ -73,9 +75,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Run JMo scan with auto-attestation
+      - name: Install JMo Security
         run: |
-          jmo scan --repo . --attest --sign
+          pip install --user "jmo-security[attestation]"
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Run JMo scan, then attest and sign
+        run: |
+          [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
+          jmo scan --repo .
+          jmo attest results/summaries/findings.json --sign
 
       - name: Upload attestations
         uses: actions/upload-artifact@v4
@@ -83,8 +92,10 @@ jobs:
           name: attestations
           path: |
             results/summaries/findings.json.att.json
-            results/summaries/findings.json.att.sigstore.json
+            results/summaries/findings.json.att.json.sigstore.json
 ```
+
+The first line of the scan step stops the job when a `results` folder came with the checkout: a scan does not clear its results folder, and writes `summaries/findings.json` only when `json` is among its outputs, so without that line `jmo attest` could sign a findings file that this scan did not write.
 
 ---
 
@@ -99,11 +110,12 @@ jobs:
 jmo attest results/summaries/findings.json
 # Output: results/summaries/findings.json.att.json
 
-# With signing (requires CI environment)
+# With signing
+# Signing needs JMo installed with: pip install "jmo-security[attestation]"
 jmo attest results/summaries/findings.json --sign
 # Output:
 #   results/summaries/findings.json.att.json
-#   results/summaries/findings.json.att.sigstore.json
+#   results/summaries/findings.json.att.json.sigstore.json
 
 # Custom options
 jmo attest results/summaries/findings.json \
@@ -144,39 +156,15 @@ jmo verify results/summaries/findings.json results/summaries/findings.json.att.j
 
 ## Configuration
 
-### jmo.yml Configuration
-
-```yaml
-# SLSA attestation configuration
-attestation:
-  # Enable auto-attestation in CI environments
-  auto_attest: true
-
-  # Enable auto-signing (requires CI OIDC)
-  auto_sign: true
-
-  # Sigstore endpoints (defaults to production)
-  fulcio_url: "https://fulcio.sigstore.dev"
-  rekor_url: "https://rekor.sigstore.dev"
-
-  # Tamper detection settings
-  tamper_detection:
-    enabled: true
-    max_age_days: 90  # Flag attestations older than 90 days
-    max_duration_hours: 24  # Flag scans taking >24 hours
-```
-
-### Priority System
-
-1. CLI flags (`--attest`, `--sign`) override all
-2. Environment variables (`JMO_ATTEST_ENABLED=true`) override config
-3. Config file settings (`auto_attest: true`) lowest priority
+Attestation has no settings in `jmo.yml`, and no environment variable or scan option turns it on: a scan never writes an attestation by itself. Run `jmo attest` on the scan's findings file after the scan, as in [Quick Start](#quick-start).
 
 ---
 
 ## Provenance Format
 
 ### SLSA v1.0 in-toto Statement
+
+What `jmo attest results/summaries/findings.json --tools trivy opengrep trufflehog` wrote with `GITHUB_ACTIONS=true` and `GITHUB_REPOSITORY=myorg/myrepo` set, as they are in GitHub Actions, with the digests shortened:
 
 ```json
 {
@@ -185,9 +173,9 @@ attestation:
     {
       "name": "findings.json",
       "digest": {
-        "sha256": "abc123...",
-        "sha384": "def456...",
-        "sha512": "ghi789..."
+        "sha256": "c6ffb909...",
+        "sha384": "a07d4d59...",
+        "sha512": "5b82f331..."
       }
     }
   ],
@@ -196,32 +184,55 @@ attestation:
     "buildDefinition": {
       "buildType": "https://jmotools.com/jmo-scan/v1@slsa/v1",
       "externalParameters": {
-        "tools": ["trivy", "semgrep", "trufflehog"],
-        "targets": ["repo1"]
+        "tools": ["trivy", "opengrep", "trufflehog"],
+        "targets": []
       },
       "internalParameters": {
-        "version": "1.0.0",
-        "threads": 4,
-        "timeout": 600
-      }
+        "version": "1.1.1"
+      },
+      "resolvedDependencies": [
+        {
+          "name": "trivy",
+          "uri": "https://github.com/aquasecurity/trivy",
+          "annotations": {"version": "0.74.0", "category": "binary_tools", "critical": true}
+        },
+        {
+          "name": "opengrep",
+          "uri": "https://github.com/opengrep/opengrep",
+          "annotations": {"version": "2.1.0", "category": "binary_tools", "critical": true}
+        },
+        {
+          "name": "trufflehog",
+          "uri": "https://github.com/trufflesecurity/trufflehog",
+          "annotations": {"version": "3.100.1", "category": "binary_tools", "critical": true}
+        }
+      ]
     },
     "runDetails": {
       "builder": {
         "id": "https://github.com/myorg/myrepo",
         "version": {
-          "jmo": "1.0.0",
-          "python": "3.11.13"
+          "jmo": "1.1.1",
+          "python": "3.12.15"
         }
       },
       "metadata": {
-        "invocationId": "550e8400-e29b-41d4-a716-446655440000",
-        "startedOn": "2025-11-05T12:34:56Z",
-        "finishedOn": "2025-11-05T12:45:23Z"
+        "invocationId": "24a6a009-b0a8-4967-b23a-c3e5ae213387",
+        "startedOn": "2026-12-07T13:00:48.161161+00:00",
+        "finishedOn": "2026-12-07T13:00:48.161174+00:00"
       }
     }
   }
 }
 ```
+
+In this file:
+
+- `tools` is the list given to `--tools`, or the `tools` of a JSON file given to `--scan-args`; without either it is empty. `targets`, `threads` and `timeout` are filled only from the `repos`, `threads` and `timeout` of such a file.
+- `resolvedDependencies` gives scanners such as these three the version that JMo pins for them in `versions.yaml`, whether or not that version is installed or was run.
+- `startedOn` and `finishedOn` are the moments `jmo attest` ran, not the scan's.
+- This example records no commit. `jmo attest` records a commit, that of `HEAD` at the moment `jmo attest` runs, only when `--scan-args` names a JSON file whose `repos` holds exactly one entry, and that entry is a folder for which `git -C <folder> rev-parse HEAD` prints a SHA-1 commit (a repository that uses SHA-256 records none), with a relative path read from the folder where `jmo attest` runs. `resolvedDependencies` then gains an entry such as `{"name": "scanned-source", "uri": "file://repo1", "digest": {"gitCommit": "ca0a311a57f693fe8807c76a226e450cb725951b"}}` for the commit of `HEAD`, and `externalParameters.source` holds the `branch` (`HEAD` when the checkout is detached) and, when a tag points at `HEAD`, the `tag`. With two entries in `repos`, a folder outside any repository, a repository without a commit, a name that is no folder, or without `--scan-args`, no commit is recorded, also with `GITHUB_ACTIONS=true` or `GITLAB_CI=true` set.
+- `builder.id` is `https://github.com/` followed by the value of `GITHUB_REPOSITORY` when `GITHUB_ACTIONS=true` (`https://github.com/unknown/unknown` when that variable is missing); otherwise the value of `CI_PROJECT_URL` when `GITLAB_CI=true` (`https://gitlab.com/unknown/unknown` when that variable is missing); and otherwise JMo's own repository URL, `https://github.com/jimmy058910/jmo-security-repo`.
 
 ---
 
@@ -301,8 +312,9 @@ No CRITICAL indicators detected.
 
 ### Requirements
 
-- GitHub Actions with `id-token: write` permission
-- GitLab CI with `GITLAB_CI` environment
+- In CI: GitHub Actions with `id-token: write` permission
+- In CI: GitLab CI with `GITLAB_CI` environment
+- JMo installed with the `attestation` extra: `pip install "jmo-security[attestation]"`
 - No long-lived keys needed (keyless!)
 
 ### GitHub Actions Setup
@@ -311,25 +323,43 @@ No CRITICAL indicators detected.
 jobs:
   scan:
     runs-on: ubuntu-latest
+    if: github.event_name == 'push'
     permissions:
       contents: read
       id-token: write  # CRITICAL for Sigstore
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Install JMo Security
+        run: |
+          pip install --user "jmo-security[attestation]"
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
       - name: Scan with attestation
-        run: jmo scan --repo . --attest --sign
+        run: |
+          [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
+          jmo scan --repo .
+          jmo attest results/summaries/findings.json --sign
 ```
 
 ### GitLab CI Setup
 
 ```yaml
 security-scan:
+  image: python:3.12-slim
+  before_script:
+    - pip install "jmo-security[attestation]"
   script:
-    - jmo scan --repo . --attest --sign
+    - '[ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }'
+    - jmo scan --repo .
+    - jmo attest results/summaries/findings.json --sign
   artifacts:
     paths:
       - results/summaries/findings.json.att.json
-      - results/summaries/findings.json.att.sigstore.json
+      - results/summaries/findings.json.att.json.sigstore.json
     expire_in: 30 days
+  only:
+    - main
 ```
 
 ### Verification Workflow
@@ -351,95 +381,66 @@ jmo verify findings.json findings.json.att.json \
 
 ## Docker Integration
 
+In the image the working folder is `/scan`, and each `docker run` runs one `jmo` command: scanning and attesting are two runs. A scan does not clear its results folder, and writes `summaries/findings.json` only when `json` is among its outputs (it is by default), so start these examples with a new or empty `results` folder: then the file you attest is this scan's.
+
 ### Volume Mounts (Critical)
 
 ```bash
-# MUST mount attestations directory for persistence
+# The scan writes /scan/results, which is $PWD/results on the host
 docker run --rm \
   -v $PWD:/scan \
-  -v $PWD/results:/results \
-  jmo-security:latest scan --repo /scan --attest
+  jmo-security:latest scan --repo /scan && \
+docker run --rm \
+  -v $PWD:/scan \
+  jmo-security:latest attest /scan/results/summaries/findings.json
 
-# Attestation written to: /results/summaries/findings.json.att.json
+# Attestation written to: $PWD/results/summaries/findings.json.att.json
 ```
 
-### Auto-Attestation in Docker (No Signing)
+### Docker with a Project jmo.yml (No Signing)
 
 ```bash
-# jmo.yml in project root
+# jmo.yml in project root: the scan reads it as /scan/jmo.yml.
+# If it sets outputs, they must include json, or no findings.json is written to attest.
 docker run --rm \
   -v $PWD:/scan \
-  -v $PWD/results:/results \
-  jmo-security:latest scan --repo /scan
+  jmo-security:latest scan --repo /scan && \
+docker run --rm \
+  -v $PWD:/scan \
+  jmo-security:latest attest /scan/results/summaries/findings.json
 
-# Reads auto_attest: true from /scan/jmo.yml
+# No jmo.yml setting writes an attestation: the second docker run does
 ```
 
-### Docker with Sigstore (GitHub Actions)
+### Docker in GitHub Actions (No Signing)
 
 ```yaml
 - name: Scan with Docker + attestation
-  env:
-    ACTIONS_ID_TOKEN_REQUEST_URL: ${{ env.ACTIONS_ID_TOKEN_REQUEST_URL }}
-    ACTIONS_ID_TOKEN_REQUEST_TOKEN: ${{ env.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}
   run: |
+    [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
     docker run --rm \
       -v $PWD:/scan \
-      -v $PWD/results:/results \
-      -e ACTIONS_ID_TOKEN_REQUEST_URL \
-      -e ACTIONS_ID_TOKEN_REQUEST_TOKEN \
-      jmo-security:latest scan --repo /scan --attest --sign
+      jmo-security:latest scan --repo /scan
+    docker run --rm \
+      -v $PWD:/scan \
+      jmo-security:latest attest /scan/results/summaries/findings.json
 ```
 
----
-
-## Wizard Integration
-
-### Interactive Attestation Setup
-
-```bash
-$ jmo wizard
-
-[Step 6/7] Attestation Configuration
-------------------------------------
-SLSA attestation provides tamper-evident scan results with full provenance.
-
-Enable auto-attestation in CI? [Y/n]: y
-Enable auto-signing (Sigstore keyless)? [Y/n]: y
-
-Attestation configured in jmo.yml
-```
-
-### Post-Scan Attestation Prompt
-
-```bash
-$ jmo scan --repo ./myapp
-
-Scan complete! 42 findings detected.
-Results: /home/user/myapp/results/summaries/
-
-Generate attestation? [Y/n]: y
-Sign with Sigstore? (requires CI) [y/N]: n
-
-Attestation generated: results/summaries/findings.json.att.json
-
-Next steps:
-  - Verify: jmo verify results/summaries/findings.json results/summaries/findings.json.att.json
-  - View: cat results/summaries/findings.json.att.json | jq
-```
+The image does not hold the `sigstore` package that `--sign` needs, so the attestation it writes is unsigned. To sign, install JMo with `pip install "jmo-security[attestation]"` and run `jmo attest` with `--sign` outside the container, as in the [workflow examples](examples/attestation-workflows.md#github-actions-workflows).
 
 ---
 
 ## Use Cases
 
+These examples are run by hand, and signing needs JMo installed with `pip install "jmo-security[attestation]"`. A scan does not clear its results folder, and writes `summaries/findings.json` only when `json` is among its outputs (it is by default), so run them with a new or empty `results` folder: then the file you attest is this scan's.
+
 ### 1. Compliance Audits (SOC 2, ISO 27001)
 
 ```bash
-# Generate attestation with full provenance
-jmo scan --repo . --attest --sign
-
-# Provide attestations to auditors
-tar czf attestations-q4-2025.tar.gz results/summaries/*.att.json results/summaries/*.sigstore.json
+# Scan, then attest and sign the findings, then package the attestations for auditors
+jmo scan --repo . && \
+  jmo attest results/summaries/findings.json --sign && \
+  tar czf attestations-q4-2025.tar.gz results/summaries/*.att.json results/summaries/*.sigstore.json
 
 # Auditor verification (independent)
 jmo verify findings.json findings.json.att.json --signature findings.json.att.sigstore.json --check-rekor
@@ -448,14 +449,15 @@ jmo verify findings.json findings.json.att.json --signature findings.json.att.si
 ### 2. Supply Chain Security (SBOM + Attestation)
 
 ```bash
-# Scan with syft + trivy
-jmo scan --image myapp:latest --attest --sign
+# Scan the image with syft + trivy, then attest and sign the findings
+jmo scan --image myapp:latest --tools syft trivy && \
+  jmo attest results/summaries/findings.json --tools syft trivy --sign
 
-# Attestation proves:
-#   - Who scanned (CI identity via Sigstore)
-#   - When (timestamp in provenance)
-#   - What tools (trivy 0.68.0, syft 1.0.1)
-#   - Which image (digest in subject)
+# The attestation records:
+#   - When jmo attest ran (startedOn, finishedOn), not when the scan ran
+#   - The tools named to jmo attest (syft, trivy), with the versions JMo pins for them
+#   - The findings file by its digests (subject), not the image
+# The signature bundle adds who signed (the identity in its Sigstore certificate)
 ```
 
 ### 3. Regression Prevention (Historical Comparison)
@@ -475,10 +477,11 @@ jmo verify findings.json findings.json.att.json \
 ### 4. Multi-Organization Trust (Open Source Projects)
 
 ```bash
-# Maintainer generates attestation
-jmo scan --repo . --attest --sign
-git add results/summaries/findings.json.att.json results/summaries/findings.json.att.sigstore.json
-git commit -m "chore: add scan attestation"
+# Maintainer generates attestation (review findings.json before you commit it: it can hold paths of the machine that made it)
+jmo scan --repo . && \
+  jmo attest results/summaries/findings.json --sign && \
+  git add results/summaries/findings.json results/summaries/findings.json.att.json results/summaries/findings.json.att.json.sigstore.json && \
+  git commit -m "chore: add scan attestation"
 
 # Downstream consumer verifies
 git clone https://github.com/org/project
@@ -492,6 +495,8 @@ jmo verify results/summaries/findings.json results/summaries/findings.json.att.j
 #   - Non-repudiation (cannot backdate)
 #   - Public audit log
 ```
+
+A checkout that holds these committed files has a `results` folder, so the check line of the CI jobs above stops the job there.
 
 ---
 
@@ -530,7 +535,6 @@ jmo verify results/summaries/findings.json results/summaries/findings.json.att.j
 
 - Ensure `id-token: write` permission in GitHub Actions
 - Check `GITLAB_CI` environment variable in GitLab CI
-- Local signing not supported (keyless requires CI identity)
 
 ### "Rekor unavailable"
 
@@ -556,8 +560,8 @@ jmo verify results/summaries/findings.json results/summaries/findings.json.att.j
 ### "Attestation file not found"
 
 - Check output path: `ls results/summaries/*.att.json`
-- Auto-attestation requires `auto_attest: true` in jmo.yml
-- Docker: verify volume mount `-v $PWD/results:/results`
+- A scan never writes an attestation by itself: run `jmo attest` on its findings file after it
+- Docker: by default a scan writes `/scan/results`, which is `results` in the folder mounted at `/scan`
 
 ---
 

@@ -690,6 +690,35 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The attestation guides attest with `jmo attest` after the scan, and thirteen
+  shell commands and one Compose command write `--results-dir` in full.**
+  `docs/SLSA_GUIDE.md` and
+  `docs/examples/attestation-workflows.md` showed `jmo scan --attest --sign`, which
+  `jmo` rejects: a scan does not attest. Each of those commands is now the scan,
+  followed by `jmo attest` on the findings file it wrote. A scan does not clear its
+  results folder, so the CI jobs stop before the scan when a `results` folder is
+  already there, and the examples run by hand say to start with a new or empty one.
+  Outside the Docker image, `--sign` stays where the guide signed. The Docker
+  examples attest in a second run of the image, unsigned, because the image does not
+  hold the `sigstore` package that `--sign` needs. The CI jobs that sign install
+  `jmo-security[attestation]`, which holds `sigstore`, and the SLSA guide lists it
+  among the requirements of signing. No job that a pull request or merge request
+  triggers signs in a checkout: the two pull request workflows scan in one job and
+  sign in another that does not check out the pull request, and the jobs that also
+  ran for pull requests or merge requests no longer do. The guides no longer
+  describe an automatic attestation: no `attestation:` setting in `jmo.yml` and no
+  `JMO_ATTEST_ENABLED` variable makes a scan attest, and the wizard has no
+  attestation step. Where an upload, `git add` or `tar` line after a corrected
+  command lists the signature bundle by name, it gives the name that signing writes,
+  `findings.json.att.json.sigstore.json`. The SLSA guide says what an attestation
+  records: the tools only when they are given to `jmo attest`, the time when
+  `jmo attest` ran, the builder ID, and when a commit is recorded; for the scanners
+  of its example, the recorded versions are the ones JMo pins. `docs/FAQ.md` shows
+  `jmo scan --repo ./infra` and `jmo scan --k8s-context current` in place of
+  `--iac` and `--k8s`, which `jmo scan` does not have. Thirteen shell commands and
+  one Compose command in `docs/DOCKER_README.md`, `docs/SAMPLE_OUTPUTS.md` and
+  `docs/examples/wizard-examples.md` write `--results-dir` where they had shortened
+  it to `--results`.
 - **A Kubernetes scan reports what Trivy finds in the cluster (#1705).**
   `jmo scan --k8s-context` runs `trivy k8s`, which lists the cluster's resources, each
   with its own results. The trivy adapter read only results at the top of the file, so a

@@ -531,7 +531,7 @@ jmo wizard
 
 ```bash
 docker run --rm -v "$(pwd)/results:/results" ghcr.io/jimmy058910/jmo-security:latest \
-  scan --url https://example.com --results /results
+  scan --url https://example.com --results-dir /results
 ```
 
 **URL Validation:**

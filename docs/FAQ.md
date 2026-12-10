@@ -59,8 +59,8 @@ JMo Security scans 6 target types. Examples:
 # Container image
 jmo scan --image nginx:latest
 
-# IaC directory (Terraform, CloudFormation, K8s manifests)
-jmo scan --iac ./infra
+# Folder of IaC files
+jmo scan --repo ./infra
 
 # Live web application (DAST)
 jmo scan --url https://staging.example.com
@@ -69,7 +69,7 @@ jmo scan --url https://staging.example.com
 jmo scan --gitlab-url https://gitlab.com/myorg/myrepo
 
 # Kubernetes cluster (reads current kubeconfig context)
-jmo scan --k8s
+jmo scan --k8s-context current
 ```
 
 Target flags are mutually exclusive — pick one per `jmo scan` invocation. For multi-target workflows, chain separate scans into the same results directory (or use `--repos-dir` to iterate over a parent folder of repositories).

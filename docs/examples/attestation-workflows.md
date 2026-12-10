@@ -22,8 +22,6 @@ name: Security Scan
 on:
   push:
     branches: [main, develop]
-  pull_request:
-    branches: [main]
   schedule:
     - cron: '0 2 * * 1'  # Weekly on Monday 2 AM
 
@@ -42,12 +40,14 @@ jobs:
 
       - name: Install JMo Security
         run: |
-          pip install --user jmo-security
+          pip install --user "jmo-security[attestation]"
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Run security scan
         run: |
-          jmo scan --repo . --attest --sign
+          [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
+          jmo scan --repo .
+          jmo attest results/summaries/findings.json --sign
 
       - name: Upload attestations
         uses: actions/upload-artifact@v4
@@ -56,7 +56,7 @@ jobs:
           path: |
             results/summaries/findings.json
             results/summaries/findings.json.att.json
-            results/summaries/findings.json.att.sigstore.json
+            results/summaries/findings.json.att.json.sigstore.json
           retention-days: 90
 
       - name: Upload scan results
@@ -66,6 +66,8 @@ jobs:
           path: results/summaries/
           retention-days: 30
 ```
+
+The first line of the scan step stops the job when a `results` folder came with the checkout: a scan does not clear its results folder, and writes `summaries/findings.json` only when `json` is among its outputs, so without that line `jmo attest` could sign a findings file that this scan did not write.
 
 ### Multi-Target Scan with Attestation
 
@@ -99,18 +101,18 @@ jobs:
 
       - name: Install JMo Security
         run: |
-          pip install --user jmo-security
+          pip install --user "jmo-security[attestation]"
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Scan repository + images + IaC
         run: |
+          [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
           jmo scan \
             --repo . \
             --image ghcr.io/${{ github.repository }}/app:latest \
             --terraform-state infrastructure/terraform.tfstate \
-            --url https://staging.example.com \
-            --attest \
-            --sign
+            --url https://staging.example.com
+          jmo attest results/summaries/findings.json --sign
 
       - name: Verify attestations
         run: |
@@ -132,6 +134,8 @@ jobs:
 
 ### PR Comment with Attestation Verification
 
+The workflow has two jobs: `scan` checks out the pull request and scans it with read access only, and `security-check`, the job that asks for the signing permission, never checks out the pull request's files but signs the findings file that `scan` uploaded.
+
 ```yaml
 # .github/workflows/pr-security-check.yml
 name: PR Security Check
@@ -141,12 +145,10 @@ on:
     branches: [main]
 
 jobs:
-  security-check:
+  scan:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
-      pull-requests: write  # For PR comments
 
     steps:
       - name: Checkout PR branch
@@ -161,7 +163,38 @@ jobs:
 
       - name: Scan PR branch
         run: |
-          jmo scan --repo . --tools trufflehog semgrep trivy --attest --sign
+          [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
+          jmo scan --repo . --tools trufflehog opengrep trivy
+
+      - name: Upload findings
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-findings
+          path: results/summaries/findings.json
+
+  security-check:
+    needs: scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write  # For PR comments
+
+    steps:
+      - name: Install JMo Security
+        run: |
+          pip install --user "jmo-security[attestation]"
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Download findings
+        uses: actions/download-artifact@v4
+        with:
+          name: pr-findings
+          path: results/summaries/
+
+      - name: Attest and sign the findings
+        run: |
+          jmo attest results/summaries/findings.json --tools trufflehog opengrep trivy --sign
 
       - name: Verify attestation
         id: verify
@@ -212,23 +245,24 @@ jobs:
 # .gitlab-ci.yml
 security-scan:
   stage: test
-  image: python:3.11-slim
+  image: python:3.12-slim
   before_script:
-    - pip install jmo-security
+    - pip install "jmo-security[attestation]"
   script:
-    - jmo scan --repo . --attest --sign
+    - '[ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }'
+    - jmo scan --repo .
+    - jmo attest results/summaries/findings.json --sign
   artifacts:
     paths:
       - results/summaries/findings.json
       - results/summaries/findings.json.att.json
-      - results/summaries/findings.json.att.sigstore.json
+      - results/summaries/findings.json.att.json.sigstore.json
     reports:
       # SARIF report for GitLab Security Dashboard
       sast: results/summaries/findings.sarif
     expire_in: 90 days
   only:
     - main
-    - merge_requests
 ```
 
 ### Multi-Stage with Verification
@@ -242,16 +276,16 @@ stages:
 
 security-scan:
   stage: scan
-  image: python:3.11-slim
+  image: python:3.12-slim
   before_script:
-    - pip install jmo-security
+    - pip install "jmo-security[attestation]"
   script:
+    - '[ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }'
     - |
       jmo scan \
         --repo . \
-        --image $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA \
-        --attest \
-        --sign
+        --image $CI_REGISTRY_IMAGE:$CI_COMMIT_SHA
+    - jmo attest results/summaries/findings.json --sign
   artifacts:
     paths:
       - results/summaries/
@@ -259,7 +293,7 @@ security-scan:
 
 attestation-verify:
   stage: verify
-  image: python:3.11-slim
+  image: python:3.12-slim
   dependencies:
     - security-scan
   before_script:
@@ -293,17 +327,24 @@ deploy:
 
 ## Docker Workflows
 
+In the image the working folder is `/scan`, so a scan of the folder mounted there writes `/scan/results`, which is `results` in that folder on the host. Each `docker run` runs one `jmo` command: scanning and attesting are two runs. A scan does not clear its results folder, and writes `summaries/findings.json` only when `json` is among its outputs (it is by default), so run these examples with a new or empty `results` folder: then the file you attest is this scan's.
+
 ### Standalone Docker Scan
 
 ```bash
 #!/bin/bash
 # scan-with-attestation.sh
+set -e
 
 docker run --rm \
   -v $PWD:/scan \
-  -v $PWD/results:/results \
   jmo-security:latest \
-  scan --repo /scan --attest
+  scan --repo /scan
+
+docker run --rm \
+  -v $PWD:/scan \
+  jmo-security:latest \
+  attest /scan/results/summaries/findings.json
 
 echo "Attestation generated: results/summaries/findings.json.att.json"
 
@@ -316,24 +357,29 @@ docker run --rm \
     /results/summaries/findings.json.att.json
 ```
 
-### Docker with Sigstore in CI
+### Docker in CI (No Signing)
 
 ```bash
 #!/bin/bash
 # github-actions-docker-scan.sh
+set -e
 
-# GitHub Actions provides OIDC token via environment
+[ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
+
 docker run --rm \
   -v $PWD:/scan \
-  -v $PWD/results:/results \
-  -e ACTIONS_ID_TOKEN_REQUEST_URL \
-  -e ACTIONS_ID_TOKEN_REQUEST_TOKEN \
-  -e GITHUB_REPOSITORY \
   jmo-security:latest \
-  scan --repo /scan --attest --sign
+  scan --repo /scan
 
-echo "Signed attestation: results/summaries/findings.json.att.sigstore.json"
+docker run --rm \
+  -v $PWD:/scan \
+  jmo-security:latest \
+  attest /scan/results/summaries/findings.json
+
+echo "Unsigned attestation: results/summaries/findings.json.att.json"
 ```
+
+The image does not hold the `sigstore` package that `--sign` needs, so the attestation it writes is unsigned. To sign, install JMo with `pip install "jmo-security[attestation]"` and run `jmo attest` with `--sign` outside the container, as in the [GitHub Actions workflows](#github-actions-workflows) above.
 
 ### Docker Compose with Attestation
 
@@ -344,12 +390,16 @@ version: '3.8'
 services:
   jmo-scan:
     image: jmo-security:latest
-    command: scan --repo /scan --attest
+    command: scan --repo /scan
     volumes:
       - ./:/scan
-      - ./results:/results
-    environment:
-      - JMO_ATTEST_ENABLED=true
+```
+
+A compose service runs one `jmo` command, so this service only scans. Run it, then write the attestation with a second command in the same service:
+
+```bash
+docker compose -f docker-compose.security.yml run --rm jmo-scan && \
+  docker compose -f docker-compose.security.yml run --rm jmo-scan attest /scan/results/summaries/findings.json
 ```
 
 ## Multi-Stage Pipelines
@@ -378,7 +428,7 @@ jobs:
 
       - name: Install JMo Security
         run: |
-          pip install --user jmo-security
+          pip install --user "jmo-security[attestation]"
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Download previous attestations
@@ -390,7 +440,9 @@ jobs:
 
       - name: Run scan
         run: |
-          jmo scan --repo . --attest --sign
+          [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
+          jmo scan --repo .
+          jmo attest results/summaries/findings.json --sign
 
       - name: Verify with historical comparison
         run: |
@@ -454,16 +506,16 @@ jobs:
 
       - name: Install JMo Security
         run: |
-          pip install --user jmo-security
+          pip install --user "jmo-security[attestation]"
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Run release security audit
         run: |
+          [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
           jmo scan \
             --repo . \
-            --image ghcr.io/${{ github.repository }}:${{ github.ref_name }} \
-            --attest \
-            --sign
+            --image ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+          jmo attest results/summaries/findings.json --sign
 
       - name: Verify attestation
         run: |
@@ -480,14 +532,14 @@ jobs:
           files: |
             results/summaries/findings.json
             results/summaries/findings.json.att.json
-            results/summaries/findings.json.att.sigstore.json
+            results/summaries/findings.json.att.json.sigstore.json
           body: |
             ## Security Attestation
 
             This release includes SLSA Level 2 attestation:
 
             - **Provenance:** [findings.json.att.json](./findings.json.att.json)
-            - **Signature Bundle:** [findings.json.att.sigstore.json](./findings.json.att.sigstore.json)
+            - **Signature Bundle:** [findings.json.att.json.sigstore.json](./findings.json.att.json.sigstore.json)
             - **Rekor Entry:** https://rekor.sigstore.dev/api/v1/log/entries/...
 
             Verify with:
@@ -503,9 +555,12 @@ jobs:
 
 ### SOC 2 Audit Trail
 
+The script stops at the first command that fails (`set -e`), and its signing needs JMo installed with `pip install "jmo-security[attestation]"`. A scan does not clear its results folder, and writes `summaries/findings.json` only when `json` is among its outputs (it is by default), so start with no `compliance-scans` folder, or an empty one: then each file attested is this run's scan.
+
 ```bash
 #!/bin/bash
 # quarterly-compliance-audit.sh
+set -e
 
 # Generate attestations for Q4 2025
 for repo in project-a project-b project-c; do
@@ -513,9 +568,8 @@ for repo in project-a project-b project-c; do
 
   jmo scan \
     --repo ~/repos/$repo \
-    --attest \
-    --sign \
     --results-dir compliance-scans/$repo
+  jmo attest compliance-scans/$repo/summaries/findings.json --sign
 
   # Verify immediately
   jmo verify \
@@ -528,7 +582,7 @@ done
 # Package for auditors
 tar czf attestations-q4-2025.tar.gz \
   compliance-scans/*/summaries/findings.json.att.json \
-  compliance-scans/*/summaries/findings.json.att.sigstore.json
+  compliance-scans/*/summaries/findings.json.att.json.sigstore.json
 
 echo "Compliance package: attestations-q4-2025.tar.gz"
 echo "Auditors can verify independently with jmo verify"
@@ -558,17 +612,17 @@ jobs:
 
       - name: Install JMo Security
         run: |
-          pip install --user jmo-security
+          pip install --user "jmo-security[attestation]"
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Run PCI-focused scan
         run: |
+          [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
           jmo scan \
             --repo . \
             --image ${{ secrets.PAYMENT_APP_IMAGE }} \
-            --url https://payment-api.example.com \
-            --attest \
-            --sign
+            --url https://payment-api.example.com
+          jmo attest results/summaries/findings.json --sign
 
       - name: Verify attestation
         run: |
@@ -591,7 +645,7 @@ jobs:
           path: |
             results/summaries/findings.json
             results/summaries/findings.json.att.json
-            results/summaries/findings.json.att.sigstore.json
+            results/summaries/findings.json.att.json.sigstore.json
             pci-compliance-report.md
           retention-days: 2555  # 7 years per PCI DSS requirement
 ```
@@ -626,6 +680,8 @@ echo "✅ Vendor attestation verified independently"
 
 ### Automated Regression Detection
 
+As in the pull request example above, the workflow has two jobs: `scan` checks out the pull request and scans it with read access only, and `regression-check`, the job that asks for the signing permission, never checks out the pull request's files but signs the findings file that `scan` uploaded.
+
 ```yaml
 # .github/workflows/regression-detection.yml
 name: Security Regression Detection
@@ -635,26 +691,16 @@ on:
     branches: [main]
 
 jobs:
-  regression-check:
+  scan:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
-      pull-requests: write
 
     steps:
       - name: Checkout PR branch
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-
-      - name: Download main branch attestation
-        uses: dawidd6/action-download-artifact@v3
-        with:
-          workflow: security-scan.yml
-          branch: main
-          name: main-branch-attestation
-          path: baseline-attestations/
 
       - name: Install JMo Security
         run: |
@@ -663,7 +709,46 @@ jobs:
 
       - name: Scan PR branch
         run: |
-          jmo scan --repo . --attest --sign
+          [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
+          jmo scan --repo .
+
+      - name: Upload findings
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-findings
+          path: results/summaries/findings.json
+
+  regression-check:
+    needs: scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+
+    steps:
+      - name: Install JMo Security
+        run: |
+          pip install --user "jmo-security[attestation]"
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Download findings
+        uses: actions/download-artifact@v4
+        with:
+          name: pr-findings
+          path: results/summaries/
+
+      - name: Attest and sign the findings
+        run: |
+          jmo attest results/summaries/findings.json --sign
+
+      - name: Download main branch attestation
+        uses: dawidd6/action-download-artifact@v3
+        with:
+          workflow: security-scan.yml
+          branch: main
+          name: main-branch-attestation
+          path: baseline-attestations/
 
       - name: Detect regressions via attestation comparison
         id: regression
