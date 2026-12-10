@@ -101,6 +101,11 @@ def signing_certificate_pem(verification_material: dict[str, Any]) -> str:
     return pem.decode("ascii")
 
 
+def rekor_log_entry_url(rekor_url: str, log_index: str | int) -> str:
+    """The link to a Rekor entry: Rekor looks an entry up by its log index with this query."""
+    return f"{rekor_url}/api/v1/log/entries?logIndex={log_index}"
+
+
 class SigstoreSigner:
     """
     Sigstore-based signer for attestations.
@@ -230,7 +235,7 @@ class SigstoreSigner:
             if tlog_entries:
                 log_index = tlog_entries[0].get("logIndex")
                 if log_index is not None:
-                    rekor_entry_url = f"{self.rekor_url}/api/v1/log/entries/{log_index}"
+                    rekor_entry_url = rekor_log_entry_url(self.rekor_url, log_index)
 
             # Save individual files
             signature_path = attestation_path_obj.with_suffix(

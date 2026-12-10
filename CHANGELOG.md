@@ -726,6 +726,13 @@ All notable changes to JMo Security will be documented in this file.
   sigstore with Python's safe-path option `-P`, the setting JMo's own Python checks run
   with, and hand it the environment unchanged.
 
+- **The Rekor link asks for the entry by its log index.** The link that
+  `jmo attest --sign` prints, and the one `jmo verify --rekor-check` looks up, read
+  `<rekor>/api/v1/log/entries/<index>`. Rekor reads that path as an entry's UUID and
+  answers 422 for a log index, so the link did not open the entry and `--rekor-check`
+  reported it as not found. Both now read
+  `<rekor>/api/v1/log/entries?logIndex=<index>`.
+
 - **An installed zap that cannot run for want of Java is reported as missing Java, and
   the wizard's closing summary names a tool that failed.** For an installed zap with no
   Java, `jmo tools check`, `jmo tools install zap` and the wizard said that zap "did not
