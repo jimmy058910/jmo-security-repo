@@ -1309,7 +1309,8 @@ See: docs/HISTORY_GUIDE.md for complete documentation.
     )
     _add_logging_args(show_parser)
     show_parser.add_argument(
-        "scan_id", help="Scan UUID (full or partial, e.g., 'abc123')"
+        "scan_id",
+        help="Scan UUID (full or partial, e.g., 'abc123'; partial must match one scan)",
     )
     show_parser.add_argument(
         "--findings", action="store_true", help="Include all findings in output"

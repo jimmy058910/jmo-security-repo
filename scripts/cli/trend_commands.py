@@ -36,6 +36,7 @@ from scripts.core.developer_attribution import (
 )
 from scripts.core.history_db import (
     DEFAULT_DB_PATH,
+    AmbiguousScanIdError,
     compute_diff,
     get_connection,
     get_findings_for_scan,
@@ -212,6 +213,9 @@ def cmd_trends_analyze(args) -> int:
 
         return 0
 
+    except AmbiguousScanIdError as e:
+        sys.stderr.write(f"Error: {e}\n")
+        return 1
     except Exception as e:
         sys.stderr.write(f"Error analyzing trends: {e}\n")
         import traceback
@@ -340,7 +344,7 @@ def cmd_trends_show(args) -> int:
         sys.stdout.write("-" * 70 + "\n")
 
         for i, ctx_scan in enumerate(context_scans):
-            is_target = ctx_scan["id"] == scan_id
+            is_target = ctx_scan["id"] == scan["id"]
             marker = "->" if is_target else "  "
             timestamp = ctx_scan["timestamp_iso"][:10]
             total = ctx_scan["total_findings"]
@@ -355,6 +359,9 @@ def cmd_trends_show(args) -> int:
 
         return 0
 
+    except AmbiguousScanIdError as e:
+        sys.stderr.write(f"Error: {e}\n")
+        return 1
     except Exception as e:
         sys.stderr.write(f"Error showing trend context: {e}\n")
         import traceback
@@ -588,8 +595,8 @@ def cmd_trends_compare(args) -> int:
         scan1 = dict(scan1)
         scan2 = dict(scan2)
 
-        # Compute diff
-        diff = compute_diff(conn, scan_id_1, scan_id_2)
+        # Compute diff, with the whole ids the short ones resolved to
+        diff = compute_diff(conn, scan1["id"], scan2["id"])
 
         conn.close()
 
@@ -628,6 +635,9 @@ def cmd_trends_compare(args) -> int:
 
         return 0
 
+    except AmbiguousScanIdError as e:
+        sys.stderr.write(f"Error: {e}\n")
+        return 1
     except Exception as e:
         sys.stderr.write(f"Error comparing scans: {e}\n")
         import traceback

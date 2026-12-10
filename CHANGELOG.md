@@ -705,6 +705,15 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A short scan id gives the real diff, and one that matches several scans is
+  refused.** `jmo history list` prints the first eight characters of each scan id.
+  Given such a short id, `jmo history diff`, `jmo trends compare` and
+  `jmo diff --scan` read no findings for it, and reported two scans that differ as
+  equal, with exit 0; they now compare the scans' findings. A short id that matches
+  more than one scan was taken as one of them without a word; every command that
+  takes a scan id now refuses it with one line that says how many scans it matches,
+  and exits 1. A short id is matched as typed: `%` and `_` are not wildcards, case
+  counts, and an empty id is not matched as a short id.
 - **`jmo tools uninstall` keeps the security tools it says it keeps.** Without `--all`
   it deleted the whole `~/.jmo` folder, the tools JMo installed there included. It now
   removes `config.yml`, `schedules.json`, `cache/` and `tmp/`, keeps `bin/`, `tools/`,

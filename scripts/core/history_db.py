@@ -1637,32 +1637,64 @@ def store_scan(
         conn.close()
 
 
+class AmbiguousScanIdError(ValueError):
+    """A short scan id that is the beginning of more than one scan's id."""
+
+    def __init__(self, scan_id: str, count: int, examples: list[str]):
+        self.scan_id = scan_id
+        self.count = count
+        self.examples = examples
+        shown = ", ".join(examples) + (", ..." if count > len(examples) else "")
+        super().__init__(
+            f"Scan ID {scan_id} matches {count} scans ({shown}); "
+            "give more characters of the ID"
+        )
+
+
 def get_scan_by_id(conn: sqlite3.Connection, scan_id: str) -> dict[str, Any] | None:
     """
     Retrieve scan metadata by ID.
 
+    A whole id is taken first, also when it begins another scan's id. Any
+    other id is matched as the beginning of one, as plain text: `%` and `_`
+    are characters, case counts, and an empty id matches no scan.
+
     Args:
         conn: Database connection
-        scan_id: Full or partial scan UUID
+        scan_id: Full scan ID, or the beginning of one
 
     Returns:
         Dict with scan metadata, or None if not found
+
+    Raises:
+        AmbiguousScanIdError: If a short id begins the ids of several scans
     """
-    cursor = conn.cursor()
-
-    # Try exact match first
-    cursor.execute("SELECT * FROM scans WHERE id = ?", (scan_id,))
-    row = cursor.fetchone()
-
-    # Try prefix match if exact fails
-    if not row:
-        cursor.execute("SELECT * FROM scans WHERE id LIKE ? LIMIT 1", (f"{scan_id}%",))
-        row = cursor.fetchone()
-
-    if not row:
+    if not scan_id:
         return None
 
-    return dict(row)
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT * FROM scans WHERE id = ?", (scan_id,))
+    row = cursor.fetchone()
+    if row:
+        return dict(row)
+
+    # substr() compares the text as it is. The LIKE this replaces made `%` and
+    # `_` wildcards and ignored case, and it took one of several matches.
+    matches = [
+        r[0]
+        for r in cursor.execute(
+            "SELECT id FROM scans WHERE substr(id, 1, ?) = ? ORDER BY id",
+            (len(scan_id), scan_id),
+        )
+    ]
+    if not matches:
+        return None
+    if len(matches) > 1:
+        raise AmbiguousScanIdError(scan_id, len(matches), matches[:3])
+
+    cursor.execute("SELECT * FROM scans WHERE id = ?", (matches[0],))
+    return dict(cursor.fetchone())
 
 
 def list_scans(
@@ -1805,6 +1837,7 @@ def compute_diff(
 
     Raises:
         ValueError: If either scan ID doesn't exist
+        AmbiguousScanIdError: If a short scan ID matches several scans
 
     Example:
         >>> diff = compute_diff(conn, scan1_id, scan2_id)
@@ -1816,9 +1849,10 @@ def compute_diff(
     if not scan_1 or not scan_2:
         raise ValueError(f"Invalid scan ID: {scan_id_1 if not scan_1 else scan_id_2}")
 
-    # 2. Get all findings for both scans
-    findings_1 = get_findings_for_scan(conn, scan_id_1)
-    findings_2 = get_findings_for_scan(conn, scan_id_2)
+    # 2. Get all findings for both scans, by the ids the lookup resolved: a
+    # short id matches no finding's scan_id
+    findings_1 = get_findings_for_scan(conn, scan_1["id"])
+    findings_2 = get_findings_for_scan(conn, scan_2["id"])
 
     # 3. Build sets of fingerprints
     fingerprints_1 = {f["fingerprint"]: f for f in findings_1}

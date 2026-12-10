@@ -27,6 +27,7 @@ from rich.table import Table
 from scripts.cli.terminal import ask
 from scripts.core.history_db import (
     DEFAULT_DB_PATH,
+    AmbiguousScanIdError,
     compute_diff,
     get_connection,
     get_database_stats,
@@ -421,6 +422,9 @@ def cmd_history_show(args) -> int:
 
         return 0
 
+    except AmbiguousScanIdError as e:
+        sys.stderr.write(f"Error: {e}\n")
+        return 1
     except Exception as e:
         sys.stderr.write(f"Error showing scan: {e}\n")
         import traceback
@@ -648,6 +652,9 @@ def cmd_history_export(args) -> int:
 
         return 0
 
+    except AmbiguousScanIdError as e:
+        sys.stderr.write(f"Error: {e}\n")
+        return 1
     except Exception as e:
         sys.stderr.write(f"Error exporting scans: {e}\n")
         import traceback

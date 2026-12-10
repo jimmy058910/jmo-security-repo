@@ -249,18 +249,21 @@ class DiffEngine:
         conn = get_connection(db_path, read_only=Path(db_path).exists())
 
         try:
-            logger.info(f"Loading baseline scan {baseline_scan_id} from database")
-            baseline_findings = self._load_sqlite_findings(conn, baseline_scan_id)
+            # The scans first: their findings are stored under the whole id,
+            # and a short one typed by the user matches none of them.
             baseline_scan = get_scan_by_id(conn, baseline_scan_id)
-
-            logger.info(f"Loading current scan {current_scan_id} from database")
-            current_findings = self._load_sqlite_findings(conn, current_scan_id)
             current_scan = get_scan_by_id(conn, current_scan_id)
 
             if not baseline_scan:
                 raise ValueError(f"Baseline scan not found: {baseline_scan_id}")
             if not current_scan:
                 raise ValueError(f"Current scan not found: {current_scan_id}")
+
+            logger.info(f"Loading baseline scan {baseline_scan['id']} from database")
+            baseline_findings = self._load_sqlite_findings(conn, baseline_scan["id"])
+
+            logger.info(f"Loading current scan {current_scan['id']} from database")
+            current_findings = self._load_sqlite_findings(conn, current_scan["id"])
 
             logger.info(
                 f"Loaded {len(baseline_findings)} baseline, "

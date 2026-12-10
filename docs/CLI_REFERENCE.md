@@ -552,7 +552,7 @@ Scans stored before v2.0.0 have no rows.
 
 | Flag | Description |
 |------|-------------|
-| `SCAN_ID` | Scan UUID, full or partial (positional, required) |
+| `SCAN_ID` | Scan UUID, full or partial; partial must match one scan (positional, required) |
 | `--findings` | Include all findings in output |
 | `--json` | Output as JSON |
 | `--history-db PATH` | Path to SQLite database |

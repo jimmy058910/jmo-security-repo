@@ -216,7 +216,7 @@ jmo trends show [SCAN_ID] [OPTIONS]
 
 | Argument | Description |
 |----------|-------------|
-| `SCAN_ID` | Full or partial UUID (optional, defaults to latest scan) |
+| `SCAN_ID` | Full or partial UUID; partial must match one scan (optional, defaults to latest scan) |
 
 #### Options
 
@@ -336,8 +336,8 @@ jmo trends compare SCAN_ID_1 SCAN_ID_2 [OPTIONS]
 
 | Argument | Description |
 |----------|-------------|
-| `SCAN_ID_1` | First scan ID (full or partial UUID) |
-| `SCAN_ID_2` | Second scan ID (full or partial UUID) |
+| `SCAN_ID_1` | First scan ID (full or partial UUID; partial must match one scan) |
+| `SCAN_ID_2` | Second scan ID (full or partial UUID; partial must match one scan) |
 
 #### Options
 
