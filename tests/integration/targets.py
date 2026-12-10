@@ -142,6 +142,9 @@ def run_scan(target_path: Path, results_dir: Path) -> subprocess.CompletedProces
         str(results_dir),
         "--history-db",
         str(results_dir.parent / "history.db"),
+        # A scanner missing from this HOME, the developer's, stays missing: the
+        # scan would otherwise install it there.
+        "--no-install",
     ]
 
     config = Path.home() / ".jmo" / "config.yml"

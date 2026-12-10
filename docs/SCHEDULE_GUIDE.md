@@ -764,6 +764,13 @@ crontab -e
 crontab -l
 ```
 
+Cron gives a scan no terminal, so on a machine without the scanners a scheduled scan installs
+them on its first run, as [Pre-Scan Tool Checks](USER_GUIDE.md#pre-scan-tool-checks)
+describes. So does the cron line that `jmo schedule install` writes. In a script of your own,
+`--no-install` turns this off. `jmo schedule create` has no option for it: to keep a
+schedule's scans from installing, list only installed tools under `tools:` in the `jmo.yml`
+of the folder where you ran `jmo schedule install`.
+
 ## Advanced Configuration
 
 ### History Limits

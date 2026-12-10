@@ -109,7 +109,7 @@ YARA-X is the malware-pattern scanner. Its engine is the `yara-x` Python package
   ```
 
 - **Every YARA finding id changes, once.** A finding's id hashes the tool's name, so the same match has a new id under yara-x. A suppression in `jmo.suppress.yml` that names a finding by its id stops matching, and `jmo diff` against a scan stored before the upgrade reports the old findings as fixed and the same matches as new. Suppress by rule or path instead of by id where you can.
-- **Install the new rules.** The rules v1 put in `~/.jmo/yara-rules` are not the pinned bundle, so `jmo tools check` reports yara-x not ready until `jmo tools install yara-x` (or `jmo tools install` with no names) replaces them. yara-python is not uninstalled for you, and nothing uses it.
+- **Install the new rules.** The rules v1 put in `~/.jmo/yara-rules` are not the pinned bundle, so `jmo tools check` reports yara-x not ready until `jmo tools install yara-x` (or `jmo tools install` with no names, or a scan that installs what it is missing) replaces them. yara-python is not uninstalled for you, and nothing uses it.
 - **Vendored trees are read.** YARA-X reads `node_modules`, `vendor`, `.venv` and `venv`, which v1's yara skipped, because a compromised npm package can be found nowhere else. Findings can now come from dependencies, and a large `node_modules` adds to a scan: 27 s for one of 24,942 files, measured on Linux.
 - **Each finding names its rule's author**, and the rule's reference when it has one: the rules' Detection Rule License requires it of every match.
 - **Docker.** The image now carries the rules, in `/opt/jmo/yara-rules`, so YARA-X runs in a container; v1's image carried none, so yara could match nothing there. A `~/.jmo` volume that holds rules of its own overrides the image's ([Known limitations](docs/KNOWN_LIMITATIONS.md#in-docker-a-jmo-volume-holding-older-yara-x-rules-overrides-the-images)).
@@ -148,7 +148,7 @@ A name that is not in the matrix is a usage error, exit code 2, naming it. That 
 
 Ctrl-C at the install prompt exits 130, where v1.1.1 exited 1. It is the code Ctrl-C gives during a scan.
 
-A script that treats every non-zero code as a failure needs no change. One that tests for 1 to catch any of these must test for 2, or 130 for Ctrl-C. One that lets 1 through as "findings" now stops on them. A scan where no tool worked on a target exits 1, and so does one with nothing installed and no `--allow-missing-tools`, or one that raised an error. See [Exit Codes](docs/CLI_REFERENCE.md#exit-codes).
+A script that treats every non-zero code as a failure needs no change. One that tests for 1 to catch any of these must test for 2, or 130 for Ctrl-C. One that lets 1 through as "findings" now stops on them. A scan where no tool worked on a target exits 1, and so does one with nothing installed when it starts scanning and no `--allow-missing-tools`, or one that raised an error. See [Exit Codes](docs/CLI_REFERENCE.md#exit-codes).
 
 ### `jmo policy test` and `list` do not ignore a policy they cannot read
 

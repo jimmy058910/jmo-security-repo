@@ -465,6 +465,7 @@ def capture(tool: str, *, home: Path, work: Path) -> Captured:
             "--history-db",
             str(work / "history.db"),
             "--no-store-history",
+            "--no-install",
         ]
         done = run_jmo(args, env=env, cwd=work, timeout=SCAN_TIMEOUT)
     finally:

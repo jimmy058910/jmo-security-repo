@@ -989,8 +989,9 @@ scan of a project with no lockfile says that OSV-Scanner's findings are missing,
 was nothing for it to find.
 
 A default scan of a project with one JavaScript file and a `package.json` ran with no scanner
-installed. Every missing scanner was `failed:not installed`, including Hadolint, ShellCheck,
-zizmor and Checkov, which had nothing to read there.
+installed, as a scan under `--no-install` still does. Every missing scanner was
+`failed:not installed`, including Hadolint, ShellCheck, zizmor and Checkov, which had nothing
+to read there.
 
 **What to do:** read `failed:not installed` as "not installed", and check whether the target
 has anything that the scanner reads ([when each tool runs](TOOLS.md#when-each-tool-runs)). To

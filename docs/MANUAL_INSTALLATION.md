@@ -38,6 +38,8 @@ jmo tools install
 jmo tools check
 ```
 
+Steps 2 to 4 can wait: a first scan offers to install the tools it is missing, and installs them when nobody can answer ([Pre-Scan Tool Checks](USER_GUIDE.md#pre-scan-tool-checks)).
+
 ---
 
 ## JMo Security Installation

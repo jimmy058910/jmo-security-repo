@@ -328,7 +328,15 @@ def _add_scan_config_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--allow-missing-tools",
         action="store_true",
-        help="If a tool is missing, create empty JSON instead of failing",
+        help="If a tool is missing, create empty JSON instead of failing. "
+        "Installs nothing and asks nothing",
+    )
+    parser.add_argument(
+        "--no-install",
+        action="store_true",
+        help="Install nothing and ask nothing before the scan: a missing tool is "
+        "recorded as failed, not installed. Without it, the scan installs the "
+        "missing tools when nobody can answer, and asks at a terminal",
     )
     parser.add_argument(
         "--no-store-history",
@@ -2192,12 +2200,16 @@ def _check_scan_tools(
     args, requested_tools: list[str]
 ) -> tuple[list[str] | None, list[str]]:
     """
-    Check tool availability before scan and handle missing tools.
+    Check tool availability before a scan, and install what is missing.
 
-    This is the scan-time pre-flight check that:
-    1. Detects which requested tools are installed
-    2. If any are missing and not --allow-missing-tools, prompts user
-    3. Offers to install missing tools or continue without them
+    Something is missing when a requested tool is not installed, or when
+    YARA-X's engine is installed and the pinned rules JMo fetches for it are
+    not. Then:
+    1. Under --allow-missing-tools or --no-install nothing is installed and
+       nothing is asked, and inside JMo's image (DOCKER_CONTAINER=1) neither.
+    2. When nobody can answer, the scan says so and installs what is missing
+       before it starts.
+    3. At a terminal it asks, and "Install" is the default answer.
 
     Args:
         args: Parsed command line arguments
@@ -2207,7 +2219,11 @@ def _check_scan_tools(
         (tools to scan, missing tool names). The first element is every
         requested tool when the scan goes ahead. It is empty only when the user
         chose [3] Cancel scan, and None only when they pressed Ctrl-C at the
-        prompt (both logged here): `cmd_scan` exits 2 and 130.
+        prompt or during the install (both logged here): `cmd_scan` exits 2 and
+        130. The missing names are the requested tools that are not installed,
+        after an install those whose install failed. YARA-X with its engine is
+        never one of them, even when its rules could not be fetched: it runs,
+        and fails without them.
 
         A missing tool is no longer removed from the scan (v2.0.0 Phase 3). It
         was, and on this host it then had no row anywhere: the scan jobs, which
@@ -2217,90 +2233,121 @@ def _check_scan_tools(
     """
     requested = list(requested_tools)
     try:
-        from scripts.cli.tool_manager import get_missing_tools_for_scan
-
-        available, missing_statuses = get_missing_tools_for_scan(
-            requested_tools, manager=getattr(args, "_startup_tool_manager", None)
+        from scripts.cli.tool_manager import (
+            ToolManager,
+            get_missing_tools_for_scan,
+            needs_install,
         )
 
-        if not missing_statuses:
-            # All tools available
-            return requested, []
-
+        manager = getattr(args, "_startup_tool_manager", None) or ToolManager()
+        available, missing_statuses = get_missing_tools_for_scan(
+            requested_tools, manager=manager
+        )
         missing_names = [s.name for s in missing_statuses]
 
-        if getattr(args, "allow_missing_tools", False):
-            return requested, missing_names
-
-        # Check if any tools are available
-        if not available:
-            _log(
-                args,
-                "ERROR",
-                f"None of the requested tools are installed: {', '.join(missing_names)}",
-            )
-            print("\nRun 'jmo tools install' to install required tools.")
-            return requested, missing_names
-
-        # Interactive prompt -- skipped when nobody is there to answer.
-        #
-        # The TTY check alone is not that test. A scan launched by a scheduler,
-        # a wrapper script or `Start-Process` inherits a console, so
-        # `sys.stdin.isatty()` is True while no human will ever type into it.
-        # Measured on Windows with JMO_NON_INTERACTIVE=1 set: this printed
-        # "6 of 29 tool(s) not installed ... Choice [2]:" and waited
-        # indefinitely -- killed after 60s with no scanner started.
-        #
-        # JMO_NON_INTERACTIVE exists for exactly that case, and every other
-        # prompt in this file already honours it (`_collect_email_opt_in`, and
-        # the dependency-install prompt after #958). This site was the omission
-        # against the file's own convention. DOCKER_CONTAINER is included for
-        # the same reason `_collect_email_opt_in` includes it.
-        #
-        # The choice taken is [2] "continue with available tools" -- the
-        # default the prompt itself advertises, and the same one the EOF branch
-        # below settles on. A scheduled scan should produce the findings it
-        # can, not stop.
+        # Neither opt-out installs or asks. With both, the scan does as under
+        # --allow-missing-tools, which `cmd_scan` reads for each tool's row.
+        # Inside JMo's image there is nothing to install either.
         if (
-            not stream_is_tty(sys.stdin)
-            or os.environ.get("JMO_NON_INTERACTIVE")
-            or os.environ.get("CI")
+            getattr(args, "allow_missing_tools", False)
+            or getattr(args, "no_install", False)
             or os.environ.get("DOCKER_CONTAINER") == "1"
         ):
             return requested, missing_names
 
+        # YARA-X's engine (the yara extra) can be installed while the pinned
+        # rules JMo fetches for it are not. It is not missing, and it runs, but
+        # without rules it fails: the install still has something to do for it.
+        rules_only = [
+            name
+            for name in available
+            if (status := manager.check_tool(name)).installed and needs_install(status)
+        ]
+        if not missing_names and not rules_only:
+            return requested, []
+
+        def install(
+            nobody_to_ask: bool,
+        ) -> tuple[list[str] | None, list[str]]:
+            if nobody_to_ask:
+                wanted = [*missing_names, *(f"{name}'s rules" for name in rules_only)]
+                _log(
+                    args,
+                    "WARN",
+                    f"{len(available)} of the {len(requested_tools)} tool(s) "
+                    "that read these targets are installed, and nobody is here "
+                    "to answer, so the scan installs what is missing before it "
+                    f"starts: {', '.join(wanted)}. --no-install turns this off.",
+                    always=True,
+                )
+            still_missing = _install_missing_tools(
+                args, manager, missing_names, rules_only
+            )
+            if still_missing is None:
+                return None, missing_names
+            return requested, still_missing
+
+        # Whether anyone can answer. The TTY check alone is not that test. A
+        # scan launched by a scheduler, a wrapper script or `Start-Process`
+        # inherits a console, so `sys.stdin.isatty()` is True while no human
+        # will ever type into it. Measured on Windows with JMO_NON_INTERACTIVE=1
+        # set: this printed "6 of 29 tool(s) not installed ... Choice [2]:" and
+        # waited indefinitely -- killed after 60s with no scanner started.
+        #
+        # JMO_NON_INTERACTIVE exists for exactly that case, and every other
+        # prompt in this file already honours it (`_collect_email_opt_in`, and
+        # the dependency-install prompt after #958). This site was the omission
+        # against the file's own convention.
+        #
+        # Nobody to answer used to mean [2] "continue with available tools",
+        # and a first scan in a pipeline ran with most scanners missing. Now it
+        # means the install, the default the prompt below advertises (decided
+        # 2026-12-07): a scan installs what it needs, says so, and --no-install
+        # turns that off.
+        if (
+            not stream_is_tty(sys.stdin)
+            or os.environ.get("JMO_NON_INTERACTIVE")
+            or os.environ.get("CI")
+        ):
+            return install(nobody_to_ask=True)
+
         # Show what's missing
-        print(
-            f"\n{len(missing_statuses)} of {len(requested_tools)} tool(s) not installed:"
-        )
-        for status in missing_statuses[:5]:
-            print(f"  - {status.name}")
-        if len(missing_statuses) > 5:
-            print(f"  ... and {len(missing_statuses) - 5} more")
+        if missing_statuses:
+            print(
+                f"\n{len(missing_statuses)} of {len(requested_tools)} tool(s) "
+                "not installed:"
+            )
+            for status in missing_statuses[:5]:
+                print(f"  - {status.name}")
+            if len(missing_statuses) > 5:
+                print(f"  ... and {len(missing_statuses) - 5} more")
+        for name in rules_only:
+            print(f"\n{name} is installed, without the rules JMo fetches for it.")
 
         print(f"\n{len(available)} tool(s) available for scanning.")
         print("\nOptions:")
-        print("  [1] Install missing tools now")
+        print("  [1] Install what is missing now")
         print("  [2] Continue (the missing tools are recorded as not installed)")
         print("  [3] Cancel scan")
 
         while True:
             try:
-                choice = input("\nChoice [2]: ").strip() or "2"
+                choice = input("\nChoice [1]: ").strip() or "1"
             except EOFError:
                 # Nobody is there to answer. That is the same situation as a
-                # non-tty, so it takes the same branch: proceed with what is
-                # available - which is also the default this prompt advertises.
+                # non-tty, so it takes the same branch: install, which is also
+                # the default this prompt advertises.
                 #
                 # `stream_is_tty(sys.stdin)` above does not catch this: under Git Bash
-                # on Windows, and under any launcher that inherits a console but
-                # leaves stdin empty, it returns True while stdin is already at
-                # EOF. Returning `[]` here made a detached `jmo scan` cancel
-                # itself, writing no results directory and nothing to stderr.
-                # `tool_commands.py` reached the same conclusion for the install
-                # prompt; the two paths must not disagree about what EOF means.
-                print("\nNo input available - continuing with available tools.")
-                return requested, missing_names
+                # on Windows, under any launcher that inherits a console but
+                # leaves stdin empty, and for a stdin of `NUL`, it returns True
+                # while stdin is already at EOF. Returning `[]` here once made a
+                # detached `jmo scan` cancel itself, writing no results directory
+                # and nothing to stderr. `tool_commands.py` reached the same
+                # conclusion for the install prompt; the two paths must not
+                # disagree about what EOF means.
+                print("\nNo input available.")
+                return install(nobody_to_ask=True)
             except KeyboardInterrupt:
                 # A person deciding to stop, unlike EOF which is the absence of
                 # a person. Cancelling is what they asked for.
@@ -2308,16 +2355,7 @@ def _check_scan_tools(
                 return None, missing_names
 
             if choice == "1":
-                # Install missing tools. Anything installed here invalidates the
-                # memoised status the shared ToolManager is holding - that is
-                # the one moment in a run when what is on disk actually changes.
-                _available, still_missing = _install_and_retry(
-                    missing_statuses, available
-                )
-                startup_tm = getattr(args, "_startup_tool_manager", None)
-                if startup_tm is not None:
-                    startup_tm.invalidate_status_cache()
-                return requested, still_missing
+                return install(nobody_to_ask=False)
             elif choice == "2":
                 return requested, missing_names
             elif choice == "3":
@@ -2337,59 +2375,92 @@ def _check_scan_tools(
         return requested_tools, []
 
 
-def _install_and_retry(
-    missing_statuses: list,
-    available: list[str],
-) -> tuple[list[str], list[str]]:
+def _install_missing_tools(
+    args, manager, missing: list[str], rules_only: list[str]
+) -> list[str] | None:
     """
-    Install missing tools and return updated available list.
+    Install a scan's missing tools, one after another, and the pinned rules of
+    each tool in `rules_only`, whose engine is installed (YARA-X).
 
-    Args:
-        missing_statuses: List of ToolStatus for missing tools
-        available: Currently available tool names
+    Each tool gets a line before and after its install, with how long it took,
+    the installer's message for a failure in full, and every warning the
+    installer returns (a download that was not verified, OSV databases that
+    could not be fetched). A tool whose install fails stays missing, and the
+    scan goes on.
 
     Returns:
-        Tuple of (updated_available, still_missing)
+        The names in `missing` whose install did not succeed, or None when
+        Ctrl-C stopped the install (logged here: `cmd_scan` exits 130).
     """
+    import time
+
+    names = [*missing, *rules_only]
+    still_missing: list[str] = []
+    done = 0
+    started = time.monotonic()
     try:
-        from scripts.cli.tool_installer import InstallProgress, ToolInstaller
+        # Inside the Ctrl-C handling: the import and the construction come right
+        # after the line that says the scan will download.
+        try:
+            from scripts.cli.tool_installer import ToolInstaller
 
-        print(f"\nInstalling {len(missing_statuses)} missing tool(s)...")
+            installer = ToolInstaller()
+        except Exception as e:  # Acceptable: ImportError included; the scan goes on
+            _log(
+                args,
+                "ERROR",
+                f"The tool installer did not start, nothing was installed: {e}",
+            )
+            return list(missing)
 
-        installer = ToolInstaller()
-
-        progress = InstallProgress(total=len(missing_statuses))
-        still_missing = []
-
-        for status in missing_statuses:
-            print(f"  Installing {status.name}...", end=" ", flush=True)
-            result = installer.install_tool(status.name)
-            progress.add_result(result)
-            if result.success:
-                available.append(status.name)
-                print("done")
+        for number, name in enumerate(names, 1):
+            what = f"{name}'s rules" if name in rules_only else name
+            _log(args, "INFO", f"Installing {what} ({number} of {len(names)})...")
+            tool_started = time.monotonic()
+            try:
+                result = installer.install_tool(name)
+                success, message = result.success, result.message
+                warning = result.warning
+            except (
+                Exception
+            ) as e:  # Acceptable: one tool's install must not stop the scan
+                success, message, warning = False, f"{type(e).__name__}: {e}", None
+            took = f"{time.monotonic() - tool_started:.0f} s"
+            if success:
+                done += 1
+                _log(args, "INFO", f"Installed {what} in {took}: {message}")
+            elif name in rules_only:
+                _log(
+                    args,
+                    "ERROR",
+                    f"{what} could not be fetched ({took}): {message}. Its engine "
+                    "is installed, so it runs, and fails without them.",
+                )
             else:
-                still_missing.append(status.name)
-                print(f"failed ({result.message[:30]})")
+                still_missing.append(name)
+                _log(
+                    args,
+                    "ERROR",
+                    f"{name} could not be installed ({took}): {message}. The "
+                    "scan goes on without it.",
+                )
+            if warning:
+                _log(args, "WARN", f"{name}: {warning}", always=True)
+    except KeyboardInterrupt:
+        _log(args, "ERROR", "Scan cancelled during the tool install.")
+        return None
+    finally:
+        # What is on disk may have changed, so the shared ToolManager's memoised
+        # answers may be stale: this is the one moment in a run when that happens.
+        manager.invalidate_status_cache()
 
-        print()
-        if not still_missing:
-            print(f"All {progress.successful} tool(s) installed successfully!")
-        else:
-            print(f"{progress.successful} installed, {len(still_missing)} failed")
-
-        return available, still_missing
-
-    except ImportError as e:
-        logger.warning(f"Tool installer unavailable: {e}")
-        print(f"\nInstaller unavailable: {e}")
-        return available, [s.name for s in missing_statuses]
-    except (
-        Exception
-    ) as e:  # Acceptable: graceful degradation — report failure, don't crash CLI
-        logger.error(f"Installation failed: {e}")
-        print(f"\nInstallation error: {e}")
-        return available, [s.name for s in missing_statuses]
+    _log(
+        args,
+        "INFO",
+        f"Install finished in {time.monotonic() - started:.0f} s: {done} of "
+        f"{len(names)} installed.",
+    )
+    return still_missing
 
 
 def _warn_critical_updates(tools: list[str] | None = None, manager=None) -> None:
@@ -3350,16 +3421,18 @@ def cmd_scan(args) -> int:
     # 32 `--version` subprocesses for a scan that requested one.
     _warn_critical_updates(runnable, manager=_startup_tm)
 
-    # Tool availability pre-flight (skipped in Docker mode). It offers to
-    # install, and it can be cancelled; it no longer removes a missing tool,
-    # whose row on every target it reads says `not installed`. The names were
+    # Tool availability pre-flight (skipped in Docker mode). It installs what
+    # is missing when nobody can answer, asks at a terminal, and can be
+    # cancelled; it no longer removes a missing tool, whose row on every target
+    # it reads says `not installed`. The names were
     # validated against the matrix above, so none carries anything a shell
     # would read.
     missing_tools: list[str] = []
     if runnable and not os.environ.get("DOCKER_CONTAINER"):
         checked, missing_tools = _check_scan_tools(args, runnable)
         if checked is None:
-            # Ctrl-C at the prompt, which logged it: 130, as during the scan.
+            # Ctrl-C at the prompt or during the install, which logged it: 130,
+            # as during the scan.
             return 130
         if not checked:
             # The user chose [3] Cancel scan, which logged it.
@@ -4532,7 +4605,9 @@ def main():
         wizard_outcome.note(ended=True)
 
 
-def _log(args, level: str, message: str) -> None:
+def _log(args, level: str, message: str, *, always: bool = False) -> None:
+    # `always`: a line no log level hides, such as the one that says a scan is
+    # about to download its missing tools.
     level = level.upper()
     cfg_level = None
     try:
@@ -4545,7 +4620,7 @@ def _log(args, level: str, message: str) -> None:
     cli_level = getattr(args, "log_level", None)
     effective = (cli_level or cfg_level or "INFO").upper()
     rank = {"DEBUG": 10, "INFO": 20, "WARN": 30, "ERROR": 40}
-    if rank.get(level, 20) < rank.get(effective, 20):
+    if not always and rank.get(level, 20) < rank.get(effective, 20):
         return
     if getattr(args, "human_logs", False):
         color = {

@@ -48,7 +48,8 @@ These flags are shared across multiple commands:
 | `--tools TOOL...` | Override tool list (space- or comma-separated; an unknown name exits 2) | scan, ci |
 | `--skip-tools TOOL...` | Remove tools from the list (same rules) | scan, ci |
 | `--fail-on SEV` | Severity threshold for exit code | report, ci |
-| `--allow-missing-tools` | Skip missing tools instead of failing | scan, ci |
+| `--allow-missing-tools` | Skip missing tools instead of failing; installs nothing | scan, ci |
+| `--no-install` | Install nothing and ask nothing before the scan | scan, ci |
 
 ---
 
@@ -57,7 +58,8 @@ These flags are shared across multiple commands:
 Every `jmo` command uses the same three codes. Individual command sections
 below say what each code *means* for that command, but never introduce a
 fourth. The exception is `130`, which some commands give for Ctrl-C. `jmo scan`
-and `jmo ci` do when it stops a scan, or is pressed at the install prompt.
+and `jmo ci` do when it stops a scan, or is pressed at the install prompt or
+during the install.
 
 | Code | Meaning | Examples |
 |-----:|---------|----------|
@@ -104,8 +106,9 @@ earlier scan's results as they were:
 
 A scan that ran keeps its own code, even when some of its targets were rejected:
 `1` if no tool ran successfully on one of its targets, which includes a scan
-with none installed and no `--allow-missing-tools`. A scan that raised an error
-also exits `1`.
+with none installed when it starts scanning and no `--allow-missing-tools`: under
+`--no-install`, after the answer `[2]` at the install prompt, or when the install
+failed. A scan that raised an error also exits `1`.
 
 > **Changed in v2.0.0.** Both commands exited `1` in these three cases, and for
 > Ctrl-C at the install prompt (measured on v1.1.1). A script that checked for
@@ -177,7 +180,8 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 | `--timeout SECS` | Per-tool timeout in seconds (default: `jmo.yml`'s `timeout`, else 600). Given here, it also wins over a tool's minimum (opengrep and zap: 900 s), where `jmo.yml`'s cannot lower one; a `per_tool.<tool>.timeout` wins over both |
 | `--threads N` | Concurrent repos to scan (default: auto), and the most tool runs at once across the scan |
 | `--memory-budget MB` | Most memory, in MB, the scan's tool runs hold at once (default: `jmo.yml`'s `memory_budget_mb`, else half the memory free at scan start, never below 700). Each tool's run is counted at its measured cost; a run larger than the budget runs alone |
-| `--allow-missing-tools` | Skip missing tools instead of failing (creates empty JSON). With none of the tools that read the targets installed, nothing is scanned (exit 2) |
+| `--allow-missing-tools` | Skip missing tools instead of failing (creates empty JSON). With none of the tools that read the targets installed, nothing is scanned (exit 2). Installs nothing and asks nothing; with `--no-install` too, it wins |
+| `--no-install` | Install nothing and ask nothing before the scan: a missing tool is recorded as `failed:not installed`, and the exit code is the scan's own. Without it, a scan installs the tools it is missing (and YARA-X's pinned rules) when nobody can answer, and asks at a terminal, where Install is the default: see [Pre-Scan Tool Checks](USER_GUIDE.md#pre-scan-tool-checks) for what that downloads |
 
 **History Storage:**
 
@@ -222,7 +226,10 @@ Generate reports from completed scan results.
 
 ### jmo ci
 
-Combined scan + report for CI/CD pipelines. Supports all `jmo scan` flags plus:
+Combined scan + report for CI/CD pipelines. Supports all `jmo scan` flags plus
+the ones below. In a pipeline nobody can answer, so on a runner without the
+scanners its scan installs them first, on every run if the runner is new each
+time; `--no-install` turns that off ([Pre-Scan Tool Checks](USER_GUIDE.md#pre-scan-tool-checks)).
 
 | Flag | Description |
 |------|-------------|

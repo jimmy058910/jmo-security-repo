@@ -4,6 +4,11 @@ docs/CLI_REFERENCE.md, Exit Codes: a scan exits 1 "if no tool ran successfully o
 one of its targets, which includes a scan with none installed". docs/TOOLS.md,
 What a scan records: the row of a tool that is missing is failed, not installed.
 
+docs/USER_GUIDE.md, Pre-Scan Tool Checks: when nobody can answer, a scan installs
+the tools it is missing. This row is about a tool that stays missing, so its four
+scans pass `--no-install`, which that section says keeps the missing tool's row as
+failed, not installed.
+
 JMo's built-in checks need no install. Where they have something to read, a tool
 did run, and the documents let the scan exit 0 with every other tool missing. So
 the exit code is judged on a project they do not read: a Dockerfile and a
@@ -88,14 +93,16 @@ def test_a_missing_tool_is_visible(
     }
     for key, args in scans.items():
         place = project(key)
-        done = jmo(*args, *OUTPUT, cwd=place, home=folder / "empty-home")
+        done = jmo(
+            *args, *OUTPUT, "--no-install", cwd=place, home=folder / "empty-home"
+        )
         if row.expect_exit(done, 1, f"{key}-exit"):
             expect_recorded(place, done)
 
     place = project("partial")
     (place / "project" / "app.ts").write_bytes(b"export const answer = 42;\n")
     args = ("scan", "--repo", "project", "--tools", "zizmor,jmo-native")
-    done = jmo(*args, *OUTPUT, cwd=place, home=folder / "empty-home")
+    done = jmo(*args, *OUTPUT, "--no-install", cwd=place, home=folder / "empty-home")
     expect_recorded(place, done, "project")  # the target's name
 
     run.need_tool("zizmor")
