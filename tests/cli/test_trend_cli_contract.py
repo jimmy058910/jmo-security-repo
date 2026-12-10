@@ -65,17 +65,9 @@ surface's shape genuinely differs from schedule's:
    `_args_read_by()` below matches both forms. The floor below is chosen to
    exercise both matching branches in the same assertion, not just one.
 
-One real, filed mismatch came out of running this against the live code
-(`developers` reads `repo` and `team_file`; no `developers` subparser flag
-defines either -- #974, filed while building this guard, distinct from #916
-which only named `team_file`). Unlike #930's schedule guard, which found the
-CLI already clean, this file cannot assert a blanket "no extra reads anywhere"
-without either lying about a real, reproduced defect or going red on every
-run. `KNOWN_UNDEFINED_READS` pins that one exception by name and exact
-membership, so the property test still fails loudly on anything new or
-different, and a dedicated test fails loudly if the pinned gap itself ever
-changes shape (narrows because a flag was added, or widens because a new dead
-read appeared) -- see its docstring for why an allowlist beats `xfail` here.
+`KNOWN_UNDEFINED_READS` holds the reads a handler makes that its own parser
+does not define, each only beside an open issue, so the property test still
+fails loudly on anything new or different. It is empty.
 """
 
 from __future__ import annotations
@@ -98,27 +90,13 @@ EXPECTED_SUBCOMMANDS = frozenset(
         "compare",
         "insights",
         "explain",
-        "developers",
     }
 )
 
-# EMPTY, and that is the point.
-#
-# This used to pin one filed exception: `developers` read `repo` and
-# `team_file`, and no `developers` subparser flag defined either (#974), so
-# `repo` could only ever be `Path.cwd()` and the team-aggregation branch was
-# unreachable from any real invocation. #974 was closed by ADDING both flags
-# -- the machinery behind that branch (aggregate_by_team, load_team_mapping,
-# format_team_stats, TeamStats) is complete and carries 24 references in
-# tests/unit/test_developer_attribution.py, so the defect was a missing door,
-# not dead weight.
-#
-# The guard below found that the moment the flags landed, exactly as designed
-# ("the #974 gap changed shape: []"). Leaving the dict in place, empty, keeps
-# the subtraction in
-# test_every_subcommand_dest_is_read_by_its_own_handler honest and gives the
-# next filed exception somewhere to go -- but an entry here is a defect being
-# tolerated, so it should be added only alongside an open issue.
+# EMPTY, and that is the point. An entry here is a defect being tolerated, so
+# add one only beside an open issue. Leaving the dict in place, empty, keeps
+# the subtraction in test_every_subcommand_dest_is_read_by_its_own_handler
+# honest.
 KNOWN_UNDEFINED_READS: dict[str, frozenset[str]] = {}
 
 # Dests read by `main()` rather than by any subcommand handler, and therefore
@@ -286,7 +264,7 @@ def test_extractors_actually_found_something():
     dests = _trend_subcommand_dests()
     routing = _trend_routing_map()
 
-    assert len(dests) >= 8, f"subcommand extractor looks wrong: {sorted(dests)}"
+    assert len(dests) >= 7, f"subcommand extractor looks wrong: {sorted(dests)}"
     missing_subs = EXPECTED_SUBCOMMANDS - set(dests)
     assert not missing_subs, f"parser lost subcommands: {sorted(missing_subs)}"
     for name in EXPECTED_SUBCOMMANDS:
@@ -298,7 +276,7 @@ def test_extractors_actually_found_something():
         f"subcommands: {dests}"
     )
 
-    assert len(routing) >= 8, f"routing extractor looks wrong: {routing}"
+    assert len(routing) >= 7, f"routing extractor looks wrong: {routing}"
     missing_routes = EXPECTED_SUBCOMMANDS - set(routing)
     assert not missing_routes, f"router lost subcommands: {sorted(missing_routes)}"
 
@@ -309,6 +287,17 @@ def test_extractors_actually_found_something():
     # "export_json" only exists in the read-set if the bare-Attribute branch
     # fired; "branch" only exists if the getattr-Call branch fired.
     assert {"branch", "last", "db", "export_json"} <= analyze_reads
+
+
+def test_the_subcommands_are_exactly_the_seven():
+    """The parser and the router offer the seven trend subcommands, and no other.
+
+    `developers` ranked people by findings they had not resolved, and was
+    removed for 2.0.0. The floors above catch a subcommand lost, not one that
+    comes back.
+    """
+    assert set(_trend_subcommand_dests()) == EXPECTED_SUBCOMMANDS
+    assert set(_trend_routing_map()) == EXPECTED_SUBCOMMANDS
 
 
 # ---------------------------------------------------------------------------
@@ -329,11 +318,9 @@ def test_every_subcommand_dest_is_read_by_its_own_handler():
     ever surface because it happily answers to any attribute name the test
     author thought to set.
 
-    `KNOWN_UNDEFINED_READS` is now EMPTY (#974 was closed by adding the two
-    flags), so this is the blanket assertion the module docstring says it
-    could not make while a real defect was outstanding: no trends subcommand
-    reads a dest its own parser does not define, and none defines one its
-    handler never reads.
+    `KNOWN_UNDEFINED_READS` is empty, so this is the blanket assertion: no
+    trends subcommand reads a dest its own parser does not define, and none
+    defines one its handler never reads.
     """
     dests = _trend_subcommand_dests()
     routing = _trend_routing_map()
@@ -420,57 +407,3 @@ def test_process_wide_dests_are_actually_read_by_main():
         "main() no longer configures logging centrally, so these dests are no "
         "longer process-wide and the exemption is wrong"
     )
-
-
-def test_developers_974_gap_is_closed():
-    """#974 is fixed, and `developers` reads nothing its parser does not define.
-
-    This test used to pin the gap as `{"repo", "team_file"}` and fail on drift
-    in either direction. It did its job: adding the two flags turned it red
-    with "the #974 gap changed shape: []", which is a guard reporting that the
-    thing it guarded had been fixed.
-
-    It is kept, inverted, rather than deleted. The raw difference is still
-    recomputed with nothing subtracted, so this stays independent of
-    `KNOWN_UNDEFINED_READS` -- if someone re-adds a dead read on `developers`
-    AND allowlists it, the other test goes quiet and this one does not.
-
-    Both flags are also asserted present by name: an empty difference is what
-    you get from deleting the reads as well as from defining the flags, and
-    those are opposite outcomes.
-    """
-    dests = _trend_subcommand_dests()
-    routing = _trend_routing_map()
-    # Assert membership rather than index directly: an extractor that broke
-    # (returned {} or dropped this one subcommand) should fail with a message
-    # naming that, not a bare KeyError -- test_extractors_actually_found_something
-    # is the test responsible for that failure mode; this one only needs to
-    # not obscure it with an unrelated traceback.
-    assert "developers" in dests and "developers" in routing, (
-        "extractor(s) did not produce a 'developers' entry -- see "
-        f"test_extractors_actually_found_something: dests={sorted(dests)}, "
-        f"routing={sorted(routing)}"
-    )
-    actual_extra = _args_read_by(routing["developers"]) - dests["developers"]
-    assert not actual_extra, (
-        "`developers` reads a dest its parser does not define again: "
-        f"{sorted(actual_extra)} -- that is an AttributeError waiting for the "
-        "first user who reaches that branch (#974 was this, closed)"
-    )
-
-    # The distinguishing assertion: closed by defining the flags, not by
-    # deleting the reads and the team-aggregation branch they gate.
-    assert {"repo", "team_file"} <= dests["developers"], (
-        "`jmo trends developers` no longer defines --repo/--team-file. If the "
-        "team-aggregation branch was deliberately removed, delete this test; "
-        "if not, #974 has regressed: sorted(dests) = "
-        f"{sorted(dests['developers'])}"
-    )
-
-    # And the reads are still there -- flags nothing consults would be the
-    # mirror-image defect (#916's shape) rather than a fix.
-    reads = _args_read_by(routing["developers"])
-    assert {
-        "repo",
-        "team_file",
-    } <= reads, f"the handler stopped reading them: {sorted(reads)}"

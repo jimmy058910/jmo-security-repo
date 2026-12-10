@@ -15,7 +15,7 @@ Functions:
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -71,10 +71,7 @@ class TrendArgs:
         last: Number of most recent scans to analyze.
         format: Output format ('terminal', 'json', 'html', 'csv', 'prometheus', 'grafana', 'dashboard').
         output: Output file path (None = stdout).
-        top: Number of top items to display (default: 10).
-        team_file: Path to team mapping file (default: None).
         threshold: Threshold for regression detection (default: None).
-        repo: Repository path for git blame attribution (default: current directory).
 
     Example:
         >>> args = TrendArgs(db="/path/to/history.db", last=50, format="html")
@@ -94,10 +91,7 @@ class TrendArgs:
     last: int = 30
     format: str = "terminal"
     output: str | None = None
-    top: int = 10
-    team_file: str | None = None
     threshold: int | None = None
-    repo: str = field(default_factory=lambda: str(Path.cwd()))
 
 
 @dataclass
@@ -176,7 +170,6 @@ def offer_trend_analysis_after_scan(results_dir: str) -> None:
         print("Would you like to explore security trends?")
         safe_print("  • View overall security trend")
         safe_print("  • Identify regressions")
-        safe_print("  • See top remediators")
 
         if prompt_yes_no("\nExplore trends now?", default=False):
             explore_trends_interactive(history_db_path, results_dir)
@@ -189,15 +182,14 @@ def offer_trend_analysis_after_scan(results_dir: str) -> None:
 def explore_trends_interactive(db_path: Path, results_dir: str = "results") -> None:
     """Interactive menu for exploring trend analysis.
 
-    8-option menu with:
+    7-option menu with:
     1. Overall security trend
     2. Regressions
-    3. Top remediators
-    4. Security score history
-    5. Compare two scans
-    6. Export report
-    7. Explain metrics
-    8. Back to main menu
+    3. Security score history
+    4. Compare two scans
+    5. Export report
+    6. Explain metrics
+    7. Back to main menu
 
     Args:
         db_path: Path to SQLite history database
@@ -212,29 +204,27 @@ def explore_trends_interactive(db_path: Path, results_dir: str = "results") -> N
 
         print("\n  [1] Overall security trend (last 30 days)")
         print("  [2] Show regressions (new CRITICAL/HIGH findings)")
-        print("  [3] Top remediators (developer rankings)")
-        print("  [4] Security score history (0-100 scale)")
-        print("  [5] Compare two specific scans")
-        print("  [6] Export trend report (HTML/JSON)")
-        print("  [7] Explain metrics (help)")
-        print("  [8] Back to main menu")
+        print("  [3] Security score history (0-100 scale)")
+        print("  [4] Compare two specific scans")
+        print("  [5] Export trend report (HTML/JSON)")
+        print("  [6] Explain metrics (help)")
+        print("  [7] Back to main menu")
 
         choice = prompt_choice(
             "\nSelect option:",
             [
                 ("1", "Overall trend"),
                 ("2", "Regressions"),
-                ("3", "Top remediators"),
-                ("4", "Security score"),
-                ("5", "Compare scans"),
-                ("6", "Export report"),
-                ("7", "Explain metrics"),
-                ("8", "Back"),
+                ("3", "Security score"),
+                ("4", "Compare scans"),
+                ("5", "Export report"),
+                ("6", "Explain metrics"),
+                ("7", "Back"),
             ],
             default="1",
         )
 
-        if choice == "8":
+        if choice == "7":
             print(colorize("\nReturning to main menu...", "yellow"))
             break
 
@@ -243,14 +233,12 @@ def explore_trends_interactive(db_path: Path, results_dir: str = "results") -> N
         elif choice == "2":
             _run_trend_command_interactive(db_path, "regressions", last_n=30)
         elif choice == "3":
-            _run_trend_command_interactive(db_path, "developers", last_n=30)
-        elif choice == "4":
             _run_trend_command_interactive(db_path, "score", last_n=30)
-        elif choice == "5":
+        elif choice == "4":
             _compare_scans_interactive(db_path)
-        elif choice == "6":
+        elif choice == "5":
             _export_trends_interactive(db_path, results_dir)
-        elif choice == "7":
+        elif choice == "6":
             _explain_metrics_interactive()
 
 
@@ -261,7 +249,7 @@ def _run_trend_command_interactive(
 
     Args:
         db_path: Path to SQLite history database
-        command: Trend command (analyze/regressions/developers/score)
+        command: Trend command (analyze/regressions/score)
         last_n: Number of days to analyze
         pause: Wait for Enter before returning. `--analyze-trends` passes
             False: nothing may wait there, and with stdin closed the
@@ -272,7 +260,6 @@ def _run_trend_command_interactive(
     try:
         from scripts.cli.trend_commands import (
             cmd_trends_analyze,
-            cmd_trends_developers,
             cmd_trends_regressions,
             cmd_trends_score,
         )
@@ -283,17 +270,13 @@ def _run_trend_command_interactive(
             last=last_n,
             format="terminal",
             output=None,
-            top=10,
-            team_file=None,
             threshold=None,
-            repo=str(Path.cwd()),
         )
 
         # Dispatch to appropriate command
         command_map = {
             "analyze": cmd_trends_analyze,
             "regressions": cmd_trends_regressions,
-            "developers": cmd_trends_developers,
             "score": cmd_trends_score,
         }
 
@@ -538,17 +521,12 @@ def _explain_metrics_interactive() -> None:
    • Indicates code changes introducing vulnerabilities
    • Requires immediate action
 
-3. TOP REMEDIATORS
-   • Developers who fixed most security issues
-   • Based on git blame analysis
-   • Shows focus areas and tool expertise
-
-4. SECURITY SCORE
+3. SECURITY SCORE
    • 0-100 scale: 100 = no findings, 0 = critical issues
    • Tracks progress over time
    • Weighted by severity (CRITICAL > HIGH > MEDIUM > LOW)
 
-5. COMPARISON
+4. COMPARISON
    • Detailed diff between two scans
    • Shows new, resolved, modified findings
    • Identifies root causes of changes

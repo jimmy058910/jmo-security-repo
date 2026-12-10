@@ -353,7 +353,7 @@ message := msg if {
 
 ```bash
 # Scan Terraform
-jmo scan --terraform-state infrastructure.tfstate
+jmo scan --terraform-state main.tf
 jmo report results/ --policy cloud-misconfiguration-blocker --fail-on-policy-violation
 
 # Scan Kubernetes manifests

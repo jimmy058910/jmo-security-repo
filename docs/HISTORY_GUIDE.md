@@ -42,14 +42,14 @@ The Historical Storage feature stores scan results in a local SQLite database, e
 
 ## Quick Start
 
-**Auto-store during scan (recommended):**
+**A scan stores itself:**
 
 ```bash
-# Store scan results automatically after completion
-jmo scan --repo ./myapp --store-history
+# Stores the scan in .jmo/history.db when at least one tool ran
+jmo scan --repo ./myapp
 
 # Custom database location
-jmo scan --repo ./myapp --store-history --history-db ./scans.db
+jmo scan --repo ./myapp --history-db ./scans.db
 ```
 
 **Manual storage after scanning:**
@@ -80,7 +80,7 @@ The historical storage system includes comprehensive security and privacy contro
 
 **Default Behavior:**
 
-- **CI metadata collected** (ci_provider, ci_build_id, ci_run_number) - Non-PII, useful for tracking builds
+- **CI metadata collected** (ci_provider, ci_build_id) - Non-PII, useful for tracking builds
 - **Hostname NOT collected** - Your machine name stays private
 - **Username NOT collected** - Your OS username stays private
 
@@ -90,7 +90,7 @@ If you want to track which machine ran scans (useful for multi-developer teams o
 
 ```bash
 # Opt-in to hostname/username collection
-jmo scan --repo ./myapp --store-history --collect-metadata
+jmo scan --repo ./myapp --collect-metadata
 ```
 
 **When to use `--collect-metadata`:**
@@ -109,9 +109,8 @@ jmo scan --repo ./myapp --store-history --collect-metadata
 
 CI metadata is always collected because it's non-PII and critical for tracking build context:
 
-- `ci_provider`: Detected CI system (github-actions, gitlab-ci, jenkins, etc.)
-- `ci_build_id`: Build number or job ID
-- `ci_run_number`: Run attempt number (for retries)
+- `ci_provider`: Detected CI system: `github`, `gitlab` or `jenkins`, when `GITHUB_ACTIONS`, `GITLAB_CI` or `JENKINS_URL` is set to a non-empty value; `NULL` when none is
+- `ci_build_id`: The GitHub run id (`GITHUB_RUN_ID`), the GitLab pipeline id (`CI_PIPELINE_ID`) or the Jenkins build number (`BUILD_NUMBER`); `NULL` when no CI is detected
 
 ### Secret Redaction
 
@@ -162,13 +161,13 @@ If you want maximum privacy and don't need raw finding data in the history datab
 
 ```bash
 # Don't store ANY raw finding data in history database
-jmo scan --repo ./myapp --store-history --no-store-raw-findings
+jmo scan --repo ./myapp --no-store-raw-findings
 ```
 
 **When to use `--no-store-raw-findings`:**
 
 - Compliance requirements prohibit storing any potential secret data
-- Database size is a concern (reduces storage by ~40%)
+- Database size is a concern (less is stored per finding)
 - You only need aggregate statistics (severity counts, trends)
 
 **Database Schema Impact:**
@@ -188,7 +187,7 @@ jmo scan --repo ./myapp --store-history --no-store-raw-findings
 export JMO_ENCRYPTION_KEY=$(python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
 
 # 2. Run scan with encryption enabled
-jmo scan --repo ./myapp --store-history --encrypt-findings
+jmo scan --repo ./myapp --encrypt-findings
 
 # 3. To keep a key, see "Generating encryption keys" below
 ```
@@ -205,7 +204,7 @@ jmo scan --repo ./myapp --store-history --encrypt-findings
 When `JMO_ENCRYPTION_KEY` is not set, a `jmo scan` with `--encrypt-findings` stops before it scans anything and exits 2. Its log line (JSON) says "--encrypt-findings cannot encrypt the findings: JMO_ENCRYPTION_KEY is not set. Nothing was scanned." Without the `cryptography` package, the message names the package too.
 
 ```bash
-jmo scan --repo ./myapp --store-history --encrypt-findings
+jmo scan --repo ./myapp --encrypt-findings
 ```
 
 **What gets encrypted:**
@@ -238,7 +237,7 @@ Even with `JMO_ENCRYPTION_KEY` set, wherever `jmo history export`, `jmo history 
 **Default Behavior (Unix/Linux/macOS):**
 
 ```bash
-# After first scan with --store-history
+# After first stored scan
 ls -la .jmo/history.db
 # -rw------- 1 user user 2.4M Nov 04 14:30 .jmo/history.db
 #  ^^^ Owner-only read/write (0o600)
@@ -269,17 +268,19 @@ jmo history export --scan-id 5f0c2a9e-3b71-4d8a-9c2e-7a1b6d4e8f03 > export.json
 
 ### Defense-in-Depth Strategy
 
-**Combine all three security layers for maximum protection:**
+**Combine the security layers; this example stores no raw findings, so it encrypts nothing but still requires `JMO_ENCRYPTION_KEY`:**
 
 ```bash
 # 1. Generate encryption key
 export JMO_ENCRYPTION_KEY=$(python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
 
 # 2. Run scan with all security flags
-jmo scan --repo ./myapp --store-history \
-  --encrypt-findings \           # Layer 1: Encrypt raw findings
-  --no-store-raw-findings \      # Layer 2: Don't store raw data at all
-  # --collect-metadata omitted   # Layer 3: No PII collection (default)
+# --encrypt-findings           Layer 1: Encrypt raw findings where they are stored (with Layer 2 none are, but the key is still required)
+# --no-store-raw-findings      Layer 2: Don't store raw data at all
+# --collect-metadata omitted   Layer 3: No PII collection (default)
+jmo scan --repo ./myapp \
+  --encrypt-findings \
+  --no-store-raw-findings
 
 # 3. Verify database permissions
 ls -la .jmo/history.db
@@ -290,7 +291,7 @@ ls -la .jmo/history.db
 
 1. **Privacy-first defaults:** No PII collection (hostname/username)
 2. **Secret redaction:** Automatic for secret scanners
-3. **Encryption:** Fernet symmetric encryption for raw findings
+3. **Encryption:** Fernet symmetric encryption for raw findings, where they are stored; this example stores none, so it encrypts nothing but still requires `JMO_ENCRYPTION_KEY`
 4. **File permissions:** Owner-only access (0o600 on Unix)
 
 **Recommended Configurations by Use Case:**
@@ -300,7 +301,7 @@ ls -la .jmo/history.db
 | **Personal projects** | No | No | Yes | Maximum privacy, minimal overhead |
 | **Team development** | Yes | No | No | Track developers, file permissions sufficient |
 | **Shared CI/CD runners** | No | Yes | No | Encrypt sensitive data, no PII |
-| **Compliance audits** | Yes | Yes | Yes | Full auditability with maximum security |
+| **Compliance audits** | Yes | Yes | Yes | Full auditability, no raw findings stored |
 | **Enterprise (multi-tenant)** | Yes | Yes | No | Encryption + PII for full context |
 
 ### Environment Variables Reference
@@ -328,7 +329,6 @@ IFS= read -rs JMO_ENCRYPTION_KEY && export JMO_ENCRYPTION_KEY
 ```bash
 # jmo scan (integrated)
 jmo scan --repo ./myapp \
-  --store-history \
   --collect-metadata \
   --encrypt-findings \
   --no-store-raw-findings
@@ -336,9 +336,9 @@ jmo scan --repo ./myapp \
 
 **Flag Compatibility:**
 
-- `--encrypt-findings` + `--no-store-raw-findings`: Compatible (encrypts NULL column, no impact)
+- `--encrypt-findings` + `--no-store-raw-findings`: Compatible (no raw finding is stored, so nothing is encrypted, but the key is still required)
 - `--collect-metadata` + `--encrypt-findings`: Compatible (metadata unencrypted, findings encrypted)
-- All three flags together: Compatible (maximum security)
+- All three flags together: Compatible (as in the first line, nothing is encrypted, but the key is still required)
 
 ---
 
@@ -822,7 +822,7 @@ v2.0.0 removed scan profiles, so `scans` no longer has a `profile` column. It ha
 recorded `repo` for every scan. `jmo history migrate` drops both columns, their CHECK
 constraints and their `idx_scans_profile` / `idx_scans_target_type` indexes from an older
 database in place, without rebuilding the table, so every stored scan and finding is kept.
-You do not have to run it by hand: the next scan stored with `--store-history` (or
+You do not have to run it by hand: the next scan that is stored (or
 `jmo history store`) performs the same drops before it inserts. A database a v2.0.0
 development build already recorded as 2.0.0 is not migrated again, and loses
 `target_type` at its next store instead.
@@ -842,14 +842,17 @@ jmo history migrate
 
 ## Workflow Examples
 
+A `jmo scan --repo` records a branch and a tag only when the folder it scans has `.git` at its top: the branch checked out there (`HEAD` for a detached checkout), and a tag only when the commit checked out there carries that tag.
+
 ### Daily Development Workflow
 
 ```bash
+# ./myapp is a git repository with dev checked out
 # Morning: Baseline scan
-jmo scan --repo ./myapp --store-history --branch dev
+jmo scan --repo ./myapp
 
 # Afternoon: After changes
-jmo scan --repo ./myapp --store-history --branch dev
+jmo scan --repo ./myapp
 
 # Compare with previous scan
 jmo history list --branch dev --limit 2
@@ -863,7 +866,7 @@ jmo history list --branch dev --limit 2
 mkdir results || { echo "FAIL: could not make a new folder results"; exit 1; }
 
 # Run a full scan before release
-jmo scan --repo ./myapp --store-history --tag v1.2.3
+jmo scan --repo ./myapp
 [ $? -eq 0 ] || { echo "FAIL: the release scan exited non-zero"; exit 1; }
 
 # The release scan's own id, from its JSON report (written when json is among the scan's outputs, as by default)
@@ -879,13 +882,14 @@ jmo history query "SELECT critical_count FROM scans WHERE id = '$SCAN_ID'" --for
 ### Multi-Branch Comparison
 
 ```bash
+# Assumes a clean checkout of ./myapp that has both branches
 # Scan production branch
-jmo scan --repo ./myapp --store-history --branch main
+git -C ./myapp switch main && jmo scan --repo ./myapp
 
 # Scan staging branch
-jmo scan --repo ./myapp --store-history --branch staging
+git -C ./myapp switch staging && jmo scan --repo ./myapp
 
-# Compare results
+# Compare the newest stored scan of each branch (the scan above only when it ran)
 jmo history list --branch main --limit 1
 jmo history list --branch staging --limit 1
 ```
@@ -893,8 +897,8 @@ jmo history list --branch staging --limit 1
 ### Historical Trend Analysis
 
 ```bash
-# Weekly scans stored over 3 months
-jmo scan --repo ./myapp --store-history
+# Run once a week; ./myapp is a git repository with main checked out
+jmo scan --repo ./myapp
 
 # View trends
 jmo history list --branch main --limit 12  # Last 12 scans
@@ -912,7 +916,7 @@ jmo history export --since 30d > monthly-report.json
 ```yaml
 - name: Run security scan with history
   run: |
-    jmo scan --repo . --store-history
+    jmo scan --repo .
 
     # Upload database as artifact for trend tracking
     tar -czf history-db.tar.gz .jmo/history.db
@@ -930,7 +934,7 @@ jmo history export --since 30d > monthly-report.json
 ```yaml
 security_scan:
   script:
-    - jmo scan --repo . --store-history --history-db scans.db
+    - jmo scan --repo . --history-db scans.db
     - jmo history stats --history-db scans.db
   artifacts:
     paths:
@@ -942,7 +946,7 @@ security_scan:
 
 ## Best Practices
 
-1. **Use `--store-history` flag** for automatic storage (no manual `history store` needed)
+1. **Let the scan store itself** (no manual `history store` needed)
 2. **Consistent tool sets** - Compare scans run with the same tools (the same `--tools` or `jmo.yml` `tools:` list)
 3. **Regular pruning** - Run `jmo history prune --older-than 90d` monthly to limit database size (with `--force` in a scheduled job)
 4. **Git integration** - Run scans in Git repos for automatic branch/commit tracking
@@ -995,7 +999,7 @@ The historical storage database is **production-ready** with performance exceedi
 ### Issue: "No findings.json found"
 
 - **Cause:** Trying to store before report phase completes
-- **Fix:** Ensure `jmo report` completes before `jmo history store`, or use `--store-history` flag which handles timing automatically
+- **Fix:** Ensure `jmo report` completes before `jmo history store`, or let the scan store itself, which handles timing automatically
 
 ### Issue: Database growing too large
 

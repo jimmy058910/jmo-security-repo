@@ -149,7 +149,7 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 | `--url URL` | Web application URL to scan |
 | `--urls-file FILE` | File with URLs (one per line) |
 | `--api-spec FILE\|URL` | OpenAPI definition (a file, or the http(s) URL it is served from) for zap to import. Needs `--url`, the API zap sends its operations to; without it, exit 2 |
-| `--terraform-state FILE` | Terraform state file to scan |
+| `--terraform-state FILE` | Terraform file to scan, such as main.tf (Terraform state is refused: no tool JMo runs reads it) |
 | `--cloudformation FILE` | CloudFormation template to scan |
 | `--k8s-manifest FILE` | Kubernetes manifest file to scan |
 
@@ -249,7 +249,7 @@ Interactive setup wizard for guided security scanning.
 |------|-------------|
 | `--yes` | Non-interactive mode with defaults |
 | `--auto-fix` | Install the missing tools of the target's scan without prompting. Only the non-interactive wizard reads it: with `--yes`, or with both `--target-type` and `--target` |
-| `--install-deps` | With `--auto-fix`, also install Java for a URL scan when zap is not installed yet |
+| `--install-deps` | With `--auto-fix`, also install Java for a URL scan when the wizard finds none |
 | `--native` | Force native execution mode (skip Docker check) |
 | `--emit-script [FILE]` | Generate shell script (default: `jmo-scan.sh`) |
 | `--emit-make-target [FILE]` | Generate Makefile target (default: `Makefile.jmo`) |
@@ -262,7 +262,7 @@ Interactive setup wizard for guided security scanning.
 
 Once you pick a target type, the wizard checks the tools a scan of that type runs, from the [tool matrix](TOOLS.md#the-tool-matrix), and reports which are ready and which are missing or outdated: a URL scan checks zap and nuclei, a repository scan neither. `--yes` and full presets check their target's tools the same way. Missing tools can be installed with `jmo tools install <tool-name>`.
 
-Use `--auto-fix` to automatically install missing tools, or use Docker mode for full tool coverage. `--auto-fix` alone installs no Java, which zap needs to run. `--auto-fix --install-deps` installs Java for a URL scan when zap is not installed yet. Once zap is installed, the wizard does not notice that Java is missing: install Java yourself.
+Use `--auto-fix` to automatically install missing tools, or use Docker mode for full tool coverage. `--auto-fix` alone installs no Java, which zap needs to run. `--auto-fix --install-deps` installs Java for a URL scan when the wizard finds none, whether zap is installed yet or not.
 
 ---
 
@@ -745,17 +745,6 @@ Explain how trend metrics are calculated.
 |------|-------------|
 | `METRIC` | Metric to explain: `score`, `mann-kendall`, `regressions`, `trend`, `all` (positional, default: `all`) |
 
-**jmo trends developers**
-
-Show developer remediation rankings.
-
-| Flag | Description |
-|------|-------------|
-| `--last N` | Last N scans to analyze |
-| `--top N` | Show top N developers (default: 10) |
-| `--branch NAME` | Git branch to analyze (default: every branch) |
-| `--history-db PATH` | Path to SQLite database |
-
 ---
 
 ### jmo schedule
@@ -937,8 +926,8 @@ Validate an adapter plugin file.
 
 ### jmo validate
 
-Pre-release validation system with GO/NO-GO scorecard. Runs 244 checks across 4
-categories (272 with `--tier full`), measured on the current CLI surface.
+Pre-release validation system with GO/NO-GO scorecard. Runs 243 checks across 4
+categories (271 with `--tier full`), measured on the current CLI surface.
 
 ```text
 jmo validate [OPTIONS]
@@ -956,11 +945,11 @@ jmo validate [OPTIONS]
 
 | Category | Quick Checks | Full Checks | What It Validates |
 |----------|-------------|-------------|-------------------|
-| CLI Completeness | 98 | 106 | Subcommand --help, arg validation, exit codes, version |
+| CLI Completeness | 97 | 105 | Subcommand --help, arg validation, exit codes, version |
 | Scan Correctness | 67 | 79 | Adapter parsing, dedup, compliance, reporters, schema |
 | Cross-Platform | 33 | 38 | Path handling, subprocess security, SQLite, env vars |
 | Release Artifacts | 46 | 49 | Version consistency, docs, git hygiene, code quality |
-| **Total** | **244** | **272** | |
+| **Total** | **243** | **271** | |
 
 The CLI Completeness row is sized by the parser: it runs one `--help` check per
 top-level subcommand and one per nested subcommand, so adding a command adds
@@ -1026,7 +1015,7 @@ jmo scan --url https://example.com --tools zap nuclei
 jmo scan \
   --repo ./myapp \
   --image myapp:latest \
-  --terraform-state infrastructure.tfstate \
+  --terraform-state main.tf \
   --url https://myapp.com
 ```
 

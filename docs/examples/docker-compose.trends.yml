@@ -17,9 +17,6 @@
 #   docker compose -f docker-compose.trends.yml run export-html
 #   docker compose -f docker-compose.trends.yml run export-json
 #
-#   # View developer attribution
-#   docker compose -f docker-compose.trends.yml run developers
-#
 # Features:
 #   - A named volume for the SQLite history database, at /home/jmo/.jmo: the
 #     image runs as the non-root user jmo, the source is mounted read-only, and
@@ -39,7 +36,7 @@ services:
     volumes:
       # Mount source code (read-only for safety)
       - ./:/scan:ro
-      # Mount .git directory for developer attribution (read-only)
+      # Mount .git directory (read-only)
       - ./.git:/scan/.git:ro
       # Persistent history database (CRITICAL for trend analysis)
       - jmo-history:/home/jmo/.jmo
@@ -142,24 +139,6 @@ services:
     command: >
       trends score
       --history-db /home/jmo/.jmo/history.db
-    networks:
-      - jmo-network
-
-  # ============================================================================
-  # Developer Attribution Service
-  # ============================================================================
-  developers:
-    image: jmo-security:latest
-    container_name: jmo-developers
-    volumes:
-      - ./:/scan:ro
-      - ./.git:/scan/.git:ro  # REQUIRED for git blame
-      - jmo-history:/home/jmo/.jmo
-      - ./results:/results
-    command: >
-      trends developers
-      --history-db /home/jmo/.jmo/history.db
-      --top 10
     networks:
       - jmo-network
 
@@ -320,19 +299,15 @@ networks:
 # ---------------------------------
 # docker compose -f docker-compose.trends.yml run check-regressions
 #
-# Example 4: View Developer Attribution
-# --------------------------------------
-# docker compose -f docker-compose.trends.yml run developers
-#
-# Example 5: Full Automated Workflow
+# Example 4: Full Automated Workflow
 # -----------------------------------
 # docker compose -f docker-compose.trends.yml run full-workflow
 #
-# Example 6: Compare Two Scans
+# Example 5: Compare Two Scans
 # -----------------------------
 # docker compose -f docker-compose.trends.yml run compare-scans
 #
-# Example 7: CI/CD Integration (GitHub Actions)
+# Example 6: CI/CD Integration (GitHub Actions)
 # ----------------------------------------------
 # - name: Run Security Scan with Trends
 #   run: |
@@ -346,7 +321,7 @@ networks:
 #     name: security-trends
 #     path: results/trends-report.html
 #
-# Example 8: CI/CD Integration (GitLab CI)
+# Example 7: CI/CD Integration (GitLab CI)
 # -----------------------------------------
 # security-scan:
 #   image: docker/compose:latest
@@ -359,7 +334,7 @@ networks:
 #       - results/trends-report.html
 #     expire_in: 30 days
 #
-# Example 9: Local Development Workflow
+# Example 8: Local Development Workflow
 # --------------------------------------
 # # Daily scan during development
 # docker compose -f docker-compose.trends.yml run scan-current
@@ -371,8 +346,8 @@ networks:
 # docker compose -f docker-compose.trends.yml run export-html
 # open results/trends-report.html
 #
-# Example 10: Volume Management
-# ------------------------------
+# Example 9: Volume Management
+# -----------------------------
 # # Inspect history database
 # docker compose -f docker-compose.trends.yml run --rm -v jmo-history:/data busybox ls -lh /data
 #
@@ -396,10 +371,6 @@ networks:
 # Issue: "Permission denied" when accessing .jmo volume
 # Solution: Ensure .jmo directory exists with correct permissions:
 #   mkdir -p .jmo && chmod 755 .jmo
-#
-# Issue: "Git repository not found" for developer attribution
-# Solution: Ensure .git directory is mounted and accessible:
-#   - ./.git:/scan/.git:ro
 #
 # Issue: Docker Compose version compatibility
 # Solution: Use Docker Compose v2 syntax:

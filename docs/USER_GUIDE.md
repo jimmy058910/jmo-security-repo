@@ -445,8 +445,8 @@ jmo scan --image nginx:latest --tools trivy syft
 # Scan multiple images from file
 jmo scan --images-file images.txt --results-dir ./image-scan
 
-# Scan Terraform state file
-jmo scan --terraform-state infrastructure.tfstate --tools checkov trivy
+# Scan a Terraform file
+jmo scan --terraform-state main.tf --tools checkov trivy
 
 # Scan CloudFormation template
 jmo scan --cloudformation template.yml --tools checkov trivy
@@ -473,7 +473,7 @@ jmo scan --k8s-context prod --k8s-all-namespaces --tools trivy
 jmo scan \
   --repo ./myapp \
   --image myapp:latest \
-  --terraform-state infrastructure.tfstate \
+  --terraform-state main.tf \
   --url https://myapp.com \
   --gitlab-repo myorg/backend \
   --k8s-context prod \
@@ -504,7 +504,7 @@ ghcr.io/myorg/api:main
 
 #### IaC Files
 
-- `--terraform-state FILE`: Terraform state file to scan
+- `--terraform-state FILE`: Terraform file to scan, such as main.tf (Terraform state is refused: no tool JMo runs reads it)
 - `--cloudformation FILE`: CloudFormation template (JSON/YAML)
 - `--k8s-manifest FILE`: Kubernetes manifest file
 
@@ -666,7 +666,7 @@ jobs:
 
           # Scan IaC files
           jmo scan \
-            --terraform-state terraform.tfstate \
+            --terraform-state main.tf \
             --k8s-manifest k8s/deployment.yaml \
             --results-dir ./results
 
@@ -700,7 +700,7 @@ Scan all infrastructure components in one command:
 jmo ci \
   --repo ./application-code \
   --image myregistry.io/app:v1.0.0 \
-  --terraform-state ./infra/terraform.tfstate \
+  --terraform-state ./infra/main.tf \
   --cloudformation ./infra/cloudformation.yml \
   --url https://app.example.com \
   --k8s-context prod \
@@ -2147,26 +2147,25 @@ jmo history query "SELECT scan_id, rule_id, path, start_line FROM findings WHERE
 
 ## Trend Analysis
 
-Analyze security scan trends over time using statistical methods, detect regressions, and track developer remediation efforts.
+Analyze security scan trends over time using statistical methods and detect regressions.
 
 **Key Features:**
 
 - **Statistical Trend Detection** - Mann-Kendall test (p < 0.05) for significant trends
-- **Regression Detection** - Identify new CRITICAL/HIGH findings between scans
+- **Regression Detection** - Identify a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count, between consecutive scans
 - **Security Score** - Quantify security posture (0-100 scale) with letter grades (A-F)
-- **Developer Attribution** - Track who fixed what using git blame integration
 
 **Quick Start:**
 
 ```bash
-# Run trend analysis (requires 2+ stored scans)
+# Run trend analysis (insights and regressions need 2+ stored scans)
 jmo trends analyze
 
 # Analyze specific time period
 jmo trends analyze --days 30
 
-# Export to JSON for dashboards
-jmo trends analyze --format json --output trends.json
+# Export to JSON
+jmo trends analyze --export-json trends.json
 ```
 
 **CLI Commands:**
@@ -2180,7 +2179,6 @@ jmo trends analyze --format json --output trends.json
 | `jmo trends compare` | Compare two specific scans |
 | `jmo trends insights` | Get automated insights |
 | `jmo trends explain` | Explain terminology (Mann-Kendall, etc.) |
-| `jmo trends developers` | Developer attribution analysis |
 
 **Complete Guide:** [TRENDS_GUIDE.md](TRENDS_GUIDE.md)
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Comprehensive tests for scripts/cli/trend_commands.py (8 trend analysis commands).
+Comprehensive tests for scripts/cli/trend_commands.py (7 trend analysis commands).
 
 Tests cover:
 - cmd_trends_analyze: Analyze trends with flexible filters
@@ -10,7 +10,6 @@ Tests cover:
 - cmd_trends_compare: Compare two specific scans
 - cmd_trends_insights: List all automated insights
 - cmd_trends_explain: Explain how metrics are calculated
-- cmd_trends_developers: Show developer remediation rankings
 - cmd_trends: Main command router
 
 Test classes organized by command for comprehensive coverage.
@@ -25,7 +24,6 @@ from scripts.cli.trend_commands import (
     cmd_trends,
     cmd_trends_analyze,
     cmd_trends_compare,
-    cmd_trends_developers,
     cmd_trends_explain,
     cmd_trends_insights,
     cmd_trends_regressions,
@@ -208,23 +206,6 @@ def sample_database(tmp_path):
     conn.close()
 
     return db_path
-
-
-@pytest.fixture
-def sample_repo(tmp_path):
-    """Create a sample git repository for developer attribution testing."""
-    repo_path = tmp_path / "sample_repo"
-    repo_path.mkdir()
-
-    # Create .git directory to simulate git repo
-    git_dir = repo_path / ".git"
-    git_dir.mkdir()
-
-    # Create sample files
-    (repo_path / "app.py").write_text("# Sample Python file\n")
-    (repo_path / "server.py").write_text("# Sample server file\n")
-
-    return repo_path
 
 
 # ============================================================================
@@ -911,87 +892,7 @@ class TestCmdTrendsExplain:
 
 
 # ============================================================================
-# Test Class 8: cmd_trends_developers
-# ============================================================================
-
-
-class TestCmdTrendsDevelopers:
-    """Tests for cmd_trends_developers function (lines 761-977)."""
-
-    def test_developers_not_git_repo(self, tmp_path):
-        """Test error when not in git repository."""
-        non_repo = tmp_path / "non_repo"
-        non_repo.mkdir()
-
-        class Args:
-            last = 30
-            top = 10
-            repo = str(non_repo)
-            team_file = None
-            # Never None: that would fall back to the cwd's .jmo/history.db,
-            # the live database, if the repo check ever moved after the read.
-            db = str(tmp_path / "unused.db")
-
-        result = cmd_trends_developers(Args())
-
-        assert result == 1
-
-    def test_developers_success(self, sample_database, sample_repo, capsys):
-        """Developer attribution against a real-but-blame-less git repo.
-
-        `sample_repo`'s ".git" is an empty directory (passes the repo-presence
-        check, has no actual git history), so git blame attribution
-        deterministically finds nothing and the command takes its documented
-        "no developer attribution data available" success path -- not a
-        coin-flip between 0 and 1. Note: `repo`/`team_file` are stub-only
-        attributes; no real `--repo`/`--team-file` flag exists on `jmo trends
-        developers` (#974), so this stub still exercises code no live CLI
-        invocation can reach -- kept anyway for the handler's own branch
-        coverage, same ruling as the other 51 stubs in this file (#916).
-        """
-
-        class Args:
-            last = 5
-            top = 10
-            repo = str(sample_repo)
-            team_file = None
-            db = str(sample_database)
-
-        result = cmd_trends_developers(Args())
-
-        assert result == 0
-        stdout = capsys.readouterr().out
-        assert "No developer attribution data available" in stdout
-
-    def test_developers_with_team_file(
-        self, sample_database, sample_repo, tmp_path, capsys
-    ):
-        """Same deterministic no-data path as test_developers_success.
-
-        `dev_stats` comes back empty before `cmd_trends_developers` ever
-        checks `team_file`, so the team-aggregation branch is unreached here
-        too -- this test's own name notwithstanding. See #974: neither
-        `--repo` nor `--team-file` is a real `jmo trends developers` flag.
-        """
-        team_file_path = tmp_path / "teams.json"
-        team_file_path.write_text('{"Team A": ["dev1", "dev2"]}')
-
-        class Args:
-            last = 5
-            top = 10
-            repo = str(sample_repo)
-            team_file = str(team_file_path)
-            db = str(sample_database)
-
-        result = cmd_trends_developers(Args())
-
-        assert result == 0
-        stdout = capsys.readouterr().out
-        assert "No developer attribution data available" in stdout
-
-
-# ============================================================================
-# Test Class 9: cmd_trends (Router)
+# Test Class 8: cmd_trends (Router)
 # ============================================================================
 
 
@@ -1110,27 +1011,26 @@ class TestCmdTrendsRouter:
 
         assert result == 0
 
-    def test_router_developers(self, sample_database, sample_repo, capsys):
-        """Test router dispatches to developers command.
+    def test_router_refuses_developers(self, capsys):
+        """`developers` is not routed: exit 2, and a usage line without it.
 
-        Same deterministic no-real-git-history path as
-        TestCmdTrendsDevelopers.test_developers_success -- see that test's
-        docstring.
+        It ranked people by findings they had not resolved, so `jmo trends
+        developers` was removed for 2.0.0.
         """
 
         class Args:
             trends_command = "developers"
-            last = 5
-            top = 10
-            repo = str(sample_repo)
-            team_file = None
-            db = str(sample_database)
 
         result = cmd_trends(Args())
 
-        assert result == 0
-        stdout = capsys.readouterr().out
-        assert "No developer attribution data available" in stdout
+        assert result == 2
+        err = capsys.readouterr().err
+        usage = (
+            "Usage: jmo trends "
+            "{analyze|show|regressions|score|compare|insights|explain}"
+        )
+        assert usage in err
+        assert "developers" not in err
 
     def test_router_unknown_subcommand(self):
         """An unknown subcommand is a usage error (2), not a verdict (1).

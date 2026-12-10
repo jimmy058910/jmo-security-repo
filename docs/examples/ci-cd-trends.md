@@ -31,14 +31,12 @@ Trend analysis in CI/CD enables:
 
 - **Regression detection** - Block deployments with new HIGH/CRITICAL findings
 - **Historical tracking** - Build security posture trends over time
-- **Developer accountability** - Identify who introduced security issues
 - **Compliance reporting** - Generate audit-ready trend reports
 
 **Key Requirements:**
 
 1. **History database persistence** - Use caching or artifacts to preserve `.jmo/history.db`
-2. **Git history access** - Mount `.git` directory (read-only) for developer attribution
-3. **Branch isolation** - Separate trend data by branch to avoid contamination
+2. **Branch isolation** - Separate trend data by branch to avoid contamination
 
 ---
 
@@ -65,7 +63,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # Full history for git blame
+          fetch-depth: 0
 
       # Restore history database from cache
       - name: Restore JMo history cache
@@ -327,17 +325,6 @@ jobs:
             ghcr.io/jimmy058910/jmo-security:latest \
             trends analyze --export prometheus --export-file /reports/metrics.prom
 
-      # Developer attribution report
-      - name: Developer impact analysis
-        run: |
-          docker run --rm \
-            -v ${{ github.workspace }}:/scan \
-            -v ${{ github.workspace }}/.git:/scan/.git:ro \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
-            -v ${{ github.workspace }}/reports:/reports \
-            ghcr.io/jimmy058910/jmo-security:latest \
-            trends developers --branch main --format json > reports/developers.json
-
       # Upload comprehensive audit package
       - name: Upload audit reports
         uses: actions/upload-artifact@v4
@@ -353,7 +340,6 @@ jobs:
 - Full scan (every applicable scanner)
 - 52-week trend analysis (1 year)
 - Prometheus metrics export
-- Developer attribution
 - 365-day artifact retention
 
 ---
@@ -802,7 +788,7 @@ steps:
 
   # Checkout repository
   - checkout: self
-    fetchDepth: 0  # Full history for git blame
+    fetchDepth: 0
 
   # Run security scan
   - script: |
@@ -967,22 +953,7 @@ cache:
 JMO_CACHE = "${JENKINS_HOME}/jmo-cache/${JOB_NAME}/${BRANCH_NAME}"
 ```
 
-### 2. Git History for Developer Attribution
-
-**Problem:** Cannot attribute findings to developers without git history
-
-**Solution:** Mount `.git` directory (read-only for safety)
-
-```bash
-docker run --rm \
-  -v "$(pwd):/scan" \
-  -v "$(pwd)/.git:/scan/.git:ro" \
-  -v ~/.jmo:/root/.jmo \
-  ghcr.io/jimmy058910/jmo-security:latest \
-  trends developers --limit 10
-```
-
-### 3. Cache Invalidation Strategy
+### 2. Cache Invalidation Strategy
 
 **Option 1: Time-based (recommended for main branch)**
 
@@ -1005,7 +976,7 @@ key: jmo-history-${{ github.ref_name }}-${{ hashFiles('**/*.py', '**/*.js') }}
 gh cache delete jmo-history-main  # GitHub CLI
 ```
 
-### 4. Regression Severity Thresholds
+### 3. Regression Severity Thresholds
 
 **Recommended thresholds by environment:**
 
@@ -1024,7 +995,7 @@ trends regressions --severity MEDIUM --format terminal || true
 trends regressions --format terminal || true  # Never fail
 ```
 
-### 5. Artifact Retention
+### 4. Artifact Retention
 
 **Retention guidelines:**
 
@@ -1044,7 +1015,7 @@ expire_in: 90 days  # Release branches
 archiveArtifacts artifacts: 'reports/**', daysToKeepStr: '30'
 ```
 
-### 6. Export to Monitoring Systems
+### 5. Export to Monitoring Systems
 
 **Integrate with observability platforms:**
 
@@ -1201,49 +1172,6 @@ curl -X POST http://grafana:3000/api/dashboards/db \
    echo "Findings per 1000 LOC: $NORMALIZED"
    ```
 
-### Developer Attribution Not Working
-
-**Symptoms:** "Git repository not found" or "No git blame data"
-
-**Causes:**
-
-1. **`.git` directory not mounted**
-2. **Shallow clone** - `fetch-depth: 1` doesn't include full history
-3. **Detached HEAD** - CI checkouts often use commit SHA
-
-**Solutions:**
-
-1. **Mount `.git` directory:**
-
-   ```yaml
-   # GitHub Actions
-   - run: |
-       docker run --rm \
-         -v ${{ github.workspace }}:/scan \
-         -v ${{ github.workspace }}/.git:/scan/.git:ro \
-         -v ${{ github.workspace }}/.jmo:/root/.jmo \
-         ghcr.io/jimmy058910/jmo-security:latest \
-         trends developers --limit 10
-   ```
-
-2. **Fetch full history:**
-
-   ```yaml
-   # GitHub Actions
-   - uses: actions/checkout@v4
-     with:
-       fetch-depth: 0  # Full history (not shallow clone)
-   ```
-
-3. **Checkout branch (not commit):**
-
-   ```yaml
-   # GitHub Actions
-   - uses: actions/checkout@v4
-     with:
-       ref: ${{ github.head_ref }}  # Branch name, not SHA
-   ```
-
 ### CI Timeout on Large Repositories
 
 **Symptoms:** CI job times out during trend analysis
@@ -1251,8 +1179,7 @@ curl -X POST http://grafana:3000/api/dashboards/db \
 **Causes:**
 
 1. **Large history database** - 100+ scans with millions of findings
-2. **Developer attribution** - Git blame on large repos is slow
-3. **Export formats** - HTML generation with embedded data
+2. **Export formats** - HTML generation with embedded data
 
 **Solutions:**
 
@@ -1265,14 +1192,7 @@ curl -X POST http://grafana:3000/api/dashboards/db \
      trends analyze --scans 20 --format terminal
    ```
 
-2. **Skip developer attribution in CI:**
-
-   ```bash
-   # Run attribution separately (scheduled job, not every commit)
-   # See "Scheduled Audits" example above
-   ```
-
-3. **Use lightweight exports:**
+2. **Use lightweight exports:**
 
    ```bash
    # JSON export is fastest (no HTML rendering)

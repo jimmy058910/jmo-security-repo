@@ -4,7 +4,7 @@ The example files are copied into pipelines and compose projects as they are.
 Measured 2026-11-05: 22 of the 58 `jmo` commands in them were rejected by
 jmo's own parser. docker-compose.trends.yml called `trends export` and `trends
 velocity`, which do not exist (`jmo trends --help` lists analyze, show,
-regressions, score, compare, insights, explain and developers), and `--format
+regressions, score, compare, insights and explain), and `--format
 text`, `--limit` and `--scan-id-1`, which no trends subcommand takes; three CI
 examples passed semgrep to `--tools`, removed in v2.0.0. docs/DOCKER_README.md
 had 15 of its 42 `docker run` commands wrong the same way. The parser is the

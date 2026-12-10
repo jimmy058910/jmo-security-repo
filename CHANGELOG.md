@@ -192,6 +192,14 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Removed
 
+- **Breaking. `jmo trends developers` is removed, with the wizard's "Top remediators"
+  and the Python module `scripts.core.developer_attribution`.** Its ranking was not
+  true: it blamed today's working tree at the line a finding had in the old scan, so it
+  credited the wrong person, counted a finding that only moved as resolved, dropped
+  findings in deleted files without a word, and could credit commits made after the
+  scan, or edits not yet committed. `jmo trends developers` is now refused as an
+  invalid choice (exit 2), and the wizard's trend menu has seven entries, with Back
+  at 7.
 - **The Homebrew formula and the packaging install-tools scripts (#1286).**
   `packaging/homebrew/jmo-security.rb` could not install the current package (it asked for
   Python 3.10, pinned v1.0.0 with an empty sha256, and listed none of rich, rapidfuzz,
@@ -705,6 +713,57 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **An installed zap that cannot run for want of Java is reported as missing Java, and
+  the wizard's closing summary names a tool that failed.** For an installed zap with no
+  Java, `jmo tools check`, `jmo tools install zap` and the wizard said that zap "did not
+  report a version" and advised `jmo tools install zap --force`, which cannot help; the
+  wizard's re-check after an auto-fix counted zap in no "need attention", and
+  `jmo wizard --auto-fix --install-deps` installed no Java. Now they say
+  `Missing: java`, the re-check counts zap as needing attention, and `--install-deps`
+  installs Java for it. The wizard's closing summary said "Scan completed - no
+  findings" while a tool had failed; it now names the failed tools, as in
+  "Scan completed - no findings, but findings are missing from failed tool(s): zap".
+  The exit code is unchanged. `docs/CLI_REFERENCE.md` no longer says that the wizard
+  does not notice a missing Java once zap is installed.
+
+- **The `--encrypt-findings` refusal says how to add the `cryptography` package.** The
+  documented install, `uv tool install --python 3.12 "jmo-security[yara]"`, does not
+  bring `cryptography`, so there `jmo scan --encrypt-findings` and
+  `jmo ci --encrypt-findings` stop with exit 2 before anything is scanned. The error
+  said that the package cannot be imported and named no way to add it. It now names a
+  command that adds it:
+  `uv tool install --python 3.12 "jmo-security[yara]" --with cryptography (or pip install cryptography)`.
+  The uv command names the documented install, so for an install made without `[yara]`
+  or with another Python, change those parts to match yours. Name in it as well every
+  other extra and every `--with` package your install has, because the command drops
+  what it does not name: run as printed on an install made with `[yara,email]`, it
+  removes the `email` extra's package. Where encrypting or
+  decrypting stored findings cannot import the package, the library's message named an
+  `encryption` extra, `jmo-security[encryption]`, which does not exist; it now names
+  the same command.
+- **Sixteen of the seventeen `jmo scan` commands of `docs/HISTORY_GUIDE.md` no longer
+  pass `--store-history`, which `jmo scan` does not have.** A scan in which at least one
+  tool ran stores itself, so the option leaves each of the sixteen, and four of them also
+  lose `--branch` and one `--tag`, which `jmo scan` does not have either. The guide now
+  says that a `jmo scan --repo` records a branch and a tag only when the folder it scans
+  has `.git` at its top, and its multi-branch example checks each branch out with
+  `git -C ./myapp switch` before the scan. The defense-in-depth command has its comments
+  above it, where the comments after its backslashes broke it for a shell, and the words
+  beside the two commands that give `--encrypt-findings` with `--no-store-raw-findings`
+  say that no raw finding is stored, so nothing is encrypted, but the key is still
+  required. The CI metadata names the two columns the history has, `ci_provider`
+  (`github`, `gitlab` or `jenkins`) and `ci_build_id`, where it also named a
+  `ci_run_number` and other values; the unmeasured "~40%" saving of
+  `--no-store-raw-findings` is gone; and four sentences that told the reader to use
+  `--store-history` no longer name it.
+- **Terraform state is refused, where its scan ended clean.** `--terraform-state`,
+  `--cloudformation` and `--k8s-manifest` took a Terraform state file, and the scan
+  ended clean, though no tool JMo runs reads one. They now refuse a file named
+  `*.tfstate` or `*.tfstate.backup`, or a JSON object with `lineage` and `serial` at
+  its top level. A state file alone ends the scan with exit 2 and nothing scanned;
+  beside other targets, a warning names it and the rest is scanned. The help of
+  `--terraform-state`, the guides and the wizard no longer offer a state scan: they
+  name a Terraform file, such as `main.tf`.
 - **The wizard's trend analysis works.** After a scan, the first five entries of the
   wizard's trend menu printed "Trend analysis not available (missing dependencies)",
   and so did `jmo wizard --analyze-trends`: the menu imported a `cmd_trends_velocity`
@@ -712,13 +771,13 @@ All notable changes to JMo Security will be documented in this file.
   not read, so it compared nothing, and it stopped with an error when a scan in the
   history had no branch. Its export, `--export-trends-html` and `--export-trends-json`
   wrote no file. Now overall trend, regressions and security score print their
-  analysis, and top remediators starts the analysis of `jmo trends developers`;
+  analysis;
   compare lists a scan without a branch as `unknown` and compares the two scans
   chosen; and the exports write `<results>/summaries/trend_report.html` and
   `trend_report.json`.
   `--analyze-trends` no longer waits for Enter, so with stdin closed it no longer
   skips an export asked for beside it. The remediation velocity entry is gone, since
-  `jmo trends` has no velocity command: the menu is renumbered (Back is now 8), and
+  `jmo trends` has no velocity command: the menu is renumbered (Back is now 7), and
   the offer after a scan and the metrics explanation no longer mention velocity.
 - **A short scan id gives the real diff, and one that matches several scans is
   refused.** `jmo history list` prints the first eight characters of each scan id.

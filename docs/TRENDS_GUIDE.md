@@ -1,6 +1,6 @@
 # Trend Analysis Guide
 
-**Analyze security scan trends over time using statistical methods, detect regressions, and track developer remediation efforts.**
+**Analyze security scan trends over time using statistical methods and detect regressions.**
 
 ---
 
@@ -16,7 +16,6 @@
   - [jmo trends compare](#jmo-trends-compare)
   - [jmo trends insights](#jmo-trends-insights)
   - [jmo trends explain](#jmo-trends-explain)
-  - [jmo trends developers](#jmo-trends-developers)
 - [Export Formats](#export-formats)
   - [CSV Export](#csv-export)
   - [Prometheus Export](#prometheus-export)
@@ -48,7 +47,6 @@ The Trend Analysis feature provides powerful tools to understand how your securi
 | **Regression Detection** | Identify new CRITICAL/HIGH findings between scans |
 | **Security Score** | Quantify security posture (0-100 scale) with letter grades (A-F) |
 | **Automated Insights** | AI-powered recommendations based on trend patterns |
-| **Developer Attribution** | Track who fixed what using git blame integration |
 | **Multiple Export Formats** | CSV, Prometheus, Grafana, Dashboard JSON |
 | **Rich Output Formats** | Terminal tables, JSON, interactive HTML reports |
 
@@ -62,14 +60,14 @@ Unlike simple diff tools, Trend Analysis uses rigorous statistical methods to di
 
 ### Prerequisites
 
-Trend analysis requires at least 2 scans stored in history database:
+Trend analysis reads the scans stored in the history database; insights and regressions need at least 2. A scan in which at least one tool ran is stored in `.jmo/history.db` under the folder `jmo` runs in, and `jmo trends` reads that file by default, so run both from the same folder:
 
 ```bash
 # First scan (baseline)
-jmo scan --repo ./myapp --store-history
+jmo scan --repo ./myapp
 
 # Make changes, then run second scan
-jmo scan --repo ./myapp --store-history
+jmo scan --repo ./myapp
 
 # Analyze trends
 jmo trends analyze
@@ -79,10 +77,10 @@ jmo trends analyze
 
 ```bash
 # 1. Run initial baseline scan
-jmo scan --repo ./myapp --store-history
+jmo scan --repo ./myapp
 
 # 2. Run periodic scans (daily/weekly)
-jmo scan --repo ./myapp --store-history
+jmo scan --repo ./myapp
 
 # 3. View trend analysis
 jmo trends analyze
@@ -110,97 +108,48 @@ jmo trends analyze [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `--branch NAME` | Filter scans by Git branch (default: all branches) |
-| `--since TIMESTAMP` | Analyze scans since timestamp (Unix epoch or ISO 8601) |
-| `--scans N` | Analyze last N scans (default: all scans) |
-| `--min-scans N` | Minimum scans required for analysis (default: 2) |
-| `--format FORMAT` | Output format: `terminal` (default), `json`, `html` |
-| `--output FILE` | Write output to file instead of stdout |
-| `--history-db PATH` | Database path (default: `.jmo/history.db`) |
-| `--export FORMAT` | Export data: `csv`, `prometheus`, `grafana`, `dashboard` |
-| `--export-file FILE` | Export file path (required with `--export`) |
+| `--days N` | Number of days to analyze |
+| `--last N` | Last N scans to analyze |
+| `--scan-ids ID [ID ...]` | Specific scan IDs to analyze |
+| `--validate-statistics` | Run Mann-Kendall statistical validation |
+| `--format FORMAT` | Output format: `terminal` (default) or `json` |
+| `--verbose` | Show detailed output (top rules, etc.) |
+| `--export-json FILE` | Export analysis to JSON file |
+| `--export-html FILE` | Export analysis to HTML file |
+| `--export-csv FILE` | Export analysis to CSV file (Excel, Google Sheets) |
+| `--export-prometheus FILE` | Export analysis as Prometheus metrics (.prom) |
+| `--export-grafana FILE` | Export a Grafana dashboard definition (JSON) |
+| `--export-dashboard FILE` | Export trend data to a JSON file |
+| `--history-db PATH` | Path to the history database (default: `.jmo/history.db`) |
+| `--branch NAME` | Git branch to analyze (default: every branch; a branch filter skips scans whose branch is unknown) |
+| `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN` or `ERROR` (default: from config) |
+| `--human-logs` | Emit human-friendly colored logs instead of JSON |
 
 #### Examples
 
 ```bash
-# Basic analysis (all scans, all branches)
+# Basic analysis (last 30 days, all branches)
 jmo trends analyze
 
 # Analyze last 10 scans on main branch
-jmo trends analyze --branch main --scans 10
+jmo trends analyze --branch main --last 10
 
 # Analyze scans from last 30 days
-jmo trends analyze --since "30 days ago"
+jmo trends analyze --days 30
 
 # Generate HTML report
-jmo trends analyze --format html --output trend-report.html
+jmo trends analyze --export-html trend-report.html
 
 # Export to Prometheus metrics
-jmo trends analyze --export prometheus --export-file metrics.prom
+jmo trends analyze --export-prometheus metrics.prom
 
 # Export to Grafana JSON dashboard
-jmo trends analyze --export grafana --export-file dashboard.json
+jmo trends analyze --export-grafana dashboard.json
 ```
 
-#### Sample Terminal Output
+#### Terminal Output
 
-```text
-+====================================================================+
-|                     Trend Analysis Report                          |
-+====================================================================+
-
-Analysis Period: 2025-10-01 to 2025-11-05 (35 days)
-Scans Analyzed: 12
-Branch: main
-
---------------------------------------------------------------------
-Severity Trends (Mann-Kendall Test, alpha=0.05)
---------------------------------------------------------------------
-
-  Severity    Trend        Tau      p-value   Significance
-  -------------------------------------------------------------------
-  CRITICAL    improving   -0.682    0.001     * significant
-  HIGH        stable      -0.242    0.123       not significant
-  MEDIUM      improving   -0.515    0.012     * significant
-  LOW         stable       0.091    0.587       not significant
-  INFO        stable      -0.030    0.861       not significant
-
---------------------------------------------------------------------
-Top Rules (Last 30 Days)
---------------------------------------------------------------------
-
-  Rule ID              Severity    Count    % of Total
-  -------------------------------------------------------------------
-  CVE-2024-1234        CRITICAL       18        14.5%
-  CWE-89               HIGH           12         9.7%
-  CWE-79               HIGH           10         8.1%
-  CVE-2024-5678        HIGH            8         6.5%
-
---------------------------------------------------------------------
-Security Score
---------------------------------------------------------------------
-
-  Current Score: 78 (C)
-  Previous Score: 65 (D)
-  Change: +13 points (improving)
-
-  Grade Distribution:
-    A (90-100):  2 scans
-    B (80-89):   1 scan
-    C (70-79):   4 scans
-    D (60-69):   3 scans
-    F (<60):     2 scans
-
---------------------------------------------------------------------
-Automated Insights
---------------------------------------------------------------------
-
-  [OK] CRITICAL findings decreasing (-68% over 12 scans)
-  [OK] Security score improving (+20% in last 30 days)
-  [!]  HIGH findings still elevated (>10 per scan)
-  [!]  3 regressions detected in last scan (scan_abc123)
-  [i]  Most common issue: CVE-2024-1234 (upgrade dependency X to v2.0+)
-```
+The terminal report shows the number of scans and the period analyzed, the security score with its grade and trend, each severity's latest count, change and trend, the findings resolved and introduced, the number of regressions found, if any, and the severity of up to 10 of them, and the insights; the Mann-Kendall test is printed only with `--validate-statistics`.
 
 ---
 
@@ -209,42 +158,48 @@ Automated Insights
 **Show scan context window (N scans before/after a specific scan).**
 
 ```bash
-jmo trends show [SCAN_ID] [OPTIONS]
+jmo trends show SCAN_ID [OPTIONS]
 ```
 
 #### Arguments
 
 | Argument | Description |
 |----------|-------------|
-| `SCAN_ID` | Full or partial UUID; partial must match one scan (optional, defaults to latest scan) |
+| `SCAN_ID` | Full or partial UUID; partial must match one scan (required) |
 
 #### Options
 
 | Option | Description |
 |--------|-------------|
-| `--window N` | Number of scans before/after to show (default: 5) |
-| `--branch NAME` | Filter scans by branch |
-| `--format FORMAT` | Output format: `terminal` (default), `json` |
-| `--history-db PATH` | Database path (default: `.jmo/history.db`) |
+| `--context N` | Number of scans before/after to show (default: 5) |
+| `--history-db PATH` | Path to the history database (default: `.jmo/history.db`) |
+| `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN` or `ERROR` (default: from config) |
+| `--human-logs` | Emit human-friendly colored logs instead of JSON |
 
 #### Examples
 
 ```bash
-# Show context for latest scan (5 before, 5 after)
-jmo trends show
+# SCAN_ID is a scan id as `jmo history list` shows it, without the trailing dots;
+# the list starts with the newest scan
+
+# Show the latest scan and up to 5 scans of its branch before it
+# (SCAN_ID is the id of the newest scan; if its branch shows as N/A, the scans are of every branch)
+jmo trends show SCAN_ID
 
 # Show context for specific scan
-jmo trends show abc123 --window 3
+jmo trends show SCAN_ID --context 3
 
-# Show last 10 scans on main branch
-jmo trends show --branch main --window 10
+# Show last 10 scans on main branch: SCAN_ID is the id of the newest scan of main
+# (the first row of `jmo history list --branch main`), and --context N shows up to
+# N scans before and N after that scan, of that scan's own branch
+jmo trends show SCAN_ID --context 9
 ```
 
 ---
 
 ### jmo trends regressions
 
-**Detect regressions (new CRITICAL/HIGH findings) between scans.**
+**Detect regressions (a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count) between consecutive scans.**
 
 ```bash
 jmo trends regressions [OPTIONS]
@@ -254,20 +209,19 @@ jmo trends regressions [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `--scan-id ID` | Compare specific scan to previous (default: latest scan) |
-| `--branch NAME` | Filter by branch |
-| `--severity LEVEL` | Show regressions for severity level (default: CRITICAL,HIGH) |
-| `--format FORMAT` | Output format: `terminal` (default), `json` |
-| `--history-db PATH` | Database path (default: `.jmo/history.db`) |
+| `--last N` | Last N scans to analyze |
+| `--severity LEVEL` | Filter by severity: `CRITICAL` or `HIGH` |
+| `--fail-on-any` | Exit with error code 1 if any regressions found (for CI) |
+| `--history-db PATH` | Path to the history database (default: `.jmo/history.db`) |
+| `--branch NAME` | Git branch to analyze (default: every branch; a branch filter skips scans whose branch is unknown) |
+| `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN` or `ERROR` (default: from config) |
+| `--human-logs` | Emit human-friendly colored logs instead of JSON |
 
 #### Examples
 
 ```bash
-# Detect regressions in latest scan
+# Detect regressions between consecutive scans of the last 30 days
 jmo trends regressions
-
-# Check specific scan for regressions
-jmo trends regressions --scan-id abc123
 
 # Show CRITICAL regressions only
 jmo trends regressions --severity CRITICAL
@@ -290,10 +244,12 @@ jmo trends score [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `--branch NAME` | Filter by branch |
-| `--scans N` | Show last N scans (default: all) |
-| `--format FORMAT` | Output format: `terminal` (default), `json` |
-| `--history-db PATH` | Database path (default: `.jmo/history.db`) |
+| `--last N` | Last N scans to analyze |
+| `--days N` | Number of days to analyze |
+| `--history-db PATH` | Path to the history database (default: `.jmo/history.db`) |
+| `--branch NAME` | Git branch to analyze (default: every branch; a branch filter skips scans whose branch is unknown) |
+| `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN` or `ERROR` (default: from config) |
+| `--human-logs` | Emit human-friendly colored logs instead of JSON |
 
 #### Score Calculation
 
@@ -316,7 +272,7 @@ Grades:
 jmo trends score
 
 # Show score history for last 10 scans
-jmo trends score --scans 10
+jmo trends score --last 10
 
 # Score for specific branch
 jmo trends score --branch main
@@ -370,19 +326,20 @@ jmo trends insights [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `--branch NAME` | Filter by branch |
-| `--scans N` | Analyze last N scans (default: all) |
-| `--format FORMAT` | Output format: `terminal` (default), `json` |
-| `--history-db PATH` | Database path (default: `.jmo/history.db`) |
+| `--last N` | Last N scans to analyze |
+| `--history-db PATH` | Path to the history database (default: `.jmo/history.db`) |
+| `--branch NAME` | Git branch to analyze (default: every branch; a branch filter skips scans whose branch is unknown) |
+| `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN` or `ERROR` (default: from config) |
+| `--human-logs` | Emit human-friendly colored logs instead of JSON |
 
 #### Examples
 
 ```bash
-# Generate insights for all scans
+# Generate insights for the scans of the last 30 days
 jmo trends insights
 
 # Insights for last 10 scans on main
-jmo trends insights --branch main --scans 10
+jmo trends insights --branch main --last 10
 ```
 
 ---
@@ -399,11 +356,11 @@ jmo trends explain [TOPIC]
 
 | Topic | Description |
 |-------|-------------|
+| `score` | Security score calculation |
 | `mann-kendall` | Mann-Kendall statistical test |
-| `security-score` | Security score calculation |
-| `regression` | Regression detection logic |
-| `trends` | Trend classification (improving/stable/degrading) |
-| `all` | Show all explanations |
+| `regressions` | Regression detection logic |
+| `trend` | Trend classification (improving/stable/degrading) |
+| `all` | Show all explanations (the default) |
 
 #### Examples
 
@@ -412,7 +369,7 @@ jmo trends explain [TOPIC]
 jmo trends explain mann-kendall
 
 # Explain security score formula
-jmo trends explain security-score
+jmo trends explain score
 
 # Show all explanations
 jmo trends explain all
@@ -420,73 +377,22 @@ jmo trends explain all
 
 ---
 
-### jmo trends developers
-
-**Track developer remediation efforts using git blame attribution.**
-
-```bash
-jmo trends developers [OPTIONS]
-```
-
-#### Options
-
-| Option | Description |
-|--------|-------------|
-| `--scan-id ID` | Analyze specific scan (default: latest) |
-| `--branch NAME` | Filter by branch |
-| `--format FORMAT` | Output format: `terminal` (default), `json` |
-| `--team-map FILE` | JSON file mapping developers to teams |
-| `--velocity` | Show developer velocity metrics |
-| `--history-db PATH` | Database path (default: `.jmo/history.db`) |
-
-#### Examples
-
-```bash
-# Show developer attribution for latest scan
-jmo trends developers
-
-# Show attribution with team aggregation
-jmo trends developers --team-map teams.json
-
-# Show developer velocity (fixes per week)
-jmo trends developers --velocity
-
-# Analyze specific scan
-jmo trends developers --scan-id abc123
-```
-
-#### Team Mapping File
-
-Create a `teams.json` file:
-
-```json
-{
-  "Frontend Team": ["alice@example.com", "bob@example.com"],
-  "Backend Team": ["charlie@example.com", "dave@example.com"],
-  "DevOps Team": ["eve@example.com"]
-}
-```
-
----
-
 ## Export Formats
 
-Trend analysis supports 4 export formats for integration with external systems.
+Trend analysis supports 6 export formats: JSON, HTML and the four below.
 
 ### CSV Export
 
 **Use case:** Excel, Google Sheets, data analysis
 
 ```bash
-jmo trends analyze --export csv --export-file trends.csv
+jmo trends analyze --export-csv trends.csv
 ```
 
-**CSV Structure:**
+**The header the file starts with:**
 
 ```csv
-scan_id,timestamp,branch,critical,high,medium,low,info,total,score,grade
-abc123,2025-11-05T14:30:15,main,2,10,20,30,5,67,78,C
-def456,2025-11-04T08:45:33,main,3,12,22,32,8,77,65,D
+Timestamp,Scan ID,CRITICAL,HIGH,MEDIUM,LOW,INFO,Total,Security Score,Score Trend,Remediation Rate
 ```
 
 ---
@@ -496,117 +402,32 @@ def456,2025-11-04T08:45:33,main,3,12,22,32,8,77,65,D
 **Use case:** Monitoring, alerting, Grafana dashboards
 
 ```bash
-jmo trends analyze --export prometheus --export-file metrics.prom
+jmo trends analyze --export-prometheus metrics.prom
 ```
 
-**Prometheus Metrics Format:**
-
-```prometheus
-# HELP jmo_scan_findings_total Total findings by severity
-# TYPE jmo_scan_findings_total gauge
-jmo_scan_findings_total{severity="critical",branch="main"} 2
-jmo_scan_findings_total{severity="high",branch="main"} 10
-jmo_scan_findings_total{severity="medium",branch="main"} 20
-
-# HELP jmo_security_score Security posture score (0-100)
-# TYPE jmo_security_score gauge
-jmo_security_score{branch="main"} 78
-
-# HELP jmo_scan_duration_seconds Scan duration in seconds
-# TYPE jmo_scan_duration_seconds gauge
-jmo_scan_duration_seconds{branch="main"} 245.2
-```
-
-**Grafana Query Examples:**
-
-```promql
-# Show CRITICAL findings over time
-jmo_scan_findings_total{severity="critical"}
-
-# Calculate change rate
-rate(jmo_scan_findings_total{severity="high"}[7d])
-
-# Security score trend
-jmo_security_score{branch="main"}
-
-# Alert on regressions
-increase(jmo_scan_findings_total{severity="critical"}[1h]) > 0
-```
+**Metrics the file holds:** `jmo_security_findings` (label `severity`), `jmo_security_score`, `jmo_remediation_rate`, `jmo_introduction_rate`, `jmo_net_remediation`, `jmo_scan_count`, and `jmo_rule_findings` (label `rule`) when the analyzed scans have findings.
 
 ---
 
 ### Grafana Dashboard JSON Export
 
-**Use case:** Pre-built Grafana dashboards
+**Use case:** A Grafana dashboard definition
 
 ```bash
-jmo trends analyze --export grafana --export-file dashboard.json
+jmo trends analyze --export-grafana dashboard.json
 ```
 
-**Features:**
-
-- Time-series line charts (severity trends)
-- Stat panels (current score, grade)
-- Bar charts (findings by tool)
-- Heatmap (findings by day of week)
-- Alerts configured for regressions
-
-**Import to Grafana:**
-
-1. Navigate to Dashboards -> Import
-2. Upload `dashboard.json`
-3. Configure Prometheus data source
-4. Dashboard ready to use
+**What the file holds:** a JSON object with the keys `dashboard` and `overwrite`. The dashboard has five panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation" and "Tool Effectiveness".
 
 ---
 
 ### Dashboard JSON Export
 
-**Use case:** Custom web dashboards, React apps
-
 ```bash
-jmo trends analyze --export dashboard --export-file dashboard.json
+jmo trends analyze --export-dashboard dashboard.json
 ```
 
-**JSON Structure:**
-
-```json
-{
-  "summary": {
-    "scan_count": 12,
-    "date_range": ["2025-10-01", "2025-11-05"],
-    "branch": "main"
-  },
-  "current_scan": {
-    "scan_id": "abc123",
-    "timestamp": "2025-11-05T14:30:15",
-    "critical": 2,
-    "high": 10,
-    "medium": 20,
-    "low": 30,
-    "info": 5,
-    "total": 67,
-    "score": 78,
-    "grade": "C"
-  },
-  "trends": {
-    "critical": {"trend": "improving", "tau": -0.682, "p_value": 0.001},
-    "high": {"trend": "stable", "tau": -0.242, "p_value": 0.123}
-  },
-  "timeline": [
-    {"date": "2025-11-01", "critical": 3, "high": 12, "score": 65},
-    {"date": "2025-11-05", "critical": 2, "high": 10, "score": 78}
-  ],
-  "regressions": {
-    "new_findings": 3,
-    "remediated_findings": 4,
-    "details": []
-  },
-  "top_rules": [
-    {"rule_id": "CVE-2024-1234", "count": 18, "severity": "CRITICAL"}
-  ]
-}
-```
+**Top-level keys of the file:** `version`, `generated_at`, `security_score`, `score_trend`, `score_grade`, `metadata`, `severity_trends`, `insights`, `regressions`, `improvement_metrics`, `top_rules`.
 
 ---
 
@@ -665,25 +486,22 @@ jobs:
 
       - name: Run security scan
         run: |
-          jmo scan --repo . --store-history
+          jmo scan --repo .
 
       - name: Analyze trends
         run: |
-          jmo trends analyze --format json --output trends.json
+          jmo trends analyze --export-json trends.json
           jmo trends regressions
           jmo trends score
 
       - name: Export metrics for Grafana
         run: |
-          jmo trends analyze --export prometheus --export-file metrics.prom
+          jmo trends analyze --export-prometheus metrics.prom
 
       - name: Check for critical regressions
         run: |
-          # Fail if new CRITICAL findings detected
-          if jmo trends regressions --severity CRITICAL | grep -q "new findings"; then
-            echo "CRITICAL regressions detected!"
-            exit 1
-          fi
+          # Fail if the newest stored scan has more CRITICAL findings than the stored scan before it
+          jmo trends regressions --severity CRITICAL --last 2 --fail-on-any
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
@@ -701,11 +519,11 @@ jobs:
 security_trends:
   stage: security
   script:
-    - jmo scan --repo . --store-history --history-db scans.db
-    - jmo trends analyze --history-db scans.db --format html --output trends.html
+    - jmo scan --repo . --history-db scans.db
+    - jmo trends analyze --history-db scans.db --export-html trends.html
     - jmo trends regressions --history-db scans.db
     - jmo trends score --history-db scans.db
-    - jmo trends analyze --history-db scans.db --export grafana --export-file dashboard.json
+    - jmo trends analyze --history-db scans.db --export-grafana dashboard.json
   artifacts:
     paths:
       - scans.db
@@ -730,10 +548,10 @@ mkdir -p $PWD/.jmo
 
 # Run scan with history
 docker run --rm \
-  -v $PWD:/scan:ro \
+  -v $PWD:/scan \
   -v $PWD/.jmo:/scan/.jmo \
   jmo-security:latest \
-  scan --repo /scan --store-history
+  scan --repo /scan
 
 # Analyze trends
 docker run --rm \
@@ -759,22 +577,21 @@ See [docker-compose.trends.yml](examples/docker-compose.trends.yml) for complete
 | **CI/CD Cache** | Use GitHub Actions cache or GitLab artifacts to persist history database |
 | **Export Metrics** | Push Prometheus metrics to monitoring systems for alerting |
 | **Regression Gating** | Fail CI if new CRITICAL/HIGH findings detected |
-| **Developer Attribution** | Run in Git repos for automatic git blame tracking |
 
 ---
 
 ## Troubleshooting
 
-### Issue: "Insufficient scans for analysis"
+### Issue: "Need at least 2 scans to generate meaningful insights"
 
-- **Cause:** Less than 2 scans in history database
-- **Fix:** Run at least 2 scans with `--store-history` before analyzing trends
+- **Cause:** Only one stored scan among those analyzed (the last 30 days by default)
+- **Fix:** Run at least 2 scans, from the folder you run `jmo trends` in, before analyzing trends
 
 ```bash
 # Solution
-jmo scan --repo ./myapp --store-history
+jmo scan --repo ./myapp
 # ... make changes ...
-jmo scan --repo ./myapp --store-history
+jmo scan --repo ./myapp
 jmo trends analyze
 ```
 
@@ -784,32 +601,11 @@ jmo trends analyze
 - **Explanation:** Mann-Kendall test requires sufficient data points (5-7+ scans) and consistent patterns to detect trends
 - **Fix:** Continue running scans regularly for 2-4 weeks to establish trend patterns
 
-### Issue: Git blame not working in Docker
-
-- **Cause:** Git history not available in container
-- **Fix:** Mount Git directory and ensure `.git` is accessible
-
-```bash
-docker run --rm \
-  -v $PWD:/scan \
-  -v $PWD/.git:/scan/.git:ro \
-  jmo-security:latest \
-  trends developers
-```
-
 ### Issue: Trends show "stable" when findings clearly changed
 
 - **Cause:** Statistical significance threshold (p < 0.05) not met
 - **Explanation:** Changes may be real but not statistically significant due to high variance or small sample size
 - **Fix:** Accumulate more scans (10-15+) or reduce variance by scanning with a consistent tool set
-
-### Issue: Developer attribution showing "unknown"
-
-- **Cause:** Not running in Git repository, or Git history unavailable
-- **Fix:**
-  - Run scans from Git repo root
-  - Ensure `.git` directory exists and is accessible
-  - Check Git configuration: `git config user.name` and `git config user.email`
 
 ---
 
