@@ -809,7 +809,9 @@ All notable changes to JMo Security will be documented in this file.
   container a check is about or quote what was scanned, are left out too, so a finding
   does not say which container; the line still tells two containers apart. A
   vulnerability's `raw` is Trivy's record with its `Layer` cut down to its two digests.
-  `trivy.json` keeps everything as Trivy wrote it.
+  `trivy.json` keeps everything as Trivy wrote it, but for the build metadata and
+  manifest excerpts that the report takes out of it where Trivy found a secret (under
+  Security).
 - **The history guide's corrected `jmo history` commands run, and do what it says.** 11
   of its `jmo history` commands were rejected by jmo's own parser. `jmo history query`
   takes one SQL query, such as a `SELECT`, and `--format`, not `--severity`, `--path`,
@@ -2511,6 +2513,29 @@ All notable changes to JMo Security will be documented in this file.
   history rows. One set by `ENV` left two in `trivy.json`. An image output with a secret
   finding now loses both fields, in its findings and when the report rewrites
   `trivy.json`. An image output with no secret finding keeps them.
+- **A cluster scan's saved `trivy.json` loses the manifest excerpts and the image build
+  metadata tied to a secret Trivy found.** Trivy lists one resource in several entries
+  of its report (its misconfigurations, its secrets, each of its images) and masks a
+  secret only where it reports it as one. Measured with a token planted in a pod's
+  manifest: the two entries holding the secret records masked it, and the excerpt of
+  the manifest that the pod's misconfiguration entry quotes (`CauseMetadata.Code`)
+  held it in clear 38 times. The report that `jmo scan`, `jmo ci`
+  and `jmo report` each run now takes out of `individual-k8s/<name>/trivy.json`, in an
+  entry holding a secret, the command that built each layer (`CreatedBy`) and the
+  contents of the image's configuration (`ImageConfig`: its history, `Env`, `Cmd`,
+  labels); the contents of the configuration of every image, of any resource, that
+  holds the layer a secret was found in; and, for a secret in a resource's manifest
+  rather than in an image, the excerpt of each of that resource's misconfigurations,
+  in all of its entries. That layer rule applies whether Trivy lists an image's secret
+  in the image's own entry or in another; where it lists one was not measured on a
+  cluster. Every other entry keeps what Trivy wrote, and a report with nothing to take
+  out is not rewritten. What stays: a secret record's own `Match` and `Code`, where
+  Trivy masks the value it matched and not the rest of the line; a misconfiguration's
+  `Message`; the excerpts of a resource whose secrets Trivy found only in its images;
+  the configuration of an image whose secret Trivy lists with no layer in an entry
+  other than the image's own, as one set by an `ENV` line may be; and any value Trivy
+  did not report as a secret. The findings do not change, as they never held these
+  fields. A run stopped before its report leaves the file as Trivy wrote it.
 - **A report takes the secrets out of the secret scanners' raw outputs once it has read
   them (#1329).** `trufflehog.json`, `gitleaks.json` and their `.git.json` history files
   held every secret found, deleted ones included. The report `jmo scan`, `jmo ci` and

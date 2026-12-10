@@ -354,6 +354,18 @@ def _names_image(result: dict[str, Any], item: dict[str, Any], names: set[str]) 
     )
 
 
+def _resource_key(resource: dict[str, Any]) -> tuple[str, str, str]:
+    """The resource a ``trivy k8s`` entry belongs to: its ``Namespace``,
+    ``Kind`` and ``Name``, each as text, so a missing, empty or null one is
+    ``""`` (a cluster-wide resource has no namespace). trivy lists one
+    resource in several entries: its misconfigurations, its secrets and each
+    of its images."""
+    namespace, kind, name = (
+        str(resource.get(key) or "") for key in ("Namespace", "Kind", "Name")
+    )
+    return namespace, kind, name
+
+
 def _cluster_location(
     resource: dict[str, Any], result: dict[str, Any], item: dict[str, Any], tag: str
 ) -> str:
@@ -382,9 +394,7 @@ def _cluster_location(
     changed from one run to the next (measured on 0.74.0), adds nothing: the
     path is the resource's.
     """
-    namespace, kind, name = (
-        str(resource.get(key) or "") for key in ("Namespace", "Kind", "Name")
-    )
+    namespace, kind, name = _resource_key(resource)
     where = "/".join(part for part in (namespace, kind, name) if part)
     target = str(result.get("Target") or "")
     package_path = item.get("PkgPath") if tag == "vulnerability" else None
@@ -470,7 +480,11 @@ def _cluster_raw(item: dict[str, Any], tag: str) -> dict[str, Any]:
     ``Layer`` cut down to ``DiffID`` and ``Digest``. A key of it that trivy
     does not write today would pass, as it does for any trivy output.
 
-    The output file keeps every field, as trivy wrote it.
+    The output file keeps every field as trivy wrote it, but for those the
+    report takes out of it where trivy found a secret
+    (`redact_cluster_metadata`): a layer's build command, an image's
+    configuration, and the misconfigurations' excerpts of a resource whose
+    manifest holds the secret.
     """
     if tag == "vulnerability":
         raw: dict[str, Any] = {}
@@ -532,6 +546,120 @@ def redact_image_metadata(data: Any) -> int:
     if isinstance(metadata, dict) and "ImageConfig" in metadata:
         del metadata["ImageConfig"]
         removed += 1
+    return removed
+
+
+def _empty_image_config(image: Any) -> int:
+    """Empty an image's ``ImageConfig``, keeping the key; 1 when it held
+    anything, else 0."""
+    if isinstance(image, dict) and image.get("ImageConfig"):
+        image["ImageConfig"] = {}
+        return 1
+    return 0
+
+
+def _secret_layers(resource: dict[str, Any]) -> set[str]:
+    """The layers (``Layer.DiffID``) that a ``trivy k8s`` entry's secret
+    records name."""
+    layers: set[str] = set()
+    results = resource.get("Results")
+    for result in results if isinstance(results, list) else ():
+        records = result.get("Secrets") if isinstance(result, dict) else None
+        for record in records if isinstance(records, list) else ():
+            layer = record.get("Layer") if isinstance(record, dict) else None
+            diff_id = layer.get("DiffID") if isinstance(layer, dict) else None
+            if isinstance(diff_id, str) and diff_id:
+                layers.add(diff_id)
+    return layers
+
+
+def _drop_excerpts(resource: dict[str, Any]) -> int:
+    """Remove the source excerpt (``CauseMetadata.Code``) of each
+    misconfiguration of a ``trivy k8s`` entry; return how many went. The rest
+    of ``CauseMetadata`` stays, and so does an empty excerpt."""
+    removed = 0
+    results = resource.get("Results")
+    for result in results if isinstance(results, list) else ():
+        records = result.get("Misconfigurations") if isinstance(result, dict) else None
+        for record in records if isinstance(records, list) else ():
+            cause = record.get("CauseMetadata") if isinstance(record, dict) else None
+            if isinstance(cause, dict) and cause.get("Code"):
+                del cause["Code"]
+                removed += 1
+    return removed
+
+
+def redact_cluster_metadata(data: Any) -> int:
+    """Take out of a ``trivy k8s`` report the build metadata and manifest
+    excerpts that the three rules below tie to a secret trivy found in the
+    cluster; return how many fields went. Changes ``data`` in place.
+
+    trivy lists one resource in several entries of ``Resources`` (its
+    misconfigurations, its secrets, each of its images) and masks a secret
+    only where it reports it as one. Measured on trivy 0.74.0 with a token
+    planted in a pod's manifest: 38 copies in clear, all in the manifest
+    excerpt of the pod's misconfiguration entry (``CauseMetadata.Code``), none
+    in the two entries holding the masked records. A secret built into an
+    image is repeated by the image's build metadata, as `redact_image_metadata`
+    measured for ``trivy image``; where ``trivy k8s`` lists such a secret and
+    the image's configuration, in one entry or in two, was not measured.
+
+    Three rules decide, per entry, never for the whole report:
+
+    - An entry whose results hold a secret (`_has_secret_result`) loses every
+      ``CreatedBy`` under its results and the contents of each
+      ``ImageConfig`` in its ``Metadata``.
+    - An image's entry (`_image_metadata`) whose ``DiffIDs`` hold the layer a
+      secret record names (``Layer.DiffID``), in whatever entry the record
+      stands, loses the contents of its ``ImageConfig``: the image holds that
+      layer and the line that built it. Images of several resources built on
+      one layer all lose it.
+    - A secret in an entry that is not an image's, with a layer or without,
+      takes the excerpt (``CauseMetadata.Code``) of each misconfiguration of
+      the same resource (`_resource_key`), in all of the resource's entries.
+      The rest of ``CauseMetadata``, ``StartLine`` among it, stays. A secret
+      in an image's entry takes no excerpt.
+
+    An ``ImageConfig`` becomes ``{}`` and keeps its key: an image's
+    ``Metadata`` object that lost its last key would read as a manifest's
+    entry on the next report, and a finding's path and id could move. Every
+    other entry and field stays as trivy wrote it: a secret record's own
+    masked ``Match`` and ``Code``, a misconfiguration's ``Message``, the
+    configuration of an image whose secret trivy lists with no layer in an
+    entry other than the image's own, and any value trivy did not report as
+    a secret. A member of another type than trivy writes raises nothing,
+    and what stands beside it is still cleaned. A report with nothing to take
+    out gives 0, and so does a second pass.
+    """
+    resources = data.get("Resources") if isinstance(data, dict) else None
+    if not isinstance(resources, list):
+        return 0
+    entries = [entry for entry in resources if isinstance(entry, dict)]
+    with_secret = [entry for entry in entries if _has_secret_result(entry)]
+    if not with_secret:
+        return 0
+    layers: set[str] = set()
+    for entry in with_secret:
+        layers |= _secret_layers(entry)
+    manifests = {
+        _resource_key(entry) for entry in with_secret if _image_metadata(entry) is None
+    }
+
+    removed = 0
+    for entry in with_secret:
+        removed += _drop_created_by(entry.get("Results"))
+        metadata = entry.get("Metadata")
+        for image in metadata if isinstance(metadata, list) else [metadata]:
+            removed += _empty_image_config(image)
+    for entry in entries:
+        image = _image_metadata(entry)
+        diff_ids = image.get("DiffIDs") if image is not None else None
+        if isinstance(diff_ids, list) and any(
+            isinstance(diff_id, str) and diff_id in layers for diff_id in diff_ids
+        ):
+            removed += _empty_image_config(image)
+        if manifests and _resource_key(entry) in manifests:
+            removed += _drop_excerpts(entry)
     return removed
 
 

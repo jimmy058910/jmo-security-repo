@@ -19,7 +19,9 @@ image's language packages under the `Target` `Python`, each with its `PkgPath`.
 
 from __future__ import annotations
 
+import copy
 import json
+import logging
 import re
 from pathlib import Path
 
@@ -27,6 +29,7 @@ import pytest
 
 from scripts.core.adapters.trivy_adapter import TrivyAdapter
 from scripts.core.normalize_and_report import gather_results
+from scripts.core.secret_output_redaction import redact_secret_outputs
 
 IMAGE = "docker.io/library/alpine:3.12.0 (alpine 3.12.0)"
 # Values a cluster's manifests or images hold, which no finding may repeat.
@@ -353,7 +356,9 @@ def test_no_finding_repeats_a_value_from_the_cluster(tmp_path: Path) -> None:
     assert "Match" not in layered["raw"]
 
 
-def test_the_report_leaves_a_cluster_output_as_trivy_wrote_it(tmp_path: Path) -> None:
+def test_a_configmaps_secret_leaves_a_clean_workloads_image_as_trivy_wrote_it(
+    tmp_path: Path,
+) -> None:
     """A ConfigMap's secret beside a clean workload: the workload's image keeps
     its configuration in `trivy.json`."""
     document = {
@@ -1127,10 +1132,13 @@ def test_no_unnamed_field_of_a_cluster_record_reaches_a_finding(
     }
     image = _in_image(_metadata((APP,)), config, _file_secret(), name="web")
     image["Results"][1]["Secrets"] = [secret]
+    document = _pod(image)
+    # Counted in the report as trivy wrote it: the report then takes the two
+    # `CreatedBy` out of `trivy.json`, which is no finding.
+    planted = sorted(set(re.findall(rf"{MARK}-\w+", json.dumps(document))))
 
-    findings, out = _report(tmp_path, _pod(image))
+    findings, _ = _report(tmp_path, document)
 
-    planted = sorted(set(re.findall(rf"{MARK}-\w+", out.read_text(encoding="utf-8"))))
     assert len(planted) == 18
     assert len(findings) == 2
     assert [m for m in planted if m in json.dumps(findings, default=str)] == []
@@ -1241,3 +1249,699 @@ def test_a_cluster_vulnerability_keeps_its_record_but_its_layer(
         assert raw["Layer"] == {"DiffID": "sha256:b1", "Digest": "sha256:a1"}
     else:
         assert "Layer" not in raw
+
+
+# The saved `trivy.json`. Once it has read a cluster's report, the report takes
+# out of it the fields that can repeat a secret trivy found, by three rules that
+# decide per entry: an entry holding a secret loses its layers' build commands
+# (`CreatedBy`) and its image's configuration (`ImageConfig`); an image holding
+# the layer a secret record names loses its configuration; and a secret in an
+# entry that is not an image's takes the manifest excerpts
+# (`CauseMetadata.Code`) of its resource's misconfigurations. Every entry the
+# rules do not reach keeps what trivy wrote.
+
+# The layer a secret was found in, and a base layer images share.
+LAYER_ID = "sha256:5ec7e7"
+BASE_ID = "sha256:ba5e"
+# Where trivy copies a value an image's build wrote: the command that built the
+# secret's layer, the image's history and its environment.
+CREATED_BY_VALUE = "planted-created-by-value-k8s-a1b2"
+HISTORY_VALUE = "planted-history-value-k8s-c3d4"
+IMAGE_ENV_VALUE = "planted-image-env-value-k8s-e5f6"
+BUILD_VALUES = (CREATED_BY_VALUE, HISTORY_VALUE, IMAGE_ENV_VALUE)
+
+
+def _built(
+    name: str,
+    tag: str,
+    diff_ids: tuple[str, ...],
+    *results: dict,
+    namespace: str = "shop",
+    kind: str = "Pod",
+    planted: bool = True,
+) -> dict:
+    """An image of `<namespace>/<kind>/<name>` as trivy lists it: its layers
+    (`DiffIDs`) and its configuration, whose history and environment hold the
+    build's values when `planted`, and other text when not."""
+    resource = _resource(namespace, kind, name, *results)
+    resource["Metadata"] = [
+        {
+            "RepoTags": [tag],
+            "DiffIDs": list(diff_ids),
+            "ImageConfig": {
+                "history": [
+                    {"created_by": f"RUN echo {HISTORY_VALUE if planted else name}"}
+                ],
+                "config": {
+                    "Env": [f"TOKEN={IMAGE_ENV_VALUE}" if planted else "PATH=/bin"],
+                    "Cmd": ["serve"],
+                },
+            },
+        }
+    ]
+    return resource
+
+
+def _layered(target: str = "/etc/app.env") -> dict:
+    """A secret trivy found in a file of an image, with its layer and the
+    command that built that layer, as it was measured for `trivy image`."""
+    layer = {
+        "Digest": "sha256:c1",
+        "DiffID": LAYER_ID,
+        "CreatedBy": f'RUN /bin/sh -c echo "TOKEN={CREATED_BY_VALUE}" > {target}',
+    }
+    return {"Target": target, "Class": "secret", "Secrets": [_secret(2, layer)]}
+
+
+def _entries(out: Path) -> list:
+    return json.loads(out.read_bytes())["Resources"]
+
+
+def _state(out: Path) -> tuple[bytes, int, int]:
+    """The file's bytes, inode and modification time: a rewrite replaces the
+    file, so it changes the inode whatever it writes."""
+    status = out.stat()
+    return out.read_bytes(), status.st_ino, status.st_mtime_ns
+
+
+def test_an_images_secret_leaves_no_build_value_in_the_saved_report(
+    tmp_path: Path,
+) -> None:
+    """An image's secret, with the command that built its layer, in the entry
+    that holds the image's configuration. Through `gather_results`: no value
+    of the build command, the history or `Env` stays in `trivy.json`. The
+    secret record's own `Code` and `Match`, which trivy masks itself, keep what
+    they hold, the rest of the line included."""
+    document = _pod(_built("web", APP, (BASE_ID, LAYER_ID), _layered()))
+    assert [v for v in BUILD_VALUES if v in json.dumps(document)] == list(BUILD_VALUES)
+
+    _, out = _report(tmp_path, document)
+
+    text = out.read_text(encoding="utf-8")
+    assert [v for v in BUILD_VALUES if v in text] == []
+    expected = copy.deepcopy(document["Resources"][0])
+    del expected["Results"][0]["Secrets"][0]["Layer"]["CreatedBy"]
+    expected["Metadata"][0]["ImageConfig"] = {}
+    assert _entries(out) == [expected]
+    assert SAME_LINE_VALUE in text
+    assert NEIGHBOUR_VALUE in text
+
+
+def test_an_images_secret_leaves_every_other_entry_as_trivy_wrote_it(
+    tmp_path: Path,
+) -> None:
+    """Beside the image with the secret: a clean image of the same pod and one
+    of another workload, all on one base layer but neither holding the
+    secret's; the image with the secret has a vulnerable package on the base
+    layer too, which is no secret. Each other entry parses equal to what trivy
+    wrote. The first attempt at this repair emptied every image's
+    configuration once one held a secret."""
+    packages = _packages("Python", PIP)
+    packages["Vulnerabilities"][0]["Layer"] = {"Digest": "sha256:a1", "DiffID": BASE_ID}
+    document = _pod(
+        _built("web", APP, (BASE_ID, LAYER_ID), _layered(), packages),
+        _built(
+            "web",
+            SIDECAR,
+            (BASE_ID, "sha256:51dec4"),
+            _os_packages(f"{SIDECAR} ({OS})"),
+            planted=False,
+        ),
+        _built(
+            "api",
+            "registry.example/api:3",
+            (BASE_ID, "sha256:a91"),
+            _os_packages(f"registry.example/api:3 ({OS})"),
+            kind="Deployment",
+            planted=False,
+        ),
+    )
+
+    _, out = _report(tmp_path, document)
+
+    entries = _entries(out)
+    assert entries[0]["Metadata"][0]["ImageConfig"] == {}
+    assert entries[1:] == document["Resources"][1:]
+
+
+def test_an_images_secret_listed_apart_empties_each_image_holding_its_layer(
+    tmp_path: Path,
+) -> None:
+    """Where `trivy k8s` lists an image's secret, in the image's own entry or
+    in another, was not measured. With the secret in an entry of its own, each
+    image whose `DiffIDs` hold the secret's layer loses its configuration, of
+    the same pod or of another workload: every image built on that layer holds
+    the line that built it. An image that does not hold the layer keeps its
+    own. The entry of the secret is no image's, so it takes the excerpts of
+    its pod's misconfigurations too, though its record names a layer."""
+    document = _pod(
+        _resource("shop", "Pod", "web", _layered()),
+        _built("web", APP, (BASE_ID, LAYER_ID), _os_packages(f"{APP} ({OS})")),
+        _built(
+            "web",
+            SIDECAR,
+            (BASE_ID,),
+            _os_packages(f"{SIDECAR} ({OS})"),
+            planted=False,
+        ),
+        _built("api", "registry.example/api:3", (LAYER_ID,), kind="Deployment"),
+        _built(
+            "api",
+            "registry.example/api-proxy:3",
+            (BASE_ID, "sha256:a91"),
+            kind="Deployment",
+            planted=False,
+        ),
+        _resource(
+            "shop", "Pod", "web", _config("Pod", "web", _misconfig("KSV-0001", 15))
+        ),
+    )
+
+    _, out = _report(tmp_path, document)
+
+    entries = _entries(out)
+    assert "CreatedBy" not in entries[0]["Results"][0]["Secrets"][0]["Layer"]
+    for emptied in (1, 3):
+        expected = copy.deepcopy(document["Resources"][emptied])
+        expected["Metadata"][0]["ImageConfig"] = {}
+        assert entries[emptied] == expected
+    assert [entries[2], entries[4]] == [document["Resources"][i] for i in (2, 4)]
+    text = out.read_text(encoding="utf-8")
+    assert [v for v in (*BUILD_VALUES, ENV_VALUE) if v in text] == []
+
+
+def test_a_manifests_secret_takes_the_excerpts_of_its_own_resource_alone(
+    tmp_path: Path,
+) -> None:
+    """A pod whose manifest holds a secret: trivy masks it in the secret's
+    entry and quotes it in clear in the excerpt of the pod's misconfiguration
+    entry (measured on 0.74.0: 38 copies, all there). The pod's excerpts go,
+    the rest of their `CauseMetadata` stays. The excerpts of a pod of the same
+    name in another namespace, of a ConfigMap of the same namespace and name
+    and of a cluster-wide resource stay, and so does the pod's image. The
+    findings read from the cleaned file are those read from the original."""
+    document = _pod(
+        _resource(
+            "planted",
+            "Pod",
+            "planted-pod",
+            _config(
+                "Pod",
+                "planted-pod",
+                _misconfig("KSV-0001", 15),
+                _misconfig("KSV-0017", 15),
+            ),
+        ),
+        _resource(
+            "planted",
+            "Pod",
+            "planted-pod",
+            _copy("planted", "Pod", "planted-pod", "3464693276", _secret(6)),
+        ),
+        _image("planted", "Pod", "planted-pod"),
+        _resource(
+            "other",
+            "Pod",
+            "planted-pod",
+            _config("Pod", "planted-pod", _misconfig("KSV-0001", 15)),
+        ),
+        _resource(
+            "planted",
+            "ConfigMap",
+            "planted-pod",
+            _config("ConfigMap", "planted-pod", _misconfig("KSV-0109", 3)),
+        ),
+        _resource(
+            "",
+            "ClusterRole",
+            "admin",
+            _config("ClusterRole", "admin", _misconfig("KSV-0056", 42)),
+        ),
+    )
+    original = _findings(_output(tmp_path / "original", document))
+
+    _, out = _report(tmp_path / "report", document)
+
+    entries = _entries(out)
+    expected = copy.deepcopy(document["Resources"][0])
+    for record in expected["Results"][0]["Misconfigurations"]:
+        del record["CauseMetadata"]["Code"]
+    assert entries[0] == expected
+    assert entries[0]["Results"][0]["Misconfigurations"][0]["CauseMetadata"] == {
+        "Provider": "Kubernetes",
+        "Service": "general",
+        "StartLine": 15,
+        "EndLine": 19,
+    }
+    assert entries[1:] == document["Resources"][1:]
+    assert ENV_VALUE not in json.dumps(entries[:3])
+    assert _findings(out) == original
+
+
+@pytest.mark.parametrize(
+    "namespace", [MISSING, "", None], ids=["missing", "empty", "null"]
+)
+def test_a_missing_empty_or_null_namespace_is_one_resource(
+    tmp_path: Path, namespace: object
+) -> None:
+    """A cluster-wide resource has no namespace, and trivy leaves the key out.
+    An entry of it whose namespace is empty or null names the same resource,
+    as a finding's path reads it, so its excerpt goes with the secret's."""
+    secret = _resource(
+        "", "ClusterRole", "admin", _copy("", "ClusterRole", "admin", "17", _secret(4))
+    )
+    config = _resource(
+        "",
+        "ClusterRole",
+        "admin",
+        _config("ClusterRole", "admin", _misconfig("KSV-0056", 42)),
+    )
+    if namespace is not MISSING:
+        config = {"Namespace": namespace} | config
+
+    _, out = _report(tmp_path, _pod(secret, config))
+
+    cause = _entries(out)[1]["Results"][0]["Misconfigurations"][0]["CauseMetadata"]
+    assert "Code" not in cause
+    assert cause["StartLine"] == 42
+
+
+def test_a_manifests_secret_takes_the_excerpts_in_its_resources_images_too(
+    tmp_path: Path,
+) -> None:
+    """The excerpts go in all of the resource's entries, its images' included;
+    the image keeps its configuration, which no secret record ties to it."""
+    dockerfile = {
+        "Target": "Dockerfile",
+        "Class": "config",
+        "Type": "dockerfile",
+        "Misconfigurations": [_ds0013("cd /x && make")],
+    }
+    image = _built("web", APP, (BASE_ID,), dockerfile, planted=False)
+    secret = _resource(
+        "shop", "Pod", "web", _copy("shop", "Pod", "web", "17", _secret(6))
+    )
+
+    _, out = _report(tmp_path, _pod(secret, image))
+
+    expected = copy.deepcopy(image)
+    del expected["Results"][0]["Misconfigurations"][0]["CauseMetadata"]["Code"]
+    assert _entries(out)[1] == expected
+
+
+def test_an_images_secret_takes_no_excerpt(tmp_path: Path) -> None:
+    """The excerpts go for a secret in an entry that is not an image's. With
+    the secret in the pod's image, the excerpt of the pod's manifest stays."""
+    manifest = _resource(
+        "shop", "Pod", "web", _config("Pod", "web", _misconfig("KSV-0001", 15))
+    )
+    document = _pod(manifest, _built("web", APP, (BASE_ID, LAYER_ID), _layered()))
+
+    _, out = _report(tmp_path, document)
+
+    entries = _entries(out)
+    assert entries[0] == manifest
+    assert entries[1]["Metadata"][0]["ImageConfig"] == {}
+
+
+@pytest.mark.parametrize("code", [{}, None], ids=["empty", "null"])
+def test_an_empty_excerpt_stays_and_is_not_counted(
+    tmp_path: Path, code: object
+) -> None:
+    """A pod whose manifest holds a secret, with two misconfigurations: one
+    excerpt holds lines and goes, the other is empty and holds nothing to take.
+    That one stays as trivy wrote it and is not counted."""
+    config = _config(
+        "Pod", "web", _misconfig("KSV-0001", 15), _misconfig("KSV-0017", 15)
+    )
+    config["Misconfigurations"][1]["CauseMetadata"]["Code"] = code
+    document = _pod(
+        _resource("shop", "Pod", "web", _copy("shop", "Pod", "web", "17", _secret(6))),
+        _resource("shop", "Pod", "web", config),
+    )
+    out = _output(tmp_path / "individual-k8s" / "kind-probe_all", document)
+
+    assert redact_secret_outputs([out]) == 1
+
+    records = _entries(out)[1]["Results"][0]["Misconfigurations"]
+    assert "Code" not in records[0]["CauseMetadata"]
+    assert records[1]["CauseMetadata"]["Code"] == code
+
+
+@pytest.mark.parametrize(
+    ("shape", "emptied"),
+    [("one-image", 1), ("two-objects", 2), ("an-object", 1)],
+)
+def test_an_entry_holding_a_secret_empties_each_image_config_in_its_metadata(
+    tmp_path: Path, shape: str, emptied: int
+) -> None:
+    """An entry holding a secret loses the configuration in its `Metadata`, as
+    the list of one image trivy writes, a list of more objects, or one object
+    as `trivy image` writes it at the top; the key stays."""
+    image = {"ImageConfig": {"history": [{"created_by": f"RUN echo {HISTORY_VALUE}"}]}}
+    metadata = {
+        "one-image": [image],
+        "two-objects": [image, copy.deepcopy(image)],
+        "an-object": image,
+    }[shape]
+    entry = _resource(
+        "shop", "Pod", "web", _copy("shop", "Pod", "web", "17", _secret(6))
+    )
+    out = _output(
+        tmp_path / "individual-k8s" / "kind-probe_all",
+        _pod(entry | {"Metadata": metadata}),
+    )
+
+    assert redact_secret_outputs([out]) == emptied
+
+    assert HISTORY_VALUE not in out.read_text(encoding="utf-8")
+    assert '"ImageConfig": {}' in out.read_text(encoding="utf-8")
+
+
+def test_a_report_with_no_secret_is_not_rewritten(tmp_path: Path) -> None:
+    """No secret anywhere, though a secret result with an empty list: the
+    excerpts, the image's configuration and a layer's build command (which a
+    later trivy could write on a vulnerability) stay, and the file is not
+    written again. It is written without the indent a rewrite uses and with a
+    trailing newline, so a rewrite would change its bytes."""
+    packages = _packages("Python", PIP)
+    packages["Vulnerabilities"][0]["Layer"]["CreatedBy"] = f"RUN {CREATED_BY_VALUE}"
+    document = _pod(
+        _resource(
+            "shop", "Pod", "web", _config("Pod", "web", _misconfig("KSV-0001", 15))
+        ),
+        _built("web", APP, (BASE_ID, LAYER_ID), packages),
+        _resource(
+            "shop", "Pod", "web", {"Target": "x.yaml", "Class": "secret", "Secrets": []}
+        ),
+    )
+    folder = tmp_path / "individual-k8s" / "kind-probe_all"
+    folder.mkdir(parents=True)
+    out = folder / "trivy.json"
+    out.write_bytes(json.dumps(document).encode() + b"\n")
+    before = _state(out)
+
+    assert redact_secret_outputs([out]) == 0
+    findings = gather_results(tmp_path)
+
+    assert sorted(f["ruleId"] for f in findings) == ["CVE-2021-3572", "KSV-0001"]
+    assert _state(out) == before
+
+
+def _every_rule() -> dict:
+    """A report that each rule reaches once, five fields in all: the image
+    with the secret (its `CreatedBy` and `ImageConfig`), another workload's
+    image on the secret's layer (its `ImageConfig`), and a pod whose manifest
+    holds a secret (the excerpts of its two misconfigurations)."""
+    return _pod(
+        _built("web", APP, (BASE_ID, LAYER_ID), _layered()),
+        _built(
+            "api",
+            "registry.example/api:3",
+            (LAYER_ID,),
+            _os_packages(f"registry.example/api:3 ({OS})"),
+            namespace="ops",
+            kind="Deployment",
+        ),
+        _resource(
+            "planted",
+            "Pod",
+            "planted-pod",
+            _copy("planted", "Pod", "planted-pod", "3464693276", _secret(6)),
+        ),
+        _resource(
+            "planted",
+            "Pod",
+            "planted-pod",
+            _config(
+                "Pod",
+                "planted-pod",
+                _misconfig("KSV-0001", 15),
+                _misconfig("KSV-0017", 15),
+            ),
+        ),
+    )
+
+
+def test_a_second_pass_over_a_cleaned_report_changes_nothing(tmp_path: Path) -> None:
+    """The first pass takes five fields and changes no finding; the second
+    takes none and does not write the file again."""
+    out = _output(tmp_path / "individual-k8s" / "kind-probe_all", _every_rule())
+    original = _findings(out)
+
+    assert redact_secret_outputs([out]) == 5
+    assert _findings(out) == original
+    first = _state(out)
+
+    assert redact_secret_outputs([out]) == 0
+    assert _state(out) == first
+
+
+def test_an_image_config_alone_in_its_metadata_is_emptied_and_moves_no_finding(
+    tmp_path: Path,
+) -> None:
+    """An image whose `Metadata` holds `ImageConfig` alone, with a secret at a
+    `Target` that is the pod's own name. Were the key removed, the entry would
+    read as the pod's manifest on the next report, and the finding would move
+    from `shop/Pod/web/web` to `shop/Pod/web`, with another id. Through two
+    reports of one folder: the first reads the file as trivy wrote it and
+    cleans it, the second reads the cleaned file."""
+    image = _resource("shop", "Pod", "web", _layered("web"))
+    image["Metadata"] = [
+        {"ImageConfig": {"history": [{"created_by": f"RUN echo {HISTORY_VALUE}"}]}}
+    ]
+
+    first, out = _report(tmp_path, _pod(image))
+    second = gather_results(tmp_path)
+
+    assert [f["location"]["path"] for f in first] == ["shop/Pod/web/web"]
+    assert [(f["location"]["path"], f["id"]) for f in second] == [
+        (f["location"]["path"], f["id"]) for f in first
+    ]
+    assert _entries(out)[0]["Metadata"] == [{"ImageConfig": {}}]
+
+
+# Values of the types trivy does not write where a list, an object or text
+# belongs: each must be passed over, and what can be cleaned beside it cleaned.
+ODD = [None, "text", 7, ["a"], {"a": ["b"]}]
+ODD_IDS = ["null", "text", "number", "list", "object"]
+
+
+def _pair(field: str, odd: object) -> list[dict]:
+    """A pod's manifest secret and its misconfiguration entry, both with
+    `field` of another type: both name one resource, read as text."""
+    secret = _resource(
+        "pair", "Pod", "pair", _copy("pair", "Pod", "pair", "17", _secret(2))
+    )
+    config = _resource(
+        "pair", "Pod", "pair", _config("Pod", "pair", _misconfig("KSV-0001", 15))
+    )
+    return [entry | {field: odd} for entry in (secret, config)]
+
+
+# Where an odd value goes in `_every_rule()`'s report, and how many fields it
+# adds to the five that report gives: a member of each list, then a field.
+ODD_SITES = {
+    "resources-member": lambda r, odd: r["Resources"].insert(0, odd),
+    "results-member": lambda r, odd: r["Resources"][0]["Results"].insert(0, odd),
+    "secrets-member": lambda r, odd: r["Resources"][0]["Results"][0]["Secrets"].insert(
+        0, odd
+    ),
+    "misconfigurations-member": lambda r, odd: r["Resources"][3]["Results"][0][
+        "Misconfigurations"
+    ].insert(0, odd),
+    "metadata-member": lambda r, odd: r["Resources"][0]["Metadata"].insert(0, odd),
+    "diff-ids-member": lambda r, odd: r["Resources"][1]["Metadata"][0][
+        "DiffIDs"
+    ].insert(0, odd),
+    "results": lambda r, odd: r["Resources"].append(
+        _resource("odd", "Pod", "odd") | {"Results": odd}
+    ),
+    "secrets": lambda r, odd: r["Resources"][0]["Results"].append(
+        {"Target": "x", "Class": "secret", "Secrets": odd}
+    ),
+    "misconfigurations": lambda r, odd: r["Resources"][3]["Results"].append(
+        {"Target": "x", "Class": "config", "Misconfigurations": odd}
+    ),
+    "metadata": lambda r, odd: r["Resources"].append(
+        _resource("odd", "Pod", "odd", _copy("odd", "Pod", "odd", "1", _secret(1)))
+        | {"Metadata": odd}
+    ),
+    "layer": lambda r, odd: r["Resources"][0]["Results"][0]["Secrets"].append(
+        _secret(3) | {"Layer": odd}
+    ),
+    "diff-id": lambda r, odd: r["Resources"][0]["Results"][0]["Secrets"].append(
+        _secret(3) | {"Layer": {"DiffID": odd}}
+    ),
+    "diff-ids": lambda r, odd: r["Resources"].append(
+        _built("odd", "registry.example/odd:1", (), planted=False)
+        | {"Metadata": [{"DiffIDs": odd, "ImageConfig": {"config": {}}}]}
+    ),
+    "cause": lambda r, odd: r["Resources"][3]["Results"][0]["Misconfigurations"].append(
+        {"ID": "KSV-0002", "Status": "FAIL", "CauseMetadata": odd}
+    ),
+    "namespace": lambda r, odd: r["Resources"].extend(_pair("Namespace", odd)) or 1,
+    "kind": lambda r, odd: r["Resources"].extend(_pair("Kind", odd)) or 1,
+    "name": lambda r, odd: r["Resources"].extend(_pair("Name", odd)) or 1,
+}
+
+
+@pytest.mark.parametrize("odd", ODD, ids=ODD_IDS)
+@pytest.mark.parametrize("site", sorted(ODD_SITES))
+def test_an_odd_member_raises_nothing_and_what_is_beside_it_is_cleaned(
+    tmp_path: Path, site: str, odd: object
+) -> None:
+    """An exception here would end the report: `gather_results` calls the
+    cleaning without a `try`. A value of another type than trivy writes, as a
+    member of `Resources`, `Results`, `Secrets`, `Misconfigurations`,
+    `Metadata` or `DiffIDs`, or as a `Results`, `Secrets`,
+    `Misconfigurations`, `Metadata`, `Layer`, `Layer.DiffID`, `DiffIDs`,
+    `CauseMetadata`, `Namespace`, `Kind` or `Name`, is passed over, and the
+    five fields beside it still go. A resource named by values of another
+    type is the one a finding's path names, read as text."""
+    report = _every_rule()
+    added = ODD_SITES[site](report, odd) or 0
+    out = _output(tmp_path / "individual-k8s" / "kind-probe_all", report)
+    assert [v for v in (*BUILD_VALUES, ENV_VALUE) if v in json.dumps(report)] == [
+        *BUILD_VALUES,
+        ENV_VALUE,
+    ]
+
+    assert redact_secret_outputs([out]) == 5 + added
+
+    text = out.read_text(encoding="utf-8")
+    assert [v for v in (*BUILD_VALUES, ENV_VALUE) if v in text] == []
+
+
+@pytest.mark.parametrize("odd", ODD, ids=ODD_IDS)
+def test_the_report_runs_over_every_odd_member_at_once(
+    tmp_path: Path, odd: object
+) -> None:
+    """Every odd value of one type in one report, through `gather_results`:
+    the report finishes, the five fields and the excerpts of the resources
+    named by odd values go, and a second pass finds nothing."""
+    report = _every_rule()
+    # Last site first: the fields are added before the members are inserted
+    # at the front of the lists the fields' sites name by position.
+    for place in reversed(list(ODD_SITES.values())):
+        place(report, odd)
+
+    findings, out = _report(tmp_path, report)
+
+    assert isinstance(findings, list)
+    text = out.read_text(encoding="utf-8")
+    assert [v for v in (*BUILD_VALUES, ENV_VALUE) if v in text] == []
+    assert redact_secret_outputs([out]) == 0
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"Resources": None},
+        {"Resources": "text"},
+        {"Resources": 7},
+        {"Resources": {"Kind": "Pod", "Results": [_layered()]}},
+        {"Resources": [["a"], [_layered()]]},
+        [{"Resources": [_built("web", APP, (LAYER_ID,), _layered())]}],
+        "text",
+    ],
+    ids=[
+        "null",
+        "text",
+        "number",
+        "object",
+        "lists",
+        "a-list-at-the-top",
+        "text-at-the-top",
+    ],
+)
+def test_a_report_whose_resources_are_odd_is_left_as_it_is(
+    tmp_path: Path, document: object
+) -> None:
+    """A report whose `Resources` is no list of entries, or that is no object
+    at all, has nothing to clean and is not written again."""
+    folder = tmp_path / "individual-k8s" / "kind-probe_all"
+    folder.mkdir(parents=True)
+    out = folder / "trivy.json"
+    out.write_bytes(json.dumps(document).encode())
+    before = _state(out)
+
+    assert redact_secret_outputs([out]) == 0
+    assert _state(out) == before
+
+
+def _nested(depth: int) -> str:
+    """A JSON array `depth` levels deep, written as text: Python's JSON writer
+    would give up before it."""
+    return "[" * depth + "1" + "]" * depth
+
+
+@pytest.mark.parametrize(
+    ("place", "depth"),
+    [
+        pytest.param("image-results", 500, id="image-results"),
+        pytest.param("cluster-results", 500, id="cluster-results"),
+        pytest.param("clean-entry-beside-a-secret", 1000, id="clean-entry"),
+    ],
+)
+def test_a_report_nested_too_deep_to_clean_is_named_and_left_as_it_is(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, place: str, depth: int
+) -> None:
+    """A report this deep parses, and its cleaning goes deeper than Python
+    allows: under the `Results` of an image output (`trivy image`) or of a
+    cluster's entry holding a secret, or, for an entry the rules never walk
+    beside one that holds a secret, when the cleaned report is written again
+    with an indent. It is named at WARNING and left as trivy wrote it; the
+    report goes on."""
+    secret = json.dumps(_layered())
+    image = json.dumps(_built("web", APP, (BASE_ID, LAYER_ID), _layered()))
+    if place == "image-results":
+        text = (
+            '{"Metadata": {"ImageConfig": {"history": []}}, '
+            f'"Results": [{secret}, {_nested(depth)}]}}'
+        )
+    elif place == "cluster-results":
+        entry = image.replace('"Results": [', f'"Results": [{_nested(depth)}, ', 1)
+        text = f'{{"ClusterName": "kind-probe", "Resources": [{entry}]}}'
+    else:
+        deep = f'{{"Kind": "ConfigMap", "Name": "deep", "Results": {_nested(depth)}}}'
+        text = f'{{"ClusterName": "kind-probe", "Resources": [{image}, {deep}]}}'
+    folder = tmp_path / "individual-k8s" / "kind-probe_all"
+    folder.mkdir(parents=True)
+    out = folder / "trivy.json"
+    out.write_bytes(text.encode())
+    assert json.loads(text)
+    before = _state(out)
+
+    with caplog.at_level(logging.WARNING):
+        assert redact_secret_outputs([out]) == 0
+
+    assert _state(out) == before
+    assert [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and str(out) in r.getMessage()
+    ] == [f"{out} is nested too deeply to clean, so it may still hold secrets"]
+
+
+def test_a_report_with_resources_and_results_is_cleaned_in_both(
+    tmp_path: Path,
+) -> None:
+    """A report with a top-level `Results` and `Resources`: each is cleaned by
+    its own rules: the top-level image's metadata as for `trivy image`, which
+    removes its `ImageConfig`, and each cluster entry as above."""
+    document = _pod(_built("web", APP, (BASE_ID, LAYER_ID), _layered()))
+    document["Metadata"] = {
+        "OS": {"Family": "alpine"},
+        "ImageConfig": {"history": [{"created_by": f"RUN echo {HISTORY_VALUE}"}]},
+    }
+    document["Results"] = [_layered()]
+    out = _output(tmp_path / "individual-k8s" / "kind-probe_all", document)
+
+    assert redact_secret_outputs([out]) == 4
+
+    cleaned = json.loads(out.read_bytes())
+    assert [v for v in BUILD_VALUES if v in json.dumps(cleaned)] == []
+    assert cleaned["Metadata"] == {"OS": {"Family": "alpine"}}
+    assert cleaned["Resources"][0]["Metadata"][0]["ImageConfig"] == {}
+    assert "CreatedBy" not in cleaned["Results"][0]["Secrets"][0]["Layer"]
