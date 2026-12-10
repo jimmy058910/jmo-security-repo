@@ -2,10 +2,14 @@
 
   J16.1050  `--attest`, `--sign`, `--iac` and `--k8s`, which `jmo scan` does not
             have, and every option written as the start of its name (`--results`)
-  J16.1638  the trend guides' commands, and every `docker run` that mounts
-            /root/.jmo, where the image keeps nothing
+  J16.1638  every command of `docs/examples/ci-cd-trends.md`, each command of
+            `wizard-examples.md` with a word that contains "trends", and every
+            `docker run` that mounts /root/.jmo, where the image keeps nothing
   J16.1790  the custom-policy examples
   J16.1795  the history guide's `jmo history` commands
+  J16.1920  the history guide's other commands, such as its `jmo scan` commands
+  J16.1921  the trends guide's commands, and every other `jmo trends` command
+  J16.1922  the `jmo verify` and `jmo attest` commands
   J16.1810  every other documented command
 
 jmo_gate/documented.py says how a command is judged, and jmo_gate/guides.py what
@@ -176,6 +180,27 @@ def findings_in(node: object) -> bool:
     if isinstance(node, list):
         return any(findings_in(value) for value in node)
     return False
+
+
+@pytest.mark.row("J16.1920")
+def test_1920_the_history_guides_other_commands_are_accepted(
+    run: Run, row: RowRecord, folder: Path
+) -> None:
+    judged_for(run, row, folder, "1920")
+
+
+@pytest.mark.row("J16.1921")
+def test_1921_trend_commands_are_accepted(
+    run: Run, row: RowRecord, folder: Path
+) -> None:
+    judged_for(run, row, folder, "1921")
+
+
+@pytest.mark.row("J16.1922")
+def test_1922_verify_and_attest_commands_are_accepted(
+    run: Run, row: RowRecord, folder: Path
+) -> None:
+    judged_for(run, row, folder, "1922")
 
 
 @pytest.mark.row("J16.1810")

@@ -1,5 +1,5 @@
 """What the installed `jmo` makes of the commands in the user guides. The J16 rows
-for #1050, #1638, #1790, #1795 and #1810 share it.
+for #1050, #1638, #1790, #1795, #1920, #1921, #1922 and #1810 share it.
 
 Each documented command is asked of the installed `jmo` with
 jmo_gate/parse_only.py, which runs none of them. Each option that an accepted
@@ -53,6 +53,12 @@ COVERS: tuple[tuple[str, Callable[[Found], bool]], ...] = (
             and bool({"--attest", "--sign", "--iac", "--k8s"} & set(c.argv))
         ),
     ),
+    ("1920", lambda c: c.file == "docs/HISTORY_GUIDE.md"),
+    (
+        "1921",
+        lambda c: c.file == "docs/TRENDS_GUIDE.md" or c.argv[:1] == ("trends",),
+    ),
+    ("1922", lambda c: c.argv[:1] in (("verify",), ("attest",))),
     ("1810", lambda c: True),
 )
 ISSUES = tuple(dict.fromkeys(issue for issue, _ in COVERS))

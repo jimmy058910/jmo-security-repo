@@ -1,0 +1,8 @@
+row = "J16.1920"
+problem = "summaries-added"
+breaks = "A command in docs/HISTORY_GUIDE.md, one of #1920's guides, is rewritten as a syntax summary, which the rows cannot judge. So it is out of reach"
+
+[[change]]
+file = "docs/HISTORY_GUIDE.md"
+find = '''jmo scan --repo ./myapp --results-dir ./results'''
+replace = '''jmo scan [OPTIONS]'''

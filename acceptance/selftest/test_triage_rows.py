@@ -164,6 +164,37 @@ def test_an_abbreviation_or_a_mount_belongs_to_its_issue_wherever_it_is() -> Non
     assert documented.owner(red(history, ("history", "x"), "rejected")) == "1795"
 
 
+def test_a_command_belongs_to_its_issue_by_its_guide_and_first_word() -> None:
+    """#1920, #1921 and #1922 were split from #1810 on 2026-12-09, each by a guide or
+    a first word, never by an option that a fix would take out. Where two could take
+    a command, the order of COVERS decides, and it is pinned here."""
+    history, trends = "docs/HISTORY_GUIDE.md", "docs/TRENDS_GUIDE.md"
+    ci_cd, wizard = "docs/examples/ci-cd-trends.md", "docs/examples/wizard-examples.md"
+    expected = {
+        (history, ("history", "list")): "1795",
+        (history, ("scan", "--repo", ".", "--store-history")): "1920",
+        (history, ("trends", "analyze")): "1920",
+        (history, ("verify", "findings.json")): "1920",
+        (history, ("scan", "--repo", ".", "--attest")): "1050",
+        (trends, ("scan", "--repo", ".", "--attest")): "1050",
+        (trends, ("scan", "--repo", ".", "--store-history")): "1921",
+        (trends, ("verify", "findings.json")): "1921",
+        ("README.md", ("trends", "analyze", "--last", "10")): "1921",
+        (ci_cd, ("trends", "analyze")): "1638",
+        (ci_cd, ("verify", "findings.json")): "1638",
+        (wizard, ("trends", "analyze")): "1638",
+        ("docs/USER_GUIDE.md", ("verify", "findings.json")): "1922",
+        ("docs/FAQ.md", ("attest", "findings.json", "--sign")): "1922",
+        ("docs/SLSA_GUIDE.md", ("scan", "--repo", ".", "--attest")): "1050",
+        ("docs/USER_GUIDE.md", ("scan", "--repo", ".")): "1810",
+    }
+    owners = {
+        (file, argv): documented.issue_of(Found(file, 1, argv))
+        for file, argv in expected
+    }
+    assert owners == expected
+
+
 def judged_with(counts: dict[str, list[int]], not_utf8: list[str] = ()) -> object:
     return documented.Judged(counts=counts, not_utf8=list(not_utf8))
 

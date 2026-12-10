@@ -284,6 +284,27 @@ expected_source = "Issue #1795: every jmo history command in docs/HISTORY_GUIDE.
 issues = [1795]
 
 [[row]]
+id = "J16.1920"
+promise = "The history guide's other jmo commands are accepted"
+where = "local"
+expected_source = "Issue #1920: the commands of docs/HISTORY_GUIDE.md that no other issue covers, which are those that are not jmo history commands, such as its jmo scan commands. The fenced commands of README.md, QUICKSTART.md and docs/, without plans, internal documents and the release guide, are parsed by the installed jmo and never run. A fix changes the guide, or gives the documented behaviour. An option added only so that a command is accepted is no fix: each option must be in its command's --help, and does what the guide says where that can be seen. guides.toml pins which guides must stay in reach"
+issues = [1920]
+
+[[row]]
+id = "J16.1921"
+promise = "The trends guide's commands and the jmo trends commands are accepted"
+where = "local"
+expected_source = "Issue #1921: the commands of docs/TRENDS_GUIDE.md and the jmo trends commands of the other guides, but those that another issue covers, such as the trend commands of #1638. The fenced commands of README.md, QUICKSTART.md and docs/, without plans, internal documents and the release guide, are parsed by the installed jmo and never run. A fix changes the guide, or gives the documented behaviour. An option added only so that a command is accepted is no fix: each option must be in its command's --help, and does what the guide says where that can be seen. guides.toml pins which guides must stay in reach"
+issues = [1921]
+
+[[row]]
+id = "J16.1922"
+promise = "The jmo verify and jmo attest commands are accepted"
+where = "local"
+expected_source = "Issue #1922: the jmo verify and jmo attest commands, but those that another issue covers, such as those of the trend and history guides. The fenced commands of README.md, QUICKSTART.md and docs/, without plans, internal documents and the release guide, are parsed by the installed jmo and never run. A fix changes the guide, or gives the documented behaviour. An option added only so that a command is accepted is no fix: each option must be in its command's --help, and does what the guide says where that can be seen. guides.toml pins which guides must stay in reach"
+issues = [1922]
+
+[[row]]
 id = "J16.1810"
 promise = "Every other jmo command in the user guides is accepted"
 where = "local"

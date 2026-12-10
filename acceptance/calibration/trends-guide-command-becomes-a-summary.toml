@@ -1,0 +1,8 @@
+row = "J16.1921"
+problem = "summaries-added"
+breaks = "A command in docs/TRENDS_GUIDE.md, one of #1921's guides, is rewritten as a syntax summary, which the rows cannot judge. So it is out of reach"
+
+[[change]]
+file = "docs/TRENDS_GUIDE.md"
+find = '''jmo trends compare abc123 def456'''
+replace = '''jmo trends compare [OPTIONS]'''

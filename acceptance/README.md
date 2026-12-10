@@ -186,7 +186,8 @@ order. Where the contract leaves a value open:
   reason that none of those issues describe. An issue that is about one promise is
   a row of its own, such as J12.1772, so fixing one closes no other. The commands
   in the guides are judged once a run, and each of their issues has its row:
-  J16.1050, J16.1638, J16.1790, J16.1795 and J16.1810. J03 and J03.1696 share #1696.
+  J16.1050, J16.1638, J16.1790, J16.1795, J16.1920, J16.1921, J16.1922 and
+  J16.1810. J03 and J03.1696 share #1696.
 - **J18 has no issue**, because it passes. Do not change a row's id when an issue
   is filed: its signature starts with it.
 - [answer_keys.json](answer_keys.json) pins Vibeproof's two projects and zizmor's
@@ -340,7 +341,7 @@ Use it only for commands that start no scanner.
 ./gate-calibrate --repo <clone> --commit <commit> --out <folder> [--runner linux]
 ```
 
-`calibration/` holds 146 deliberately broken versions, with at least one for each
+`calibration/` holds 149 deliberately broken versions, with at least one for each
 row. Each names the text to change in JMo's source, the row that must go
 red, and the problem that row must report. The command commits each one to a
 scratch repository and runs the real `./gate` on it. Some source files have CRLF

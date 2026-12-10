@@ -1,0 +1,8 @@
+row = "J16.1922"
+problem = "summaries-added"
+breaks = "A command in docs/examples/attestation-workflows.md, one of #1922's guides, is rewritten as a syntax summary, which the rows cannot judge. So it is out of reach"
+
+[[change]]
+file = "docs/examples/attestation-workflows.md"
+find = '''jmo attest results/summaries/findings.json --tools trufflehog opengrep trivy --sign'''
+replace = '''jmo attest [OPTIONS]'''

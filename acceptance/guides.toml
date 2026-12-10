@@ -14,7 +14,7 @@ issues = ["1810"]
 commands = 22
 summaries = 0
 red = 0
-issues = ["1810"]
+issues = ["1810", "1921"]
 
 [guide."docs/API_REFERENCE.md"]
 commands = 1
@@ -26,7 +26,7 @@ issues = ["1810"]
 commands = 26
 summaries = 1
 red = 0
-issues = ["1810"]
+issues = ["1810", "1921"]
 
 [guide."docs/DIFF_GUIDE.md"]
 commands = 16
@@ -38,7 +38,7 @@ issues = ["1810"]
 commands = 47
 summaries = 0
 red = 11
-issues = ["1050", "1810"]
+issues = ["1050", "1810", "1921"]
 
 [guide."docs/FAQ.md"]
 commands = 15
@@ -50,13 +50,13 @@ issues = ["1050", "1810"]
 commands = 51
 summaries = 10
 red = 27
-issues = ["1795", "1810"]
+issues = ["1795", "1920"]
 
 [guide."docs/KNOWN_LIMITATIONS.md"]
 commands = 2
 summaries = 0
 red = 0
-issues = ["1810"]
+issues = ["1810", "1922"]
 
 [guide."docs/MANUAL_INSTALLATION.md"]
 commands = 26
@@ -92,7 +92,7 @@ issues = ["1810"]
 commands = 28
 summaries = 0
 red = 1
-issues = ["1810"]
+issues = ["1810", "1921"]
 
 [guide."docs/RESULTS_GUIDE.md"]
 commands = 6
@@ -134,7 +134,7 @@ issues = ["1810"]
 commands = 29
 summaries = 0
 red = 21
-issues = ["1050", "1810"]
+issues = ["1050", "1810", "1922"]
 
 [guide."docs/TELEMETRY.md"]
 commands = 0
@@ -158,7 +158,7 @@ issues = []
 commands = 56
 summaries = 8
 red = 32
-issues = ["1810"]
+issues = ["1921"]
 
 [guide."docs/TROUBLESHOOTING.md"]
 commands = 9
@@ -170,7 +170,7 @@ issues = ["1810"]
 commands = 129
 summaries = 0
 red = 11
-issues = ["1810"]
+issues = ["1810", "1921", "1922"]
 
 [guide."docs/VERSION_MANAGEMENT.md"]
 commands = 17
@@ -200,7 +200,7 @@ issues = []
 commands = 22
 summaries = 0
 red = 22
-issues = ["1050", "1810"]
+issues = ["1050", "1810", "1922"]
 
 [guide."docs/examples/ci-cd-trends.md"]
 commands = 35
@@ -218,7 +218,7 @@ issues = ["1790"]
 commands = 24
 summaries = 0
 red = 6
-issues = ["1810"]
+issues = ["1810", "1921"]
 
 [guide."docs/examples/monorepo-examples.md"]
 commands = 4
