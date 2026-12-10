@@ -1,6 +1,6 @@
 # Trend Analysis Guide
 
-**Analyze security scan trends over time using statistical methods, detect regressions, and track developer remediation efforts.**
+**Analyze security scan trends over time using statistical methods and detect regressions.**
 
 ---
 
@@ -16,7 +16,6 @@
   - [jmo trends compare](#jmo-trends-compare)
   - [jmo trends insights](#jmo-trends-insights)
   - [jmo trends explain](#jmo-trends-explain)
-  - [jmo trends developers](#jmo-trends-developers)
 - [Export Formats](#export-formats)
   - [CSV Export](#csv-export)
   - [Prometheus Export](#prometheus-export)
@@ -48,7 +47,6 @@ The Trend Analysis feature provides powerful tools to understand how your securi
 | **Regression Detection** | Identify new CRITICAL/HIGH findings between scans |
 | **Security Score** | Quantify security posture (0-100 scale) with letter grades (A-F) |
 | **Automated Insights** | AI-powered recommendations based on trend patterns |
-| **Developer Attribution** | Track who fixed what using git blame integration |
 | **Multiple Export Formats** | CSV, Prometheus, Grafana, Dashboard JSON |
 | **Rich Output Formats** | Terminal tables, JSON, interactive HTML reports |
 
@@ -420,55 +418,6 @@ jmo trends explain all
 
 ---
 
-### jmo trends developers
-
-**Track developer remediation efforts using git blame attribution.**
-
-```bash
-jmo trends developers [OPTIONS]
-```
-
-#### Options
-
-| Option | Description |
-|--------|-------------|
-| `--scan-id ID` | Analyze specific scan (default: latest) |
-| `--branch NAME` | Filter by branch |
-| `--format FORMAT` | Output format: `terminal` (default), `json` |
-| `--team-map FILE` | JSON file mapping developers to teams |
-| `--velocity` | Show developer velocity metrics |
-| `--history-db PATH` | Database path (default: `.jmo/history.db`) |
-
-#### Examples
-
-```bash
-# Show developer attribution for latest scan
-jmo trends developers
-
-# Show attribution with team aggregation
-jmo trends developers --team-map teams.json
-
-# Show developer velocity (fixes per week)
-jmo trends developers --velocity
-
-# Analyze specific scan
-jmo trends developers --scan-id abc123
-```
-
-#### Team Mapping File
-
-Create a `teams.json` file:
-
-```json
-{
-  "Frontend Team": ["alice@example.com", "bob@example.com"],
-  "Backend Team": ["charlie@example.com", "dave@example.com"],
-  "DevOps Team": ["eve@example.com"]
-}
-```
-
----
-
 ## Export Formats
 
 Trend analysis supports 4 export formats for integration with external systems.
@@ -759,7 +708,6 @@ See [docker-compose.trends.yml](examples/docker-compose.trends.yml) for complete
 | **CI/CD Cache** | Use GitHub Actions cache or GitLab artifacts to persist history database |
 | **Export Metrics** | Push Prometheus metrics to monitoring systems for alerting |
 | **Regression Gating** | Fail CI if new CRITICAL/HIGH findings detected |
-| **Developer Attribution** | Run in Git repos for automatic git blame tracking |
 
 ---
 
@@ -784,32 +732,11 @@ jmo trends analyze
 - **Explanation:** Mann-Kendall test requires sufficient data points (5-7+ scans) and consistent patterns to detect trends
 - **Fix:** Continue running scans regularly for 2-4 weeks to establish trend patterns
 
-### Issue: Git blame not working in Docker
-
-- **Cause:** Git history not available in container
-- **Fix:** Mount Git directory and ensure `.git` is accessible
-
-```bash
-docker run --rm \
-  -v $PWD:/scan \
-  -v $PWD/.git:/scan/.git:ro \
-  jmo-security:latest \
-  trends developers
-```
-
 ### Issue: Trends show "stable" when findings clearly changed
 
 - **Cause:** Statistical significance threshold (p < 0.05) not met
 - **Explanation:** Changes may be real but not statistically significant due to high variance or small sample size
 - **Fix:** Accumulate more scans (10-15+) or reduce variance by scanning with a consistent tool set
-
-### Issue: Developer attribution showing "unknown"
-
-- **Cause:** Not running in Git repository, or Git history unavailable
-- **Fix:**
-  - Run scans from Git repo root
-  - Ensure `.git` directory exists and is accessible
-  - Check Git configuration: `git config user.name` and `git config user.email`
 
 ---
 

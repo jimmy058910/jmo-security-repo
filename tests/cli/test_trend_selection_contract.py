@@ -17,11 +17,7 @@ Measured on the maintainer's 2214-scan history database before the fix:
   ``LIMIT`` as no limit (#914).
 * ``--format json`` emitted an English sentence on the empty path -- which was
   the default path (#913).
-* ``--branch`` was accepted and discarded by ``show``, ``compare`` and
-  ``developers`` (#912).
-* ``developers`` raised ``KeyError: 'scan_count'`` (#779), and behind it a
-  second ``KeyError: 1`` from indexing dict rows as tuples -- so the command had
-  never once run to completion.
+* ``--branch`` was accepted and discarded by ``show`` and ``compare`` (#912).
 
 `tests/cli/test_trend_commands.py` held 52 tests through all of it. Two
 structural reasons, both avoided here (#916):
@@ -50,7 +46,6 @@ from scripts.cli.jmo import _add_trends_args
 from scripts.cli.trend_commands import (
     _context_window,
     cmd_trends_analyze,
-    cmd_trends_developers,
     cmd_trends_insights,
     cmd_trends_score,
 )
@@ -137,20 +132,6 @@ def _make_db(path: Path, branches: list[str | None], *, spread_days: int = 5) ->
 
 
 @pytest.fixture
-def git_cwd(tmp_path: Path, monkeypatch) -> Path:
-    """Run from inside something `developers` will accept as a repository.
-
-    `cmd_trends_developers` falls back to ``Path.cwd()``; there is no
-    ``--repo`` flag, whatever its docstring used to claim. Setting
-    ``args.repo`` here would fabricate the very surface this file exists to
-    catch, so the real fallback is what gets exercised.
-    """
-    (tmp_path / ".git").mkdir(exist_ok=True)
-    monkeypatch.chdir(tmp_path)
-    return tmp_path
-
-
-@pytest.fixture
 def mixed_db(tmp_path: Path) -> Path:
     """A corpus shaped like production: mostly NULL branch, and no `main`."""
     db = tmp_path / "history.db"
@@ -182,7 +163,6 @@ def test_branch_defaults_to_no_filter_in_the_parser() -> None:
     assert _parse("score").branch is None
     assert _parse("insights").branch is None
     assert _parse("regressions").branch is None
-    assert _parse("developers").branch is None
 
 
 def test_default_invocation_sees_every_branch(mixed_db: Path) -> None:
@@ -309,8 +289,6 @@ def test_list_scans_accepts_no_limit_and_rejects_a_negative_one(
         ("score", "--days", "-1"),
         ("insights", "--last", "-1"),
         ("regressions", "--last", "0"),
-        ("developers", "--last", "0"),
-        ("developers", "--top", "0"),
         ("show", "--context", "-1"),
     ],
 )
@@ -329,6 +307,21 @@ def test_out_of_range_counts_are_rejected_by_the_parser(
     with pytest.raises(SystemExit) as exc:
         _parser().parse_args(argv)
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("extra", [[], ["--top", "10"]])
+def test_developers_is_an_invalid_choice(extra: list[str], capsys) -> None:
+    """`trends developers` is refused by argparse itself, with or without options.
+
+    It ranked people by findings they had not resolved, and was removed for
+    2.0.0: exit 2 and argparse's own invalid-choice error, nothing else.
+    """
+    with pytest.raises(SystemExit) as exc:
+        _parser().parse_args(["trends", "developers", *extra])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "invalid choice" in err
+    assert "'developers'" in err
 
 
 def test_zero_is_rejected_by_the_analyzer_too(mixed_db: Path) -> None:
@@ -419,84 +412,6 @@ def test_show_and_compare_do_not_accept_a_branch_they_would_discard() -> None:
     assert _parse("compare", "scan-0001", "scan-0002").scan_id_2 == "scan-0002"
 
 
-def test_developers_honours_the_branch_it_advertises(
-    mixed_db: Path, git_cwd: Path, capsys
-) -> None:
-    """It called `analyze_trends(last_n=...)` and took the signature default.
-
-    So it filtered on `main` regardless of `--branch`, and could never return
-    data on a database with no `main` scans -- not even with an explicit
-    `--last`. The output must therefore differ between two real branches.
-    """
-    outputs = []
-    for branch in ("dev", "feature/x"):
-        args = _parse("developers", "--branch", branch, "--history-db", str(mixed_db))
-        cmd_trends_developers(args)
-        outputs.append(capsys.readouterr().out)
-
-    assert outputs[0] != outputs[1]
-
-
-def test_developers_survives_the_empty_path(
-    tmp_path: Path, git_cwd: Path, capsys
-) -> None:
-    """The no-data path raised KeyError: 'scan_count' and printed a traceback.
-
-    Every other subcommand checked `status` first; `developers` read the key
-    unguarded, and the empty path was its default invocation.
-    """
-    db = tmp_path / "empty.db"
-    _make_db(db, [])
-    args = _parse("developers", "--history-db", str(db))
-
-    rc = cmd_trends_developers(args)
-
-    captured = capsys.readouterr()
-    assert rc == 0
-    assert "Traceback" not in captured.err
-    assert "scan_count" not in captured.err
-
-
-def test_developers_reads_findings_as_the_mapping_they_are(
-    mixed_db: Path, git_cwd: Path, capsys
-) -> None:
-    """`get_findings_for_scan` returns list[dict]; the code indexed `f[1]`.
-
-    That raised `KeyError: 1` on every real database, three lines below the
-    `KeyError: 'scan_count'` that masked it -- so this command had never run to
-    completion. It needs findings present to reach the failing line at all.
-    """
-    conn = sqlite3.connect(mixed_db)
-    conn.executemany(
-        "INSERT INTO findings (scan_id, fingerprint, severity, tool, rule_id, path,"
-        " start_line, end_line, message, raw_finding) VALUES (?,?,?,?,?,?,?,?,?,?)",
-        [
-            (
-                "scan-0000",
-                "fp-resolved",
-                "HIGH",
-                "semgrep",
-                "r1",
-                "a.py",
-                1,
-                1,
-                "m",
-                "{}",
-            ),
-            ("scan-0019", "fp-kept", "HIGH", "semgrep", "r2", "b.py", 1, 1, "m", "{}"),
-        ],
-    )
-    conn.commit()
-    conn.close()
-
-    args = _parse("developers", "--history-db", str(mixed_db))
-
-    rc = cmd_trends_developers(args)
-
-    assert rc == 0
-    assert "KeyError" not in capsys.readouterr().err
-
-
 def test_show_context_window_surrounds_the_target(mixed_db: Path) -> None:
     """The window is drawn around the target scan, not from a prefix.
 
@@ -559,24 +474,6 @@ def test_show_context_window_respects_an_explicit_branch(mixed_db: Path) -> None
         conn.close()
 
     assert branches == {"dev"}
-
-
-def test_developers_empty_message_names_the_filters(
-    mixed_db: Path, git_cwd: Path, capsys
-) -> None:
-    """The no-data path must say what excluded everything.
-
-    Distinct from the `scan_count < 2` path below it, which reports only a
-    number. Both now return 0, so the exit code alone cannot tell them
-    apart -- the message is what carries the information.
-    """
-    args = _parse("developers", "--branch", "nope", "--history-db", str(mixed_db))
-
-    rc = cmd_trends_developers(args)
-
-    out = capsys.readouterr().out
-    assert rc == 0
-    assert "nope" in out
 
 
 # ---------------------------------------------------------------------------

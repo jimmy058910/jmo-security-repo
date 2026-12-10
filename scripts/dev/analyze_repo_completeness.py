@@ -301,7 +301,6 @@ class RepositoryAnalyzer:
                 "compare",
                 "insights",
                 "explain",
-                "developers",
             ],
             "diff": [],  # Positional args, not subcommands
         }

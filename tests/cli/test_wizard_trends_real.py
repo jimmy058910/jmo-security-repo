@@ -3,7 +3,7 @@
 Each test stores two scans with the product's own `store_scan`, the first without a
 branch, and runs the wizard's trend code on them with nothing of the product
 mocked: the trend commands, the analyzer and the formatters are the real ones.
-Only `input` (so nothing waits), `subprocess.run` (git blame) and, where
+Only `input` (so nothing waits) and, where
 `run_wizard` is driven, the scan and the tool pre-flight are stood in for.
 
 The older tests in `test_wizard_trends.py` and `tests/unit/test_wizard_trend_flow.py`
@@ -24,7 +24,6 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -73,9 +72,8 @@ def _store(results_dir: Path, findings: list[dict], db: Path, branch: str | None
 def history(tmp_path, monkeypatch):
     """Two stored scans in `<work>/.jmo/history.db`, the wizard's default place.
 
-    The working folder holds an empty `.git`, which is all "Top remediators" asks
-    of the folder the wizard was started in. The second scan has two findings
-    fewer than the first, so there is something resolved to attribute.
+    The working folder holds an empty `.git`. The second scan has two findings
+    fewer than the first, so there is something resolved to report.
     """
     work = tmp_path / "work"
     (work / ".git").mkdir(parents=True)
@@ -88,19 +86,6 @@ def history(tmp_path, monkeypatch):
     no_branch = _store(tmp_path / "scan1", findings, db, branch=None)
     on_main = _store(tmp_path / "scan2", findings[1:4], db, branch="main")
     return SimpleNamespace(db=db, work=work, no_branch=no_branch, on_main=on_main)
-
-
-@pytest.fixture
-def git_blame():
-    """`git blame` answers for every line, through a mocked subprocess.run."""
-    blame = subprocess.CompletedProcess(
-        args=["git", "blame"],
-        returncode=0,
-        stdout="author Alice\nauthor-mail <alice@example.com>\n",
-        stderr="",
-    )
-    with mock.patch("subprocess.run", return_value=blame) as run:
-        yield run
 
 
 def _wizard_stand_ins():
@@ -124,7 +109,7 @@ def _assert_no_failure(text: str) -> None:
 
 
 # ============================================================================
-# The four commands of the menu, run for real
+# The three commands of the menu, run for real
 # ============================================================================
 
 
@@ -147,15 +132,31 @@ def test_trend_command_prints_its_analysis(history, capsys, command, heading):
     pressed.assert_called_once()
 
 
-def test_top_remediators_runs_inside_a_repository(history, git_blame, capsys):
+def test_the_runner_has_no_developers_command(history, monkeypatch, capsys):
+    """Asked for `developers`, the runner says it does not know it, and runs nothing.
+
+    "Top remediators" ran `jmo trends developers`, which ranked people by findings
+    they had not resolved; both were removed for 2.0.0.
+    """
+    ran: list[str] = []
+
+    def spy(name):
+        def command(args):
+            ran.append(name)
+            return 0
+
+        return command
+
+    for name in dir(trend_commands):
+        if name.startswith("cmd_trends_"):
+            monkeypatch.setattr(trend_commands, name, spy(name))
+
     with mock.patch("builtins.input", return_value=""):
-        _run_trend_command_interactive(history.db, "developers", last_n=30)
+        _run_trend_command_interactive(history.db, "developers")
 
     out = capsys.readouterr()
-    assert "Developer Attribution Analysis" in out.out
-    assert "Alice" in out.out
-    _assert_no_failure(out.out + out.err)
-    assert git_blame.called
+    assert "Unknown command: developers" in out.out
+    assert ran == []
 
 
 # ============================================================================
@@ -315,9 +316,7 @@ def _answers(menu_size: int, entry: int):
     return answer
 
 
-def test_every_menu_entry_runs_and_the_menu_has_no_gap(
-    history, git_blame, tmp_path, capsys
-):
+def test_every_menu_entry_runs_and_the_menu_has_no_gap(history, tmp_path, capsys):
     _print_menu(history.db)
     menu_text = capsys.readouterr().out
     menu_lines = re.findall(r"^\s*\[(\d+)\] (.+)$", menu_text, re.MULTILINE)
@@ -327,6 +326,11 @@ def test_every_menu_entry_runs_and_the_menu_has_no_gap(
     )
 
     assert "velocity" not in menu_text.lower()
+    # Top remediators ranked people by findings they had not resolved, and went
+    # with `jmo trends developers` for 2.0.0.
+    assert len(entries) == 7, menu_text
+    assert "remediator" not in menu_text.lower()
+    assert "developer" not in menu_text.lower()
     numbers = [number for number, _ in entries]
     assert numbers == list(range(1, len(entries) + 1)), menu_text
     assert "Back" in entries[-1][1]
@@ -359,3 +363,4 @@ def test_offer_after_a_scan_names_no_velocity(history, capsys):
     out = capsys.readouterr().out
     assert "Trend Analysis Available" in out
     assert "velocity" not in out.lower()
+    assert "remediator" not in out.lower()

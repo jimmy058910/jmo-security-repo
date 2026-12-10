@@ -2147,14 +2147,13 @@ jmo history query "SELECT scan_id, rule_id, path, start_line FROM findings WHERE
 
 ## Trend Analysis
 
-Analyze security scan trends over time using statistical methods, detect regressions, and track developer remediation efforts.
+Analyze security scan trends over time using statistical methods and detect regressions.
 
 **Key Features:**
 
 - **Statistical Trend Detection** - Mann-Kendall test (p < 0.05) for significant trends
 - **Regression Detection** - Identify new CRITICAL/HIGH findings between scans
 - **Security Score** - Quantify security posture (0-100 scale) with letter grades (A-F)
-- **Developer Attribution** - Track who fixed what using git blame integration
 
 **Quick Start:**
 
@@ -2180,7 +2179,6 @@ jmo trends analyze --format json --output trends.json
 | `jmo trends compare` | Compare two specific scans |
 | `jmo trends insights` | Get automated insights |
 | `jmo trends explain` | Explain terminology (Mann-Kendall, etc.) |
-| `jmo trends developers` | Developer attribution analysis |
 
 **Complete Guide:** [TRENDS_GUIDE.md](TRENDS_GUIDE.md)
 
