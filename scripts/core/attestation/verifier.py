@@ -18,7 +18,12 @@ from .constants import (
     REKOR_URL,
     VERIFICATION_TIMEOUT,
 )
-from .signer import SigstoreSigner, require_sigstore, sigstore_command
+from .signer import (
+    SigstoreSigner,
+    rekor_log_entry_url,
+    require_sigstore,
+    sigstore_command,
+)
 from .tamper_detector import TamperDetector, TamperIndicator
 
 logger = logging.getLogger(__name__)
@@ -362,7 +367,7 @@ class AttestationVerifier:
         log_index = entries[0].get("logIndex")
         if log_index is None:
             return None
-        return f"{rekor_url}/api/v1/log/entries/{log_index}"
+        return rekor_log_entry_url(rekor_url, log_index)
 
     def _verify_signature(
         self,

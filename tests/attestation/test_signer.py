@@ -117,7 +117,8 @@ class TestSignMethod:
         assert result["certificate_path"] is not None
         assert result["bundle_path"] is not None
         assert (
-            result["rekor_entry"] == f"{REKOR_URL_PRODUCTION}/api/v1/log/entries/12345"
+            result["rekor_entry"]
+            == f"{REKOR_URL_PRODUCTION}/api/v1/log/entries?logIndex=12345"
         )
 
         # Verify sigstore command was called
@@ -160,7 +161,10 @@ class TestSignMethod:
         # Verify staging flag was used
         cmd = mock_run.call_args[0][0]
         assert "--staging" in cmd
-        assert result["rekor_entry"] == f"{REKOR_URL_STAGING}/api/v1/log/entries/99"
+        assert (
+            result["rekor_entry"]
+            == f"{REKOR_URL_STAGING}/api/v1/log/entries?logIndex=99"
+        )
 
     @patch("subprocess.run")
     def test_sign_file_not_found(self, mock_run, tmp_path):

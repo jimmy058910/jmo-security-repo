@@ -342,3 +342,29 @@ class TestSigningAgain:
         )
         assert result.returncode == 0, result.stderr
         assert "--overwrite" in result.stdout
+
+
+class TestRekorLink:
+    """The Rekor link names the entry by its log index."""
+
+    @pytest.mark.parametrize("fixture", BUNDLES)
+    def test_signing_reports_the_entry_by_its_log_index(self, fixture, tmp_path):
+        """The link signing reports asks Rekor for the bundle's log index."""
+        attestation = write_attestation(tmp_path)
+        with patch("subprocess.run", sigstore_sign_writes(BUNDLE_BYTES[fixture])):
+            result = signer_module.SigstoreSigner().sign(str(attestation))
+
+        log_index = json.loads(BUNDLE_BYTES[fixture])["verificationMaterial"][
+            "tlogEntries"
+        ][0]["logIndex"]
+        assert result["rekor_entry"] == (
+            "https://rekor.sigstore.dev/api/v1/log/entries?logIndex=" + log_index
+        )
+
+    def test_verifier_looks_up_the_same_link(self, tmp_path):
+        """The verifier looks up the same link for a bundle."""
+        bundle = tmp_path / "findings.json.att.json.sigstore.json"
+        bundle.write_bytes(BUNDLE_BYTES[V03])
+        assert verifier_module.AttestationVerifier._rekor_entry_url(str(bundle)) == (
+            "https://rekor.sigstore.dev/api/v1/log/entries?logIndex=123456789"
+        )
