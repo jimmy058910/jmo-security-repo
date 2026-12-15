@@ -915,8 +915,11 @@ Options:
                keep the security tools there (bin/, tools/, yara-rules/,
                osv-db/, zap-home/), and leave every other entry, such as
                your policies/ and adapters/, in place and name it
-  --all        Remove the whole ~/.jmo folder, the tools in it and your
-               policies/ and adapters/ included
+  --all        Remove the whole ~/.jmo folder, including JMo-managed tools,
+               isolated virtual environments under ~/.jmo/tools/, and your
+               policies/ and adapters/. Pip-installed tool packages in your
+               Python environment are left in place for manual removal
+               (pip uninstall <package>).
 
 Both modes remove the jmo-security package where pip shows it.
 
@@ -931,7 +934,14 @@ Examples:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     uninstall_parser.add_argument(
-        "--all", "-a", action="store_true", help="Also uninstall all security tools"
+        "--all",
+        "-a",
+        action="store_true",
+        help=(
+            "Remove the whole ~/.jmo folder (including JMo-managed tools and "
+            "isolated venvs; pip-installed tools in your Python environment "
+            "require manual removal)"
+        ),
     )
     uninstall_parser.add_argument(
         "--dry-run",

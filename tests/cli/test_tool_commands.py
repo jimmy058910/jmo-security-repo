@@ -1240,28 +1240,29 @@ class TestGetInstalledTools:
 class TestUninstallTools:
     """Tests for _uninstall_tools function."""
 
-    def test_uninstall_pip_tools(self):
-        """Test uninstalling pip tools."""
+    def test_uninstall_pip_tools(self, tmp_path, monkeypatch, capsys):
+        """Pip-installed tools are reported for manual removal without spawning pip."""
         from scripts.cli.tool_commands import _uninstall_tools
 
-        mock_tool = MagicMock()
-        mock_tool.pypi_package = "checkov"
-
-        mock_registry = MagicMock()
-        mock_registry.get_tool.return_value = mock_tool
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
 
         with (
-            patch("scripts.cli.tool_commands.ToolRegistry", return_value=mock_registry),
+            patch("scripts.core.tool_registry.ToolRegistry") as mock_core_registry_cls,
+            patch("scripts.cli.tool_commands.ToolRegistry") as mock_registry_cls,
             patch("subprocess.run") as mock_run,
         ):
-            mock_run.return_value = MagicMock(returncode=0)
-            # Mock shutil.rmtree to avoid Windows file locking on ~/.jmo/bin/
-            with patch("shutil.rmtree"), patch("builtins.print"):
-                errors = []
-                _uninstall_tools([("checkov", "pip")], errors)
+            errors = []
+            _uninstall_tools([("checkov", "pip")], errors)
 
-        assert len(errors) == 0
-        mock_run.assert_called()
+        assert errors == []
+        mock_core_registry_cls.assert_not_called()
+        mock_registry_cls.assert_not_called()
+        mock_run.assert_not_called()
+        out = capsys.readouterr().out
+        assert "manual removal" in out.lower()
+        assert "pip uninstall <package>" in out
+        assert "~/.jmo/tools/" in out
+        assert "pip uninstall checkov" not in out
 
     def test_uninstall_binary_tools_removes_the_bin_directory(
         self, tmp_path, monkeypatch
@@ -1278,13 +1279,10 @@ class TestUninstallTools:
         sentinel file into `~/.jmo/bin` and running this test alone: it passed,
         and the directory was gone.
 
-        Its sibling `test_uninstall_pip_tools` patches `shutil.rmtree` with the
-        comment "to avoid Windows file locking on ~/.jmo/bin/" - so the hazard
-        was known, fixed in one test, and missed in the adjacent one.
-
-        Redirecting home is preferred over patching `shutil.rmtree`: the real
-        deletion still runs and is asserted, just against a temporary tree, so
-        the test exercises the code path instead of stubbing it out.
+        Both this test and its sibling `test_uninstall_pip_tools` redirect
+        `Path.home()` rather than patching `shutil.rmtree`: the real code path
+        still runs against a temporary tree instead of touching the real home
+        directory or stubbing deletion out.
         """
         from scripts.cli.tool_commands import _uninstall_tools
 
@@ -3383,10 +3381,10 @@ class TestUninstallKeepsTheTools:
 
         real_remove_tree = tool_commands.remove_tree
 
-        def in_use(path):
+        def in_use(path, *args, **kwargs):
             if Path(path).name == "cache":
                 raise PermissionError(13, "in use", str(path))
-            return real_remove_tree(path)
+            return real_remove_tree(path, *args, **kwargs)
 
         monkeypatch.setattr(tool_commands, "remove_tree", in_use)
         self._everything()
@@ -3780,51 +3778,59 @@ class TestUninstallToolsExecution:
         monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
 
     def test_uninstall_tools_pip_partial_failure(self, capsys):
-        """Test _uninstall_tools pip uninstall with partial failure."""
+        """Pip-installed tools leave errors empty and report manual removal."""
         from scripts.cli.tool_commands import _uninstall_tools
-
-        mock_tool_info = MagicMock()
-        mock_tool_info.pypi_package = "checkov"
-
-        mock_result = MagicMock()
-        mock_result.returncode = 1
-        mock_result.stderr = "Some packages failed"
 
         errors = []
 
-        with patch("scripts.cli.tool_commands.ToolRegistry") as mock_registry_cls:
-            mock_registry = MagicMock()
-            mock_registry.get_tool.return_value = mock_tool_info
-            mock_registry_cls.return_value = mock_registry
+        with (
+            patch("scripts.core.tool_registry.ToolRegistry") as mock_core_registry_cls,
+            patch("scripts.cli.tool_commands.ToolRegistry") as mock_registry_cls,
+            patch("subprocess.run") as mock_run,
+        ):
+            _uninstall_tools([("checkov", "pip")], errors)
 
-            with patch("subprocess.run", return_value=mock_result):
-                _uninstall_tools([("checkov", "pip")], errors)
-
-        # Partial failure should show warning but not add to errors
+        assert errors == []
+        mock_core_registry_cls.assert_not_called()
+        mock_registry_cls.assert_not_called()
+        mock_run.assert_not_called()
         captured = capsys.readouterr()
-        assert "partial" in captured.out.lower()
+        assert "manual removal" in captured.out.lower()
+        assert "pip uninstall <package>" in captured.out
+        assert "~/.jmo/tools/" in captured.out
+        assert "pip uninstall checkov" not in captured.out
 
     def test_uninstall_tools_pip_exception(self, capsys):
-        """Test _uninstall_tools pip uninstall with exception."""
+        """Pip tool reporting does not instantiate ToolRegistry or spawn subprocesses."""
         from scripts.cli.tool_commands import _uninstall_tools
-
-        mock_tool_info = MagicMock()
-        mock_tool_info.pypi_package = "checkov"
 
         errors = []
 
-        with patch("scripts.cli.tool_commands.ToolRegistry") as mock_registry_cls:
-            mock_registry = MagicMock()
-            mock_registry.get_tool.return_value = mock_tool_info
-            mock_registry_cls.return_value = mock_registry
+        with (
+            patch(
+                "scripts.core.tool_registry.ToolRegistry",
+                side_effect=FileNotFoundError("versions.yaml not found"),
+            ) as mock_core_registry_cls,
+            patch(
+                "scripts.cli.tool_commands.ToolRegistry",
+                side_effect=FileNotFoundError("versions.yaml not found"),
+            ) as mock_registry_cls,
+            patch(
+                "subprocess.run",
+                side_effect=AssertionError("subprocess.run should not be called"),
+            ) as mock_run,
+        ):
+            _uninstall_tools([("checkov", "pip")], errors)
 
-            with patch("subprocess.run", side_effect=Exception("Network error")):
-                # Mock shutil.rmtree to avoid Windows file locking on ~/.jmo/bin/
-                with patch("shutil.rmtree"):
-                    _uninstall_tools([("checkov", "pip")], errors)
-
-        assert len(errors) == 1
-        assert "pip uninstall" in errors[0]
+        assert errors == []
+        mock_core_registry_cls.assert_not_called()
+        mock_registry_cls.assert_not_called()
+        mock_run.assert_not_called()
+        captured = capsys.readouterr()
+        assert "manual removal" in captured.out.lower()
+        assert "pip uninstall <package>" in captured.out
+        assert "~/.jmo/tools/" in captured.out
+        assert "pip uninstall checkov" not in captured.out
 
     def test_uninstall_tools_binary_removal(self, capsys, tmp_path):
         """Test _uninstall_tools binary removal."""

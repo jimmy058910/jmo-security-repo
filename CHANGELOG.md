@@ -713,6 +713,17 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo tools uninstall`, `ToolRegistry`, and `remove_tree` fixes.**
+  `jmo tools uninstall` now finishes `~/.jmo` cleanup and tool uninstall steps
+  before uninstalling the `jmo-security` pip package, leaves pip-installed
+  tool packages in the Python environment for manual removal while
+  `--all` removes `~/.jmo` (including isolated virtual environments under
+  `~/.jmo/tools/`), and updates `--all` help and documentation accordingly.
+  `ToolRegistry._find_versions_yaml` now checks only packaged and repository
+  `versions.yaml` files via `is_file()` without falling back to the current
+  working directory. `remove_tree` now accepts `raise_on_error=True`, avoids
+  retrying non-retryable or non-empty directory errors, and restores original
+  file or directory permissions when a retry fails.
 - **History database files, SQLite sidecars, and repair backups enforce `0o600`
   permissions on POSIX systems.** History database initialization, writable
   connections, SQLite sidecar files (`-wal`, `-shm`, `-journal`), and

@@ -492,7 +492,7 @@ See [Exit Codes](#exit-codes).
 
 | Flag | Description |
 |------|-------------|
-| `--all`, `-a` | Also uninstall all security tools |
+| `--all`, `-a` | Remove the whole `~/.jmo` folder (including JMo-managed tools and isolated venvs; pip-installed tools in your Python environment require manual removal) |
 | `--dry-run` | Show what would be removed without removing |
 | `--yes`, `-y` | Skip confirmation prompt |
 

@@ -311,16 +311,6 @@ def test_tool_commands_and_jmo_pip_subprocess_contracts(
     )
 
     calls.clear()
-    errors: list[str] = []
-    tool_commands._uninstall_tools([("checkov", "pip")], errors)
-    assert errors == [] and len(calls) == 1
-    _assert_safe_call(
-        calls[0][0],
-        calls[0][1],
-        [sys.executable, "-P", "-m", "pip", "uninstall", "-y", "checkov"],
-    )
-
-    calls.clear()
     monkeypatch.setattr(jmo, "stream_is_tty", lambda _stream: True)
     monkeypatch.delenv("JMO_NON_INTERACTIVE", raising=False)
     monkeypatch.delenv("CI", raising=False)

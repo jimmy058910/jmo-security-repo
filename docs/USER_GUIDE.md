@@ -349,12 +349,13 @@ jmo tools uninstall --yes
 
 Without `--all`, the command removes `config.yml`, `schedules.json`, `cache/` and `tmp/` from `~/.jmo`, keeps the security tools there (`bin/`, `tools/`, `yara-rules/`, `osv-db/`, `zap-home/`), and leaves every other entry, such as your `policies/` and `adapters/`, in place and names it. When nothing is left, `~/.jmo` itself goes, unless it is a link.
 
-**What gets removed with `--all`:** the whole `~/.jmo/` directory, the tools in it and your `policies/` and `adapters/` included.
+**What gets removed with `--all`:** the whole `~/.jmo/` directory — including JMo-managed tool binaries, isolated virtual environments under `~/.jmo/tools/`, and your `policies/` and `adapters/` — followed by the `jmo-security` package where pip shows it.
 
-Both modes remove the `jmo-security` package where pip shows it. A scan writes its history to `.jmo/history.db` in the folder it ran in; a `history.db` in `~/.jmo` is left in place without `--all` and removed with it.
+Both modes remove the `jmo-security` package where pip shows it as the final step, after `~/.jmo` cleanup completes. A scan writes its history to `.jmo/history.db` in the folder it ran in; a `history.db` in `~/.jmo` is left in place without `--all` and removed with it.
 
 **What requires manual removal:**
 
+- Pip-installed tool packages in your Python environment (run `pip uninstall <package>`)
 - Homebrew-installed tools (run `brew uninstall <tool>`)
 - System packages installed via apt
 

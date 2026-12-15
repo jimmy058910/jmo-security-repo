@@ -180,11 +180,10 @@ class ToolRegistry:
             # pins in as package data (#1511).
             script_dir / "versions.yaml",
             repo_root / "versions.yaml",
-            Path.cwd() / "versions.yaml",
         ]
 
         for path in candidates:
-            if path.exists():
+            if path.is_file():
                 return path
 
         raise FileNotFoundError(
