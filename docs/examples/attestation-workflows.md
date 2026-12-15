@@ -115,12 +115,14 @@ jobs:
           jmo attest results/summaries/findings.json --sign
 
       - name: Verify attestations
+        env:
+          CERT_IDENTITY: https://github.com/${{ github.workflow_ref }}
         run: |
           jmo verify \
             results/summaries/findings.json \
-            results/summaries/findings.json.att.json \
-            --signature results/summaries/findings.json.att.sigstore.json \
-            --check-rekor
+            --cert-identity "$CERT_IDENTITY" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \
+            --rekor-check
 
       - name: Store attestations long-term
         uses: actions/upload-artifact@v4
@@ -198,13 +200,15 @@ jobs:
 
       - name: Verify attestation
         id: verify
+        env:
+          CERT_IDENTITY: https://github.com/${{ github.workflow_ref }}
         run: |
+          set -o pipefail
           jmo verify \
             results/summaries/findings.json \
-            results/summaries/findings.json.att.json \
-            --signature results/summaries/findings.json.att.sigstore.json \
-            --check-rekor \
-            --enable-tamper-detection | tee verification-result.txt
+            --cert-identity "$CERT_IDENTITY" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \
+            --rekor-check 2>&1 | tee verification-result.txt
 
       - name: Post verification status to PR
         uses: actions/github-script@v7
@@ -213,6 +217,10 @@ jobs:
           script: |
             const fs = require('fs');
             const verification = fs.readFileSync('verification-result.txt', 'utf8');
+            const bundle = JSON.parse(
+              fs.readFileSync('results/summaries/findings.json.att.json.sigstore.json', 'utf8')
+            );
+            const logIndex = bundle.verificationMaterial.tlogEntries[0].logIndex;
 
             const body = `## 🔒 Security Scan Attestation
 
@@ -222,7 +230,7 @@ jobs:
             ${verification}
             \`\`\`
 
-            **Rekor Entry:** https://rekor.sigstore.dev/api/v1/log/entries/...
+            **Rekor Entry:** https://rekor.sigstore.dev/api/v1/log/entries?logIndex=${logIndex}
             **Builder:** \`https://github.com/${{ github.repository }}\`
             **Commit:** \`${{ github.event.pull_request.head.sha }}\`
 
@@ -297,19 +305,16 @@ attestation-verify:
   dependencies:
     - security-scan
   before_script:
-    - pip install jmo-security
+    - pip install "jmo-security[attestation]"
   script:
+    # GitLab OIDC signing/verification was not tested live; replace --cert-identity
+    # with the ci_config_ref_uri claim from your GitLab OIDC token.
     - |
       jmo verify \
         results/summaries/findings.json \
-        results/summaries/findings.json.att.json \
-        --signature results/summaries/findings.json.att.sigstore.json \
-        --check-rekor \
-        --enable-tamper-detection
-  artifacts:
-    reports:
-      # Store verification result
-      junit: verification-report.xml
+        --cert-identity "https://gitlab.com/ORG/REPO//.gitlab-ci.yml@refs/heads/main" \
+        --cert-oidc-issuer https://gitlab.com \
+        --rekor-check
   only:
     - main
 
@@ -352,9 +357,7 @@ echo "Attestation generated: results/summaries/findings.json.att.json"
 docker run --rm \
   -v $PWD/results:/results \
   jmo-security:latest \
-  verify \
-    /results/summaries/findings.json \
-    /results/summaries/findings.json.att.json
+  verify /results/summaries/findings.json
 ```
 
 ### Docker in CI (No Signing)
@@ -404,7 +407,9 @@ docker compose -f docker-compose.security.yml run --rm jmo-scan && \
 
 ## Multi-Stage Pipelines
 
-### Nightly Scan with Historical Comparison
+### Nightly Scan with Attestation Archive
+
+The `jmo verify` CLI verifies the current attestation (digest, signature, Rekor entry, and built-in timestamp/pattern checks). For cross-run builder-consistency or tool-rollback comparison against archived attestations, call `AttestationVerifier().verify(..., historical_attestations=[...])` via the Python API.
 
 ```yaml
 # .github/workflows/nightly-scan.yml
@@ -431,42 +436,36 @@ jobs:
           pip install --user "jmo-security[attestation]"
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
-      - name: Download previous attestations
-        uses: actions/download-artifact@v4
-        with:
-          name: historical-attestations
-          path: previous-attestations/
-        continue-on-error: true  # First run may not have history
-
       - name: Run scan
         run: |
           [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
           jmo scan --repo .
           jmo attest results/summaries/findings.json --sign
 
-      - name: Verify with historical comparison
+      - name: Verify attestation
+        env:
+          CERT_IDENTITY: https://github.com/${{ github.workflow_ref }}
         run: |
           jmo verify \
             results/summaries/findings.json \
-            results/summaries/findings.json.att.json \
-            --signature results/summaries/findings.json.att.sigstore.json \
-            --historical-attestations previous-attestations/ \
-            --enable-tamper-detection
+            --cert-identity "$CERT_IDENTITY" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \
+            --rekor-check
 
-      - name: Store attestation history
+      - name: Archive attestation
         run: |
           mkdir -p attestation-history
           cp results/summaries/findings.json.att.json \
              attestation-history/$(date +%Y-%m-%d).att.json
 
-      - name: Upload historical attestations
+      - name: Upload archived attestations
         uses: actions/upload-artifact@v4
         with:
-          name: historical-attestations
+          name: attestation-history
           path: attestation-history/
           retention-days: 365
 
-      - name: Send notification on tamper detection
+      - name: Send notification on verification failure
         if: failure()
         uses: actions/github-script@v7
         with:
@@ -474,15 +473,15 @@ jobs:
             github.rest.issues.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              title: '🚨 CRITICAL: Tamper detected in security scan',
-              body: 'Historical attestation verification failed. Review logs immediately.',
+              title: '🚨 CRITICAL: Security scan attestation verification failed',
+              body: 'Nightly scan attestation verification failed. Review workflow logs immediately.',
               labels: ['security', 'critical']
             })
 ```
 
 ### Release Pipeline with Attestation
 
-```yaml
+````yaml
 # .github/workflows/release.yml
 name: Release with Attestation
 
@@ -518,13 +517,14 @@ jobs:
           jmo attest results/summaries/findings.json --sign
 
       - name: Verify attestation
+        env:
+          CERT_IDENTITY: https://github.com/${{ github.workflow_ref }}
         run: |
           jmo verify \
             results/summaries/findings.json \
-            results/summaries/findings.json.att.json \
-            --signature results/summaries/findings.json.att.sigstore.json \
-            --check-rekor \
-            --enable-tamper-detection
+            --cert-identity "$CERT_IDENTITY" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \
+            --rekor-check
 
       - name: Create release with attestation
         uses: softprops/action-gh-release@v2
@@ -540,16 +540,17 @@ jobs:
 
             - **Provenance:** [findings.json.att.json](./findings.json.att.json)
             - **Signature Bundle:** [findings.json.att.json.sigstore.json](./findings.json.att.json.sigstore.json)
-            - **Rekor Entry:** https://rekor.sigstore.dev/api/v1/log/entries/...
+            - **Rekor Entry:** https://rekor.sigstore.dev/api/v1/log/entries?logIndex=<log_index>
 
             Verify with:
             ```bash
-            jmo verify findings.json findings.json.att.json \
-              --signature findings.json.att.sigstore.json \
-              --check-rekor
+            jmo verify findings.json \
+              --cert-identity "https://github.com/OWNER/REPO/.github/workflows/release.yml@refs/tags/v1.0.0" \
+              --cert-oidc-issuer https://token.actions.githubusercontent.com \
+              --rekor-check
             ```
 
-```
+````
 
 ## Compliance Scenarios
 
@@ -574,13 +575,14 @@ for repo in project-a project-b project-c; do
   # Verify immediately
   jmo verify \
     compliance-scans/$repo/summaries/findings.json \
-    compliance-scans/$repo/summaries/findings.json.att.json \
-    --signature compliance-scans/$repo/summaries/findings.json.att.sigstore.json \
-    --check-rekor
+    --cert-identity you@example.com \
+    --cert-oidc-issuer https://oauth2.sigstore.dev/auth \
+    --rekor-check
 done
 
 # Package for auditors
 tar czf attestations-q4-2025.tar.gz \
+  compliance-scans/*/summaries/findings.json \
   compliance-scans/*/summaries/findings.json.att.json \
   compliance-scans/*/summaries/findings.json.att.json.sigstore.json
 
@@ -625,13 +627,14 @@ jobs:
           jmo attest results/summaries/findings.json --sign
 
       - name: Verify attestation
+        env:
+          CERT_IDENTITY: https://github.com/${{ github.workflow_ref }}
         run: |
           jmo verify \
             results/summaries/findings.json \
-            results/summaries/findings.json.att.json \
-            --signature results/summaries/findings.json.att.sigstore.json \
-            --check-rekor \
-            --enable-tamper-detection
+            --cert-identity "$CERT_IDENTITY" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \
+            --rekor-check
 
       - name: Extract PCI DSS report
         run: |
@@ -657,23 +660,23 @@ jobs:
 ```bash
 #!/bin/bash
 # verify-vendor-scan.sh
+set -e
 
 # Download attestations from vendor
-curl -LO https://vendor.example.com/scans/findings.json
-curl -LO https://vendor.example.com/scans/findings.json.att.json
-curl -LO https://vendor.example.com/scans/findings.json.att.sigstore.json
+curl -fsSLO https://vendor.example.com/scans/findings.json
+curl -fsSLO https://vendor.example.com/scans/findings.json.att.json
+curl -fsSLO https://vendor.example.com/scans/findings.json.att.json.sigstore.json
 
-# Verify attestation integrity
+# Verify attestation integrity, signature, and Rekor log entry
 jmo verify \
   findings.json \
-  findings.json.att.json \
-  --signature findings.json.att.sigstore.json \
-  --check-rekor \
-  --enable-tamper-detection
+  --cert-identity security@vendor.example.com \
+  --cert-oidc-issuer https://oauth2.sigstore.dev/auth \
+  --rekor-check
 
 # Check Rekor transparency log independently
-REKOR_ENTRY=$(jq -r '.rekorEntry' findings.json.att.sigstore.json)
-curl https://rekor.sigstore.dev/api/v1/log/entries/$REKOR_ENTRY
+REKOR_LOG_INDEX=$(jq -er '.verificationMaterial.tlogEntries[0].logIndex' findings.json.att.json.sigstore.json)
+curl -fsS "https://rekor.sigstore.dev/api/v1/log/entries?logIndex=${REKOR_LOG_INDEX}"
 
 echo "✅ Vendor attestation verified independently"
 ```
@@ -740,7 +743,7 @@ jobs:
 
       - name: Attest and sign the findings
         run: |
-          jmo attest results/summaries/findings.json --sign
+          jmo attest results/summaries/findings.json --sign --tools trufflehog opengrep trivy
 
       - name: Download main branch attestation
         uses: dawidd6/action-download-artifact@v3
@@ -750,28 +753,33 @@ jobs:
           name: main-branch-attestation
           path: baseline-attestations/
 
-      - name: Detect regressions via attestation comparison
-        id: regression
+      - name: Verify current attestation
+        id: verify
+        env:
+          CERT_IDENTITY: https://github.com/${{ github.workflow_ref }}
         run: |
+          set -o pipefail
+          # jmo verify validates the current attestation only; cross-run tool
+          # version comparison runs in the next step (or via the Python API).
           jmo verify \
             results/summaries/findings.json \
-            results/summaries/findings.json.att.json \
-            --historical-attestations baseline-attestations/ \
-            --enable-tamper-detection | tee regression-report.txt
+            --cert-identity "$CERT_IDENTITY" \
+            --cert-oidc-issuer https://token.actions.githubusercontent.com \
+            --rekor-check 2>&1 | tee regression-report.txt
 
       - name: Check for tool rollback
         run: |
           # Extract tool versions from current attestation
-          CURRENT_TRIVY=$(jq -r '.predicate.buildDefinition.externalParameters.tools[] | select(contains("trivy"))' results/summaries/findings.json.att.json)
+          CURRENT_TRIVY=$(jq -r '.predicate.buildDefinition.resolvedDependencies[] | select(.name == "trivy") | .annotations.version // empty' results/summaries/findings.json.att.json)
 
           # Extract tool versions from baseline
-          BASELINE_TRIVY=$(jq -r '.predicate.buildDefinition.externalParameters.tools[] | select(contains("trivy"))' baseline-attestations/findings.json.att.json)
+          BASELINE_TRIVY=$(jq -r '.predicate.buildDefinition.resolvedDependencies[] | select(.name == "trivy") | .annotations.version // empty' baseline-attestations/findings.json.att.json)
 
-          echo "Current: $CURRENT_TRIVY"
-          echo "Baseline: $BASELINE_TRIVY"
+          echo "Current: ${CURRENT_TRIVY:-none}"
+          echo "Baseline: ${BASELINE_TRIVY:-none}"
 
           # Compare versions (simplified - use semver in production)
-          if [[ "$CURRENT_TRIVY" < "$BASELINE_TRIVY" ]]; then
+          if [[ -n "$CURRENT_TRIVY" && -n "$BASELINE_TRIVY" && "$CURRENT_TRIVY" < "$BASELINE_TRIVY" ]]; then
             echo "::error::Tool rollback detected: trivy downgraded"
             exit 1
           fi

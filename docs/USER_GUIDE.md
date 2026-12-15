@@ -2224,12 +2224,12 @@ jmo diff baseline/ current/ --format json --only new
 
 **Supply chain attestation using SLSA provenance and Sigstore keyless signing.**
 
-Proves who scanned what, when, and with which tools - making scan results tamper-evident and verifiable. Target compliance: SLSA Level 2.
+Records the digests of a scan's findings file, when `jmo attest` ran, and the tools you name to it - making scan results tamper-evident and verifiable, with optional Sigstore signatures to show who signed. Target compliance: SLSA Level 2.
 
 **Key Benefits:**
 
 - **Tamper Evidence**: Detect if scan results were modified after generation
-- **Audit Trail**: Full provenance (commit, tools, CI environment)
+- **Audit Trail**: Provenance recording the tools named to `jmo attest`, JMo and Python versions, a builder ID, and the `HEAD` commit when a single git repository is passed via `--scan-args`
 - **Compliance**: Meet SOC 2, ISO 27001, PCI DSS supply chain requirements
 - **Keyless Signing**: Sigstore OIDC - no key management, uses GitHub/GitLab identity
 - **Public Transparency**: Rekor transparency log provides independent verification
@@ -2240,15 +2240,17 @@ Proves who scanned what, when, and with which tools - making scan results tamper
 # Generate attestation
 jmo attest results/summaries/findings.json
 
-# Sign with Sigstore (requires CI environment)
+# Sign with Sigstore (needs: pip install "jmo-security[attestation]"; CI OIDC or browser OAuth locally)
 jmo attest results/summaries/findings.json --sign
 
 # Verify attestation
-jmo verify findings.json findings.json.att.json
+jmo verify results/summaries/findings.json
 
 # Verify with signature and Rekor check
-jmo verify findings.json findings.json.att.json \
-  --signature findings.json.att.sigstore.json --check-rekor
+jmo verify results/summaries/findings.json \
+  --cert-identity you@example.com \
+  --cert-oidc-issuer https://oauth2.sigstore.dev/auth \
+  --rekor-check
 ```
 
 **CLI Commands:**
@@ -2256,10 +2258,10 @@ jmo verify findings.json findings.json.att.json \
 | Command | Purpose |
 |---------|---------|
 | `jmo attest <file>` | Generate SLSA provenance attestation |
-| `jmo attest <file> --sign` | Generate and sign with Sigstore |
-| `jmo verify <file> <attestation>` | Verify attestation integrity |
-| `--enable-tamper-detection` | Enable advanced tamper checks |
-| `--check-rekor` | Verify against Rekor transparency log |
+| `jmo attest <file> --sign` | Generate and sign with Sigstore (needs `jmo-security[attestation]`) |
+| `jmo verify <file>` | Verify attestation digest, structure, and built-in tamper checks |
+| `--signature` / `--cert-identity` / `--cert-oidc-issuer` | Verify Sigstore signature bundle (`--signature` defaults to `<attestation>.sigstore.json`) |
+| `--rekor-check` | Verify bundle entry against Rekor transparency log (requires signature check) |
 
 **Complete Guide:** [SLSA_GUIDE.md](SLSA_GUIDE.md)
 
