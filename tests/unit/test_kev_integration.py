@@ -10,6 +10,8 @@ Tests KEVClient functionality including:
 """
 
 import json
+import logging
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -355,3 +357,193 @@ class TestKEVClient:
         assert kev_client.is_kev("CVE-2024-1234") is False
         assert kev_client.get_entry("CVE-2024-1234") is None
         assert kev_client.get_all_cves() == []
+
+    def test_expired_cache_fallback_on_network_failure(
+        self, temp_cache_dir, mock_kev_catalog, caplog
+    ):
+        """Expired valid cache is used with an age warning when download fails."""
+        cache_path = temp_cache_dir / "kev_catalog.json"
+        cache_path.write_text(json.dumps(mock_kev_catalog), encoding="utf-8")
+        old_time = (datetime.now() - timedelta(days=2)).timestamp()
+        os.utime(cache_path, (old_time, old_time))
+
+        err = requests.exceptions.ConnectionError("offline")
+        with patch("requests.get", side_effect=err), caplog.at_level(logging.WARNING):
+            client = KEVClient(cache_dir=temp_cache_dir)
+
+        assert len(client.catalog) == 3 and client.is_kev("CVE-2024-1234") is True
+        assert (
+            "Using cached KEV catalog (2.0 days old) after download failure"
+            in caplog.text
+        )
+
+    def test_corrupt_expired_cache_on_network_failure(self, temp_cache_dir, caplog):
+        """Corrupt expired cache logs a warning and leaves catalog empty offline."""
+        cache_path = temp_cache_dir / "kev_catalog.json"
+        cache_path.write_text("{corrupt json", encoding="utf-8")
+        old_time = (datetime.now() - timedelta(days=2)).timestamp()
+        os.utime(cache_path, (old_time, old_time))
+
+        err = requests.exceptions.ConnectionError("offline")
+        with patch("requests.get", side_effect=err), caplog.at_level(logging.WARNING):
+            client = KEVClient(cache_dir=temp_cache_dir)
+
+        assert client.catalog == {}
+        assert "Failed to download KEV catalog" in caplog.text
+        assert "Failed to load cached KEV catalog" in caplog.text
+        assert "Using cached KEV catalog" not in caplog.text
+
+    def test_atomic_write_leaves_no_part_file_on_success(
+        self, kev_client, mock_kev_catalog
+    ):
+        """Successful download writes kev_catalog.json and leaves no .part files."""
+        resp = Mock(raise_for_status=Mock())
+        resp.json.return_value = mock_kev_catalog
+        with patch("requests.get", return_value=resp):
+            kev_client._download_catalog()
+
+        assert kev_client.cache_path.exists()
+        assert list(kev_client.cache_path.parent.glob("*.part")) == []
+        assert (
+            json.loads(kev_client.cache_path.read_text(encoding="utf-8"))
+            == mock_kev_catalog
+        )
+
+    @pytest.mark.parametrize(
+        ("failure_mode", "target", "exc_type", "match"),
+        [
+            ("dump", "scripts.core.kev_integration.json.dump", OSError, "disk full"),
+            (
+                "replace",
+                "scripts.core.kev_integration.os.replace",
+                OSError,
+                "replace failed",
+            ),
+            ("malformed", None, KeyError, "cveID"),
+        ],
+    )
+    def test_atomic_write_preserves_existing_cache_on_failure(
+        self, kev_client, mock_kev_catalog, failure_mode, target, exc_type, match
+    ):
+        """Write, replace, or parse failures keep prior cache bytes and remove .part files."""
+        original_bytes = json.dumps(mock_kev_catalog, indent=2).encode("utf-8")
+        kev_client.cache_path.write_bytes(original_bytes)
+        kev_client.catalog = kev_client._parse_catalog(mock_kev_catalog)
+
+        mock_response = Mock()
+        mock_response.raise_for_status = Mock()
+        mock_response.json.return_value = (
+            {"vulnerabilities": [{"vendorProject": "Missing CVE ID"}]}
+            if failure_mode == "malformed"
+            else mock_kev_catalog
+        )
+
+        with patch("requests.get", return_value=mock_response):
+            if target is not None:
+                with (
+                    patch(target, side_effect=exc_type(match)),
+                    pytest.raises(exc_type, match=match),
+                ):
+                    kev_client._download_catalog()
+            else:
+                with pytest.raises(exc_type, match=match):
+                    kev_client._download_catalog()
+
+        assert kev_client.cache_path.read_bytes() == original_bytes
+        assert list(kev_client.cache_path.parent.glob("*.part")) == []
+        assert kev_client.is_kev("CVE-2024-1234") is True
+
+    def test_refresh_catalog_offline_preserves_or_falls_back(
+        self, kev_client, mock_kev_catalog, caplog
+    ):
+        """Failed refresh keeps populated catalog, or loads cache when empty."""
+        kev_client.cache_path.write_text(json.dumps(mock_kev_catalog), encoding="utf-8")
+        two_hours_ago = (datetime.now() - timedelta(hours=2)).timestamp()
+        os.utime(kev_client.cache_path, (two_hours_ago, two_hours_ago))
+
+        err = requests.exceptions.ConnectionError("offline")
+        with patch("requests.get", side_effect=err), caplog.at_level(logging.WARNING):
+            # Populated catalog stays intact without reloading cache
+            kev_client.catalog = kev_client._parse_catalog(mock_kev_catalog)
+            kev_client.refresh_catalog()
+            assert len(kev_client.catalog) == 3
+            assert "Using cached KEV catalog" not in caplog.text
+
+            # Empty catalog falls back to cached file with age warning
+            kev_client.catalog = {}
+            kev_client.refresh_catalog()
+
+        assert len(kev_client.catalog) == 3
+        assert kev_client.is_kev("CVE-2024-1234") is True
+        assert (
+            "Using cached KEV catalog (2.0 hours old) after download failure"
+            in caplog.text
+        )
+
+    def test_error_json_response_preserves_expired_cache(
+        self, temp_cache_dir, mock_kev_catalog, caplog
+    ):
+        """HTTP 200 error JSON falls back to stale cache without overwriting it."""
+        cache_path = temp_cache_dir / "kev_catalog.json"
+        original_bytes = json.dumps(mock_kev_catalog).encode("utf-8")
+        cache_path.write_bytes(original_bytes)
+        old_time = (datetime.now() - timedelta(days=2)).timestamp()
+        os.utime(cache_path, (old_time, old_time))
+
+        resp = Mock(raise_for_status=Mock())
+        resp.json.return_value = {"error": "temporarily unavailable"}
+        with patch("requests.get", return_value=resp), caplog.at_level(logging.WARNING):
+            client = KEVClient(cache_dir=temp_cache_dir)
+
+        assert cache_path.read_bytes() == original_bytes
+        assert client.is_kev("CVE-2024-1234") is True
+        assert (
+            "Using cached KEV catalog (2.0 days old) after download failure"
+            in caplog.text
+        )
+
+    @pytest.mark.parametrize(
+        "override", [None, ("cveID", None), ("vendorProject", 123), ("dueDate", 123)]
+    )
+    def test_refresh_catalog_rejects_malformed_body_and_preserves_cache(
+        self, kev_client, mock_kev_catalog, override
+    ):
+        """Malformed refresh responses preserve cache bytes and populated entries."""
+        original_bytes = json.dumps(mock_kev_catalog).encode("utf-8")
+        kev_client.cache_path.write_bytes(original_bytes)
+        kev_client.catalog = kev_client._parse_catalog(mock_kev_catalog)
+
+        v0 = mock_kev_catalog["vulnerabilities"][0]
+        bad_body = (
+            {"error": "temporarily unavailable"}
+            if override is None
+            else {"vulnerabilities": [{**v0, override[0]: override[1]}]}
+        )
+
+        resp = Mock(raise_for_status=Mock())
+        resp.json.return_value = bad_body
+        with patch("requests.get", return_value=resp):
+            kev_client.refresh_catalog()
+
+        assert kev_client.cache_path.read_bytes() == original_bytes
+        assert kev_client.is_kev("CVE-2024-1234") is True
+
+    def test_empty_object_cache_triggers_download_while_empty_list_is_valid(
+        self, temp_cache_dir, mock_kev_catalog
+    ):
+        """Corrupt {} cache triggers download; explicit empty list stays valid."""
+        cache_path = temp_cache_dir / "kev_catalog.json"
+        cache_path.write_text("{}", encoding="utf-8")
+
+        resp = Mock(raise_for_status=Mock())
+        resp.json.return_value = mock_kev_catalog
+        with patch("requests.get", return_value=resp) as mock_get:
+            client = KEVClient(cache_dir=temp_cache_dir)
+        mock_get.assert_called_once()
+        assert len(client.catalog) == 3
+
+        cache_path.write_text(json.dumps({"vulnerabilities": []}), encoding="utf-8")
+        with patch("requests.get") as mock_get_empty:
+            empty_client = KEVClient(cache_dir=temp_cache_dir)
+        mock_get_empty.assert_not_called()
+        assert len(empty_client.catalog) == 0

@@ -713,6 +713,15 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **Offline KEV cache fallback, atomic cache writes, and lazy priority client
+  initialization.** `KEVClient` now falls back to an existing expired
+  `kev_catalog.json` cache with an age warning when CISA KEV downloads fail,
+  preserves existing cached entries during failed refreshes, and parses before
+  writing downloaded catalog JSON atomically via a temporary `.part` file.
+  `PriorityCalculator` now defers `EPSSClient` and `KEVClient` initialization
+  until a finding contains a CVE and extracts CVEs once per finding during bulk
+  scoring so non-CVE reports perform no EPSS or KEV network requests (#1907).
+
 - **`jmo tools uninstall`, `ToolRegistry`, and `remove_tree` fixes.**
   `jmo tools uninstall` now finishes `~/.jmo` cleanup and tool uninstall steps
   before uninstalling the `jmo-security` pip package, leaves pip-installed
