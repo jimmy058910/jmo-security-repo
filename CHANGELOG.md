@@ -713,6 +713,11 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **Attestation provenance preserves remaining tool versions when a dependency tool
+  is uninstalled.** `ProvenanceGenerator._get_tool_versions` now isolates per-tool
+  lookups so an uninstalled optional dependency (such as `yara-x`) records version
+  `"unknown"` instead of truncating later tools in `resolvedDependencies`, and
+  lazy-loads `ToolRegistry` only for registry-backed tools.
 - **`jmo tools uninstall`, `ToolRegistry`, and `remove_tree` fixes.**
   `jmo tools uninstall` now finishes `~/.jmo` cleanup and tool uninstall steps
   before uninstalling the `jmo-security` pip package, leaves pip-installed
