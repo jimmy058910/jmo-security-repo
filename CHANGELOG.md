@@ -713,6 +713,10 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`pip` and `venv` Python subprocesses now start with `-P`.** Tool installation,
+  uninstallation, package checks, isolated virtual environment creation, and interactive
+  dependency installation now pass Python's `-P` option while leaving environment
+  variables unchanged.
 - **CLI validation, output formatting, and MCP setup fixes.** `jmo history prune --older-than`
   and `jmo history list|export --since` now validate time deltas at parse time (positive
   whole numbers with optional `d`/`h`/`m`/`s` suffix and an upper bound) and exit 2 before

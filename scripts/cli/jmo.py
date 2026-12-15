@@ -4180,8 +4180,10 @@ def _prompt_install_dependency(dep_type: str) -> bool:
     if response in ("", "y", "yes"):
         sys.stderr.write(f"\nInstalling {install_package}...\n")
         try:
+            from scripts.cli.installers.pip_installer import python_command
+
             result = subprocess.run(
-                [sys.executable, "-m", "pip", "install", install_package],
+                python_command("-m", "pip", "install", install_package),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

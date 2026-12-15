@@ -12,6 +12,15 @@ import subprocess
 import sys
 
 
+def python_command(*args: str, interpreter: str | None = None) -> list[str]:
+    """Build a Python child command line using ``-P``.
+
+    Passing ``-P`` enables Python's safe-path mode while leaving the
+    environment unchanged.
+    """
+    return [interpreter or sys.executable, "-P", *args]
+
+
 def pip_install_command(packages: list[str]) -> list[str]:
     """Build an install command that works in a uv-created virtualenv.
 
@@ -31,7 +40,7 @@ def pip_install_command(packages: list[str]) -> list[str]:
     same interpreter without needing pip inside it.
     """
     if _interpreter_has_pip(sys.executable):
-        return [sys.executable, "-m", "pip", "install", "--quiet", *packages]
+        return python_command("-m", "pip", "install", "--quiet", *packages)
 
     uv = shutil.which("uv")
     if uv:
@@ -40,7 +49,7 @@ def pip_install_command(packages: list[str]) -> list[str]:
     # Neither available: return the pip form so the failure names the real
     # problem rather than "uv not found", which would send the reader the
     # wrong way.
-    return [sys.executable, "-m", "pip", "install", "--quiet", *packages]
+    return python_command("-m", "pip", "install", "--quiet", *packages)
 
 
 def _interpreter_has_pip(interpreter: str) -> bool:
@@ -51,7 +60,7 @@ def _interpreter_has_pip(interpreter: str) -> bool:
 
     try:
         probe = subprocess.run(
-            [interpreter, "-c", "import pip"],
+            python_command("-c", "import pip", interpreter=interpreter),
             capture_output=True,
             encoding="utf-8",
             errors="replace",

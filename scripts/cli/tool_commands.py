@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from scripts.cli.installers.pip_installer import python_command
 from scripts.cli.terminal import ask, stream_is_tty
 from scripts.cli.tool_manager import (
     ToolManager,
@@ -1241,7 +1242,7 @@ def cmd_tools_uninstall(args: argparse.Namespace) -> int:
             import subprocess
 
             result = subprocess.run(
-                [sys.executable, "-m", "pip", "uninstall", "-y", "jmo-security"],
+                python_command("-m", "pip", "uninstall", "-y", "jmo-security"),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -1348,7 +1349,7 @@ def _check_pip_package(package: str) -> bool:
 
     try:
         result = subprocess.run(
-            [sys.executable, "-m", "pip", "show", package],
+            python_command("-m", "pip", "show", package),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -1413,7 +1414,7 @@ def _uninstall_tools(tools: list[tuple[str, str]], errors: list[str]) -> None:
                 f"  Uninstalling pip packages: {', '.join(pip_tools[:5])}{'...' if len(pip_tools) > 5 else ''}"
             )
             result = subprocess.run(
-                [sys.executable, "-m", "pip", "uninstall", "-y"] + pip_tools,
+                python_command("-m", "pip", "uninstall", "-y", *pip_tools),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

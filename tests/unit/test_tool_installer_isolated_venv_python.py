@@ -58,12 +58,15 @@ def run(tmp_path, monkeypatch):
     fake = types.SimpleNamespace(calls=[], fail_here=False)
 
     def fake_run(cmd, **_kwargs):
-        fake.calls.append([str(c) for c in cmd])
+        argv = [str(c) for c in cmd]
+        fake.calls.append(argv)
         rc = 0
-        if cmd[1:3] == ["-m", "venv"]:
-            _make_venv(Path(cmd[3]), f"version = {THIS_PYTHON}.0\n")
-        elif "install" in cmd and cmd[-1].startswith("checkov=="):
-            venv = Path(cmd[0]).parent.parent
+        m = _venv_module_index(argv)
+        if m is not None:
+            assert argv[1] == "-P"
+            _make_venv(Path(argv[m + 2]), f"version = {THIS_PYTHON}.0\n")
+        elif "install" in argv and argv[-1].startswith("checkov=="):
+            venv = Path(argv[0]).parent.parent
             built_here = THIS_PYTHON in (venv / "pyvenv.cfg").read_text("utf-8")
             if fake.fail_here and built_here:
                 rc = 1  # as pycares fails to build on 3.15
@@ -81,8 +84,18 @@ def run(tmp_path, monkeypatch):
     return fake
 
 
+def _venv_module_index(cmd: list[str]) -> int | None:
+    if "-m" not in cmd:
+        return None
+    m = cmd.index("-m")
+    if m >= 1 and m + 1 < len(cmd) and cmd[m + 1] == "venv":
+        if all(token.startswith("-") for token in cmd[1:m]):
+            return m
+    return None
+
+
 def _created_a_venv(calls: list[list[str]]) -> bool:
-    return any(c[1:3] == ["-m", "venv"] for c in calls)
+    return any(_venv_module_index(c) is not None for c in calls)
 
 
 def _install(tmp_path: Path):

@@ -408,6 +408,7 @@ def test_prompt_install_dependency_mcp_missing_hints_and_installs(monkeypatch, c
     mock_run.assert_called_once()
     assert mock_run.call_args[0][0] == [
         sys.executable,
+        "-P",
         "-m",
         "pip",
         "install",

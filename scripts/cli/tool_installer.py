@@ -40,7 +40,7 @@ from rich.progress import (
 )
 
 from scripts.cli.installers.models import InstallProgress, InstallResult
-from scripts.cli.installers.pip_installer import pip_install_command
+from scripts.cli.installers.pip_installer import pip_install_command, python_command
 from scripts.cli.tool_manager import ToolManager, needs_install
 from scripts.cli.ui.progress import ParallelInstallProgress
 from scripts.core.archive_security import (
@@ -996,7 +996,7 @@ class ToolInstaller:
 
                 # Use --copies on Windows to create actual copies instead of symlinks
                 # This ensures the venv's Python is truly isolated
-                venv_cmd = [sys.executable, "-m", "venv", str(venv_dir)]
+                venv_cmd = python_command("-m", "venv", str(venv_dir))
                 if sys.platform == "win32":
                     venv_cmd.append("--copies")
 
@@ -1039,7 +1039,14 @@ class ToolInstaller:
             # Step 3: Upgrade pip in venv (helps with dependency resolution)
             # Use explicit Python to ensure we're using venv's Python
             subprocess.run(
-                [str(python_path), "-m", "pip", "install", "--upgrade", "pip"],
+                python_command(
+                    "-m",
+                    "pip",
+                    "install",
+                    "--upgrade",
+                    "pip",
+                    interpreter=str(python_path),
+                ),
                 capture_output=True,
                 timeout=120,
             )
@@ -1047,7 +1054,14 @@ class ToolInstaller:
             # Step 4: Install the package using venv's Python explicitly
             logger.info(f"Installing {package_spec} in isolated venv")
             result = subprocess.run(
-                [str(python_path), "-m", "pip", "install", "--quiet", package_spec],
+                python_command(
+                    "-m",
+                    "pip",
+                    "install",
+                    "--quiet",
+                    package_spec,
+                    interpreter=str(python_path),
+                ),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
