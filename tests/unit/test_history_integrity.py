@@ -198,7 +198,7 @@ def test_recover_database_creates_backup(tmp_path: Path):
     assert "backup_path" in result, "Should create backup"
     backup_path = Path(result["backup_path"])
     assert backup_path.exists(), "Backup file should exist"
-    assert backup_path.suffix == ".backup", "Backup should have .backup extension"
+    assert backup_path == tmp_path / "recover_test.db.backup"
     assert db_path.exists(), "Recovered database should exist"
 
 

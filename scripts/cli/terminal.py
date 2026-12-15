@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 
 
@@ -20,6 +21,15 @@ def stream_is_tty(stream) -> bool:
         return bool(stream.isatty())
     except (AttributeError, ValueError):
         return False
+
+
+def stream_supports_color(stream) -> bool:
+    """Whether ``stream`` is a terminal that can render ANSI colour sequences."""
+    if not stream_is_tty(stream):
+        return False
+    if sys.platform == "win32":
+        return bool(os.environ.get("TERM") or os.environ.get("WT_SESSION"))
+    return True
 
 
 def stdin_closed() -> bool:

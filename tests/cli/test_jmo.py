@@ -679,6 +679,45 @@ def test_parse_args_logging_log_level():
         assert args.log_level == "DEBUG"
 
 
+_LOG_LEVEL_SUBCOMMANDS = [
+    ["scan", "--repo", "."],
+    ["history", "stats"],
+    ["attest", "findings.json"],
+    ["verify", "findings.json"],
+    ["mcp-server"],
+]
+
+
+@pytest.mark.parametrize("subcmd", _LOG_LEVEL_SUBCOMMANDS)
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("debug", "DEBUG"),
+        ("INFO", "INFO"),
+        ("warn", "WARN"),
+        ("warning", "WARN"),
+        ("WARNING", "WARN"),
+        (" error ", "ERROR"),
+    ],
+)
+def test_log_level_normalized_across_subcommands(subcmd, raw, expected):
+    """Lowercase levels and WARNING normalize cleanly across all subcommands."""
+    with patch("sys.argv", ["jmo", *subcmd, "--log-level", raw]):
+        args = parse_args()
+    assert args.log_level == expected
+
+
+@pytest.mark.parametrize("subcmd", _LOG_LEVEL_SUBCOMMANDS)
+@pytest.mark.parametrize("invalid", ["banana", "CRITICAL", "", "trace"])
+def test_log_level_rejects_unknown_values_with_exit_2(subcmd, invalid, capsys):
+    """Unknown --log-level words are rejected at parse time with exit 2."""
+    with patch("sys.argv", ["jmo", *subcmd, "--log-level", invalid]):
+        with pytest.raises(SystemExit) as exc:
+            parse_args()
+    assert exc.value.code == 2
+    assert "expected one of DEBUG, INFO, WARN, ERROR" in capsys.readouterr().err
+
+
 # ========== Category 9: History Database Arguments ==========
 
 

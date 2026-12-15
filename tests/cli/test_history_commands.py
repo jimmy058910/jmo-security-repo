@@ -275,6 +275,28 @@ class TestParseTimeDelta:
         assert parse_time_delta("24H") == 24 * 3600
         assert parse_time_delta("60M") == 3600
 
+    @pytest.mark.parametrize(
+        "bad_delta",
+        [
+            "banana",
+            "",
+            "d",
+            "5w",
+            "1.5d",
+            "0",
+            "0d",
+            "0s",
+            "-5d",
+            "-5",
+            "+0h",
+            "999999999999999999d",
+        ],
+    )
+    def test_parse_rejects_invalid_and_non_positive_deltas(self, bad_delta):
+        """Invalid, non-positive, or overflowing deltas raise ValueError."""
+        with pytest.raises(ValueError):
+            parse_time_delta(bad_delta)
+
 
 # ===========================
 # Tests for cmd_history_store
@@ -2450,3 +2472,133 @@ class TestStatsDisclosesWhatItLeftOut:
         out = capsys.readouterr().out
         assert "top 10 of" not in out
         assert "Top Tools:" in out
+
+
+class TestHistoryCliFaultRegressions:
+    """Regressions for time-delta parsing, --json purity, and repair backup naming."""
+
+    @pytest.mark.parametrize(
+        "subcmd",
+        [
+            ["prune", "--older-than", "0d", "--force"],
+            ["prune", "--older-than=-5d", "--force"],
+            ["prune", "--older-than", "banana", "--force"],
+            ["prune", "--older-than", "999999999999999999d", "--force"],
+            ["list", "--since", "0d"],
+            ["list", "--since", "banana"],
+            ["export", "--since=-5d"],
+            ["export", "--since", "999999999999999999d"],
+        ],
+    )
+    def test_invalid_time_delta_exits_2_without_modifying_db(
+        self, sample_database, subcmd, capsys, monkeypatch
+    ):
+        from scripts.cli import jmo
+
+        conn = sqlite3.connect(sample_database)
+        before_count = conn.execute("SELECT COUNT(*) FROM scans").fetchone()[0]
+        conn.close()
+
+        monkeypatch.setattr(
+            "sys.argv",
+            ["jmo", "history", *subcmd, "--history-db", str(sample_database)],
+        )
+        with pytest.raises(SystemExit) as exc:
+            jmo.main()
+
+        err = capsys.readouterr().err
+        assert exc.value.code == 2
+        assert "Traceback" not in err
+
+        conn = sqlite3.connect(sample_database)
+        after_count = conn.execute("SELECT COUNT(*) FROM scans").fetchone()[0]
+        conn.close()
+        assert after_count == before_count
+
+    def test_json_stdout_is_pure_for_optimize_migrate_verify_repair(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        from io import StringIO
+
+        from scripts.core.history_db import init_database
+
+        db_path = tmp_path / "pure.db"
+        init_database(db_path)
+
+        # optimize --json
+        class OptArgs:
+            db = str(db_path)
+            json = True
+
+        assert cmd_history_optimize(OptArgs()) == 0
+        cap = capsys.readouterr()
+        assert "indices_count" in json.loads(cap.out)
+        assert "Optimizing database" in cap.err
+
+        # migrate --json
+        class MigArgs:
+            db = str(db_path)
+            target_version = None
+            json = True
+
+        assert cmd_history_migrate(MigArgs()) == 0
+        cap = capsys.readouterr()
+        assert "applied" in json.loads(cap.out)
+        assert "Current schema version" in cap.err
+
+        # verify --json
+        class VerArgs:
+            db = str(db_path)
+            json = True
+
+        assert cmd_history_verify(VerArgs()) == 0
+        cap = capsys.readouterr()
+        assert json.loads(cap.out)["is_valid"] is True
+        assert "Verifying database integrity" in cap.err
+
+        # repair --force --json
+        class RepArgs:
+            db = str(db_path)
+            force = True
+            json = True
+
+        assert cmd_history_repair(RepArgs()) == 0
+        cap = capsys.readouterr()
+        assert json.loads(cap.out)["success"] is True
+        assert "Repairing database" in cap.err
+
+        # repair --json declined sends prompt to stderr and leaves stdout empty
+        class DeclinedArgs:
+            db = str(db_path)
+            force = False
+            json = True
+
+        monkeypatch.setattr("sys.stdin", StringIO("n\n"))
+        assert cmd_history_repair(DeclinedArgs()) == 0
+        cap = capsys.readouterr()
+        assert cap.out == ""
+        assert "Continue?" in cap.err
+        assert "Repair cancelled" in cap.err
+
+    def test_repair_prompt_matches_actual_backup_path(
+        self, tmp_path, capsys, monkeypatch
+    ):
+        from io import StringIO
+
+        from scripts.core.history_db import init_database
+
+        db_path = tmp_path / "history.db"
+        init_database(db_path)
+        monkeypatch.setattr("sys.stdin", StringIO("y\n"))
+
+        class Args:
+            db = str(db_path)
+            force = False
+            json = False
+
+        assert cmd_history_repair(Args()) == 0
+        out = capsys.readouterr().out
+        expected_backup = tmp_path / "history.db.backup"
+        assert f"Create a backup: {expected_backup}" in out
+        assert expected_backup.exists()
+        assert not (tmp_path / "history.backup").exists()

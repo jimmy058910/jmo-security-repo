@@ -713,6 +713,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **CLI validation, output formatting, and MCP setup fixes.** `jmo history prune --older-than`
+  and `jmo history list|export --since` now validate time deltas at parse time (positive
+  whole numbers with optional `d`/`h`/`m`/`s` suffix and an upper bound) and exit 2 before
+  opening the database. `--log-level` now rejects unknown values with exit 2 while
+  continuing to accept lowercase names and `WARNING` across every subcommand including
+  `attest` and `verify`. `--human-logs` now gates ANSI colour codes on terminal support so
+  redirected stderr receives plain text. `jmo mcp-server` handles a missing `pydantic`
+  dependency cleanly, recommends `pip install 'jmo-security[mcp]'` in manual install hints,
+  installs `mcp[cli]>=2.2.0` interactively, and updates `jmo_server.py`'s import guard
+  floor to `>=2.2.0`. `jmo tools outdated --json` prints `[]` with exit 0 when all tools
+  are up to date. `jmo history optimize|migrate|verify|repair --json` route progress and
+  prompts to stderr so stdout carries pure JSON (or stays empty when repair is cancelled),
+  and `jmo history repair` now writes its backup to `<name>.backup` (e.g.
+  `history.db.backup`) to match its confirmation prompt.
+
 - **`jmo attest --sign` finishes, writes the signing certificate as PEM, and can sign
   the same file again.** With sigstore 4.6.0, the version `uv.lock` pins, every
   `jmo attest --sign` stopped with "Signing failed: data must be str, not dict" after

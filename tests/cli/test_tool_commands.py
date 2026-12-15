@@ -630,6 +630,25 @@ def test_cmd_tools_outdated_json_output():
     assert result == 0
 
 
+@pytest.mark.parametrize("critical_only", [False, True])
+def test_cmd_tools_outdated_json_empty_returns_empty_list(critical_only, capsys):
+    """Up-to-date tool set with --json emits [] and exit 0."""
+    from scripts.cli.tool_commands import cmd_tools_outdated
+
+    mock_manager = MagicMock()
+    mock_manager.get_outdated_tools.return_value = []
+    mock_manager.get_critical_outdated.return_value = []
+
+    args = argparse.Namespace(critical_only=critical_only, json=True)
+
+    with patch("scripts.cli.tool_commands.ToolManager", return_value=mock_manager):
+        result = cmd_tools_outdated(args)
+
+    out = capsys.readouterr().out
+    assert result == 0
+    assert json.loads(out) == []
+
+
 # ========== Category 7: Install Script Generation ==========
 
 

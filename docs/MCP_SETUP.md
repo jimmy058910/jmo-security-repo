@@ -415,7 +415,7 @@ Starting JMo Security MCP Server...
 
 ```bash
 # Install MCP SDK
-pip install 'mcp[cli]>=1.0.0'
+pip install 'jmo-security[mcp]'
 
 # Upgrade pydantic to v2+ (required by MCP)
 pip install 'pydantic>=2.11.0'

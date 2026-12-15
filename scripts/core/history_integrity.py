@@ -190,7 +190,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     Recover corrupted database by dump/reimport.
 
     This function:
-    1. Creates a backup of the corrupted database (.backup file)
+    1. Creates a backup of the corrupted database (<name>.backup, beside it)
     2. Dumps all data to SQL statements
     3. Creates a fresh database with init_database()
     4. Reimports all data from dump
@@ -218,7 +218,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     logger.info(f"Starting database recovery: {db_path}")
 
     # 1. Create backup
-    backup_path = db_path.with_suffix(".backup")
+    backup_path = db_path.with_name(db_path.name + ".backup")
     try:
         shutil.copy2(db_path, backup_path)
         logger.info(f"Created backup: {backup_path}")

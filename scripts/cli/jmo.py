@@ -17,7 +17,7 @@ from scripts.cli.ci_orchestrator import SCAN_RAISED, SCAN_WROTE_RESULTS
 from scripts.cli.ci_orchestrator import cmd_ci as _cmd_ci_impl
 from scripts.cli.cpu_utils import auto_detect_threads as _auto_detect_threads_shared
 from scripts.cli.diff_commands import cmd_diff
-from scripts.cli.history_commands import cmd_history
+from scripts.cli.history_commands import cmd_history, parse_time_delta
 from scripts.cli.policy_commands import cmd_policy
 from scripts.cli.report_orchestrator import cmd_report as _cmd_report_impl
 from scripts.cli.report_orchestrator import config_file_refused, settings_refused
@@ -34,7 +34,7 @@ from scripts.cli.scan_orchestrator import (
     summarize_target,
 )
 from scripts.cli.schedule_commands import cmd_schedule
-from scripts.cli.terminal import stream_is_tty
+from scripts.cli.terminal import stream_is_tty, stream_supports_color
 from scripts.cli.trend_commands import cmd_trends
 from scripts.core import wizard_outcome
 from scripts.core.config import load_config, load_config_with_env_overrides
@@ -397,10 +397,26 @@ def _add_scan_config_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
+_VALID_LOG_LEVELS = ("DEBUG", "INFO", "WARN", "ERROR")
+
+
+def _log_level(value: str) -> str:
+    """argparse type validating and normalizing a CLI --log-level value."""
+    normalized = value.strip().upper()
+    if normalized == "WARNING":
+        normalized = "WARN"
+    if normalized not in _VALID_LOG_LEVELS:
+        raise argparse.ArgumentTypeError(
+            f"expected one of {', '.join(_VALID_LOG_LEVELS)}, got {value!r}"
+        )
+    return normalized
+
+
 def _add_logging_args(parser: argparse.ArgumentParser) -> None:
     """Add common logging arguments."""
     parser.add_argument(
         "--log-level",
+        type=_log_level,
         default=None,
         help="Log level: DEBUG|INFO|WARN|ERROR (default: from config)",
     )
@@ -1300,7 +1316,9 @@ See: docs/HISTORY_GUIDE.md for complete documentation.
     _add_logging_args(list_parser)
     list_parser.add_argument("--branch", help="Filter by branch name")
     list_parser.add_argument(
-        "--since", help="Filter by time delta (e.g., 7d, 30d, 90d)"
+        "--since",
+        type=_time_delta,
+        help="Filter by time delta (e.g., 7d, 30d, 90d)",
     )
     list_parser.add_argument(
         "--limit", type=int, default=50, help="Maximum number of results (default: 50)"
@@ -1343,6 +1361,7 @@ See: docs/HISTORY_GUIDE.md for complete documentation.
     prune_parser.add_argument(
         "--older-than",
         required=True,
+        type=_time_delta,
         help="Delete scans older than time delta (e.g., 30d, 90d, 180d)",
     )
     prune_parser.add_argument(
@@ -1364,7 +1383,9 @@ See: docs/HISTORY_GUIDE.md for complete documentation.
         "--scan-id", help="Export specific scan by UUID (optional)"
     )
     export_parser.add_argument(
-        "--since", help="Export scans from time delta (e.g., 30d)"
+        "--since",
+        type=_time_delta,
+        help="Export scans from time delta (e.g., 30d)",
     )
     export_parser.add_argument(
         "--format",
@@ -1462,6 +1483,15 @@ See: docs/HISTORY_GUIDE.md for complete documentation.
     add_db_arg(repair_parser)
 
     return history_parser
+
+
+def _time_delta(value: str) -> str:
+    """argparse type validating a positive time delta string (e.g., 7d, 24h)."""
+    try:
+        parse_time_delta(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+    return value
 
 
 def _positive_int(value: str) -> int:
@@ -1898,14 +1928,7 @@ Example:
     attest_parser.add_argument(
         "--tools", nargs="+", help="Tools used in scan (e.g., trivy opengrep)"
     )
-    attest_parser.add_argument(
-        "--human-logs",
-        action="store_true",
-        help="Use human-friendly colored logs instead of JSON",
-    )
-    attest_parser.add_argument(
-        "--log-level", choices=["DEBUG", "INFO", "WARN", "ERROR"], help="Set log level"
-    )
+    _add_logging_args(attest_parser)
 
 
 def _add_verify_args(subparsers: argparse._SubParsersAction) -> None:
@@ -1971,14 +1994,7 @@ Example:
         help="Confirm the signature bundle's Rekor transparency log entry "
         "exists (requires a signature check; makes a network request)",
     )
-    verify_parser.add_argument(
-        "--human-logs",
-        action="store_true",
-        help="Use human-friendly colored logs instead of JSON",
-    )
-    verify_parser.add_argument(
-        "--log-level", choices=["DEBUG", "INFO", "WARN", "ERROR"], help="Set log level"
-    )
+    _add_logging_args(verify_parser)
 
 
 def _add_diff_args(subparsers: argparse._SubParsersAction) -> Any:
@@ -4086,7 +4102,10 @@ def _check_mcp_dependencies() -> tuple[bool, str | None]:
         Tuple of (is_ok, error_message). If is_ok is True, error_message is None.
     """
     # Check 1: Is pydantic v2+ installed? (MCP requires TypeAdapter from pydantic v2)
-    import pydantic
+    try:
+        import pydantic
+    except ImportError:
+        return False, "mcp_missing"
 
     if not hasattr(pydantic, "TypeAdapter"):
         return False, "pydantic_v1"
@@ -4121,10 +4140,12 @@ def _prompt_install_dependency(dep_type: str) -> bool:
         sys.stderr.write(
             "   This is a common issue when other packages pin pydantic to v1.\n\n"
         )
-        package = "pydantic>=2.11.0"
+        hint_package = "pydantic>=2.11.0"
+        install_package = "pydantic>=2.11.0"
     else:
         sys.stderr.write("\n⚠️  MCP SDK is not installed.\n\n")
-        package = "mcp[cli]>=1.0.0"
+        hint_package = "jmo-security[mcp]"
+        install_package = "mcp[cli]>=2.2.0"
 
     # Do not read stdin unless a human is on the other end of it.
     #
@@ -4147,20 +4168,20 @@ def _prompt_install_dependency(dep_type: str) -> bool:
     ):
         sys.stderr.write(
             f"  Not installing automatically: stdin is not a terminal.\n"
-            f"  Install it with: pip install '{package}'\n"
+            f"  Install it with: pip install '{hint_package}'\n"
         )
         return False
 
     try:
-        response = input(f"Install {package}? [Y/n]: ").strip().lower()
+        response = input(f"Install {install_package}? [Y/n]: ").strip().lower()
     except (EOFError, KeyboardInterrupt):
         return False
 
     if response in ("", "y", "yes"):
-        sys.stderr.write(f"\nInstalling {package}...\n")
+        sys.stderr.write(f"\nInstalling {install_package}...\n")
         try:
             result = subprocess.run(
-                [sys.executable, "-m", "pip", "install", package],
+                [sys.executable, "-m", "pip", "install", install_package],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -4168,17 +4189,19 @@ def _prompt_install_dependency(dep_type: str) -> bool:
                 timeout=120,
             )
             if result.returncode == 0:
-                sys.stderr.write(f"✓ {package} installed successfully!\n\n")
+                sys.stderr.write(f"✓ {install_package} installed successfully!\n\n")
                 return True
             else:
                 sys.stderr.write(f"✗ Installation failed: {result.stderr[:200]}\n")
-                sys.stderr.write(f"  Try manually: pip install '{package}'\n")
+                sys.stderr.write(f"  Try manually: pip install '{hint_package}'\n")
                 return False
         except subprocess.TimeoutExpired:
             sys.stderr.write("✗ Installation timed out. Try manually.\n")
             return False
     else:
-        sys.stderr.write(f"\nSkipped. To install manually: pip install '{package}'\n")
+        sys.stderr.write(
+            f"\nSkipped. To install manually: pip install '{hint_package}'\n"
+        )
         return False
 
 
@@ -4237,8 +4260,7 @@ def cmd_mcp_server(args):
 
     except ImportError as e:
         sys.stderr.write("ERROR: MCP SDK not installed.\n")
-        sys.stderr.write("Install with: pip install 'mcp[cli]>=1.0.0'\n")
-        sys.stderr.write("Or: uv add 'mcp[cli]>=1.0.0'\n")
+        sys.stderr.write("Install with: pip install 'jmo-security[mcp]'\n")
         sys.stderr.write(f"\nDetails: {e}\n")
         return 1
     except FileNotFoundError as e:
@@ -4575,6 +4597,14 @@ def main():
         wizard_outcome.note(ended=True)
 
 
+_LEVEL_COLORS = {
+    "DEBUG": "\x1b[36m",
+    "INFO": "\x1b[32m",
+    "WARN": "\x1b[33m",
+    "ERROR": "\x1b[31m",
+}
+
+
 def _log(args, level: str, message: str, *, always: bool = False) -> None:
     # `always`: a line no log level hides, such as the one that says a scan is
     # about to download its missing tools.
@@ -4593,13 +4623,9 @@ def _log(args, level: str, message: str, *, always: bool = False) -> None:
     if not always and rank.get(level, 20) < rank.get(effective, 20):
         return
     if getattr(args, "human_logs", False):
-        color = {
-            "DEBUG": "\x1b[36m",
-            "INFO": "\x1b[32m",
-            "WARN": "\x1b[33m",
-            "ERROR": "\x1b[31m",
-        }.get(level, "")
-        reset = "\x1b[0m"
+        use_color = stream_supports_color(sys.stderr)
+        color = _LEVEL_COLORS.get(level, "") if use_color else ""
+        reset = "\x1b[0m" if color else ""
         ts = datetime.now(UTC).strftime("%H:%M:%S")
         # safe_write probes the payload against the stream's real codec, applies
         # the fallback table, then replaces only what the table missed. The
@@ -4626,22 +4652,22 @@ class _ScanLogFormatter(logging.Formatter):
     MISSING from this scan" arrived as a bare line among JSON.
     """
 
-    def __init__(self, human: bool) -> None:
+    def __init__(self, human: bool, color: bool | None = None) -> None:
         super().__init__()
         self.human = human
+        self.color = color
 
     def format(self, record: logging.LogRecord) -> str:
         level = "WARN" if record.levelname == "WARNING" else record.levelname
         message = record.getMessage()
         if self.human:
-            color = {
-                "DEBUG": "\x1b[36m",
-                "INFO": "\x1b[32m",
-                "WARN": "\x1b[33m",
-                "ERROR": "\x1b[31m",
-            }.get(level, "")
+            use_color = (
+                stream_supports_color(sys.stderr) if self.color is None else self.color
+            )
+            color = _LEVEL_COLORS.get(level, "") if use_color else ""
+            reset = "\x1b[0m" if color else ""
             ts = datetime.now(UTC).strftime("%H:%M:%S")
-            return f"{color}{level:5}\x1b[0m {ts} {message}"
+            return f"{color}{level:5}{reset} {ts} {message}"
         line = {
             "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             "level": level,
@@ -4700,7 +4726,12 @@ def configure_scan_logging(args) -> None:
     }.get(level_name, logging.WARNING)
 
     handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(_ScanLogFormatter(bool(getattr(args, "human_logs", False))))
+    handler.setFormatter(
+        _ScanLogFormatter(
+            bool(getattr(args, "human_logs", False)),
+            color=stream_supports_color(sys.stderr),
+        )
+    )
     handler.setLevel(level)
 
     scripts_logger.setLevel(level)

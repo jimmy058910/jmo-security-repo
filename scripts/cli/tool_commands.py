@@ -923,10 +923,6 @@ def cmd_tools_outdated(args: argparse.Namespace) -> int:
     else:
         outdated = manager.get_outdated_tools()
 
-    if not outdated:
-        print(colorize("All tools are up to date!", "green"))
-        return 0
-
     if output_json:
         data = [
             {
@@ -939,6 +935,10 @@ def cmd_tools_outdated(args: argparse.Namespace) -> int:
         ]
         print(json.dumps(data, indent=2))
         return 1 if any(s.is_critical for s in outdated) else 0
+
+    if not outdated:
+        print(colorize("All tools are up to date!", "green"))
+        return 0
 
     print(f"\n{len(outdated)} outdated tool(s):\n")
     print(f"{'Tool':<20}  {'Installed':<12}  {'Latest':<12}  {'Priority'}")

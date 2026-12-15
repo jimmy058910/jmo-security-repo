@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 import sys
 import time
@@ -71,38 +72,53 @@ def _table_console() -> Console:
     return Console(width=_NON_TTY_TABLE_WIDTH)
 
 
+MAX_TIME_DELTA_SECONDS = 1000 * 365 * 86400
+_TIME_DELTA_RE = re.compile(r"^([0-9]+)([dhms]?)$")
+_TIME_DELTA_MULTIPLIERS = {
+    "": 86400,
+    "d": 86400,
+    "h": 3600,
+    "m": 60,
+    "s": 1,
+}
+
+
 def parse_time_delta(delta_str: str) -> int:
     """
     Parse time delta string to seconds.
 
     Args:
-        delta_str: Time delta like "7d", "30d", "90d"
+        delta_str: Positive time delta like "7d", "30d", "90d", "24h", "60m", "30s"
 
     Returns:
         Number of seconds
+
+    Raises:
+        ValueError: If delta_str is not a whole number >= 1 with an optional
+            d/h/m/s suffix, or exceeds MAX_TIME_DELTA_SECONDS.
 
     Examples:
         "7d" → 604800
         "30d" → 2592000
         "1h" → 3600
     """
-    delta_str = delta_str.strip().lower()
-
-    if delta_str.endswith("d"):
-        days = int(delta_str[:-1])
-        return days * 86400
-    elif delta_str.endswith("h"):
-        hours = int(delta_str[:-1])
-        return hours * 3600
-    elif delta_str.endswith("m"):
-        minutes = int(delta_str[:-1])
-        return minutes * 60
-    elif delta_str.endswith("s"):
-        seconds = int(delta_str[:-1])
-        return seconds
-    else:
-        # Assume days if no suffix
-        return int(delta_str) * 86400
+    normalized = delta_str.strip().lower()
+    match = _TIME_DELTA_RE.fullmatch(normalized)
+    if not match:
+        raise ValueError(
+            f"Invalid time delta {delta_str!r}: expected a positive integer with "
+            "optional unit (d, h, m, s), e.g. '30d'"
+        )
+    amount = int(match.group(1))
+    if amount < 1:
+        raise ValueError(f"Invalid time delta {delta_str!r}: value must be at least 1")
+    seconds = amount * _TIME_DELTA_MULTIPLIERS[match.group(2)]
+    if seconds > MAX_TIME_DELTA_SECONDS:
+        raise ValueError(
+            f"Time delta {delta_str!r} is too large "
+            f"(maximum {MAX_TIME_DELTA_SECONDS // 86400}d)"
+        )
+    return seconds
 
 
 def _unstored_report_id(findings_doc, db_path: Path) -> str | None:
@@ -939,11 +955,13 @@ def cmd_history_optimize(args) -> int:
         sys.stderr.write("Initialize with: jmo history store --results-dir <path>\n")
         return 1
 
+    progress = sys.stderr if getattr(args, "json", False) else sys.stdout
+
     try:
-        sys.stdout.write(f"Optimizing database: {db_path}\n")
+        progress.write(f"Optimizing database: {db_path}\n")
         result = optimize_database(db_path)
 
-        if args.json:
+        if getattr(args, "json", False):
             sys.stdout.write(json.dumps(result, indent=2) + "\n")
         else:
             safe_write("\n✅ Optimization complete\n\n")
@@ -973,19 +991,21 @@ def cmd_history_migrate(args) -> int:
         sys.stderr.write("Initialize with: jmo history store --results-dir <path>\n")
         return 1
 
+    progress = sys.stderr if getattr(args, "json", False) else sys.stdout
+
     try:
         current_version = get_current_version(db_path)
-        sys.stdout.write(f"Current schema version: {current_version}\n")
+        progress.write(f"Current schema version: {current_version}\n")
 
         if args.target_version:
-            sys.stdout.write(f"Target version: {args.target_version}\n")
+            progress.write(f"Target version: {args.target_version}\n")
         else:
-            sys.stdout.write("Target version: latest (apply all pending)\n")
+            progress.write("Target version: latest (apply all pending)\n")
 
-        sys.stdout.write("\nApplying migrations...\n")
+        progress.write("\nApplying migrations...\n")
         result = run_migrations(db_path, args.target_version)
 
-        if args.json:
+        if getattr(args, "json", False):
             sys.stdout.write(json.dumps(result, indent=2) + "\n")
         else:
             if len(result["applied"]) == 0:
@@ -1024,11 +1044,13 @@ def cmd_history_verify(args) -> int:
         sys.stderr.write("Initialize with: jmo history store --results-dir <path>\n")
         return 1
 
+    progress = sys.stderr if getattr(args, "json", False) else sys.stdout
+
     try:
-        sys.stdout.write(f"Verifying database integrity: {db_path}\n")
+        progress.write(f"Verifying database integrity: {db_path}\n")
         result = verify_database_integrity(db_path)
 
-        if args.json:
+        if getattr(args, "json", False):
             sys.stdout.write(json.dumps(result, indent=2) + "\n")
         else:
             if result["is_valid"]:
@@ -1071,28 +1093,30 @@ def cmd_history_repair(args) -> int:
         sys.stderr.write(f"Error: Database not found: {db_path}\n")
         return 1
 
+    progress = sys.stderr if getattr(args, "json", False) else sys.stdout
+
     # Confirm before proceeding (unless --force)
     if not args.force:
-        safe_write("\n⚠️  Database Repair\n")
-        sys.stdout.write("=" * 70 + "\n\n")
-        sys.stdout.write("This will:\n")
-        sys.stdout.write(f"  1. Create a backup: {db_path}.backup\n")
-        sys.stdout.write("  2. Dump all data from the current database\n")
-        sys.stdout.write("  3. Create a fresh database with the latest schema\n")
-        sys.stdout.write("  4. Reimport all dumped data\n\n")
-        sys.stdout.write("Continue? [y/N]: ")
-        sys.stdout.flush()
+        safe_write("\n⚠️  Database Repair\n", progress)
+        progress.write("=" * 70 + "\n\n")
+        progress.write("This will:\n")
+        progress.write(f"  1. Create a backup: {db_path}.backup\n")
+        progress.write("  2. Dump all data from the current database\n")
+        progress.write("  3. Create a fresh database with the latest schema\n")
+        progress.write("  4. Reimport all dumped data\n\n")
+        progress.write("Continue? [y/N]: ")
+        progress.flush()
 
         response = sys.stdin.readline().strip().lower()
         if response not in ("y", "yes"):
-            sys.stdout.write("Repair cancelled\n")
+            progress.write("Repair cancelled\n")
             return 0
 
     try:
-        sys.stdout.write(f"\nRepairing database: {db_path}\n")
+        progress.write(f"\nRepairing database: {db_path}\n")
         result = recover_database(db_path)
 
-        if args.json:
+        if getattr(args, "json", False):
             sys.stdout.write(json.dumps(result, indent=2) + "\n")
         else:
             if result["success"]:
