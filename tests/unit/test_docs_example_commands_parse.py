@@ -1,4 +1,4 @@
-"""Every `jmo` command in docs/examples/*.yml and DOCKER_README is one `jmo` accepts.
+"""Every `jmo` command in docs/examples/*.yml, DOCKER_README, and trend guides is one `jmo` accepts.
 
 The example files are copied into pipelines and compose projects as they are.
 Measured 2026-11-05: 22 of the 58 `jmo` commands in them were rejected by
@@ -29,14 +29,19 @@ DOCS = Path(__file__).resolve().parents[2] / "docs"
 EXAMPLES = DOCS / "examples"
 FILES = sorted(EXAMPLES.glob("*.yml"))  # pathlib's * matches .gitlab-ci.yml too
 
-_IMAGE = re.compile(r"(?:\S+/)?jmo-security:[\w.${}-]+")
+_IMAGE = re.compile(
+    r"(?:\S+/)?jmo-security:[\w.${}-]+|\$(?:\{JMO_IMAGE\}|\(JMO_IMAGE\)|JMO_IMAGE\b)"
+)
 _CALL = re.compile(r"(?:^|[\s(\"'])jmo\s+([a-z][a-z-]*\b.*)$")
 _COMPOSE = re.compile(r"^\s*command:\s*>?\s*(.*)$")
-_SHELL_OPS = re.compile(r"&&|\|\||;|\s\|\s")
+_EXPRESSION = re.compile(r"\$\{\{[^}]*\}\}")
+_FENCE = re.compile(r"^\s*(?:>\s*)*(```+|~~~+)")
+_SHELL_OPS = re.compile(r"&&|\|\||;|\s\|\s|\s(?:2>&1|[12]?>)")
 
 
 def _argv(text: str) -> list[str]:
-    return shlex.split(_SHELL_OPS.split(text)[0].strip().strip("\"'"))
+    clean = _EXPRESSION.sub("VALUE", _SHELL_OPS.split(text)[0]).strip().strip("\"'")
+    return shlex.split(clean)
 
 
 def _joined(path: Path) -> str:
@@ -109,18 +114,76 @@ def docker_run_commands(path: Path) -> list[list[str]]:
     ]
 
 
-COMMANDS = [(path.name, argv) for path in FILES for argv in extract(path)] + [
-    ("DOCKER_README.md", argv)
-    for argv in docker_run_commands(DOCS / "DOCKER_README.md")
-]
+def _fenced_blocks(path: Path) -> list[str]:
+    """Each fenced code block in a markdown guide, with `\\`-continuations joined."""
+    text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
+    blocks: list[str] = []
+    fence = ""
+    block: list[str] = []
+    for line in text.splitlines():
+        mark = _FENCE.match(line)
+        if not fence and mark:
+            fence, block = mark.group(1), []
+        elif fence and mark and mark.group(1).startswith(fence):
+            blocks.append(re.sub(r"\\\n\s*", " ", "\n".join(block)))
+            fence = ""
+        elif fence:
+            block.append(line)
+    if fence:
+        blocks.append(re.sub(r"\\\n\s*", " ", "\n".join(block)))
+    return blocks
+
+
+def fenced_jmo_commands(path: Path, *, trends_only: bool = False) -> list[list[str]]:
+    """The jmo argv of fenced `jmo ...` calls in a markdown guide."""
+    found: list[list[str]] = []
+    for block in _fenced_blocks(path):
+        for line in block.splitlines():
+            if line.lstrip().startswith("#") or "docker run" in line:
+                continue
+            if trends_only and "trends" not in line:
+                continue
+            for segment in re.split(r"&&|\|\||;", line):
+                call = _CALL.search(segment)
+                if call:
+                    argv = _argv(call.group(1))
+                    if argv:
+                        found.append(argv)
+    return found
+
+
+TREND_GUIDES = (
+    (EXAMPLES / "ci-cd-trends.md", False),
+    (EXAMPLES / "wizard-examples.md", True),
+)
+
+COMMANDS = (
+    [(path.name, argv) for path in FILES for argv in extract(path)]
+    + [
+        ("DOCKER_README.md", argv)
+        for argv in docker_run_commands(DOCS / "DOCKER_README.md")
+    ]
+    + [
+        (guide.name, argv)
+        for guide, trends_only in TREND_GUIDES
+        for argv in (
+            docker_run_commands(guide)
+            + fenced_jmo_commands(guide, trends_only=trends_only)
+        )
+    ]
+)
 
 
 def test_the_extractor_finds_the_examples_commands() -> None:
     """An extractor that finds nothing passes every case built on it."""
-    assert len(COMMANDS) >= 80
+    assert len(COMMANDS) >= 150
     assert sum(source == "DOCKER_README.md" for source, _ in COMMANDS) >= 40
+    assert sum(source == "ci-cd-trends.md" for source, _ in COMMANDS) >= 50
+    assert sum(source == "wizard-examples.md" for source, _ in COMMANDS) >= 14
     subcommands = {argv[0] for _, argv in COMMANDS}
-    assert {"scan", "ci", "trends", "diff"} <= subcommands, subcommands
+    assert {"scan", "ci", "trends", "diff", "history", "wizard"} <= subcommands, (
+        subcommands
+    )
 
 
 def test_a_crlf_checkout_yields_the_same_commands(tmp_path: Path) -> None:
@@ -134,6 +197,39 @@ def test_a_crlf_checkout_yields_the_same_commands(tmp_path: Path) -> None:
 
         assert extract(crlf) == extract(source), source.name
         assert docker_run_commands(crlf) == docker_run_commands(source), source.name
+
+    for guide, trends_only in TREND_GUIDES:
+        lf_bytes = guide.read_bytes().replace(b"\r\n", b"\n")
+        for label, payload in (
+            ("lf", lf_bytes),
+            ("crlf", lf_bytes.replace(b"\n", b"\r\n")),
+        ):
+            copy = tmp_path / f"{label}-{guide.name}"
+            copy.write_bytes(payload)
+            assert docker_run_commands(copy) == docker_run_commands(guide), (
+                guide.name,
+                label,
+            )
+            assert fenced_jmo_commands(
+                copy, trends_only=trends_only
+            ) == fenced_jmo_commands(guide, trends_only=trends_only), (
+                guide.name,
+                label,
+            )
+
+
+def test_example_guides_do_not_mount_root_jmo() -> None:
+    """The image runs as non-root `jmo` with WORKDIR /scan, so mounting
+    `/root/.jmo` persists nothing (#1638)."""
+    for source in (
+        DOCS / "DOCKER_README.md",
+        *FILES,
+        *(guide for guide, _ in TREND_GUIDES),
+    ):
+        text = source.read_bytes().decode("utf-8")
+        assert "/root/.jmo" not in text, (
+            f"{source.name} still references /root/.jmo (mount /scan/.jmo instead)"
+        )
 
 
 def test_the_parser_rejects_a_command_that_does_not_exist() -> None:
