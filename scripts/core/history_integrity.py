@@ -23,13 +23,20 @@ Usage:
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import sqlite3
+import stat
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
 
-from scripts.core.history_db import get_connection, init_database
+from scripts.core.history_db import (
+    _enforce_database_permissions,
+    get_connection,
+    init_database,
+)
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -220,7 +227,38 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     # 1. Create backup
     backup_path = db_path.with_name(db_path.name + ".backup")
     try:
-        shutil.copy2(db_path, backup_path)
+        if os.name == "nt":
+            shutil.copy2(db_path, backup_path)
+        else:
+            src_st = os.stat(db_path)
+            if not stat.S_ISREG(src_st.st_mode):
+                raise shutil.SpecialFileError(f"{db_path} is not a regular file")
+            with db_path.open("rb") as src:
+                if backup_path.exists() and os.path.samefile(db_path, backup_path):
+                    raise shutil.SameFileError(
+                        f"{db_path} and {backup_path} are the same file"
+                    )
+                tmp_path: str | None = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        mode="wb",
+                        dir=backup_path.parent,
+                        prefix=f".{backup_path.name}.",
+                        suffix=".tmp",
+                        delete=False,
+                    ) as dst:
+                        tmp_path = dst.name
+                        os.fchmod(dst.fileno(), 0o600)
+                        shutil.copyfileobj(src, dst)
+                    os.replace(tmp_path, backup_path)
+                    tmp_path = None
+                finally:
+                    if tmp_path is not None:
+                        try:
+                            Path(tmp_path).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+        _enforce_database_permissions(backup_path)
         logger.info(f"Created backup: {backup_path}")
     except (
         Exception
@@ -275,6 +313,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     try:
         db_path.unlink()  # Delete corrupted database
         init_database(db_path)  # Create fresh schema
+        _enforce_database_permissions(db_path)
         logger.info(f"Created fresh database: {db_path}")
     except (
         Exception
@@ -290,6 +329,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
         }
 
     # 4. Reimport data
+    conn_new: sqlite3.Connection | None = None
     try:
         conn_new = get_connection(db_path)
 
@@ -367,6 +407,10 @@ def recover_database(db_path: Path) -> dict[str, Any]:
             "rows_recovered": {},
             "recovery_time_sec": time.time() - start_time,
         }
+    finally:
+        if conn_new is not None:
+            conn_new.close()
+        _enforce_database_permissions(db_path)
 
     # 5. Verify recovery
     try:
@@ -380,6 +424,8 @@ def recover_database(db_path: Path) -> dict[str, Any]:
             )
     except Exception as e:  # Acceptable: post-recovery verification is best-effort — recovery still succeeded
         logger.warning(f"Post-recovery verification error: {e}")
+
+    _enforce_database_permissions(db_path)
 
     rows_recovered = {
         "scans": len(scans),

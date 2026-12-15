@@ -713,6 +713,12 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **History database files, SQLite sidecars, and repair backups enforce `0o600`
+  permissions on POSIX systems.** History database initialization, writable
+  connections, SQLite sidecar files (`-wal`, `-shm`, `-journal`), and
+  `jmo history repair` backup files now consistently enforce owner-only (`0o600`)
+  file permissions while leaving read-only connections and parent directory
+  permissions unchanged.
 - **`jmo trends` HTML export escapes report fields and embedded chart JSON.**
   `format_html_report` now escapes metadata, score, and insight text and attribute values
   with HTML entities and escapes `<`, `>`, and `&` as `\u003c`, `\u003e`, and `\u0026` in
