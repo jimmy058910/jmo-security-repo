@@ -713,6 +713,10 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo trends` HTML export escapes report fields and embedded chart JSON.**
+  `format_html_report` now escapes metadata, score, and insight text and attribute values
+  with HTML entities and escapes `<`, `>`, and `&` as `\u003c`, `\u003e`, and `\u0026` in
+  embedded Chart.js JSON.
 - **`pip` and `venv` Python subprocesses now start with `-P`.** Tool installation,
   uninstallation, package checks, isolated virtual environment creation, and interactive
   dependency installation now pass Python's `-P` option while leaving environment
