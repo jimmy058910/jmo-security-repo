@@ -11,12 +11,17 @@
 [![Docker Pulls](https://img.shields.io/docker/pulls/jmogaming/jmo-security)](https://hub.docker.com/r/jmogaming/jmo-security)
 [![GitHub Stars](https://img.shields.io/github/stars/jimmy058910/jmo-security-repo?style=social)](https://github.com/jimmy058910/jmo-security-repo)
 
-**v1.1.1** | A terminal-first security audit toolkit orchestrating 14 scanners with unified CLI, normalized outputs, and interactive HTML dashboard.
+**v2.0.0 (unreleased — `main` branch)** | A terminal-first security audit toolkit orchestrating 14 scanners with unified CLI, normalized outputs, and interactive HTML dashboard.
 
 [![Newsletter](https://img.shields.io/badge/Newsletter-Subscribe-667eea)](https://jmotools.com/subscribe.html)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/jmogaming)
 [![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub-ea4aaa?logo=github&logoColor=white)](https://github.com/sponsors/jimmy058910)
 [![Discussions](https://img.shields.io/badge/GitHub-Discussions-5865f2?logo=github&logoColor=white)](https://github.com/jimmy058910/jmo-security-repo/discussions)
+
+**Latest Stable Release:** v1.1.1 ([Release Notes](https://github.com/jimmy058910/jmo-security-repo/releases/tag/v1.1.1))
+
+> [!IMPORTANT]
+> This `main` branch documents the unreleased **v2.0.0** interface (14 scanners, single tool matrix, no `--profile` flag). If you are installing the current released version (`pip install jmo-security` or the v1.1.1 Docker images — 29 tools with scan profiles), follow the **[v1.1.1 tag README](https://github.com/jimmy058910/jmo-security-repo/tree/v1.1.1)** and **[v1.1.1 release docs](https://github.com/jimmy058910/jmo-security-repo/tree/v1.1.1/docs)**.
 
 ---
 
@@ -361,4 +366,4 @@ Dual licensed under [MIT](LICENSE-MIT) OR [Apache 2.0](LICENSE-APACHE).
 
 **Author:** James Moceri
 **Project:** <https://jmotools.com> | [GitHub](https://github.com/jimmy058910/jmo-security-repo)
-**Last Updated:** September 2026 (v1.1.1)
+**Last Updated:** December 2026 (v2.0.0 — unreleased)
