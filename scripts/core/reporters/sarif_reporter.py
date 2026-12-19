@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.core.jmo_version import get_jmo_version
+from scripts.core.reporters.atomic_write import atomic_write_text
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -298,4 +299,4 @@ def write_sarif(findings: list[dict[str, Any]], out_path: str | Path) -> None:
     # Filter out None or invalid findings before converting to SARIF
     valid_findings = [f for f in findings if f and isinstance(f, dict)]
     sarif = to_sarif(valid_findings)
-    p.write_text(json.dumps(sarif, indent=2), encoding="utf-8")
+    atomic_write_text(p, json.dumps(sarif, indent=2))

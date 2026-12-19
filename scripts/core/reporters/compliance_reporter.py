@@ -57,6 +57,8 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from scripts.core.reporters.atomic_write import atomic_write_text
+
 #: What JMo's framework tags are, said in these words by every place that shows
 #: them: the reports, findings.json and findings.yaml, policy_results.json, the
 #: ATT&CK layer, `jmo policy list` and `show`. The dashboard carries its own copy
@@ -235,7 +237,7 @@ def write_pci_dss_report(findings: list[dict[str, Any]], output_path: Path) -> N
 
     # Write report
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text("\n".join(lines), encoding="utf-8")
+    atomic_write_text(output_path, "\n".join(lines))
 
 
 def write_attack_navigator_json(
@@ -352,7 +354,7 @@ def write_attack_navigator_json(
 
     # Write JSON
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(navigator_layer, indent=2), encoding="utf-8")
+    atomic_write_text(output_path, json.dumps(navigator_layer, indent=2))
 
 
 def write_compliance_summary(findings: list[dict[str, Any]], output_path: Path) -> None:
@@ -554,4 +556,4 @@ def write_compliance_summary(findings: list[dict[str, Any]], output_path: Path) 
 
     # Write report
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text("\n".join(lines), encoding="utf-8")
+    atomic_write_text(output_path, "\n".join(lines))
