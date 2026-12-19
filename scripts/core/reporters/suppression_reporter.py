@@ -56,6 +56,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from scripts.core.reporters.atomic_write import atomic_write_text
 from scripts.core.suppress import Suppression
 
 if TYPE_CHECKING:
@@ -156,4 +157,4 @@ def write_suppression_report(
                 f"| `{fid}` | {s.reason or ''} | {s.expires or ''} | {active} "
                 f"| `{s.key}` |"
             )
-    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    atomic_write_text(p, "\n".join(lines) + "\n")
