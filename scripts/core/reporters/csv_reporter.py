@@ -10,9 +10,11 @@ Supports configurable columns for different use cases:
 from __future__ import annotations
 
 import csv
+from io import StringIO
 from pathlib import Path
 from typing import Any
 
+from scripts.core.reporters.atomic_write import atomic_write_text
 from scripts.core.suppress import Suppression
 
 DEFAULT_COLUMNS = [
@@ -71,15 +73,17 @@ def write_csv(
     p = Path(out_path)
     p.parent.mkdir(parents=True, exist_ok=True)
 
-    with open(p, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f, quoting=csv.QUOTE_MINIMAL)
+    buf = StringIO(newline="")
+    writer = csv.writer(buf, quoting=csv.QUOTE_MINIMAL)
 
-        if include_header:
-            writer.writerow(cols)
+    if include_header:
+        writer.writerow(cols)
 
-        for finding in findings:
-            row = _extract_row(finding, cols, suppressions=suppressions)
-            writer.writerow(row)
+    for finding in findings:
+        row = _extract_row(finding, cols, suppressions=suppressions)
+        writer.writerow(row)
+
+    atomic_write_text(p, buf.getvalue(), newline="")
 
 
 def _extract_row(

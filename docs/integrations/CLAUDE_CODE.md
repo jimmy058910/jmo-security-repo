@@ -733,7 +733,7 @@ jobs:
   scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run JMo Security Scan
         run: |
@@ -741,7 +741,7 @@ jobs:
           jmo scan --repo .
 
       - name: Upload results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jmo-results
           path: results/summaries/

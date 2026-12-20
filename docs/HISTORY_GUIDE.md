@@ -922,7 +922,7 @@ jmo history export --since 30d > monthly-report.json
     tar -czf history-db.tar.gz .jmo/history.db
 
 - name: Upload history database
-  uses: actions/upload-artifact@v4
+  uses: actions/upload-artifact@v7
   with:
     name: scan-history
     path: history-db.tar.gz

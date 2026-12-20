@@ -631,6 +631,28 @@ The generator emits a complete pipeline:
 - **Permissions:** `contents: read`, `security-events: write` (required for SARIF upload)
 - **Job:** runs in the `ghcr.io/jimmy058910/jmo-security` container, checks out code, runs `jmo scan`, uploads SARIF, uploads results as artifacts, posts Slack notifications on success/failure (if configured in the schedule's `notifications` block)
 
+The Slack steps read the webhook address from a repository secret named
+`SLACK_WEBHOOK_URL`. Add it under **Settings → Secrets and variables → Actions**. Without
+it those steps fail, and the job with them.
+
+### Action versions
+
+The generated workflow names each action by its major version, such as
+`actions/checkout@v7`, so fixes within that version reach you by themselves. These
+versions need a runner at 2.327.1 or newer, which matters only if you host your own. A
+file you exported earlier keeps the versions it was written with: export it again to move.
+
+A tag can be moved by whoever controls the action. To rule that out, replace each tag with
+the full commit it points to and keep the version as a comment:
+
+```yaml
+uses: actions/checkout@<40-character commit>  # v7.0.1
+```
+
+A pinned action gets no fixes by itself, so turn on
+[Dependabot for GitHub Actions](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/keeping-your-actions-up-to-date-with-dependabot)
+when you do this. It updates the commit and the comment together.
+
 ### Manual GitHub Actions Workflow (Advanced)
 
 If you want full control over the workflow without the generator, use this template as a starting point:
@@ -652,7 +674,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Run security scan
         run: |
@@ -660,21 +682,22 @@ jobs:
           jmo report ./results
 
       - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 
       - name: Upload results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-results
           path: results/summaries/
 
       - name: Notify Slack on success
         if: success()
-        uses: slackapi/slack-github-action@v1
+        uses: slackapi/slack-github-action@v4
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
           payload: |
             {
               "text": "✅ Security Scan Completed",
@@ -691,9 +714,10 @@ jobs:
 
       - name: Notify Slack on failure
         if: failure()
-        uses: slackapi/slack-github-action@v1
+        uses: slackapi/slack-github-action@v4
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
           payload: |
             {
               "text": "❌ Security Scan Failed",

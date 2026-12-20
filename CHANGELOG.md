@@ -722,6 +722,28 @@ All notable changes to JMo Security will be documented in this file.
   until a finding contains a CVE and extracts CVEs once per finding during bulk
   scoring so non-CVE reports perform no EPSS or KEV network requests (#1907).
 
+- **The Slack steps in a generated GitHub Actions workflow now work.** `jmo schedule
+  export` gave Slack's action the address as `webhook-url`, which is no input of it, so
+  the step failed before it reached Slack. It also runs after a clean scan, so it failed
+  that job too. The Slack examples in the guides had the same kind of error. **Export the
+  workflow again** to get the fix: a file you already have does not change.
+- **Generated GitHub Actions workflows use current action versions.** `jmo schedule
+  export`, the wizard and the guides named versions up to three majors old. The new ones
+  need a runner at 2.327.1 or newer, which matters only if you host your own.
+- **The history maintenance commands close the database when they finish.** Optimize,
+  migrate and verify left it open until Python cleaned up. On Windows a repair in the same
+  process could then fail with "the process cannot access the file" (WinError 32). It
+  stopped before deleting anything.
+- **A newsletter signup no longer undoes an earlier opt-out.** Every signup told Resend
+  the address was subscribed, so an address that had unsubscribed was opted back in. JMo
+  now looks the address up first. It leaves an opted-out address alone, adds the others
+  to the one newsletter segment in `RESEND_AUDIENCE_ID`, and sends the welcome message
+  only to a new member. When Resend's answer is unclear, nothing is changed or sent. The
+  `email` extra now needs `resend` 2.43 or newer, the first version with these calls.
+- Report writers write every report (`findings.json`, `SUMMARY.md`, SARIF, YAML, CSV,
+  HTML dashboards, policy and suppression reports) to a temporary file and `os.replace()`
+  it into place, so an interrupted run cannot leave a truncated file over a previous
+  complete report (#1910).
 - **`jmo tools uninstall`, `ToolRegistry`, and `remove_tree` fixes.**
   `jmo tools uninstall` now finishes `~/.jmo` cleanup and tool uninstall steps
   before uninstalling the `jmo-security` pip package, leaves pip-installed
@@ -2605,6 +2627,10 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Security
 
+- **A release runs other projects' code only at versions this repository names.** Every
+  GitHub Action is pinned to a commit instead of a tag its owner can move, and the jobs
+  that publish a release or write to the repository install their Python packages from
+  `uv.lock`, checked by hash. The package files are the same as before.
 - **No value you write reaches a GitHub Actions workflow holding `${{` (#1552).** GitHub
   evaluates `${{ ... }}` anywhere in a workflow before the shell runs, quoted or not, so
   `jmo schedule create --image 'alpine${{ secrets.GITHUB_TOKEN }}'` followed by `jmo

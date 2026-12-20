@@ -238,7 +238,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run security scan
         uses: docker://ghcr.io/jimmy058910/jmo-security:latest
@@ -251,9 +251,10 @@ jobs:
           args: report ./results
 
       - name: Notify Slack
-        uses: slackapi/slack-github-action@v1
+        uses: slackapi/slack-github-action@v4
         with:
           webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
           payload: |
             {
               "text": "✅ Security Scan Completed",
@@ -274,9 +275,10 @@ jobs:
 ```yaml
 - name: Notify Slack on success
   if: success()
-  uses: slackapi/slack-github-action@v1
+  uses: slackapi/slack-github-action@v4
   with:
     webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+    webhook-type: incoming-webhook
     payload: |
       {
         "text": "✅ Security Scan Passed",
@@ -293,9 +295,10 @@ jobs:
 
 - name: Notify Slack on failure
   if: failure()
-  uses: slackapi/slack-github-action@v1
+  uses: slackapi/slack-github-action@v4
   with:
     webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+    webhook-type: incoming-webhook
     payload: |
       {
         "text": "❌ Security Scan Failed",
@@ -325,9 +328,10 @@ jobs:
     echo "high=$HIGH" >> $GITHUB_OUTPUT
 
 - name: Notify Slack with summary
-  uses: slackapi/slack-github-action@v1
+  uses: slackapi/slack-github-action@v4
   with:
     webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+    webhook-type: incoming-webhook
     payload: |
       {
         "text": "🔒 Security Scan Results",

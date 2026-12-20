@@ -30,7 +30,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Run JMo Comprehensive Scan
         run: >
@@ -46,7 +46,7 @@ jobs:
           --human-logs
 
       - name: Upload scan results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: jmo-results-comprehensive-${{ github.run_number }}
           path: results/summaries/
@@ -54,7 +54,7 @@ jobs:
         if: always()
 
       - name: Upload SARIF to GitHub Security
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
         if: always()

@@ -652,7 +652,7 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Multi-Target Security Scan
         run: |
@@ -679,13 +679,13 @@ jobs:
 
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 
       - name: Upload Dashboard
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-dashboard
           path: results/summaries/dashboard.html
@@ -2397,7 +2397,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run PR Security Scan
         run: |
@@ -2407,7 +2407,7 @@ jobs:
 
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 ```
@@ -2435,7 +2435,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run Full Security Scan
         run: |
@@ -2445,7 +2445,7 @@ jobs:
 
       - name: Upload Results as Artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-results
           path: |
@@ -2455,7 +2455,7 @@ jobs:
 
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 ```
@@ -2473,7 +2473,7 @@ To skip the install step, run the job in the Docker image instead (`container: g
 ```yaml
 # Cache tool installations between runs
 - name: Cache Security Tools
-  uses: actions/cache@v3
+  uses: actions/cache@v6
   with:
     path: |
       ~/.local/bin
@@ -2628,7 +2628,7 @@ Common failure modes in `.github/workflows/tests.yml` and how to fix them:
 
 - Codecov upload warnings (tokenless OIDC)
   - Symptom: Codecov step asks for a token or indicates OIDC not enabled.
-  - Context: Public repos usually don’t require `CODECOV_TOKEN`. This repo uses tokenless OIDC with `codecov/codecov-action@v5` and minimal permissions (`contents: read`).
+  - Context: Public repos usually don’t require `CODECOV_TOKEN`. This repo uses tokenless OIDC with `codecov/codecov-action` and minimal permissions (`contents: read`).
   - Fix: Ensure `coverage.xml` exists (the tests step emits it) and confirm OIDC is enabled in your Codecov org/repo. Action docs: <https://github.com/codecov/codecov-action> and OIDC docs: <https://docs.codecov.com/docs/tokenless-uploads>
 
 - Canceled runs (concurrency)

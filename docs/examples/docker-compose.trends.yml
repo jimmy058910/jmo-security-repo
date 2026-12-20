@@ -316,7 +316,7 @@ networks:
 #     docker compose -f docker-compose.trends.yml run export-html
 #
 # - name: Upload Trend Report
-#   uses: actions/upload-artifact@v4
+#   uses: actions/upload-artifact@v7
 #   with:
 #     name: security-trends
 #     path: results/trends-report.html

@@ -92,7 +92,11 @@ updates:
 
   # GitHub Actions
   - package-ecosystem: "github-actions"
-    directory: "/"
+    # "/" covers .github/workflows only. A composite action needs its own folder
+    # here: setup-python-jmo fell behind the workflows while it was missing.
+    directories:
+      - "/"
+      - "/.github/actions/*"
     # Retargeted from the default branch (main) to dev for the v1.1.0
     # audit campaign: every bot PR against main widens a divergence the
     # release has to fast-forward across. Revert once v1.1.0 ships.
