@@ -2,7 +2,7 @@
 
 **Two Release Methods:**
 
-1. **Automated Release** (Recommended) - One-click via GitHub Actions
+1. **Automated Release** (Recommended) - GitHub Actions prepares the PR; you merge it and push the tag
 2. **Manual Release** (Advanced) - Full control for experienced maintainers
 
 This project publishes to PyPI via GitHub Actions on git tags of the form `v*` using Trusted Publishers (OIDC).
@@ -11,7 +11,7 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 
 ## ⭐ Release Playbook — read this first
 
-**For a normal release, use Method 1 (Automated Release) below.** From GitHub Actions → **Automated Release** → *Run workflow* with a bump type + changelog entry. It updates all tools, bumps the version (all 3 version files), updates the CHANGELOG, syncs the Dockerfile, and opens a `release: vX.Y.Z` PR; **merging that PR auto-creates the tag and fires the full release.** Because its commit subject starts with `release: v`, it automatically sidesteps the badge-check trap (gotcha #1). Prefer this for ~95% of releases.
+**For a normal release, use Method 1 (Automated Release) below.** From GitHub Actions → **Release** → *Run workflow* with a bump type + changelog entry. It updates all tools, bumps the version (all 3 version files), updates the CHANGELOG, syncs the Dockerfile, and opens a `release: vX.Y.Z` PR. **Merging that PR releases nothing: you push the tag yourself, and the tag starts the release** (step 4 below). Because its commit subject starts with `release: v`, it automatically sidesteps the badge-check trap (gotcha #1). Prefer this for ~95% of releases.
 
 **Use Method 2 (Manual) only when you're already mid-manual work** — e.g. a CVE-hotfix cycle where you've hand-merged fixes and the version is already bumped on `main`. This is how **v1.0.6** shipped; it works but has sharp edges — follow the gotchas below.
 
@@ -20,7 +20,7 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 1. **Get `main` green & current** — merge all intended PRs; confirm `dev` == `main`; tools reasonably current (Method 1 handles tools for you).
 2. **Bump + CHANGELOG.** **Pick the level before you bump, from the CHANGELOG's section headings rather than the commit subjects** — a `### Removed`, or an entry marked "a behaviour change a script may notice", is a *minor* under semver even when every commit beneath it says `fix:`. See [release.rules.md → Choosing the bump level](../.claude/rules/release.rules.md#choosing-the-bump-level) for why v1.1.1 shipped a `### Removed` as a patch deliberately, and the condition that ends that exemption. Method 1 does this. Manual: bump the version in **all three** files — `pyproject.toml`, `scripts/cli/jmo.py` (`__version__`), `scripts/jmo_mcp/__init__.py` (`__version__`) — and move CHANGELOG `[Unreleased]` → `[X.Y.Z] - YYYY-MM-DD`. `tests/unit/test_version_consistency.py` fails if the three drift apart, so a partial bump is caught in CI rather than shipped.
    **Then run `make deps-lock` and commit `uv.lock` in the same PR — always, not only when a dependency changed.** `uv.lock` pins the project's *own* version (`name = "jmo-security"` / `version = "X.Y.Z"`), so the bump alone makes the lock stale: verified on the 1.0.8 bump, where `uv lock --check` failed on nothing but the three version edits. CI runs that check as a hard gate on every event, so a missed relock fails the release PR with an error that looks unrelated to the bump. A local `uv sync` refreshes the lock silently, which is why the drift stays invisible until CI.
-3. **Merge the release-prep PR to `main`** (Method 1 auto-tags here; Method 2, you tag next).
+3. **Merge the release-prep PR to `main`.** No workflow creates the tag, in either method.
 4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`, once the Acceptance run for the push to `main` has finished with `acceptance-release` green; before that the release may stop and publish nothing (see "The publish." [below](#v200-what-blocks-the-tag)). The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge → GitHub release → badge verify.** (Tagging `origin/main` directly works even if your local tree is dirty.)
 5. **Post-release:** confirm PyPI shows the new version; **rerun the pre-tag `main` CI run** so its badge check re-reads PyPI and goes green (gotcha #1); resync `dev` == `main`.
 
@@ -219,18 +219,19 @@ window is the trade-off for not filtering `--create-issues` by bump level.
 
 ## Method 1: Automated Release (Recommended)
 
-**Use the automated-release workflow for one-click releases with guaranteed tool updates.**
+**Run `release.yml` by hand to prepare the release PR, with guaranteed tool updates.**
 
 ### Quick Start
 
-1. Navigate to GitHub Actions → **Automated Release** → **Run workflow**
+1. Navigate to GitHub Actions → **Release** → **Run workflow**
 2. Fill in parameters:
    - **Version bump:** patch (0.7.1→0.7.2) / minor (0.7.1→0.8.0) / major (0.7.1→1.0.0)
    - **Changelog entry:** Brief summary (e.g., "Add AWS scanning support and fix CLI argument parsing")
 3. Click **Run workflow**
 4. Wait for PR creation (~3-5 minutes)
 5. Review PR, verify CI passes
-6. Merge PR → release workflow triggers automatically
+6. Merge the PR
+7. Push the tag (step 4 of [the playbook](#the-release-end-to-end-both-methods)); it starts the publish
 
 ### What It Does Automatically
 
@@ -239,11 +240,12 @@ window is the trade-off for not filtering `--create-issues` by bump level.
 3. ✅ Updates CHANGELOG.md with your entry
 4. ✅ Syncs the Dockerfile with new tool versions
 5. ✅ Creates release PR with detailed summary
-6. ✅ When merged → creates git tag and triggers full release
+
+It does not create the tag. Once you push `vX.Y.Z`, the same workflow publishes the release.
 
 ### Benefits
 
-- **Zero manual steps** - Just provide version bump type and changelog entry
+- **Few manual steps** - Give the bump type and changelog entry, merge the PR, push the tag
 - **Guaranteed tool updates** - Cannot accidentally skip tool updates
 - **Consistent structure** - Commit messages, PR format, CHANGELOG format all standardized
 - **Audit trail** - PR shows exactly what changed before release
@@ -253,7 +255,7 @@ window is the trade-off for not filtering `--create-issues` by bump level.
 
 ```bash
 # 1. Navigate to GitHub Actions
-https://github.com/jimmy058910/jmo-security-repo/actions/workflows/automated-release.yml
+https://github.com/jimmy058910/jmo-security-repo/actions/workflows/release.yml
 
 # 2. Click "Run workflow"
 # 3. Select:
@@ -269,7 +271,7 @@ https://github.com/jimmy058910/jmo-security-repo/actions/workflows/automated-rel
 #   - Pre-release checklist
 
 # 5. Review PR, merge when CI passes
-# 6. Tag v1.0.1 created automatically
+# 6. Push the tag v1.0.1 yourself
 # 7. Release workflow publishes to PyPI and Docker Hub
 ```
 

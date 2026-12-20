@@ -266,6 +266,9 @@ def test_workflow_with_notifications():
     # Verify Slack action used
     slack_steps = [s for s in job["steps"] if "Slack" in s["name"]]
     for step in slack_steps:
-        assert step["uses"] == "slackapi/slack-github-action@v1"
-        assert "webhook-url" in step["with"]
-        assert "payload" in step["with"]
+        assert step["uses"] == "slackapi/slack-github-action@v4"
+        # The action refuses a webhook without its type, and the name
+        # `webhook-url`, which this generator used to write, is no input of it.
+        assert set(step["with"]) == {"webhook", "webhook-type", "payload"}
+        assert step["with"]["webhook"] == "${{ secrets.SLACK_WEBHOOK_URL }}"
+        assert step["with"]["webhook-type"] == "incoming-webhook"

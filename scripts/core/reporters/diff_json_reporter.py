@@ -73,6 +73,7 @@ from typing import Any
 
 from scripts.core.diff_engine import DiffResult
 from scripts.core.jmo_version import get_jmo_version
+from scripts.core.reporters.atomic_write import atomic_write_text
 
 
 def _get_jmo_version() -> str:
@@ -143,6 +144,4 @@ def write_json_diff(diff: DiffResult, out_path: Path) -> None:
     }
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(
-        json.dumps(output, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    atomic_write_text(out_path, json.dumps(output, indent=2, ensure_ascii=False) + "\n")

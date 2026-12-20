@@ -476,10 +476,10 @@ jobs:
   security-scan:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Restore history database
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo/history.db
           key: jmo-history-${{ github.ref_name }}
@@ -504,7 +504,7 @@ jobs:
           jmo trends regressions --severity CRITICAL --last 2 --fail-on-any
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-trends
           path: |

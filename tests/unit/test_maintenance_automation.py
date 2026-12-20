@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import json
 import re
-import shlex
 import subprocess
 import sys
+import tomllib
 from importlib import metadata
 from pathlib import Path
 
@@ -184,16 +184,16 @@ runpy.run_path(script, run_name="__main__")
 """
 
 
-def _pip_installs(job_id: str) -> set[str]:
-    """The packages a job's `pip install` lines name."""
+def _locked_installs(job_id: str) -> set[str]:
+    """The packages in the dependency groups a job installs from uv.lock."""
+    groups = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))[
+        "dependency-groups"
+    ]
     return {
-        Requirement(word).name
+        Requirement(package).name
         for step in _job_steps(job_id)
-        for args in re.findall(
-            r"^\s*(?:python -m )?pip install (.+)$", step.get("run", ""), re.MULTILINE
-        )
-        for word in shlex.split(args)
-        if not word.startswith("-")
+        for group in re.findall(r"uv export .*--only-group (\S+)", step.get("run", ""))
+        for package in groups[group]
     }
 
 
@@ -259,6 +259,6 @@ def test_sync_runs_on_only_what_the_job_installs(job_id: str) -> None:
     assert bare.returncode == 2
     assert "PyYAML not installed" in bare.stderr
 
-    result = _sync_dry_run_with(_pip_installs(job_id))
+    result = _sync_dry_run_with(_locked_installs(job_id))
 
     assert result.returncode == 0, result.stdout + result.stderr

@@ -73,7 +73,7 @@ jobs:
       contents: read
       id-token: write  # Required for Sigstore OIDC
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install JMo Security
         run: |
@@ -87,7 +87,7 @@ jobs:
           jmo attest results/summaries/findings.json --sign
 
       - name: Upload attestations
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: attestations
           path: |
@@ -334,7 +334,7 @@ jobs:
       contents: read
       id-token: write  # CRITICAL for Sigstore
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install JMo Security
         run: |

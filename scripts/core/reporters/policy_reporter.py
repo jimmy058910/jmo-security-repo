@@ -87,6 +87,7 @@ from scripts.core.policy_engine import (
     builtin_policies_dir,
     user_policies_dir,
 )
+from scripts.core.reporters.atomic_write import atomic_write_text
 from scripts.core.reporters.compliance_reporter import FRAMEWORK_TAGS_NOTICE
 
 logger = logging.getLogger(__name__)
@@ -249,7 +250,7 @@ def write_policy_report(
             lines.append("")
 
     # Write to file
-    output_path.write_text("\n".join(lines), encoding="utf-8")
+    atomic_write_text(output_path, "\n".join(lines))
     logger.info(f"Wrote policy report: {output_path}")
 
 
@@ -285,7 +286,7 @@ def write_policy_json(
             }
         )
 
-    output_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    atomic_write_text(output_path, json.dumps(data, indent=2))
     logger.info(f"Wrote policy JSON: {output_path}")
 
 
@@ -329,5 +330,5 @@ def write_policy_summary_md(
     lines.append("See [POLICY_REPORT.md](POLICY_REPORT.md) for details.")
     lines.append("")
 
-    output_path.write_text("\n".join(lines), encoding="utf-8")
+    atomic_write_text(output_path, "\n".join(lines))
     logger.info(f"Wrote policy summary: {output_path}")

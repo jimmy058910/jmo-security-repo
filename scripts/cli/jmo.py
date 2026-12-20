@@ -2619,10 +2619,7 @@ def _collect_email_opt_in(args) -> None:
                         "\n✅ Thanks! Check your inbox for a welcome message.\n"
                     )
                 elif subscribed:
-                    _safe_print(
-                        "\n✅ You're subscribed. (Welcome email failed — you'll"
-                        " still receive newsletters.)\n"
-                    )
+                    _safe_print("\n✅ Your subscription is confirmed.\n")
                 else:
                     # Audience add failed — saved locally, retry path available.
                     # No `jmo subscribe` command exists, and the
@@ -2637,7 +2634,7 @@ def _collect_email_opt_in(args) -> None:
                     _log(
                         args,
                         "DEBUG",
-                        "Email saved locally but Resend unreachable; pending retry",
+                        "Email saved locally but subscription unconfirmed",
                     )
             else:
                 _safe_print("\n❌ Invalid email address. Skipping...\n")

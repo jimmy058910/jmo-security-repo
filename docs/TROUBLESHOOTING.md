@@ -229,7 +229,7 @@ python -m http.server 8080 -d results/summaries/
 
 ### SARIF upload to GitHub fails with "Invalid SARIF"
 
-**Symptom:** `github/codeql-action/upload-sarif@v3` rejects the SARIF file.
+**Symptom:** `github/codeql-action/upload-sarif@v4` rejects the SARIF file.
 
 **Cause:** Usually the SARIF file is truncated (scan was killed mid-write) or contains adapter-emitted findings that don't round-trip through the schema validator.
 

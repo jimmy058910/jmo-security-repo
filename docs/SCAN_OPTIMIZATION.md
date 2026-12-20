@@ -342,15 +342,13 @@ A commit that changes nothing opengrep reads (a test-only or deletion-only commi
 **CI/CD example (GitHub Actions):**
 
 ```yaml
-- name: Get changed files
-  id: changed-files
-  uses: tj-actions/changed-files@v40
+- uses: actions/checkout@v7
+  with:
+    fetch-depth: 2  # the commit before this one, to compare with
 
-- name: Run security scan on changed files
-  if: steps.changed-files.outputs.any_changed == 'true'
+- name: Run security scan when a relevant file changed
   run: |
-    # Only scan if security-relevant files changed
-    if echo "${{ steps.changed-files.outputs.all_changed_files }}" | grep -qE '\.(py|js|ts|go|java|yaml|yml|tf|json)$'; then
+    if git diff --name-only HEAD~1 | grep -qE '\.(py|js|ts|go|java|yaml|yml|tf|json)$'; then
       jmo scan --repo . --tools trufflehog opengrep trivy
     fi
 ```
