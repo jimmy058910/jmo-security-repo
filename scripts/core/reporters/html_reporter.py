@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.core.adapters.common import scan_root_pattern, strip_scan_roots
+from scripts.core.reporters.atomic_write import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -273,7 +274,7 @@ def write_html(
         # Uses dashboard-data.json to avoid overwriting the metadata-wrapped
         # findings.json produced by basic_reporter.write_json()
         findings_json_path = p.parent / "dashboard-data.json"
-        findings_json_path.write_text(json.dumps(findings, indent=2), encoding="utf-8")
+        atomic_write_text(findings_json_path, json.dumps(findings, indent=2))
 
         # Replace placeholder with fetch() call
         doc = template.replace(
@@ -281,7 +282,7 @@ def write_html(
             "window.__FINDINGS__ = []  // Loaded via fetch() in App.tsx",
         )
 
-    p.write_text(_mark_template_source(doc, source), encoding="utf-8")
+    atomic_write_text(p, _mark_template_source(doc, source))
 
 
 def _write_fallback_html(
@@ -363,4 +364,4 @@ def _write_fallback_html(
 </body>
 </html>
 """
-    out_path.write_text(_mark_template_source(content, source), encoding="utf-8")
+    atomic_write_text(out_path, _mark_template_source(content, source))

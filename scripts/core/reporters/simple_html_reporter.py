@@ -11,6 +11,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from scripts.core.reporters.atomic_write import atomic_write_text
+
 SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
 SEV_COLORS = {
     "CRITICAL": "#b71c1c",
@@ -82,7 +84,7 @@ def write_simple_html(findings: list[dict[str, Any]], out_path: str | Path) -> N
 
     # Generate HTML
     html = _generate_html_template(sorted_findings, sev_counts, sorted(tools))
-    p.write_text(html, encoding="utf-8")
+    atomic_write_text(p, html)
 
 
 def _generate_html_template(

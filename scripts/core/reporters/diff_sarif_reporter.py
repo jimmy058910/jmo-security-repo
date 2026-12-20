@@ -88,6 +88,7 @@ from typing import Any
 
 from scripts.core.diff_engine import DiffResult
 from scripts.core.jmo_version import get_jmo_version
+from scripts.core.reporters.atomic_write import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -223,9 +224,7 @@ def write_sarif_diff(diff: DiffResult, out_path: Path) -> None:
 
     # Write to file
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(
-        json.dumps(sarif, indent=2, ensure_ascii=False), encoding="utf-8"
-    )
+    atomic_write_text(out_path, json.dumps(sarif, indent=2, ensure_ascii=False))
 
 
 def _map_severity_to_sarif(severity: str) -> str:
