@@ -713,6 +713,12 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A newsletter signup no longer undoes an earlier opt-out.** Every signup told Resend
+  the address was subscribed, so an address that had unsubscribed was opted back in. JMo
+  now looks the address up first. It leaves an opted-out address alone, adds the others
+  to the one newsletter segment in `RESEND_AUDIENCE_ID`, and sends the welcome message
+  only to a new member. When Resend's answer is unclear, nothing is changed or sent. The
+  `email` extra now needs `resend` 2.43 or newer, the first version with these calls.
 - Report writers write every report (`findings.json`, `SUMMARY.md`, SARIF, YAML, CSV,
   HTML dashboards, policy and suppression reports) to a temporary file and `os.replace()`
   it into place, so an interrupted run cannot leave a truncated file over a previous
