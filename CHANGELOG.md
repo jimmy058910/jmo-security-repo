@@ -718,6 +718,15 @@ All notable changes to JMo Security will be documented in this file.
   lookups so an uninstalled optional dependency (such as `yara-x`) records version
   `"unknown"` instead of truncating later tools in `resolvedDependencies`, and
   lazy-loads `ToolRegistry` only for registry-backed tools.
+- **Offline KEV cache fallback, atomic cache writes, and lazy priority client
+  initialization.** `KEVClient` now falls back to an existing expired
+  `kev_catalog.json` cache with an age warning when CISA KEV downloads fail,
+  preserves existing cached entries during failed refreshes, and parses before
+  writing downloaded catalog JSON atomically via a temporary `.part` file.
+  `PriorityCalculator` now defers `EPSSClient` and `KEVClient` initialization
+  until a finding contains a CVE and extracts CVEs once per finding during bulk
+  scoring so non-CVE reports perform no EPSS or KEV network requests (#1907).
+
 - **The Slack steps in a generated GitHub Actions workflow now work.** `jmo schedule
   export` gave Slack's action the address as `webhook-url`, which is no input of it, so
   the step failed before it reached Slack. It also runs after a clean scan, so it failed

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from scripts.core.epss_integration import EPSSClient, EPSSScore
 from scripts.core.kev_integration import KEVClient
@@ -64,19 +65,45 @@ class PriorityCalculator:
     def __init__(self, cache_dir: str | None = None):
         """Initialize priority calculator.
 
+        EPSS and KEV clients are instantiated lazily on first CVE lookup so
+        findings without CVEs do not initialize caches or perform network I/O.
+
         Args:
             cache_dir: Optional cache directory for EPSS/KEV data
         """
-        from pathlib import Path
-
-        cache_path = Path(cache_dir) if cache_dir else None
-
-        self.epss_client = EPSSClient(cache_dir=cache_path)
-        self.kev_client = KEVClient(cache_dir=cache_path)
+        self._cache_path: Path | None = Path(cache_dir) if cache_dir else None
+        self._epss_client: EPSSClient | None = None
+        self._kev_client: KEVClient | None = None
         # Set only for the duration of `calculate_priorities_bulk`; None means
         # "no pre-warmed result, ask the client" so a standalone
         # `calculate_priority` call keeps working unchanged (#849).
         self._epss_bulk: dict[str, EPSSScore] | None = None
+
+    @property
+    def epss_client(self) -> EPSSClient:
+        """Lazily initialize and return the EPSS client."""
+        client: EPSSClient | None = getattr(self, "_epss_client", None)
+        if client is None:
+            client = EPSSClient(cache_dir=getattr(self, "_cache_path", None))
+            self._epss_client = client
+        return client
+
+    @epss_client.setter
+    def epss_client(self, value: EPSSClient | None) -> None:
+        self._epss_client = value
+
+    @property
+    def kev_client(self) -> KEVClient:
+        """Lazily initialize and return the KEV client."""
+        client: KEVClient | None = getattr(self, "_kev_client", None)
+        if client is None:
+            client = KEVClient(cache_dir=getattr(self, "_cache_path", None))
+            self._kev_client = client
+        return client
+
+    @kev_client.setter
+    def kev_client(self, value: KEVClient | None) -> None:
+        self._kev_client = value
 
     def calculate_priority(self, finding: dict) -> PriorityScore:
         """Calculate priority score for a finding.
@@ -96,16 +123,19 @@ class PriorityCalculator:
         Returns:
             PriorityScore object with calculated priority and components
         """
+        return self._score_finding(finding, self._extract_cves(finding))
+
+    def _score_finding(self, finding: dict, cves: list[str]) -> PriorityScore:
+        """Calculate priority score for a finding with pre-extracted CVE IDs."""
         # Base severity score
         severity_scores = {"CRITICAL": 10, "HIGH": 7, "MEDIUM": 4, "LOW": 2, "INFO": 1}
         severity_score = severity_scores.get(finding.get("severity", "MEDIUM"), 4)
 
-        # Extract CVE IDs
-        cves = self._extract_cves(finding)
-
-        # Get EPSS scores
+        # Get EPSS and KEV data only when at least one CVE is present
         epss_score = None
         epss_percentile = None
+        is_kev = False
+        kev_due_date = None
         if cves:
             # `_epss_bulk` is the pre-warmed result of one bulk call, set by
             # `calculate_priorities_bulk`. Without it this called `get_score`
@@ -114,18 +144,15 @@ class PriorityCalculator:
             # EPSS knows about. Measured (#849): 2000 findings whose CVEs EPSS
             # does not score produced 1 bulk request and then 2000 individual
             # ones.
-            if self._epss_bulk is not None:
-                epss_data = self._epss_bulk.get(cves[0])
+            epss_bulk = getattr(self, "_epss_bulk", None)
+            if epss_bulk is not None:
+                epss_data = epss_bulk.get(cves[0])
             else:
                 epss_data = self.epss_client.get_score(cves[0])  # Use first CVE
             if epss_data:
                 epss_score = epss_data.epss
                 epss_percentile = epss_data.percentile
 
-        # Check KEV
-        is_kev = False
-        kev_due_date = None
-        if cves:
             for cve in cves:
                 if self.kev_client.is_kev(cve):
                     is_kev = True
@@ -175,24 +202,26 @@ class PriorityCalculator:
         Returns:
             Dictionary mapping finding IDs to PriorityScore objects
         """
-        # Extract all CVEs from findings
-        all_cves = []
-        finding_cves = {}
+        # Extract all CVEs once per finding
+        finding_cves: list[tuple[dict, list[str]]] = []
+        all_cves: list[str] = []
         for finding in findings:
             cves = self._extract_cves(finding)
+            finding_cves.append((finding, cves))
             all_cves.extend(cves)
-            finding_cves[finding["id"]] = cves
 
-        # Bulk fetch EPSS scores, then USE the result. It was previously bound
-        # to `_` and discarded as a cache pre-warm, which only helps for CVEs
-        # EPSS has a score for -- a miss is not cached, so every unscored CVE
-        # still produced its own request inside the loop below (#849).
-        self._epss_bulk = self.epss_client.get_scores_bulk(list(set(all_cves)))
+        # Bulk fetch EPSS scores only when at least one finding has a CVE.
+        if all_cves:
+            self._epss_bulk = self.epss_client.get_scores_bulk(
+                list(dict.fromkeys(all_cves))
+            )
+        else:
+            self._epss_bulk = None
+
         try:
             priorities = {}
-            for finding in findings:
-                priority = self.calculate_priority(finding)
-                priorities[finding["id"]] = priority
+            for finding, cves in finding_cves:
+                priorities[finding["id"]] = self._score_finding(finding, cves)
         finally:
             self._epss_bulk = None
 
