@@ -157,9 +157,9 @@ jobs:
     container:
       image: ghcr.io/jimmy058910/jmo-security:latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: jmo ci --repo . --fail-on HIGH
-      - uses: github/codeql-action/upload-sarif@v3
+      - uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 ```

@@ -185,7 +185,7 @@ def test_notification_steps():
         0
     ]
     assert failure_step["if"] == "failure()"
-    assert failure_step["uses"] == "slackapi/slack-github-action@v1"
+    assert failure_step["uses"] == "slackapi/slack-github-action@v4"
 
     # Verify success step uses success() condition
     success_step = [s for s in job["steps"] if s["name"] == "Notify Slack on success"][
@@ -204,7 +204,7 @@ def test_sarif_upload_step(basic_schedule):
     job = workflow["jobs"]["security-scan"]
     sarif_step = [s for s in job["steps"] if "Upload SARIF" in s["name"]][0]
 
-    assert sarif_step["uses"] == "github/codeql-action/upload-sarif@v3"
+    assert sarif_step["uses"] == "github/codeql-action/upload-sarif@v4"
     assert sarif_step["with"]["sarif_file"] == "results/summaries/findings.sarif"
     assert sarif_step["if"] == "always()"
 
@@ -241,7 +241,7 @@ def test_artifact_upload_step():
     job = workflow["jobs"]["security-scan"]
     artifact_step = [s for s in job["steps"] if "Upload scan results" in s["name"]][0]
 
-    assert artifact_step["uses"] == "actions/upload-artifact@v4"
+    assert artifact_step["uses"] == "actions/upload-artifact@v7"
     assert "artifact-scan" in artifact_step["with"]["name"]
     assert artifact_step["with"]["path"] == "results/summaries/"
     assert artifact_step["with"]["retention-days"] == 30

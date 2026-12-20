@@ -713,6 +713,14 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The Slack steps in a generated GitHub Actions workflow now work.** `jmo schedule
+  export` gave Slack's action the address as `webhook-url`, which is no input of it, so
+  the step failed before it reached Slack. It also runs after a clean scan, so it failed
+  that job too. The Slack examples in the guides had the same kind of error. **Export the
+  workflow again** to get the fix: a file you already have does not change.
+- **Generated GitHub Actions workflows use current action versions.** `jmo schedule
+  export`, the wizard and the guides named versions up to three majors old. The new ones
+  need a runner at 2.327.1 or newer, which matters only if you host your own.
 - **A newsletter signup no longer undoes an earlier opt-out.** Every signup told Resend
   the address was subscribed, so an address that had unsubscribed was opted back in. JMo
   now looks the address up first. It leaves an opted-out address alone, adds the others

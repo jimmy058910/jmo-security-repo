@@ -65,13 +65,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       # Restore history database from cache
       - name: Restore JMo history cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo
           key: jmo-history-${{ github.repository }}-${{ github.ref_name }}
@@ -118,7 +118,7 @@ jobs:
       # Upload reports as artifacts
       - name: Upload trend report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-trends-${{ github.ref_name }}
           path: reports/trends-report.html
@@ -150,13 +150,13 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       # Branch-specific cache
       - name: Restore history cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo
           key: jmo-${{ github.repository }}-${{ github.ref_name }}-${{ hashFiles('**/*.py', '**/*.js') }}
@@ -215,12 +215,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Restore history
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo
           key: jmo-history-${{ github.repository }}-main
@@ -254,7 +254,7 @@ jobs:
       # Post results to PR
       - name: Comment on PR
         if: github.event_name == 'pull_request'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require('fs');
@@ -292,12 +292,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Restore history
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo
           key: jmo-history-${{ github.repository }}-main
@@ -331,7 +331,7 @@ jobs:
 
       # Upload comprehensive audit package
       - name: Upload audit reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: weekly-security-audit-${{ github.run_number }}
           path: reports/

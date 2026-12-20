@@ -109,7 +109,7 @@ class GitHubActionsGenerator:
         Returns:
             dict: Checkout step configuration
         """
-        return {"name": "Checkout code", "uses": "actions/checkout@v4"}
+        return {"name": "Checkout code", "uses": "actions/checkout@v7"}
 
     def _scan_step(self, schedule: ScanSchedule) -> dict[str, Any]:
         """Generate JMo scan step using Docker image.
@@ -268,7 +268,7 @@ class GitHubActionsGenerator:
 
         return {
             "name": "Upload scan results",
-            "uses": "actions/upload-artifact@v4",
+            "uses": "actions/upload-artifact@v7",
             "with": {
                 "name": f"jmo-results-{schedule.metadata.name}-${{{{ github.run_number }}}}",
                 "path": "results/summaries/",
@@ -285,7 +285,7 @@ class GitHubActionsGenerator:
         """
         return {
             "name": "Upload SARIF to GitHub Security",
-            "uses": "github/codeql-action/upload-sarif@v3",
+            "uses": "github/codeql-action/upload-sarif@v4",
             "with": {"sarif_file": "results/summaries/findings.sarif"},
             "if": "always()",
         }
@@ -310,9 +310,10 @@ class GitHubActionsGenerator:
                         {
                             "name": "Notify Slack on failure",
                             "if": "failure()",
-                            "uses": "slackapi/slack-github-action@v1",
+                            "uses": "slackapi/slack-github-action@v4",
                             "with": {
-                                "webhook-url": "${{ secrets.SLACK_WEBHOOK_URL }}",
+                                "webhook": "${{ secrets.SLACK_WEBHOOK_URL }}",
+                                "webhook-type": "incoming-webhook",
                                 "payload": self._slack_payload(schedule, "failure"),
                             },
                         }
@@ -324,9 +325,10 @@ class GitHubActionsGenerator:
                         {
                             "name": "Notify Slack on success",
                             "if": "success()",
-                            "uses": "slackapi/slack-github-action@v1",
+                            "uses": "slackapi/slack-github-action@v4",
                             "with": {
-                                "webhook-url": "${{ secrets.SLACK_WEBHOOK_URL }}",
+                                "webhook": "${{ secrets.SLACK_WEBHOOK_URL }}",
+                                "webhook-type": "incoming-webhook",
                                 "payload": self._slack_payload(schedule, "success"),
                             },
                         }
