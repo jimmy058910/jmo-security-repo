@@ -34,7 +34,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0  # Full history for attribution
 
@@ -50,7 +50,7 @@ jobs:
           jmo attest results/summaries/findings.json --sign
 
       - name: Upload attestations
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-attestations-${{ github.sha }}
           path: |
@@ -60,7 +60,7 @@ jobs:
           retention-days: 90
 
       - name: Upload scan results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-results-${{ github.sha }}
           path: results/summaries/
@@ -90,10 +90,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -125,7 +125,7 @@ jobs:
             --rekor-check
 
       - name: Store attestations long-term
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: attestations-${{ github.sha }}
           path: |
@@ -154,7 +154,7 @@ jobs:
 
     steps:
       - name: Checkout PR branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
 
@@ -169,7 +169,7 @@ jobs:
           jmo scan --repo . --tools trufflehog opengrep trivy
 
       - name: Upload findings
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pr-findings
           path: results/summaries/findings.json
@@ -189,7 +189,7 @@ jobs:
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Download findings
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: pr-findings
           path: results/summaries/
@@ -211,7 +211,7 @@ jobs:
             --rekor-check 2>&1 | tee verification-result.txt
 
       - name: Post verification status to PR
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
@@ -429,7 +429,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install JMo Security
         run: |
@@ -459,7 +459,7 @@ jobs:
              attestation-history/$(date +%Y-%m-%d).att.json
 
       - name: Upload archived attestations
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: attestation-history
           path: attestation-history/
@@ -467,7 +467,7 @@ jobs:
 
       - name: Send notification on verification failure
         if: failure()
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             github.rest.issues.create({
@@ -499,7 +499,7 @@ jobs:
 
     steps:
       - name: Checkout tag
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.ref }}
 
@@ -527,7 +527,7 @@ jobs:
             --rekor-check
 
       - name: Create release with attestation
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: |
             results/summaries/findings.json
@@ -610,7 +610,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install JMo Security
         run: |
@@ -642,7 +642,7 @@ jobs:
           cat results/summaries/PCI_DSS_COMPLIANCE.md > pci-compliance-report.md
 
       - name: Store compliance evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pci-compliance-${{ github.run_number }}
           path: |
@@ -701,7 +701,7 @@ jobs:
 
     steps:
       - name: Checkout PR branch
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
 
@@ -716,7 +716,7 @@ jobs:
           jmo scan --repo .
 
       - name: Upload findings
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: pr-findings
           path: results/summaries/findings.json
@@ -736,7 +736,7 @@ jobs:
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Download findings
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: pr-findings
           path: results/summaries/
@@ -746,7 +746,7 @@ jobs:
           jmo attest results/summaries/findings.json --sign --tools trufflehog opengrep trivy
 
       - name: Download main branch attestation
-        uses: dawidd6/action-download-artifact@v3
+        uses: dawidd6/action-download-artifact@v28
         with:
           workflow: security-scan.yml
           branch: main
@@ -785,7 +785,7 @@ jobs:
           fi
 
       - name: Post regression analysis to PR
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require('fs');

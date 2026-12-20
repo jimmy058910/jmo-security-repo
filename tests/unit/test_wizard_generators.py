@@ -123,8 +123,8 @@ def test_generate_github_actions_docker_mode(mock_config):
     assert "--profile-name" not in result
     assert "--threads 4" in result
     assert "--timeout 600" in result
-    assert "upload-artifact@v4" in result
-    assert "upload-sarif@v3" in result
+    assert "upload-artifact@v7" in result
+    assert "upload-sarif@v4" in result
 
 
 def test_generate_github_actions_docker_mode_with_image(mock_config):
@@ -176,7 +176,7 @@ def test_generate_github_actions_native_mode_repo(mock_config):
     assert "name: Security Scan" in result
     assert "runs-on: ubuntu-latest" in result
     assert "container:" not in result  # No container in native mode
-    assert "setup-python@v5" in result  # its version: the test below
+    assert "setup-python@v7" in result  # its version: the test below
     assert "Install Security Tools" in result
     assert "jmo scan" in result
     # The checkout itself: `--repos-dir .` scanned each subdirectory of it as a

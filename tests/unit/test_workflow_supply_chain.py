@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-GITHUB = Path(__file__).resolve().parents[2] / ".github"
+ROOT = Path(__file__).resolve().parents[2]
+GITHUB = ROOT / ".github"
 WORKFLOWS = sorted((GITHUB / "workflows").glob("*.yml"))
 FILES = [*WORKFLOWS, *sorted((GITHUB / "actions").glob("*/action.yml"))]
 
@@ -85,3 +86,43 @@ def test_a_workflow_that_can_publish_or_write_installs_only_locked_packages(
     ]
     assert len(runs) > 1
     assert loose == []
+
+
+def _shown_to_users() -> list[Path]:
+    """What writes a workflow for a user, and the guides they copy one from."""
+    docs = [
+        path
+        for path in (ROOT / "docs").rglob("*")
+        if path.suffix in {".md", ".yml"} and "superpowers" not in path.parts
+    ]
+    return [
+        ROOT / "README.md",
+        ROOT / "scripts" / "cli" / "wizard_generators.py",
+        *(ROOT / "scripts" / "core" / "workflow_generators").glob("*.py"),
+        *docs,
+    ]
+
+
+def test_users_get_the_major_versions_this_repository_runs() -> None:
+    """Dependabot updates `.github/`, and nothing updates what JMo writes.
+
+    The generated workflows fell up to three majors behind that way. When this
+    fails after a major bump here, read that release's breaking changes, then
+    move the generators, their tests and the guides to the same major.
+    """
+    ours = {
+        text.partition("@")[0]: text.partition("  # v")[2].partition(".")[0]
+        for path in FILES
+        for _, text in _uses(path)
+    }
+    shown = [
+        (path.relative_to(ROOT).as_posix(), action, major)
+        for path in _shown_to_users()
+        for action, major in re.findall(
+            r"uses\W+([\w.-]+/[\w./-]+)@v(\d+)", path.read_text(encoding="utf-8")
+        )
+        if action in ours
+    ]
+    generated = {action for path, action, _ in shown if path.startswith("scripts/")}
+    assert {"actions/checkout", "github/codeql-action/upload-sarif"} <= generated
+    assert [item for item in shown if item[2] != ours[item[1]]] == []

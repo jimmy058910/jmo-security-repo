@@ -201,7 +201,7 @@ jmo report ./results
       ci --repo /scan --fail-on HIGH
 
 - name: Upload SARIF
-  uses: github/codeql-action/upload-sarif@v2
+  uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: results/summaries/findings.sarif
 ```

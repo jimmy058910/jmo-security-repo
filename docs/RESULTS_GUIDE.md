@@ -811,7 +811,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run JMo Security Scan
 
@@ -864,7 +864,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run Full Scan
 
@@ -901,9 +901,10 @@ jobs:
 
 - name: Send Slack Alert
 
-  uses: slackapi/slack-github-action@v1
+  uses: slackapi/slack-github-action@v4
   with:
-    webhook-url: ${{ secrets.SLACK_WEBHOOK }}
+    webhook: ${{ secrets.SLACK_WEBHOOK }}
+    webhook-type: incoming-webhook
     payload: |
       {
         "text": "⚠️ Security Scan Failed",
@@ -1527,7 +1528,7 @@ SARIF 2.1.0 format for CI/CD integration:
 
 ```yaml
 # GitHub Actions
-- uses: github/codeql-action/upload-sarif@v3
+- uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: results/summaries/findings.sarif
 

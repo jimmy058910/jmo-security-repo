@@ -157,7 +157,7 @@ Every CI job that needs the dev environment uses the same block:
 
 ```yaml
 - name: Set up uv
-  uses: astral-sh/setup-uv@v10.3.0
+  uses: astral-sh/setup-uv@v10.4.2
   with:
     version: "0.13.1"
     python-version: '3.12'
