@@ -13,7 +13,8 @@ Privacy-first approach:
 
 Environment Variables:
     RESEND_API_KEY: Your Resend API key (get from https://resend.com/api-keys)
-    JMO_FROM_EMAIL: Sender email (default: onboarding@resend.dev)
+    RESEND_AUDIENCE_ID: Explicit newsletter segment on the selected team
+    JMO_FROM_EMAIL: Sender email (default: marketing@jmotools.com)
 
 Note:
     In testing mode (unverified domain), Resend only allows sending to the email
@@ -53,31 +54,13 @@ RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 # Override with JMO_FROM_EMAIL env var if needed
 FROM_EMAIL = os.getenv("JMO_FROM_EMAIL", "marketing@jmotools.com")
 
-# Canonical audience for the "JMo Updates" newsletter. CLI signup touchpoints
-# (first-run prompt, `jmo wizard` end-of-flow) push contacts here so they land
-# in the same audience that scripts/core/newsletter_broadcast.py targets when
-# sending release digests. This list used to name a third touchpoint,
-# `jmo subscribe`, which is not a subcommand and never was (#790).
+# Retained for compatibility with previous integrations. This historical ID
+# belongs to the original team. Select the current segment explicitly in the
+# private operator environment. The broadcast helper reads the same variable.
 JMO_UPDATES_AUDIENCE_ID = "fb900b6d-10de-4171-97df-e4e5eebf20fd"
 
-# Deliberately NOT defaulted to JMO_UPDATES_AUDIENCE_ID.
-#
-# This module and newsletter_broadcast.py are documented as targeting the same
-# audience and read the same environment variable -- with different defaults.
-# Unset (the normal case), this one added CLI signups to the hardcoded
-# production audience while its sibling had no audience at all and exited 1.
-# Coupled by intent, uncoupled by default value (#929).
-#
-# They now resolve identically, and the shared default is the empty one: with a
-# production id baked into source, the only thing standing between "someone
-# exported RESEND_API_KEY to try the welcome path" and real subscribers
-# receiving mail was a credential happening to be absent. Safety should not
-# depend on that. Unset, add_contact_to_audience() returns False and sends
-# nothing, which is the direction to fail in.
-#
-# The constant above stays as the record of WHICH audience is canonical --
-# export it as RESEND_AUDIENCE_ID to target it.
-RESEND_AUDIENCE_ID = os.getenv("RESEND_AUDIENCE_ID", "")
+# Keep the default empty so a key alone cannot subscribe anyone (#929).
+RESEND_AUDIENCE_ID = os.getenv("RESEND_AUDIENCE_ID", "").strip()
 
 # Email templates
 WELCOME_EMAIL_HTML = """
@@ -361,61 +344,93 @@ def send_welcome_email(
         return False
 
 
+def _response_id(response: object) -> str:
+    value = (
+        response.get("id")
+        if isinstance(response, dict)
+        else getattr(response, "id", None)
+    )
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _ensure_membership(
+    address: str, segment_id: str
+) -> Literal["added", "existing", "unconfirmed"]:
+    """Honor team-wide preferences before adding a single segment membership."""
+    if (
+        not RESEND_AVAILABLE
+        or not RESEND_API_KEY
+        or not segment_id
+        or not validate_email(address)
+    ):
+        return "unconfirmed"
+
+    resend.api_key = RESEND_API_KEY
+    try:
+        try:
+            contact = resend.Contacts.get(email=address)
+        except Exception as exc:
+            # A repeated create can silently reverse a global opt-out.
+            if (
+                getattr(exc, "code", None) not in (404, "404")
+                or getattr(exc, "error_type", None) != "not_found"
+            ):
+                return "unconfirmed"
+            created = resend.Contacts.create(
+                {"email": address, "segments": [{"id": segment_id}]}
+            )
+            return "added" if _response_id(created) else "unconfirmed"
+
+        contact_id = _response_id(contact)
+        if (
+            not isinstance(contact, dict)
+            or not contact_id
+            or contact.get("email") != address
+            or contact.get("unsubscribed") is not False
+        ):
+            return "unconfirmed"
+
+        # Avoid a repeated welcome if a member submits the same address twice.
+        memberships = resend.Contacts.Segments.list(
+            {"contact_id": contact_id}, {"limit": 100}
+        )
+        if not isinstance(memberships, dict):
+            return "unconfirmed"
+        segments = memberships.get("data")
+        if not isinstance(segments, list) or any(not _response_id(s) for s in segments):
+            return "unconfirmed"
+        if any(_response_id(s) == segment_id for s in segments):
+            return "existing"
+        if memberships.get("has_more") is not False:
+            return "unconfirmed"
+
+        joined = resend.Contacts.Segments.add(
+            {"contact_id": contact_id, "segment_id": segment_id}
+        )
+        # The SDK returns an association ID. Accept only one of the expected IDs.
+        return (
+            "added"
+            if _response_id(joined) in (contact_id, segment_id)
+            else "unconfirmed"
+        )
+    except Exception:
+        # Provider errors may include a URL containing the subscriber's email.
+        logger.warning("Could not confirm newsletter membership")
+        return "unconfirmed"
+
+
 def add_contact_to_audience(
     email: str,
     audience_id: str = "",
     source: Literal["cli", "wizard", "subscribe", "dashboard", "website"] = "cli",
 ) -> bool:
-    """Add an email to a Resend audience (idempotent on the API side).
+    """Confirm membership in one explicit segment without changing global consent.
 
-    This is the load-bearing call that ensures CLI signups receive the
-    broadcast newsletter sends emitted by scripts/core/newsletter_broadcast.py.
-    Without it, send_welcome_email() only fires a transactional welcome —
-    the user never lands in the audience and never receives subsequent
-    broadcasts.
-
-    Args:
-        email: Subscriber email address.
-        audience_id: Resend audience UUID. Falls back to RESEND_AUDIENCE_ID
-            (which itself defaults to JMO_UPDATES_AUDIENCE_ID).
-        source: Where the signup originated (for analytics). The Resend
-            Contacts API does not accept arbitrary tags, so source is
-            recorded only via the welcome email's tag set.
-
-    Returns:
-        True on success, False on any failure (silent — must not block CLI).
-
-    Note:
-        Resend's Contacts.create is idempotent on email — calling it twice
-        for the same address returns the existing contact, so we never need
-        to "check before insert".
+    The audience_id argument retains its public name for existing callers.
+    The optional source label is used by the welcome path only.
     """
-    if not RESEND_AVAILABLE:
-        return False
-    if not RESEND_API_KEY:
-        return False
-
-    target_audience = audience_id or RESEND_AUDIENCE_ID
-    if not target_audience:
-        return False
-
-    resend.api_key = RESEND_API_KEY
-
-    try:
-        params = {
-            "email": email,
-            "audience_id": target_audience,
-            "unsubscribed": False,
-        }
-        response = resend.Contacts.create(params)
-    except Exception as exc:  # Acceptable: must not block CLI workflow
-        logger.error("Resend Contacts.create failed (source=%s): %s", source, exc)
-        return False
-
-    # Resend returns dict-with-id on success
-    if isinstance(response, dict):
-        return bool(response.get("id"))
-    return bool(getattr(response, "id", None))
+    segment_id = (audience_id or RESEND_AUDIENCE_ID).strip()
+    return _ensure_membership(email.strip().lower(), segment_id) != "unconfirmed"
 
 
 def subscribe_to_newsletter(
@@ -425,44 +440,18 @@ def subscribe_to_newsletter(
     audience_id: str = "",
     send_welcome: bool = True,
 ) -> tuple[bool, bool]:
-    """Add a contact to the newsletter audience and send a welcome email.
+    """Return (membership confirmed, welcome sent). Only welcome new members."""
+    address = email.strip().lower()
+    status = _ensure_membership(address, (audience_id or RESEND_AUDIENCE_ID).strip())
+    if status != "added" or not send_welcome:
+        return status != "unconfirmed", False
 
-    This is the top-level helper CLI signup surfaces should call. It composes
-    add_contact_to_audience() (the load-bearing addition that JMOAA-45's
-    broadcast pipeline needs) with the existing send_welcome_email() so a
-    single call covers both responsibilities.
-
-    Args:
-        email: Subscriber email address.
-        source: Origin label for analytics (cli / wizard / subscribe / etc.).
-        audience_id: Resend audience UUID override (defaults to
-            RESEND_AUDIENCE_ID / JMO_UPDATES_AUDIENCE_ID).
-        send_welcome: If True (default), also send the transactional welcome
-            email. Set False when the caller wants to add to the audience
-            only (e.g. silent re-subscribe, retry path).
-
-    Returns:
-        (subscribed, welcomed) — two booleans. `subscribed` reflects whether
-        the contact was added to the audience; `welcomed` reflects whether
-        the welcome email was sent. Either may fail independently (e.g.
-        Resend Contacts API succeeds but email send hits a rate limit), so
-        callers can react granularly.
-    """
-    # cast cli/wizard/subscribe sources back to send_welcome_email's narrower
-    # Literal — the welcome-email API only knows cli/dashboard/website
-    welcome_source: Literal["cli", "dashboard", "website"]
-    if source in ("wizard", "subscribe", "cli"):
-        welcome_source = "cli"
-    elif source == "dashboard":
+    welcome_source: Literal["cli", "dashboard", "website"] = "cli"
+    if source == "dashboard":
         welcome_source = "dashboard"
-    else:
+    elif source == "website":
         welcome_source = "website"
-
-    subscribed = add_contact_to_audience(email, audience_id=audience_id, source=source)
-    welcomed = (
-        send_welcome_email(email, source=welcome_source) if send_welcome else False
-    )
-    return subscribed, welcomed
+    return True, send_welcome_email(address, source=welcome_source)
 
 
 def validate_email(email: str) -> bool:
