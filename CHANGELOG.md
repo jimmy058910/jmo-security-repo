@@ -2606,6 +2606,10 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Security
 
+- **A release runs other projects' code only at versions this repository names.** Every
+  GitHub Action is pinned to a commit instead of a tag its owner can move, and the jobs
+  that publish a release or write to the repository install their Python packages from
+  `uv.lock`, checked by hash. The package files are the same as before.
 - **No value you write reaches a GitHub Actions workflow holding `${{` (#1552).** GitHub
   evaluates `${{ ... }}` anywhere in a workflow before the shell runs, quoted or not, so
   `jmo schedule create --image 'alpine${{ secrets.GITHUB_TOKEN }}'` followed by `jmo

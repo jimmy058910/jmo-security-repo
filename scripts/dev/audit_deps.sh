@@ -46,6 +46,8 @@ trap 'rm -f "$REQ_FILE" "$LOG_FILE"' EXIT
 #           (`uv lock --check`), so this never double-reports a stale lock.
 # --no-emit-project: the project itself is not a PyPI dependency to audit.
 # --no-hashes: pip-audit resolves names/versions; hashes add nothing here.
+# --all-groups: the default is `dev` alone, which would leave out what the
+#           release and maintenance workflows install.
 # --quiet: uv export echoes the requirements to stdout even with an output
 #          file, which buries pip-audit's actual findings in ~250 lines of noise.
 #
@@ -56,6 +58,7 @@ uv export \
   --frozen \
   --quiet \
   --format requirements.txt \
+  --all-groups \
   --no-emit-project \
   --no-hashes \
   --output-file "$REQ_FILE"

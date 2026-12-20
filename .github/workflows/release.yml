@@ -65,19 +65,26 @@ jobs:
       release_branch: ${{ steps.create_branch.outputs.branch }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.12'
 
+      - name: Set up uv
+        # Only to read the locked versions out of uv.lock for the next step.
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
+          enable-cache: false
+
       - name: Install dependencies
         run: |
-          pip install --upgrade pip
-          pip install pyyaml requests packaging toml
+          uv export --quiet --locked --only-group automation --output-file "$RUNNER_TEMP/automation.txt"
+          python -m pip install --require-hashes -r "$RUNNER_TEMP/automation.txt"
 
       - name: Update ALL tools to latest versions
         id: tool_updates
@@ -267,8 +274,8 @@ jobs:
             echo "### Release Process"
             echo ""
             echo "1. **Merge this PR** to main"
-            echo "2. **Workflow will automatically:**"
-            echo "   - Create git tag v${NEW_VERSION}"
+            echo "2. **Push the tag v${NEW_VERSION}** (docs/RELEASE.md, step 4). Merging does not create it."
+            echo "3. **The tag starts the workflow, which will:**"
             echo "   - Publish to PyPI via Trusted Publishers"
             echo "   - Build and push Docker images"
             echo "   - Create GitHub release"
@@ -307,7 +314,8 @@ jobs:
             echo ""
             echo "1. Review the pull request"
             echo "2. Verify CI tests pass"
-            echo "3. Merge the PR to trigger release workflow"
+            echo "3. Merge the PR"
+            echo "4. Push the tag v${NEW_VERSION}: that starts the release (docs/RELEASE.md, step 4)"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ─── RELEASE PUBLISHING (tag push v* only) ───────────────────────────────────
@@ -325,7 +333,7 @@ jobs:
       checks: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Require acceptance-release to have passed on this commit
         # The release rule of the acceptance gate (acceptance.yml). Only a
@@ -345,7 +353,7 @@ jobs:
             "$TAGGED_COMMIT" --release-run "$GITHUB_RUN_ID"
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'  # preserves the pin actions/setup-python held
@@ -443,20 +451,28 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up Python 3.12
-        # Deliberately NOT migrated to uv: this job only needs build + twine and
-        # must produce the distribution the same way PyPI consumers build it.
-        # Keeping its dependency surface minimal is the point.
-        uses: actions/setup-python@v7
+        # pip and `python -m build` make the distribution here, not uv. uv only
+        # reads the locked versions, below.
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.12'
 
+      - name: Set up uv
+        # Only to read the locked versions out of uv.lock for the next step.
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
+          enable-cache: false
+
       - name: Install build backend
+        # This job can publish to PyPI, so nothing in it is "whatever is newest
+        # today": each package is the one in uv.lock, checked by its hash.
         run: |
-          python -m pip install --upgrade pip
-          pip install build twine
+          uv export --quiet --locked --only-group release --output-file "$RUNNER_TEMP/release.txt"
+          python -m pip install --require-hashes -r "$RUNNER_TEMP/release.txt"
 
       - name: Verify tag matches version
         if: ${{ !inputs.dry_run }}
@@ -478,20 +494,22 @@ jobs:
           echo "    run 'make validate-readme' locally to check for drift."
 
       - name: Build sdist/wheel
-        run: python -m build
+        # --no-isolation: an isolated build downloads its own newest setuptools,
+        # unlocked. The step above installed the locked one.
+        run: python -m build --no-isolation
 
       - name: Check package metadata
         run: python -m twine check dist/*
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dist-${{ github.ref_name }}
           path: dist/*
 
       - name: Publish to PyPI
         if: startsWith(github.ref, 'refs/tags/v') && !inputs.dry_run
-        uses: pypa/gh-action-pypi-publish@v1.14.3
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
         with:
           skip-existing: true  # Allow re-running releases if PyPI already has the version
 
@@ -510,7 +528,7 @@ jobs:
     if: always() && needs.pypi-publish.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || inputs.dry_run == true)
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Read the version to label the image with
         # The image's org.opencontainers.image.version label is made from the
@@ -522,10 +540,10 @@ jobs:
           echo "version=$VERSION"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY_GHCR }}
           username: ${{ github.actor }}
@@ -533,7 +551,7 @@ jobs:
 
       - name: Build and push by digest
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
           file: Dockerfile
@@ -556,7 +574,7 @@ jobs:
           touch "/tmp/digests/${digest#sha256:}"
 
       - name: Upload digest
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: digests-amd64
           path: /tmp/digests/*
@@ -574,7 +592,7 @@ jobs:
     if: always() && needs.pypi-publish.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || inputs.dry_run == true)
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Read the version to label the image with
         # The image's org.opencontainers.image.version label is made from the
@@ -586,10 +604,10 @@ jobs:
           echo "version=$VERSION"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY_GHCR }}
           username: ${{ github.actor }}
@@ -597,7 +615,7 @@ jobs:
 
       - name: Build and push by digest
         id: build
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
           file: Dockerfile
@@ -620,7 +638,7 @@ jobs:
           touch "/tmp/digests/${digest#sha256:}"
 
       - name: Upload digest
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: digests-arm64
           path: /tmp/digests/*
@@ -635,10 +653,10 @@ jobs:
     if: always() && needs.docker-build-amd64.result == 'success'
     steps:
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY_GHCR }}
           username: ${{ github.actor }}
@@ -646,7 +664,7 @@ jobs:
 
       - name: Log in to Docker Hub
         if: vars.DOCKERHUB_ENABLED == 'true' && !inputs.dry_run
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY_DOCKERHUB }}
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -654,20 +672,20 @@ jobs:
 
       - name: Configure AWS credentials for ECR Public
         if: ${{ !inputs.dry_run }}
-        uses: aws-actions/configure-aws-credentials@v6
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e  # v6.3.2
         with:
           role-to-assume: arn:aws:iam::786980363770:role/GitHubActionsECRPublicRole
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Log in to Amazon ECR Public
         if: ${{ !inputs.dry_run }}
-        uses: aws-actions/amazon-ecr-login@v2
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47  # v2.2.1
         with:
           registry-type: public
 
       - name: Extract metadata (GHCR tags for manifest creation)
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6.2.0
         with:
           images: ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }}
           # One image, two tag families: semver and :latest. There is no flavor
@@ -686,13 +704,13 @@ jobs:
             latest=false
 
       - name: Download amd64 digest
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: digests-amd64
           path: /tmp/digests-amd64
 
       - name: Download arm64 digest
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         continue-on-error: true
         with:
           name: digests-arm64
@@ -824,10 +842,10 @@ jobs:
       - name: Checkout repository
         # For scripts/dev/image_size.py, the measurement this job shares with
         # tests/e2e/test_docker_workflows.py's IMAGE_SIZE_RANGE check.
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY_GHCR }}
           username: ${{ github.actor }}
@@ -865,7 +883,7 @@ jobs:
           cat size-comparison.md
 
       - name: Upload size comparison
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: docker-size-comparison-${{ steps.tag.outputs.value }}
           path: size-comparison.md
@@ -884,7 +902,7 @@ jobs:
       security-events: write
     steps:
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           registry: ${{ env.REGISTRY_GHCR }}
           username: ${{ github.actor }}
@@ -913,7 +931,7 @@ jobs:
           severity: 'CRITICAL,HIGH'
 
       - name: Upload Trivy results to GitHub Security
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
         with:
           sarif_file: 'trivy-results.sarif'
           category: 'docker'
@@ -934,14 +952,14 @@ jobs:
       !inputs.dry_run
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Update Docker Hub description
         # Requires secrets: DOCKERHUB_USERNAME and DOCKERHUB_TOKEN (PAT with read/write/delete scope)
         # Create PAT at: https://hub.docker.com/settings/security
         # Add secrets at: https://github.com/${{ github.repository }}/settings/secrets/actions
         if: vars.DOCKERHUB_ENABLED == 'true'
-        uses: peter-evans/dockerhub-description@v5
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa  # v5.0.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -970,7 +988,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
 
@@ -1000,10 +1018,17 @@ jobs:
           head -20 /tmp/release-notes.md
 
       - name: Download the distribution pypi-publish built
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
           name: dist-${{ github.ref_name }}
           path: dist
+
+      - name: Set up uv
+        # Only to read the locked versions out of uv.lock for the next step.
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
+          enable-cache: false
 
       - name: Read tool pins from versions.yaml
         # A copy of a pin in this file is one the weekly tool-update PR cannot
@@ -1012,8 +1037,9 @@ jobs:
         # PyYAML, so the reader gets a venv of its own.
         id: pins
         run: |
+          uv export --quiet --locked --only-group automation --output-file "$RUNNER_TEMP/automation.txt"
           python3 -m venv /tmp/pins-env
-          /tmp/pins-env/bin/pip install --quiet pyyaml
+          /tmp/pins-env/bin/pip install --quiet --require-hashes -r "$RUNNER_TEMP/automation.txt"
           /tmp/pins-env/bin/python scripts/dev/tool_pins.py >> "$GITHUB_OUTPUT"
 
       - name: Install syft (pinned)
@@ -1133,7 +1159,7 @@ jobs:
     continue-on-error: true  # Don't block release on badge caching issues
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Wait for PyPI to propagate with retries
         run: |
