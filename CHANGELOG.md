@@ -727,6 +727,11 @@ All notable changes to JMo Security will be documented in this file.
   the step failed before it reached Slack. It also runs after a clean scan, so it failed
   that job too. The Slack examples in the guides had the same kind of error. **Export the
   workflow again** to get the fix: a file you already have does not change.
+- **Attestation provenance preserves remaining tool versions when a dependency tool
+  is uninstalled.** `ProvenanceGenerator._get_tool_versions` now isolates per-tool
+  lookups so an uninstalled optional dependency (such as `yara-x`) records version
+  `"unknown"` instead of truncating later tools in `resolvedDependencies`, and
+  lazy-loads `ToolRegistry` only for registry-backed tools.
 - **Generated GitHub Actions workflows use current action versions.** `jmo schedule
   export`, the wizard and the guides named versions up to three majors old. The new ones
   need a runner at 2.327.1 or newer, which matters only if you host your own.
