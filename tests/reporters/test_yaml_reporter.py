@@ -16,9 +16,8 @@ Coverage targets:
 """
 
 import json
-import logging
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import yaml
@@ -181,25 +180,19 @@ def test_write_yaml_jsonschema_not_installed(
     assert output_path.exists()
 
 
-def test_write_yaml_schema_file_missing(tmp_path, sample_findings, sample_metadata):
-    """Test validation skipped when schema file doesn't exist."""
+def test_write_yaml_schema_file_missing(
+    tmp_path, sample_findings, sample_metadata, monkeypatch
+):
+    """A missing schema file does not stop the report."""
+    import scripts.core.schema_validator as schema_validator
+
     output_path = tmp_path / "findings.yaml"
+    monkeypatch.setattr(schema_validator, "SCHEMA_PATH", tmp_path / "missing.json")
 
-    # Schema path will not exist
-    with patch("scripts.core.reporters.yaml_reporter.Path") as MockPath:
-        mock_schema_path = MagicMock()
-        mock_schema_path.exists.return_value = False
+    write_yaml(sample_findings, output_path, metadata=sample_metadata, validate=True)
 
-        mock_output_path = MagicMock()
-        mock_output_path.parent.mkdir = MagicMock()
-        mock_output_path.write_text = MagicMock()
-
-        MockPath.return_value = mock_output_path
-
-        # Should not raise error even with validate=True
-        write_yaml(
-            sample_findings, output_path, metadata=sample_metadata, validate=True
-        )
+    data = yaml.safe_load(output_path.read_text(encoding="utf-8"))
+    assert len(data["findings"]) == 2
 
 
 def test_write_yaml_creates_parent_directory(
@@ -331,32 +324,19 @@ def test_jsonschema_import_handling(tmp_path, sample_findings):
     assert output_path.exists()
 
 
-def test_schema_validation_exception_handling(tmp_path, sample_findings, caplog):
-    """Test schema validation handles exceptions gracefully."""
+def test_schema_validation_exception_handling(tmp_path, sample_findings, monkeypatch):
+    """A schema file that is not valid JSON does not stop the report."""
+    import scripts.core.schema_validator as schema_validator
+
     output_path = tmp_path / "findings.yaml"
+    broken = tmp_path / "schema.json"
+    broken.write_text("{not json", encoding="utf-8")
+    monkeypatch.setattr(schema_validator, "SCHEMA_PATH", broken)
 
-    # Create a scenario where schema loading fails
-    with patch("scripts.core.reporters.yaml_reporter.Path") as MockPath:
-        mock_schema_path = MagicMock()
-        mock_schema_path.exists.return_value = True
-        # Make open() raise an exception
-        mock_schema_path.open.side_effect = OSError("Schema file corrupted")
+    write_yaml(sample_findings, output_path, metadata=None, validate=True)
 
-        mock_output_path = MagicMock()
-        mock_output_path.parent.mkdir = MagicMock()
-        mock_output_path.write_text = MagicMock()
-        mock_output_path.read_text = MagicMock(return_value="meta:\nfindings:")
-
-        def path_constructor(path_str):
-            if "schema" in str(path_str):
-                return mock_schema_path
-            return mock_output_path
-
-        MockPath.side_effect = path_constructor
-
-        with caplog.at_level(logging.DEBUG):
-            # Should not raise exception even when schema loading fails
-            write_yaml(sample_findings, output_path, metadata=None, validate=True)
+    data = yaml.safe_load(output_path.read_text(encoding="utf-8"))
+    assert len(data["findings"]) == 2
 
 
 def test_validation_error_path_coverage(tmp_path):
