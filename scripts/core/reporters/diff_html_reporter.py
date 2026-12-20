@@ -62,6 +62,7 @@ import logging
 from pathlib import Path
 
 from scripts.core.diff_engine import DiffResult
+from scripts.core.reporters.atomic_write import atomic_write_text
 from scripts.core.reporters.html_reporter import escape_json_for_script
 
 # Threshold for inline vs external JSON mode
@@ -153,7 +154,7 @@ def _write_html_diff_vanilla(diff: DiffResult, out_path: Path) -> None:
     else:
         # External mode: Load JSON via fetch()
         diff_json_path = out_path.parent / "diff-data.json"
-        diff_json_path.write_text(json.dumps(diff_data, indent=2), encoding="utf-8")
+        atomic_write_text(diff_json_path, json.dumps(diff_data, indent=2))
         data_injection = 'fetch("diff-data.json").then(r => r.json()).then(d => { window.DIFF_DATA = d; renderDiff(); });'
 
     # Generate HTML template
@@ -161,7 +162,7 @@ def _write_html_diff_vanilla(diff: DiffResult, out_path: Path) -> None:
 
     # Write to output
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(html_template, encoding="utf-8")
+    atomic_write_text(out_path, html_template)
 
 
 def _generate_vanilla_template(data_injection: str, use_inline: bool) -> str:

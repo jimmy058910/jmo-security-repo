@@ -719,6 +719,10 @@ All notable changes to JMo Security will be documented in this file.
   to the one newsletter segment in `RESEND_AUDIENCE_ID`, and sends the welcome message
   only to a new member. When Resend's answer is unclear, nothing is changed or sent. The
   `email` extra now needs `resend` 2.43 or newer, the first version with these calls.
+- Report writers write every report (`findings.json`, `SUMMARY.md`, SARIF, YAML, CSV,
+  HTML dashboards, policy and suppression reports) to a temporary file and `os.replace()`
+  it into place, so an interrupted run cannot leave a truncated file over a previous
+  complete report (#1910).
 - **`jmo tools uninstall`, `ToolRegistry`, and `remove_tree` fixes.**
   `jmo tools uninstall` now finishes `~/.jmo` cleanup and tool uninstall steps
   before uninstalling the `jmo-security` pip package, leaves pip-installed

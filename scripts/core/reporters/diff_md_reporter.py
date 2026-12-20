@@ -6,6 +6,7 @@ from pathlib import Path
 
 from scripts.core.diff_engine import DiffResult
 from scripts.core.jmo_version import get_jmo_version
+from scripts.core.reporters.atomic_write import atomic_write_text
 
 # Emoji mapping for severities
 SEVERITY_EMOJIS = {
@@ -60,7 +61,7 @@ def write_markdown_diff(diff: DiffResult, out_path: Path) -> None:
 
     # Write to file (always UTF-8 for cross-platform emoji support)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(md.getvalue(), encoding="utf-8")
+    atomic_write_text(out_path, md.getvalue())
 
 
 def _write_header(md: StringIO, diff: DiffResult) -> None:
