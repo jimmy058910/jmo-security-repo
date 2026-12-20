@@ -721,6 +721,10 @@ All notable changes to JMo Security will be documented in this file.
 - **Generated GitHub Actions workflows use current action versions.** `jmo schedule
   export`, the wizard and the guides named versions up to three majors old. The new ones
   need a runner at 2.327.1 or newer, which matters only if you host your own.
+- **The history maintenance commands close the database when they finish.** Optimize,
+  migrate and verify left it open until Python cleaned up. On Windows a repair in the same
+  process could then fail with "the process cannot access the file" (WinError 32). It
+  stopped before deleting anything.
 - **A newsletter signup no longer undoes an earlier opt-out.** Every signup told Resend
   the address was subscribed, so an address that had unsubscribed was opted back in. JMo
   now looks the address up first. It leaves an opted-out address alone, adds the others

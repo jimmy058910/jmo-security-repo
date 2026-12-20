@@ -29,6 +29,7 @@ import sqlite3
 import stat
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -68,7 +69,12 @@ def verify_database_integrity(db_path: Path) -> dict[str, Any]:
         >>> if not result["is_valid"]:
         ...     print(f"Errors: {result['errors']}")
     """
-    conn = get_connection(db_path)
+    with closing(get_connection(db_path)) as conn:
+        return _verify_integrity(conn, db_path)
+
+
+def _verify_integrity(conn: sqlite3.Connection, db_path: Path) -> dict[str, Any]:
+    """The checks of `verify_database_integrity`, on an open connection."""
     errors: list[str] = []
 
     logger.info(f"Verifying database integrity: {db_path}")
@@ -274,6 +280,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
         }
 
     # 2. Dump data from corrupted database
+    conn_old: sqlite3.Connection | None = None
     try:
         conn_old = get_connection(db_path)
 
@@ -293,9 +300,6 @@ def recover_database(db_path: Path) -> dict[str, Any]:
         logger.info(
             f"Dumped {len(scans)} scans, {len(findings)} findings, {len(schema_versions)} schema versions"
         )
-
-        # Close connection before file operations (required on Windows)
-        conn_old.close()
     except (
         Exception
     ) as e:  # Acceptable: dump failure is fatal for recovery — return early
@@ -308,6 +312,10 @@ def recover_database(db_path: Path) -> dict[str, Any]:
             "rows_recovered": {},
             "recovery_time_sec": time.time() - start_time,
         }
+    finally:
+        # Close connection before file operations (required on Windows)
+        if conn_old is not None:
+            conn_old.close()
 
     # 3. Create fresh database (delete old one first)
     try:
