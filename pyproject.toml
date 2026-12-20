@@ -139,6 +139,16 @@ dev = [
     "colorama",
     "pytz",
 ]
+# What the workflows that can publish or write install, taken from uv.lock with
+# hashes. Those jobs must not run whatever was newest on PyPI that day.
+# release.yml builds the distribution with these. setuptools is the build
+# backend; the job builds without isolation so that this locked one is used.
+release = ["build", "twine", "setuptools>=64"]
+# release.yml and maintenance.yml run scripts/dev/update_versions.py and
+# tool_pins.py with these. `packaging` classifies a version bump, and `requests`
+# is imported by what --sync reads. tests/unit/test_maintenance_automation.py
+# runs --sync on this list. `pre-commit` is for the weekly tool update.
+automation = ["pyyaml", "requests", "packaging", "pre-commit"]
 
 [project.scripts]
 jmo = "scripts.cli.jmo:main"

@@ -55,7 +55,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && (github.event.inputs.task == 'tool-update' || github.event.inputs.task == 'all'))
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           # The PR targets `dev`, so the branch must be cut from `dev`. With no
           # `ref:` a scheduled run (and a `--ref main` dispatch) gets `main`,
@@ -64,23 +64,23 @@ jobs:
           fetch-depth: 0
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.12'
 
       - name: Set up uv
-        # Only for `uv lock` in the relock step below. Nothing here installs the
-        # project, so there is no uv cache worth saving (and Python is already
+        # For the locked install and the relock step below. Nothing here installs
+        # the project, so there is no uv cache worth saving (and Python is already
         # set up above).
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           enable-cache: false
 
       - name: Install dependencies
         run: |
-          pip install --upgrade pip
-          pip install pyyaml requests packaging pre-commit
+          uv export --quiet --locked --only-group automation --output-file "$RUNNER_TEMP/automation.txt"
+          python -m pip install --require-hashes -r "$RUNNER_TEMP/automation.txt"
 
       - name: Check for tool updates
         id: check
@@ -458,21 +458,25 @@ jobs:
     # (e.g., on the Sunday 02:00 schedule when only version checks are triggered)
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.12'
 
+      - name: Set up uv
+        # Only to read the locked versions out of uv.lock for the next step.
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
+          enable-cache: false
+
       - name: Install dependencies
+        # The `automation` group in pyproject.toml says what is in it and why.
         run: |
-          python -m pip install --upgrade pip
-          # `packaging` is required by update_versions.py for semver bump
-          # classification (--check-latest fails fast with 'packaging not
-          # installed' otherwise). `requests` is imported by what --sync reads.
-          # tests/unit/test_maintenance_automation.py runs --sync on this list.
-          pip install pyyaml requests packaging
+          uv export --quiet --locked --only-group automation --output-file "$RUNNER_TEMP/automation.txt"
+          python -m pip install --require-hashes -r "$RUNNER_TEMP/automation.txt"
 
       - name: Authenticate GitHub CLI
         run: |
@@ -521,7 +525,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && (github.event.inputs.task == 'version-check' || github.event.inputs.task == 'all'))
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Check for hardcoded versions in the Dockerfile
         run: |
@@ -546,10 +550,10 @@ jobs:
       (github.event_name == 'workflow_dispatch' && (github.event.inputs.task == 'version-check' || github.event.inputs.task == 'all'))
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up Python 3.12
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.12'
 
@@ -612,10 +616,10 @@ jobs:
       (github.event_name == 'workflow_dispatch' && (github.event.inputs.task == 'completeness' || github.event.inputs.task == 'all'))
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
           version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
           python-version: '3.12'  # preserves the pin actions/setup-python held
@@ -645,7 +649,7 @@ jobs:
           python3 scripts/dev/analyze_repo_completeness.py
 
       - name: Upload analysis report
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         with:
           name: repo-completeness-analysis-${{ github.run_id }}
@@ -677,7 +681,7 @@ jobs:
         # external contribution. Internal-branch PRs still get the comment; the
         # full analysis is always available via the uploaded artifact above.
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3  # v9.0.0
         with:
           script: |
             const fs = require('fs');
