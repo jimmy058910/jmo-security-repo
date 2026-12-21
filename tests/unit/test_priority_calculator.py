@@ -10,10 +10,15 @@ Tests priority scoring formula including:
 - Score component transparency
 """
 
+import json
+import os
+from datetime import datetime, timedelta
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 
+from scripts.core import normalize_and_report
 from scripts.core.epss_integration import EPSSScore
 from scripts.core.kev_integration import KEVEntry
 from scripts.core.priority_calculator import PriorityCalculator, PriorityScore
@@ -34,7 +39,7 @@ def priority_calculator(temp_cache_dir):
         patch("scripts.core.priority_calculator.EPSSClient"),
         patch("scripts.core.priority_calculator.KEVClient"),
     ):
-        return PriorityCalculator(cache_dir=str(temp_cache_dir))
+        yield PriorityCalculator(cache_dir=str(temp_cache_dir))
 
 
 class TestPriorityScore:
@@ -451,3 +456,112 @@ class TestPriorityCalculator:
         assert priority.components["epss_multiplier"] == 1.0 + (0.75 * 4.0)
         assert priority.components["kev_multiplier"] == 1.0
         assert priority.components["reachability_multiplier"] == 1.0
+
+    @pytest.mark.parametrize("cache_state", ["missing", "expired"])
+    def test_non_cve_findings_skip_clients_and_network(
+        self, tmp_path, monkeypatch, cache_state
+    ):
+        """Non-CVE scoring makes zero requests and defers EPSS/KEV client init."""
+        cache_dir = tmp_path / "cache"
+        cache_dir.mkdir()
+        home_cache_dir = tmp_path / ".jmo" / "cache"
+        home_cache_dir.mkdir(parents=True)
+
+        if cache_state == "expired":
+            stale_data = json.dumps({"vulnerabilities": []})
+            old_time = (datetime.now() - timedelta(days=2)).timestamp()
+            for directory in (cache_dir, home_cache_dir):
+                cache_file = directory / "kev_catalog.json"
+                cache_file.write_text(stale_data, encoding="utf-8")
+                os.utime(cache_file, (old_time, old_time))
+
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+
+        non_cve_findings = [
+            {
+                "id": "non-cve-1",
+                "severity": "HIGH",
+                "ruleId": "hardcoded-secret",
+                "message": "Hardcoded token",
+            },
+            {
+                "id": "non-cve-2",
+                "severity": "LOW",
+                "ruleId": "style-check",
+                "message": "Unquoted variable",
+            },
+        ]
+
+        with (
+            patch("requests.get") as mock_get,
+            patch("scripts.core.priority_calculator.EPSSClient") as mock_epss,
+            patch("scripts.core.priority_calculator.KEVClient") as mock_kev,
+        ):
+            calc = PriorityCalculator(cache_dir=str(cache_dir))
+            single = calc.calculate_priority(non_cve_findings[0])
+            bulk = calc.calculate_priorities_bulk(non_cve_findings)
+            enriched = [dict(f) for f in non_cve_findings]
+            normalize_and_report._enrich_with_priority(enriched)
+
+        mock_get.assert_not_called()
+        mock_epss.assert_not_called()
+        mock_kev.assert_not_called()
+        assert calc._epss_client is None and calc._kev_client is None
+        assert single.epss is None and single.is_kev is False and single.priority > 0
+        assert set(bulk) == {"non-cve-1", "non-cve-2"}
+        assert all("priority" in f for f in enriched)
+
+    def test_calculate_priorities_bulk_extracts_cves_once_per_finding(
+        self, priority_calculator
+    ):
+        """Bulk scoring extracts CVEs once per finding and applies EPSS and KEV."""
+        findings = [
+            {"id": "f-kev", "severity": "HIGH", "ruleId": "CVE-2024-1234"},
+            {"id": "f-epss", "severity": "MEDIUM", "ruleId": "CVE-2024-5678"},
+            {"id": "f-none", "severity": "LOW", "message": "No CVE here"},
+        ]
+
+        epss_scores = {
+            "CVE-2024-1234": EPSSScore(
+                cve="CVE-2024-1234", epss=0.80, percentile=0.98, date="2024-10-01"
+            ),
+            "CVE-2024-5678": EPSSScore(
+                cve="CVE-2024-5678", epss=0.50, percentile=0.85, date="2024-10-01"
+            ),
+        }
+        kev_entry = KEVEntry(
+            cve="CVE-2024-1234",
+            vendor="Vendor",
+            product="Product",
+            vulnerability_name="Exploited Bug",
+            date_added="2024-09-01",
+            short_description="Actively exploited",
+            required_action="Apply update",
+            due_date="2024-10-15",
+        )
+
+        priority_calculator.epss_client.get_scores_bulk = Mock(return_value=epss_scores)
+        priority_calculator.kev_client.is_kev = Mock(
+            side_effect=lambda cve: cve == "CVE-2024-1234"
+        )
+        priority_calculator.kev_client.get_entry = Mock(return_value=kev_entry)
+
+        with patch.object(
+            priority_calculator,
+            "_extract_cves",
+            wraps=priority_calculator._extract_cves,
+        ) as spy_extract:
+            priorities = priority_calculator.calculate_priorities_bulk(findings)
+
+        assert spy_extract.call_count == len(findings)
+        priority_calculator.epss_client.get_scores_bulk.assert_called_once_with(
+            ["CVE-2024-1234", "CVE-2024-5678"]
+        )
+        assert priorities["f-kev"].epss == 0.80 and priorities["f-kev"].is_kev is True
+        assert priorities["f-kev"].kev_due_date == "2024-10-15"
+        assert (
+            priorities["f-epss"].epss == 0.50 and priorities["f-epss"].is_kev is False
+        )
+        assert (
+            priorities["f-none"].epss is None and priorities["f-none"].is_kev is False
+        )

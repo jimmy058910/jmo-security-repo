@@ -364,21 +364,21 @@ jobs:
       image: ghcr.io/jimmy058910/jmo-security:latest
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run Security Scan
         run: jmo ci --repo . --fail-on HIGH --profile
 
       - name: Upload Results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-results
           path: results/summaries/
 
       - name: Upload SARIF to GitHub Security
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 ```
@@ -400,13 +400,13 @@ jobs:
       image: ghcr.io/jimmy058910/jmo-security:latest
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Full Scan
         run: jmo ci --repo .
 
       - name: Upload Results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: weekly-audit-results
           path: results/summaries/
@@ -429,7 +429,7 @@ jobs:
         repo: [repo1, repo2, repo3]
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ matrix.repo }}
 
@@ -901,13 +901,13 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       # Restore history database from cache
       - name: Restore history cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo
           key: jmo-history-${{ github.repository }}
@@ -942,7 +942,7 @@ jobs:
       # Upload reports
       - name: Upload trend report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-trends
           path: results/trends-report.html

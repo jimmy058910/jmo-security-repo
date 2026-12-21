@@ -24,6 +24,7 @@ import logging
 import sqlite3
 import time
 from abc import ABC, abstractmethod
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -207,8 +208,14 @@ def run_migrations(db_path: Path, target_version: str | None = None) -> dict[str
         >>> else:
         ...     print(f"Migrated to {result['final_version']}")
     """
-    conn = get_connection(db_path)
+    with closing(get_connection(db_path)) as conn:
+        return _run_migrations(conn, target_version)
 
+
+def _run_migrations(
+    conn: sqlite3.Connection, target_version: str | None
+) -> dict[str, Any]:
+    """The work of `run_migrations`, on an open connection."""
     # Get current version (order by applied_at DESC, then version DESC for tiebreaking)
     try:
         row = conn.execute(
@@ -329,6 +336,8 @@ def get_current_version(db_path: Path) -> str:
         return row[0] if row else "0.0.0"
     except sqlite3.OperationalError:
         return "0.0.0"
+    finally:
+        conn.close()
 
 
 def _parse_version(version: str) -> tuple[int, int, int]:

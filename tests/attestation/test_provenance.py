@@ -6,6 +6,7 @@ documents (in-toto statements) without signing.
 """
 
 import hashlib
+import importlib.metadata
 import json
 from unittest.mock import patch
 
@@ -15,6 +16,8 @@ from scripts.core.attestation.constants import (
     SLSA_VERSION,
 )
 from scripts.core.attestation.provenance import ProvenanceGenerator
+from scripts.core.attestation.tamper_detector import TamperDetector
+from scripts.core.tool_registry import ToolRegistry
 
 
 class TestProvenanceGeneratorInit:
@@ -570,3 +573,99 @@ class TestGeneratedTimestamps:
         )
 
         assert indicators == [], [i.description for i in indicators]
+
+
+class TestToolVersionResolution:
+    """Tests for per-tool version resolution in _get_tool_versions."""
+
+    @staticmethod
+    def _registry_versions() -> tuple[str, str]:
+        registry = ToolRegistry()
+        trivy, syft = registry.get_tool("trivy"), registry.get_tool("syft")
+        assert trivy is not None and syft is not None
+        return trivy.version, syft.version
+
+    def test_missing_dependency_tool_preserves_remaining_versions(self):
+        trivy_v, syft_v = self._registry_versions()
+        with patch(
+            "scripts.core.attestation.provenance.importlib.metadata.version",
+            side_effect=importlib.metadata.PackageNotFoundError("yara-x"),
+        ):
+            deps = ProvenanceGenerator()._get_tool_versions(["trivy", "yara-x", "syft"])
+
+        assert [d["name"] for d in deps] == ["trivy", "yara-x", "syft"]
+        assert deps[0]["annotations"]["version"] == trivy_v
+        assert deps[1]["uri"] == "https://pypi.org/project/yara-x/"
+        assert deps[1]["annotations"]["version"] == "unknown"
+        assert deps[2]["annotations"]["version"] == syft_v
+
+    def test_generate_with_missing_dependency_tool_and_tamper_detector(self, tmp_path):
+        trivy_v, syft_v = self._registry_versions()
+        findings = tmp_path / "findings.json"
+        findings.write_text('{"findings": []}', encoding="utf-8")
+        with patch(
+            "scripts.core.attestation.provenance.importlib.metadata.version",
+            side_effect=importlib.metadata.PackageNotFoundError("yara-x"),
+        ):
+            statement = ProvenanceGenerator().generate(
+                findings_path=findings, tools=["trivy", "yara-x", "syft"], targets=[]
+            )
+
+        build_def = statement["predicate"]["buildDefinition"]
+        deps = build_def["resolvedDependencies"]
+        assert [d["name"] for d in deps] == ["trivy", "yara-x", "syft"]
+        assert deps[1]["uri"] == "https://pypi.org/project/yara-x/"
+        assert deps[1]["annotations"]["version"] == "unknown"
+        versions = TamperDetector._tool_versions(
+            TamperDetector._tool_entries(build_def)
+        )
+        assert versions == {"trivy": trivy_v, "syft": syft_v}
+
+    def test_generate_with_unreadable_dependency_metadata(self, tmp_path):
+        trivy_v, syft_v = self._registry_versions()
+        findings = tmp_path / "findings.json"
+        findings.write_text('{"findings": []}', encoding="utf-8")
+        for kwargs in (
+            {"side_effect": OSError("io error")},
+            {"side_effect": UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid")},
+            {"side_effect": KeyError("Version")},
+            {"side_effect": ValueError("bad metadata")},
+            {"return_value": None},
+            {"return_value": ""},
+            {"return_value": "   "},
+        ):
+            with patch(
+                "scripts.core.attestation.provenance.importlib.metadata.version",
+                **kwargs,
+            ):
+                statement = ProvenanceGenerator().generate(
+                    findings, tools=["trivy", "yara-x", "syft"], targets=[]
+                )
+            deps = statement["predicate"]["buildDefinition"]["resolvedDependencies"]
+            assert [d["name"] for d in deps] == ["trivy", "yara-x", "syft"]
+            assert deps[0]["annotations"]["version"] == trivy_v
+            assert deps[1]["uri"] == "https://pypi.org/project/yara-x/"
+            assert deps[1]["annotations"]["version"] == "unknown"
+            assert deps[2]["annotations"]["version"] == syft_v
+
+    def test_registry_file_not_found_preserves_builtin_and_dependency_tools(self):
+        generator = ProvenanceGenerator()
+        with (
+            patch(
+                "scripts.core.tool_registry.ToolRegistry",
+                side_effect=FileNotFoundError("versions.yaml not found"),
+            ) as mock_registry,
+            patch(
+                "scripts.core.attestation.provenance.importlib.metadata.version",
+                return_value="1.2.3",
+            ),
+        ):
+            deps = generator._get_tool_versions(["trivy", "jmo-native", "yara-x"])
+
+        assert [d["name"] for d in deps] == ["trivy", "jmo-native", "yara-x"]
+        assert deps[0] == {"name": "trivy", "annotations": {"version": "unknown"}}
+        assert deps[1]["uri"] == "urn:jmo:tool:jmo-native"
+        assert deps[1]["annotations"]["version"] == generator.jmo_version
+        assert deps[2]["uri"] == "https://pypi.org/project/yara-x/"
+        assert deps[2]["annotations"]["version"] == "1.2.3"
+        mock_registry.assert_called_once()

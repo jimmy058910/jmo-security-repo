@@ -1201,7 +1201,7 @@ jmo wizard --yes --export-trends-json
   run: jmo wizard --yes --export-trends-json
 
 - name: Upload trends
-  uses: actions/upload-artifact@v4
+  uses: actions/upload-artifact@v7
   with:
     name: security-trends
     path: results/summaries/trend_report.json
@@ -1271,13 +1271,13 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       # Restore history database from cache
       - name: Restore history cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo
           key: jmo-history-${{ github.repository }}-main
@@ -1321,7 +1321,7 @@ jobs:
       # Upload report
       - name: Upload trends
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-trends
           path: reports/trends.html
@@ -1456,10 +1456,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -1479,14 +1479,14 @@ jobs:
 
       - name: Upload Results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-results
           path: results/summaries/
 
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 ```
@@ -1516,7 +1516,7 @@ jobs:
       image: ghcr.io/jimmy058910/jmo-security:<version>  # the jmo release that generated it
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run Security Scan
         run: |
@@ -1524,14 +1524,14 @@ jobs:
 
       - name: Upload Results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-results
           path: results/summaries/
 
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 ```

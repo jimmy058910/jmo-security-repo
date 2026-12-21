@@ -25,7 +25,7 @@ import stat
 import subprocess
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -2594,8 +2594,12 @@ def optimize_database(db_path: Path) -> dict[str, Any]:
         >>> result = optimize_database(Path(".jmo/history.db"))
         >>> print(f"Reclaimed {result['space_reclaimed_mb']:.2f} MB")
     """
-    conn = get_connection(db_path)
+    with closing(get_connection(db_path)) as conn:
+        return _optimize(conn, db_path)
 
+
+def _optimize(conn: sqlite3.Connection, db_path: Path) -> dict[str, Any]:
+    """The work of `optimize_database`, on an open connection."""
     # Get size before
     size_before = db_path.stat().st_size
 

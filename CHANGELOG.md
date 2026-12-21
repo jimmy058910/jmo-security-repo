@@ -713,6 +713,32 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **Offline KEV cache fallback, atomic cache writes, and lazy priority client
+  initialization.** `KEVClient` now falls back to an existing expired
+  `kev_catalog.json` cache with an age warning when CISA KEV downloads fail,
+  preserves existing cached entries during failed refreshes, and parses before
+  writing downloaded catalog JSON atomically via a temporary `.part` file.
+  `PriorityCalculator` now defers `EPSSClient` and `KEVClient` initialization
+  until a finding contains a CVE and extracts CVEs once per finding during bulk
+  scoring so non-CVE reports perform no EPSS or KEV network requests (#1907).
+
+- **The Slack steps in a generated GitHub Actions workflow now work.** `jmo schedule
+  export` gave Slack's action the address as `webhook-url`, which is no input of it, so
+  the step failed before it reached Slack. It also runs after a clean scan, so it failed
+  that job too. The Slack examples in the guides had the same kind of error. **Export the
+  workflow again** to get the fix: a file you already have does not change.
+- **Attestation provenance preserves remaining tool versions when a dependency tool
+  is uninstalled.** `ProvenanceGenerator._get_tool_versions` now isolates per-tool
+  lookups so an uninstalled optional dependency (such as `yara-x`) records version
+  `"unknown"` instead of truncating later tools in `resolvedDependencies`, and
+  lazy-loads `ToolRegistry` only for registry-backed tools.
+- **Generated GitHub Actions workflows use current action versions.** `jmo schedule
+  export`, the wizard and the guides named versions up to three majors old. The new ones
+  need a runner at 2.327.1 or newer, which matters only if you host your own.
+- **The history maintenance commands close the database when they finish.** Optimize,
+  migrate and verify left it open until Python cleaned up. On Windows a repair in the same
+  process could then fail with "the process cannot access the file" (WinError 32). It
+  stopped before deleting anything.
 - **A newsletter signup no longer undoes an earlier opt-out.** Every signup told Resend
   the address was subscribed, so an address that had unsubscribed was opted back in. JMo
   now looks the address up first. It leaves an opted-out address alone, adds the others
