@@ -364,21 +364,21 @@ jobs:
       image: ghcr.io/jimmy058910/jmo-security:latest
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run Security Scan
         run: jmo ci --repo . --fail-on HIGH --profile
 
       - name: Upload Results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-results
           path: results/summaries/
 
       - name: Upload SARIF to GitHub Security
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 ```
@@ -400,13 +400,13 @@ jobs:
       image: ghcr.io/jimmy058910/jmo-security:latest
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Full Scan
         run: jmo ci --repo .
 
       - name: Upload Results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: weekly-audit-results
           path: results/summaries/
@@ -429,7 +429,7 @@ jobs:
         repo: [repo1, repo2, repo3]
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: ${{ matrix.repo }}
 
@@ -698,7 +698,7 @@ docker-compose run --rm ci
 
 **Track security improvements over time using persistent SQLite history database.**
 
-JMo Security includes comprehensive trend analysis capabilities that work seamlessly in Docker with proper volume mounting. This enables historical tracking, regression detection, and developer attribution across container runs.
+JMo Security includes comprehensive trend analysis capabilities that work seamlessly in Docker with proper volume mounting. This enables historical tracking and regression detection across container runs.
 
 ### Prerequisites
 
@@ -801,20 +801,6 @@ docker run --rm \
   trends compare SCAN_ID_1 SCAN_ID_2
 ```
 
-#### Developer Attribution (Requires .git Mount)
-
-```bash
-# See who fixed the most security issues
-docker run --rm \
-  -v "$(pwd):/scan" \
-  -v "$(pwd)/.git:/scan/.git:ro" \
-  -v "$(pwd)/.jmo:/scan/.jmo" \
-  ghcr.io/jimmy058910/jmo-security:latest \
-  trends developers --top 10
-```
-
-**Important:** Developer attribution requires mounting `.git` directory for git blame integration.
-
 ### Exporting Trend Reports
 
 #### Export HTML Report (Interactive Dashboard)
@@ -833,7 +819,6 @@ docker run --rm \
 - Finding velocity charts
 - Security score gauges
 - Remediation rate sparklines
-- Top remediators leaderboard
 
 #### Export JSON Data (Machine-Readable)
 
@@ -894,9 +879,6 @@ docker compose -f docker-compose.trends.yml run export-html
 
 # Check for regressions
 docker compose -f docker-compose.trends.yml run check-regressions
-
-# View developer attribution
-docker compose -f docker-compose.trends.yml run developers
 ```
 
 **Benefits of Docker Compose approach:**
@@ -919,13 +901,13 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # Full history for git blame
+          fetch-depth: 0
 
       # Restore history database from cache
       - name: Restore history cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo
           key: jmo-history-${{ github.repository }}
@@ -960,7 +942,7 @@ jobs:
       # Upload reports
       - name: Upload trend report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-trends
           path: results/trends-report.html
@@ -970,7 +952,6 @@ jobs:
 
 - Use `actions/cache` to persist `.jmo` directory across runs
 - Cache key tied to repository (separate history per project)
-- Full git history (`fetch-depth: 0`) enables developer attribution
 - Regression checks can gate deployments
 
 #### GitLab CI Example
@@ -1056,22 +1037,6 @@ chmod 755 .jmo
 # Run as current user (-e HOME=/tmp: opengrep needs a writable HOME)
 docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
   -v "$(pwd)/.jmo:/scan/.jmo" ...
-```
-
-#### "Git repository not found" for developer attribution
-
-**Problem:** `.git` directory not mounted
-
-**Solution:**
-
-```bash
-# Mount .git directory (read-only for safety)
-docker run --rm \
-  -v "$(pwd):/scan" \
-  -v "$(pwd)/.git:/scan/.git:ro" \
-  -v "$(pwd)/.jmo:/scan/.jmo" \
-  ghcr.io/jimmy058910/jmo-security:latest \
-  trends developers --top 10
 ```
 
 #### Trend data persists after removing container

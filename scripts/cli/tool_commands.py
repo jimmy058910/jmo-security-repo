@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from scripts.cli.installers.pip_installer import python_command
 from scripts.cli.terminal import ask, stream_is_tty
 from scripts.cli.tool_manager import (
     ToolManager,
@@ -923,10 +924,6 @@ def cmd_tools_outdated(args: argparse.Namespace) -> int:
     else:
         outdated = manager.get_outdated_tools()
 
-    if not outdated:
-        print(colorize("All tools are up to date!", "green"))
-        return 0
-
     if output_json:
         data = [
             {
@@ -939,6 +936,10 @@ def cmd_tools_outdated(args: argparse.Namespace) -> int:
         ]
         print(json.dumps(data, indent=2))
         return 1 if any(s.is_critical for s in outdated) else 0
+
+    if not outdated:
+        print(colorize("All tools are up to date!", "green"))
+        return 0
 
     print(f"\n{len(outdated)} outdated tool(s):\n")
     print(f"{'Tool':<20}  {'Installed':<12}  {'Latest':<12}  {'Priority'}")
@@ -1160,6 +1161,12 @@ def cmd_tools_uninstall(args: argparse.Namespace) -> int:
 
             if pip_tools:
                 print(f"  pip: {', '.join(t[0] for t in pip_tools)}")
+                print(
+                    "  Note: pip-installed tool packages in your Python environment "
+                    "are left in place for manual removal (pip uninstall <package>); "
+                    "isolated virtual environments under ~/.jmo/tools/ are removed "
+                    "with ~/.jmo."
+                )
             if binary_tools:
                 print(f"  binary: {', '.join(t[0] for t in binary_tools)}")
         else:
@@ -1233,7 +1240,12 @@ def cmd_tools_uninstall(args: argparse.Namespace) -> int:
                 print(colorize(f"failed: {e}", "red"))
                 errors.append(f"{jmo_dir}: {e}")
 
-    # Uninstall pip package
+    # Remove tools if --all (before uninstalling jmo-security)
+    if uninstall_all and tools_to_remove:
+        print("\nRemoving JMo-managed tools...")
+        _uninstall_tools(tools_to_remove, errors)
+
+    # Uninstall pip package last so package files stay intact until earlier steps finish
     package_removed = False
     if jmo_pip_installed:
         try:
@@ -1241,7 +1253,7 @@ def cmd_tools_uninstall(args: argparse.Namespace) -> int:
             import subprocess
 
             result = subprocess.run(
-                [sys.executable, "-m", "pip", "uninstall", "-y", "jmo-security"],
+                python_command("-m", "pip", "uninstall", "-y", "jmo-security"),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -1256,11 +1268,6 @@ def cmd_tools_uninstall(args: argparse.Namespace) -> int:
         except Exception as e:
             print(colorize(f"failed: {e}", "red"))
             errors.append(str(e))
-
-    # Remove tools if --all
-    if uninstall_all and tools_to_remove:
-        print("\nRemoving security tools...")
-        _uninstall_tools(tools_to_remove, errors)
 
     # === Summary ===
     print("\n" + "=" * 60)
@@ -1338,8 +1345,8 @@ def _remove_uninstall_entry(entry: Path) -> None:
     """Remove one top-level entry of ~/.jmo, a link as a link; raise if any stays."""
     if _is_link(entry) or not entry.is_dir():
         entry.unlink()
-    elif not remove_tree(entry):
-        raise OSError(f"could not remove everything in {entry}")
+    else:
+        remove_tree(entry, raise_on_error=True)
 
 
 def _check_pip_package(package: str) -> bool:
@@ -1348,7 +1355,7 @@ def _check_pip_package(package: str) -> bool:
 
     try:
         result = subprocess.run(
-            [sys.executable, "-m", "pip", "show", package],
+            python_command("-m", "pip", "show", package),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -1370,10 +1377,12 @@ def _get_installed_tools() -> list[tuple[str, str]]:
     from scripts.cli.tool_manager import ToolManager
 
     tools = []
-    manager = ToolManager()
-
-    # Check all tools in registry
-    all_statuses = manager.check_all_tools()
+    try:
+        manager = ToolManager()
+        # Check all tools in registry
+        all_statuses = manager.check_all_tools()
+    except FileNotFoundError:
+        return []
 
     for name, status in all_statuses.items():
         if status.installed:
@@ -1389,44 +1398,16 @@ def _get_installed_tools() -> list[tuple[str, str]]:
 
 
 def _uninstall_tools(tools: list[tuple[str, str]], errors: list[str]) -> None:
-    """Uninstall tools by their install method."""
-    import subprocess
+    """Clean up JMo-managed tool binaries and report pip-installed tools."""
+    pip_tools = [name for name, method in tools if method == "pip"]
 
-    from scripts.core.tool_registry import ToolRegistry
-
-    registry = ToolRegistry()
-
-    pip_tools = []
-
-    for name, method in tools:
-        tool_info = registry.get_tool(name)
-        if not tool_info:
-            continue
-
-        if method == "pip" and tool_info.pypi_package:
-            pip_tools.append(tool_info.pypi_package)
-
-    # Uninstall pip tools in batch
     if pip_tools:
-        try:
-            print(
-                f"  Uninstalling pip packages: {', '.join(pip_tools[:5])}{'...' if len(pip_tools) > 5 else ''}"
-            )
-            result = subprocess.run(
-                [sys.executable, "-m", "pip", "uninstall", "-y"] + pip_tools,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=120,
-            )
-            if result.returncode == 0:
-                print(colorize("    done", "green"))
-            else:
-                print(colorize(f"    partial: {result.stderr[:100]}", "yellow"))
-        except Exception as e:
-            print(colorize(f"    failed: {e}", "red"))
-            errors.append(f"pip uninstall: {e}")
+        print(
+            "  Pip-installed packages in your Python environment are left in place "
+            "for manual removal (run `pip uninstall <package>` for any you installed "
+            "there; isolated virtual environments under ~/.jmo/tools/ are removed "
+            "with ~/.jmo)."
+        )
 
     # Binary tools - remove from ~/.jmo/bin
     jmo_bin = Path.home() / ".jmo" / "bin"

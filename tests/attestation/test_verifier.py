@@ -256,7 +256,7 @@ class TestVerifySignature:
         # error every time because `verify` dispatches to a subcommand.
         cmd = mock_run.call_args[0][0]
         assert cmd[0] == sys.executable, "must use this interpreter, not `python3`"
-        assert cmd[1:5] == ["-m", "sigstore", "verify", "identity"]
+        assert cmd[1:6] == ["-P", "-m", "sigstore", "verify", "identity"]
         assert "--bundle" in cmd
         assert "--cert-identity" in cmd
         assert "--cert-oidc-issuer" in cmd

@@ -18,6 +18,7 @@ Test approach:
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -678,6 +679,45 @@ def test_parse_args_logging_log_level():
         assert args.log_level == "DEBUG"
 
 
+_LOG_LEVEL_SUBCOMMANDS = [
+    ["scan", "--repo", "."],
+    ["history", "stats"],
+    ["attest", "findings.json"],
+    ["verify", "findings.json"],
+    ["mcp-server"],
+]
+
+
+@pytest.mark.parametrize("subcmd", _LOG_LEVEL_SUBCOMMANDS)
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("debug", "DEBUG"),
+        ("INFO", "INFO"),
+        ("warn", "WARN"),
+        ("warning", "WARN"),
+        ("WARNING", "WARN"),
+        (" error ", "ERROR"),
+    ],
+)
+def test_log_level_normalized_across_subcommands(subcmd, raw, expected):
+    """Lowercase levels and WARNING normalize cleanly across all subcommands."""
+    with patch("sys.argv", ["jmo", *subcmd, "--log-level", raw]):
+        args = parse_args()
+    assert args.log_level == expected
+
+
+@pytest.mark.parametrize("subcmd", _LOG_LEVEL_SUBCOMMANDS)
+@pytest.mark.parametrize("invalid", ["banana", "CRITICAL", "", "trace"])
+def test_log_level_rejects_unknown_values_with_exit_2(subcmd, invalid, capsys):
+    """Unknown --log-level words are rejected at parse time with exit 2."""
+    with patch("sys.argv", ["jmo", *subcmd, "--log-level", invalid]):
+        with pytest.raises(SystemExit) as exc:
+            parse_args()
+    assert exc.value.code == 2
+    assert "expected one of DEBUG, INFO, WARN, ERROR" in capsys.readouterr().err
+
+
 # ========== Category 9: History Database Arguments ==========
 
 
@@ -1139,3 +1179,39 @@ class TestScanExitsNonZeroWhenNothingWasScanned:
             "the rejected path must appear on some stream; the old message named "
             f"no target at all:\n{caplog.text}"
         )
+
+    def test_a_terraform_state_file_alone_fails(self, tmp_path, capsys):
+        """No tool JMo runs reads Terraform state: its scan read nothing and
+        ended clean. Refused, it was the only target, so nothing was scanned."""
+        state = tmp_path / "terraform.tfstate"
+        state.write_bytes(b'{"version": 4, "serial": 1, "lineage": "l"}')
+
+        rc = self._run(
+            [
+                "jmo",
+                "scan",
+                "--terraform-state",
+                str(state),
+                "--results-dir",
+                str(tmp_path / "out"),
+                "--tools",
+                "trivy",
+                "checkov",
+                "--no-store-history",
+            ]
+        )
+
+        assert rc == 2
+        # One JSON record a line: parsed, a Windows path is not escaped.
+        errors = [
+            record["msg"]
+            for line in capsys.readouterr().err.splitlines()
+            if line.startswith("{")
+            for record in [json.loads(line)]
+            if record["level"] == "ERROR"
+        ]
+        assert errors == [
+            "Every target was rejected, so nothing was scanned: "
+            f"--terraform-state {state}: is Terraform state, "
+            "which no tool JMo runs reads"
+        ]

@@ -238,6 +238,10 @@ Stored schedules (`~/.jmo/schedules.json`) lose their `profile`. An existing sch
 
 A copy generated before the upgrade still passes the old flag and will fail. Regenerate it: `jmo schedule export <name>` for a CI workflow file, or `jmo schedule install <name>` for a local cron entry.
 
+### `jmo trends developers` is removed
+
+`jmo trends developers` and the wizard's "Top remediators" are gone, and nothing replaces them. Their ranking blamed today's working tree at the line a finding had in an older scan, so it credited people with findings they had not resolved. A script that runs `jmo trends developers` now gets an argument error, exit code 2. The wizard's trend menu has seven entries, and Back is 7.
+
 ---
 
 ## Scope

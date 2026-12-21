@@ -157,7 +157,6 @@ def test_update_versions_hardens_streams_before_emitting() -> None:
 DATA_PATH_MODULES = (
     "core/tool_runner.py",  # scanner stdout over arbitrary repo content
     "core/policy_engine.py",  # OPA JSON; decides PASS/FAIL
-    "core/developer_attribution.py",  # git blame: author names
     "core/history_db.py",  # git refs, tags, porcelain paths
     "cli/clone_from_tsv.py",  # git clone of arbitrary public repos
 )

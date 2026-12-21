@@ -54,12 +54,14 @@ def _import_jmo_server_after(prelude: str) -> str:
 def test_a_too_old_sdk_reports_the_installed_version_and_the_floor():
     err = _import_jmo_server_after(_TOO_OLD)
     assert "1.29.0" in err
-    assert ">=2.0.0" in err
+    assert ">=2.2.0" in err
+    assert "jmo-security[mcp]" in err
     assert "not installed" not in err
 
 
 def test_an_absent_sdk_still_says_not_installed_with_the_real_floor():
     err = _import_jmo_server_after(_ABSENT)
     assert "not installed" in err
-    assert ">=2.0.0" in err
+    assert ">=2.2.0" in err
+    assert "jmo-security[mcp]" in err
     assert ">=1.0.0" not in err

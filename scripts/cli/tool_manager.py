@@ -480,13 +480,27 @@ class ToolManager:
                 # the one that did not (lynis) has left. So a binary tool with
                 # no version -- cdxgen under load, in #1164's reproduction --
                 # printed OK at exit 0 as well.
+                #
+                # The commands it needs are looked up here too, as
+                # _verify_execution looks them up: a zap with no version file
+                # reads its version by running on Java, so without Java it
+                # reports none, and the missing Java is what the user can fix,
+                # where a reinstall cannot. A lookup that raises OSError counts
+                # as finding nothing missing.
                 execution_ready = False
-                seen = self._probe_failures.get(tool_name)
-                execution_warning = (
-                    f"{tool_name} is installed but did not report a version"
-                    f"{f' ({seen})' if seen else ''}; it may not run. Try: "
-                    f"jmo tools install {tool_name} --force"
-                )
+                try:
+                    missing_deps = self._missing_commands(tool_name)
+                except OSError:
+                    missing_deps = []
+                if missing_deps:
+                    execution_warning = "Missing: " + ", ".join(missing_deps)
+                else:
+                    seen = self._probe_failures.get(tool_name)
+                    execution_warning = (
+                        f"{tool_name} is installed but did not report a version"
+                        f"{f' ({seen})' if seen else ''}; it may not run. Try: "
+                        f"jmo tools install {tool_name} --force"
+                    )
             else:
                 execution_ready, execution_warning, missing_deps = (
                     self._verify_execution(tool_name)
@@ -1260,6 +1274,37 @@ class ToolManager:
         env["PATH"] = os.pathsep.join([*extra_paths, current_path])
         return env
 
+    def _missing_commands(self, tool_name: str) -> list[str]:
+        """
+        Name the commands a tool needs to run that cannot be found.
+
+        Each command of TOOL_EXECUTION_COMMANDS for the tool (its own name when
+        it lists none) that neither tool_exists nor _find_binary finds, in
+        order and each once: for zap, "java" when no Java is found. It only
+        asks the file system: it starts no process and reads no version.
+        _verify_execution and check_tool's branch for a tool that reports no
+        version both ask it, so the two cannot disagree on what is missing.
+
+        Args:
+            tool_name: Name of the tool to look up
+
+        Returns:
+            The missing commands, e.g. ["java"]; empty when every one is found
+        """
+        required = TOOL_EXECUTION_COMMANDS.get(tool_name) or [tool_name]
+
+        missing: list[str] = []
+        for cmd in required:
+            # First try tool_exists for standard PATH + JMo paths lookup
+            if tool_exists(cmd, warn=False):
+                continue
+            # Then try _find_binary for special paths (zap, isolated venvs, etc.)
+            if self._find_binary(cmd):
+                continue
+            if cmd not in missing:
+                missing.append(cmd)
+        return missing
+
     def _verify_execution(self, tool_name: str) -> tuple[bool, str | None, list[str]]:
         """
         Verify tool can actually execute, not just that binary exists (Fix 1.4).
@@ -1270,17 +1315,7 @@ class ToolManager:
         Returns:
             Tuple of (is_ready, warning_message, missing_deps)
         """
-        required = TOOL_EXECUTION_COMMANDS.get(tool_name) or [tool_name]
-
-        missing = []
-        for cmd in required:
-            # First try tool_exists for standard PATH + JMo paths lookup
-            if tool_exists(cmd, warn=False):
-                continue
-            # Then try _find_binary for special paths (zap, isolated venvs, etc.)
-            if self._find_binary(cmd):
-                continue
-            missing.append(cmd)
+        missing = self._missing_commands(tool_name)
 
         if missing:
             return False, f"Missing: {', '.join(missing)}", missing

@@ -530,7 +530,7 @@ This ensures scans use exactly the versions specified in `versions.yaml`.
       update-types: ["patch"]
 ```
 
-**Tracks:** `actions/checkout@v4`, `actions/setup-python@v5`, etc.
+**Tracks:** `actions/checkout@v7`, `actions/setup-python@v7`, etc.
 
 ### Review Process
 

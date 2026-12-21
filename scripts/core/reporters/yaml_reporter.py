@@ -5,6 +5,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from scripts.core.reporters.atomic_write import atomic_write_text
+
 # Imported at module scope on purpose. `schema_validator.SCHEMA_PATH` is a
 # module-level constant built with `Path(...) / ... / ...`, so it is frozen
 # at first import. A lazy import inside `write_yaml` put that first import
@@ -120,4 +122,4 @@ def write_yaml(
     # Wrap findings in metadata structure (matching findings.json format)
     output = {"meta": metadata, "findings": findings}
 
-    p.write_text(yaml.safe_dump(output, sort_keys=False), encoding="utf-8")
+    atomic_write_text(p, yaml.safe_dump(output, sort_keys=False))

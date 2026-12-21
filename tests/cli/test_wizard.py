@@ -261,16 +261,16 @@ def test_generate_github_actions_native():
     assert "name: Security Scan" in workflow
     assert "on:" in workflow
     assert "runs-on: ubuntu-latest" in workflow
-    assert "actions/checkout@v4" in workflow
-    assert "actions/setup-python@v5" in workflow
+    assert "actions/checkout@v7" in workflow
+    assert "actions/setup-python@v7" in workflow
     assert "jmo ci" in workflow
     assert "jmo scan" not in workflow
     assert "--profile-name" not in workflow
     assert "--threads 4" in workflow
     assert "--timeout 600" in workflow
     assert "--fail-on HIGH" in workflow
-    assert "upload-artifact@v4" in workflow
-    assert "upload-sarif@v3" in workflow
+    assert "upload-artifact@v7" in workflow
+    assert "upload-sarif@v4" in workflow
 
 
 def test_generate_github_actions_docker():
@@ -293,9 +293,9 @@ def test_generate_github_actions_docker():
     # The config's own values win over the jmo.yml / built-in defaults
     assert "--threads 2" in workflow
     assert "--timeout 900" in workflow
-    assert "actions/checkout@v4" in workflow
-    assert "upload-artifact@v4" in workflow
-    assert "upload-sarif@v3" in workflow
+    assert "actions/checkout@v7" in workflow
+    assert "upload-artifact@v7" in workflow
+    assert "upload-sarif@v4" in workflow
     # Should NOT have setup-python in Docker mode
     assert "actions/setup-python" not in workflow
 
@@ -410,7 +410,7 @@ def test_run_wizard_emit_gha(mock_tool_manager_class, tmp_path, monkeypatch):
 
     content = (tmp_path / ".github/workflows/security.yml").read_bytes().decode()
     assert "name: Security Scan" in content
-    assert "actions/checkout@v4" in content
+    assert "actions/checkout@v7" in content
     assert rc == 0
 
 

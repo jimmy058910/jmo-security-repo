@@ -273,7 +273,7 @@ jmo history list --limit 10
 jmo diff --scan abc123 --scan def456 --format json
 
 # Generate trend analysis (requires SQLite storage)
-jmo trends --last 10 --format html --output trends.html
+jmo trends analyze --last 10 --export-html trends.html
 ```
 
 ### Long-Term Metrics

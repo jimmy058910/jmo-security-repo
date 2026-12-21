@@ -159,51 +159,77 @@ class ProvenanceGenerator:
         Returns:
             List of ResourceDescriptor-compatible dicts with name, uri, and annotations
         """
-        resolved_deps = []
+        if not tools:
+            return []
 
-        try:
-            # Lazy load the tool registry
-            from scripts.core.tool_registry import (
-                BUILTIN_TOOLS,
-                DEPENDENCY_TOOLS,
-                ToolRegistry,
-            )
+        from scripts.core.tool_registry import (
+            BUILTIN_TOOLS,
+            DEPENDENCY_TOOLS,
+            ToolRegistry,
+        )
 
+        resolved_deps: list[dict[str, Any]] = []
+        registry_unavailable = False
+
+        for tool_name in tools:
+            if tool_name in BUILTIN_TOOLS:
+                resolved_deps.append(
+                    {
+                        "name": tool_name,
+                        "uri": f"urn:jmo:tool:{tool_name}",
+                        "annotations": {"version": self.jmo_version},
+                    }
+                )
+                continue
+            if tool_name in DEPENDENCY_TOOLS:
+                dist = DEPENDENCY_TOOLS[tool_name]
+                try:
+                    raw_version = importlib.metadata.version(dist)
+                except (
+                    importlib.metadata.PackageNotFoundError,
+                    OSError,
+                    UnicodeError,
+                    KeyError,
+                    ValueError,
+                ) as exc:
+                    logger.debug(f"Failed to read version for {dist}: {exc}")
+                    version = "unknown"
+                else:
+                    if not isinstance(raw_version, str) or not raw_version.strip():
+                        logger.debug(f"Missing or empty version metadata for {dist}")
+                        version = "unknown"
+                    else:
+                        version = raw_version.strip()
+                resolved_deps.append(
+                    {
+                        "name": tool_name,
+                        "uri": f"https://pypi.org/project/{dist}/",
+                        "annotations": {"version": version},
+                    }
+                )
+                continue
+            if self._tool_registry is None and not registry_unavailable:
+                try:
+                    self._tool_registry = ToolRegistry()
+                except Exception as e:
+                    logger.debug(f"Failed to load tool registry: {e}")
+                    registry_unavailable = True
             if self._tool_registry is None:
-                self._tool_registry = ToolRegistry()
-
-            for tool_name in tools:
-                if tool_name in BUILTIN_TOOLS:
-                    # Ships inside JMo (jmo-native), so it has no registry
-                    # entry: its version is the one this attestation's JMo is.
-                    resolved_deps.append(
-                        {
-                            "name": tool_name,
-                            "uri": f"urn:jmo:tool:{tool_name}",
-                            "annotations": {"version": self.jmo_version},
-                        }
-                    )
-                    continue
-                if tool_name in DEPENDENCY_TOOLS:
-                    # Its engine is a dependency of JMo, pinned in pyproject.toml,
-                    # so it has no registry entry: its version is the installed
-                    # distribution's.
-                    dist = DEPENDENCY_TOOLS[tool_name]
-                    resolved_deps.append(
-                        {
-                            "name": tool_name,
-                            "uri": f"https://pypi.org/project/{dist}/",
-                            "annotations": {
-                                "version": importlib.metadata.version(dist)
-                            },
-                        }
-                    )
-                    continue
+                resolved_deps.append(
+                    {"name": tool_name, "annotations": {"version": "unknown"}}
+                )
+                continue
+            try:
                 tool_info = self._tool_registry.get_tool(tool_name)
-                if tool_info:
-                    # Create SLSA ResourceDescriptor for each tool
-                    # See: https://slsa.dev/spec/v1.0/resource-descriptor
-                    dep = {
+            except Exception as e:
+                logger.debug(f"Failed to resolve tool version for {tool_name}: {e}")
+                resolved_deps.append(
+                    {"name": tool_name, "annotations": {"version": "unknown"}}
+                )
+                continue
+            if tool_info:
+                resolved_deps.append(
+                    {
                         "name": tool_name,
                         "uri": self._get_tool_uri(tool_info),
                         "annotations": {
@@ -212,18 +238,12 @@ class ProvenanceGenerator:
                             "critical": tool_info.critical,
                         },
                     }
-                    resolved_deps.append(dep)
-                else:
-                    # Tool not in registry - include with minimal info
-                    logger.debug(f"Tool not found in registry: {tool_name}")
-                    resolved_deps.append(
-                        {
-                            "name": tool_name,
-                            "annotations": {"version": "unknown"},
-                        }
-                    )
-        except Exception as e:  # Acceptable: version resolution is best-effort — continue without versions
-            logger.debug(f"Failed to load tool versions: {e}")
+                )
+            else:
+                logger.debug(f"Tool not found in registry: {tool_name}")
+                resolved_deps.append(
+                    {"name": tool_name, "annotations": {"version": "unknown"}}
+                )
 
         return resolved_deps
 

@@ -30,6 +30,7 @@ See Also:
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import shutil
@@ -49,35 +50,78 @@ logger = logging.getLogger(__name__)
 DIR_PERMISSIONS = stat.S_IRWXU  # 0o700 - rwx------
 FILE_PERMISSIONS = stat.S_IRUSR | stat.S_IWUSR  # 0o600 - rw-------
 
+_NON_RETRYABLE: tuple[object, ...] = (
+    os.open,
+    os.scandir,
+    os.lstat,
+    os.close,
+    os.path.islink,
+)
 
-def remove_tree(path: Path | str) -> bool:
+
+def remove_tree(path: Path | str, *, raise_on_error: bool = False) -> bool:
     """Remove a directory tree, including files git or an archive made read-only.
 
     On Windows ``shutil.rmtree`` cannot delete a read-only file, and git writes
     pack files and loose objects read-only. A failed removal clears the
-    read-only bit and retries once; anything still left is logged at WARNING
+    read-only bit and retries once when retryable; if the retry still fails,
+    the original mode is restored and anything still left is logged at WARNING
     naming the path.
+
+    Args:
+        path: Directory tree to remove.
+        raise_on_error: When True, raise the first recorded error if ``path``
+            still exists after removal attempts.
 
     Returns:
         True when the directory is gone, False when anything remains.
     """
+    first_error: BaseException | None = None
 
     def _clear_and_retry(func: Callable[[str], object], name: str, exc: object) -> None:
+        nonlocal first_error
+
+        if func in _NON_RETRYABLE or (
+            isinstance(exc, OSError) and exc.errno in (errno.ENOTEMPTY, errno.EEXIST)
+        ):
+            if first_error is None and isinstance(exc, BaseException):
+                first_error = exc
+            logger.warning(f"Could not remove {name}: {type(exc).__name__}: {exc}")
+            return
+
+        orig_mode: int | None = None
         try:
             # Add the write bit to the mode it has, never replace it (on POSIX
             # `S_IWRITE` alone is 0o200, which took read and execute away),
             # and never through a symlink: chmod follows one, so its target,
             # possibly outside the tree, would change instead (#1429).
             if not os.path.islink(name):
-                os.chmod(name, stat.S_IMODE(os.lstat(name).st_mode) | stat.S_IWRITE)
+                st_mode = stat.S_IMODE(os.lstat(name).st_mode)
+                if (st_mode | stat.S_IWRITE) != st_mode:
+                    os.chmod(name, st_mode | stat.S_IWRITE)
+                    orig_mode = st_mode
             func(name)
-        except OSError as retry_error:
+        except (OSError, TypeError) as retry_error:
+            if orig_mode is not None:
+                try:
+                    os.chmod(name, orig_mode)
+                except OSError:
+                    pass
+            if first_error is None:
+                first_error = exc if isinstance(exc, BaseException) else retry_error
             logger.warning(
                 f"Could not remove {name}: {type(retry_error).__name__}: {retry_error}"
             )
 
     shutil.rmtree(path, onexc=_clear_and_retry)
-    return not Path(path).exists()
+    removed = not Path(path).exists()
+    if not removed and raise_on_error:
+        raise (
+            first_error
+            if first_error is not None
+            else OSError(f"could not remove everything in {path}")
+        )
+    return removed
 
 
 @contextmanager

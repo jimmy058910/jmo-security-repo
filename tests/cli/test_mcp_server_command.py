@@ -23,6 +23,7 @@ from __future__ import annotations
 import ast
 import io
 import os
+import sys
 from pathlib import Path
 from unittest import mock
 
@@ -346,3 +347,71 @@ def test_help_text_does_not_claim_authentication(run_cmd):
 
     assert "NOT ENFORCED" in api_key_help
     assert "production mode" not in api_key_help
+
+
+def test_check_mcp_dependencies_handles_missing_pydantic(monkeypatch):
+    """Missing pydantic returns ('mcp_missing') instead of ModuleNotFoundError."""
+    monkeypatch.setitem(sys.modules, "pydantic", None)
+    assert cli._check_mcp_dependencies() == (False, "mcp_missing")
+
+
+def test_cmd_mcp_server_import_error_hints_extra(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(cli, "_check_mcp_dependencies", lambda: (True, None))
+    monkeypatch.setitem(sys.modules, "scripts.jmo_mcp.jmo_server", None)
+    monkeypatch.delenv("MCP_RESULTS_DIR", raising=False)
+    monkeypatch.delenv("MCP_REPO_ROOT", raising=False)
+
+    rc = cli.cmd_mcp_server(
+        Args(results_dir=str(tmp_path / "results"), repo_root=str(tmp_path))
+    )
+
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "pip install 'jmo-security[mcp]'" in err
+    assert "mcp[cli]>=1.0.0" not in err
+
+
+def test_prompt_install_dependency_mcp_missing_hints_and_installs(monkeypatch, capsys):
+    class _Tty(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    monkeypatch.delenv("JMO_NON_INTERACTIVE", raising=False)
+    monkeypatch.delenv("CI", raising=False)
+
+    # Non-TTY prints manual extra hint
+    monkeypatch.setattr(sys, "stdin", io.StringIO())
+    assert cli._prompt_install_dependency("mcp_missing") is False
+    err = capsys.readouterr().err
+    assert "pip install 'jmo-security[mcp]'" in err
+    assert "mcp[cli]>=1.0.0" not in err
+
+    # Declined TTY prompt asks to install mcp[cli]>=2.2.0 and prints extra hint
+    monkeypatch.setattr(sys, "stdin", _Tty())
+    prompts: list[str] = []
+
+    def _decline(prompt: str = "") -> str:
+        prompts.append(prompt)
+        return "n"
+
+    monkeypatch.setattr("builtins.input", _decline)
+    assert cli._prompt_install_dependency("mcp_missing") is False
+    err = capsys.readouterr().err
+    assert prompts == ["Install mcp[cli]>=2.2.0? [Y/n]: "]
+    assert "pip install 'jmo-security[mcp]'" in err
+
+    # Accepted TTY prompt installs mcp[cli]>=2.2.0 via pip
+    monkeypatch.setattr("builtins.input", lambda p="": "y")
+    fake_proc = mock.Mock(returncode=0, stderr="")
+    with mock.patch("subprocess.run", return_value=fake_proc) as mock_run:
+        assert cli._prompt_install_dependency("mcp_missing") is True
+    mock_run.assert_called_once()
+    assert mock_run.call_args[0][0] == [
+        sys.executable,
+        "-P",
+        "-m",
+        "pip",
+        "install",
+        "mcp[cli]>=2.2.0",
+    ]
+    assert "mcp[cli]>=2.2.0 installed successfully" in capsys.readouterr().err

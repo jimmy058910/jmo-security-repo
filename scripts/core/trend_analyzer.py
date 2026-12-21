@@ -6,7 +6,6 @@ This module provides advanced trend analysis capabilities including:
 - Statistical validation (Mann-Kendall test)
 - Regression detection with confidence scoring
 - Security posture scoring
-- Developer attribution via git blame
 - Automated insight generation
 
 Phase 1-2 Implementation: Core analyzer + statistical validation
@@ -438,8 +437,7 @@ class TrendAnalyzer:
         """Count findings present in the first scan but not the last, and vice versa.
 
         Fingerprint-level, because a net count cannot distinguish 'nothing
-        changed' from 'ten fixed and ten introduced'. The same derivation
-        `cmd_trends_developers` already performs to attribute remediation.
+        changed' from 'ten fixed and ten introduced'.
 
         Returns (0, 0) rather than raising when the window holds fewer than
         two scans, or when the findings cannot be read -- these are display

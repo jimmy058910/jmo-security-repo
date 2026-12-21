@@ -9,6 +9,7 @@ Tests the SigstoreSigner class which handles:
 
 import json
 import sys
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -22,6 +23,11 @@ from scripts.core.attestation.constants import (
     SIGNING_TIMEOUT,
 )
 from scripts.core.attestation.signer import SigstoreSigner
+
+# The signing certificate as the sigstore uv.lock pins writes it in a bundle.
+FIXTURE_CERTIFICATE = json.loads(
+    (Path(__file__).parent / "fixtures" / "bundle-v03.sigstore.json").read_bytes()
+)["verificationMaterial"]["certificate"]
 
 # Check if sigstore is available (optional dependency)
 try:
@@ -98,7 +104,7 @@ class TestSignMethod:
         bundle_data = {
             "messageSignature": {"signature": "base64_signature_here"},
             "verificationMaterial": {
-                "certificate": "base64_certificate_here",
+                "certificate": FIXTURE_CERTIFICATE,
                 "tlogEntries": [{"logIndex": 12345}],
             },
         }
@@ -111,7 +117,8 @@ class TestSignMethod:
         assert result["certificate_path"] is not None
         assert result["bundle_path"] is not None
         assert (
-            result["rekor_entry"] == f"{REKOR_URL_PRODUCTION}/api/v1/log/entries/12345"
+            result["rekor_entry"]
+            == f"{REKOR_URL_PRODUCTION}/api/v1/log/entries?logIndex=12345"
         )
 
         # Verify sigstore command was called
@@ -122,7 +129,8 @@ class TestSignMethod:
         # venv and answered "No module named sigstore" while the project venv
         # had sigstore 4.5.0 installed.
         assert cmd[0] == sys.executable
-        assert cmd[1:4] == ["-m", "sigstore", "sign"]
+        assert cmd[1:5] == ["-P", "-m", "sigstore", "sign"]
+        assert cmd.index("--overwrite") > cmd.index("sign")
         assert "--bundle" in cmd
         # Signing outside CI walks a human through a browser OAuth redirect,
         # which the 30s ATTESTATION_TIMEOUT could not cover.
@@ -141,7 +149,7 @@ class TestSignMethod:
         bundle_data = {
             "messageSignature": {"signature": "sig"},
             "verificationMaterial": {
-                "certificate": "cert",
+                "certificate": FIXTURE_CERTIFICATE,
                 "tlogEntries": [{"logIndex": 99}],
             },
         }
@@ -153,7 +161,10 @@ class TestSignMethod:
         # Verify staging flag was used
         cmd = mock_run.call_args[0][0]
         assert "--staging" in cmd
-        assert result["rekor_entry"] == f"{REKOR_URL_STAGING}/api/v1/log/entries/99"
+        assert (
+            result["rekor_entry"]
+            == f"{REKOR_URL_STAGING}/api/v1/log/entries?logIndex=99"
+        )
 
     @patch("subprocess.run")
     def test_sign_file_not_found(self, mock_run, tmp_path):
@@ -200,7 +211,7 @@ class TestSignMethod:
         bundle_data = {
             "messageSignature": {"signature": "sig"},
             "verificationMaterial": {
-                "certificate": "cert",
+                "certificate": FIXTURE_CERTIFICATE,
                 "tlogEntries": [],  # Empty
             },
         }

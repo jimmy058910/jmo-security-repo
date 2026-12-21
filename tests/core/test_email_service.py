@@ -624,6 +624,11 @@ def test_validate_email_domain_parts():
 # ========== Category 11: add_contact_to_audience (JMOAA-52) ==========
 
 
+class MissingContact(Exception):
+    code = 404
+    error_type = "not_found"
+
+
 class MockResendContacts:
     """Mock Resend Contacts API."""
 
@@ -631,6 +636,9 @@ class MockResendContacts:
         self.should_fail = should_fail
         self.exception = exception
         self.last_params: dict[str, Any] | None = None
+
+    def get(self, *, email: str):
+        raise MissingContact()
 
     def create(self, params: dict[str, Any]):
         self.last_params = params
@@ -659,8 +667,7 @@ def test_add_contact_to_audience_success():
         assert result is True
         assert contacts.last_params == {
             "email": "user@example.com",
-            "audience_id": "aud-default",
-            "unsubscribed": False,
+            "segments": [{"id": "aud-default"}],
         }
 
 
@@ -682,7 +689,7 @@ def test_add_contact_to_audience_explicit_id_overrides_env():
         )
 
         assert contacts.last_params is not None
-        assert contacts.last_params["audience_id"] == "aud-override"
+        assert contacts.last_params["segments"] == [{"id": "aud-override"}]
 
 
 def test_add_contact_to_audience_resend_unavailable():
@@ -741,6 +748,7 @@ def test_add_contact_to_audience_response_object_with_id():
         patch("scripts.core.email_service.resend") as mock_resend,
     ):
         response_obj = type("ContactResponse", (), {"id": "contact-attr"})()
+        mock_resend.Contacts.get.side_effect = MissingContact()
         mock_resend.Contacts.create = MagicMock(return_value=response_obj)
 
         from scripts.core.email_service import add_contact_to_audience
@@ -748,13 +756,10 @@ def test_add_contact_to_audience_response_object_with_id():
         assert add_contact_to_audience("user@example.com") is True
 
 
-def test_default_audience_id_is_jmo_updates():
-    """JMO_UPDATES_AUDIENCE_ID stays pinned to the broadcast pipeline target."""
+def test_legacy_audience_constant_is_still_available():
+    """The legacy ID remains available to existing importers."""
     from scripts.core.email_service import JMO_UPDATES_AUDIENCE_ID
 
-    # If this constant changes, scripts/core/newsletter_broadcast.py
-    # signups will land in a different audience than the broadcast send
-    # targets — silently breaking the JMOAA-45 ↔ JMOAA-52 loop.
     assert JMO_UPDATES_AUDIENCE_ID == "fb900b6d-10de-4171-97df-e4e5eebf20fd"
 
 

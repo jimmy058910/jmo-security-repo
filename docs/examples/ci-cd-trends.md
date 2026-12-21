@@ -31,14 +31,16 @@ Trend analysis in CI/CD enables:
 
 - **Regression detection** - Block deployments with new HIGH/CRITICAL findings
 - **Historical tracking** - Build security posture trends over time
-- **Developer accountability** - Identify who introduced security issues
 - **Compliance reporting** - Generate audit-ready trend reports
 
 **Key Requirements:**
 
 1. **History database persistence** - Use caching or artifacts to preserve `.jmo/history.db`
-2. **Git history access** - Mount `.git` directory (read-only) for developer attribution
-3. **Branch isolation** - Separate trend data by branch to avoid contamination
+2. **Branch isolation** - Separate trend data by branch to avoid contamination
+
+The examples run JMo's image, which runs as the user `jmo` (uid 1000): they assume that every folder they mount can be written by uid 1000.
+
+The examples that pass `--branch` assume that the job checks out a named branch: a scan stores the branch that git reports for the scanned checkout, and `--branch` matches only the scans stored under that name.
 
 ---
 
@@ -63,13 +65,13 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # Full history for git blame
+          fetch-depth: 0
 
       # Restore history database from cache
       - name: Restore JMo history cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo
           key: jmo-history-${{ github.repository }}-${{ github.ref_name }}
@@ -82,7 +84,7 @@ jobs:
           mkdir -p .jmo
           docker run --rm \
             -v ${{ github.workspace }}:/scan \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
             scan --repo /scan --results-dir /scan/results
 
@@ -90,17 +92,17 @@ jobs:
       - name: Analyze security trends
         run: |
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
             trends analyze --branch ${{ github.ref_name }} --format terminal
 
-      # Check for regressions (fail build if new HIGH/CRITICAL)
+      # Check for regressions (fail on a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count, between the two newest stored scans)
       - name: Check for regressions
         run: |
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends regressions --severity HIGH --format terminal
+            trends regressions --last 2 --fail-on-any
 
       # Export trend report
       - name: Export trend report
@@ -108,15 +110,15 @@ jobs:
         run: |
           mkdir -p reports
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             -v ${{ github.workspace }}/reports:/reports \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends analyze --export html --export-file /reports/trends-report.html
+            trends analyze --export-html /reports/trends-report.html
 
       # Upload reports as artifacts
       - name: Upload trend report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-trends-${{ github.ref_name }}
           path: reports/trends-report.html
@@ -127,7 +129,7 @@ jobs:
 
 - Branch-specific cache keys for isolated trend data
 - Full git history with `fetch-depth: 0`
-- Regression gating with `--severity HIGH`
+- Regression gating with `--last 2 --fail-on-any`
 - HTML report generation and artifact upload
 
 ### Multi-Branch Strategy
@@ -148,13 +150,13 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       # Branch-specific cache
       - name: Restore history cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo
           key: jmo-${{ github.repository }}-${{ github.ref_name }}-${{ hashFiles('**/*.py', '**/*.js') }}
@@ -167,7 +169,7 @@ jobs:
           mkdir -p .jmo
           docker run --rm \
             -v ${{ github.workspace }}:/scan \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
             scan --repo /scan --results-dir /scan/results
 
@@ -175,18 +177,18 @@ jobs:
       - name: Analyze trends
         run: |
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends analyze --branch ${{ github.ref_name }} --scans 10 --format terminal
+            trends analyze --branch ${{ github.ref_name }} --last 10 --format terminal
 
-      # Compare against main branch baseline
-      - name: Compare with main branch
+      # Score history of this branch
+      - name: Branch score history
         if: github.ref != 'refs/heads/main'
         run: |
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends score --branch ${{ github.ref_name }} --format terminal
+            trends score --branch ${{ github.ref_name }}
 ```
 
 **Cache Strategy:**
@@ -213,12 +215,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Restore history
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo
           key: jmo-history-${{ github.repository }}-main
@@ -228,31 +230,31 @@ jobs:
           mkdir -p .jmo
           docker run --rm \
             -v ${{ github.workspace }}:/scan \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
             scan --repo /scan --results-dir /scan/results
 
-      # CRITICAL: Fail if HIGH/CRITICAL regressions detected
+      # CRITICAL: Fail on a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count, between the two newest stored scans
       - name: Regression gate
         run: |
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends regressions --severity HIGH --format terminal
+            trends regressions --last 2 --fail-on-any
         continue-on-error: false  # Fail build on regressions
 
       # Calculate security score (informational)
       - name: Security score
         run: |
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends score --branch main --scans 5 --format terminal
+            trends score --branch main --last 5 > score.txt
 
       # Post results to PR
       - name: Comment on PR
         if: github.event_name == 'pull_request'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require('fs');
@@ -269,7 +271,7 @@ jobs:
 
 1. Run security scan
 2. Check regressions with `trends regressions`
-3. **FAIL build** if new HIGH/CRITICAL findings
+3. **FAIL build** on a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count, between the two newest stored scans
 4. Calculate security score (informational)
 5. Post results to PR (optional)
 
@@ -290,12 +292,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Restore history
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo
           key: jmo-history-${{ github.repository }}-main
@@ -305,7 +307,7 @@ jobs:
           mkdir -p .jmo reports
           docker run --rm \
             -v ${{ github.workspace }}:/scan \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
             scan --repo /scan --results-dir /scan/results
 
@@ -313,34 +315,23 @@ jobs:
       - name: Generate trend report
         run: |
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             -v ${{ github.workspace }}/reports:/reports \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends analyze --branch main --scans 52 --export html --export-file /reports/weekly-audit.html
+            trends analyze --branch main --days 365 --export-html /reports/weekly-audit.html
 
       # Export for monitoring systems
       - name: Export Prometheus metrics
         run: |
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             -v ${{ github.workspace }}/reports:/reports \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends analyze --export prometheus --export-file /reports/metrics.prom
-
-      # Developer attribution report
-      - name: Developer impact analysis
-        run: |
-          docker run --rm \
-            -v ${{ github.workspace }}:/scan \
-            -v ${{ github.workspace }}/.git:/scan/.git:ro \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
-            -v ${{ github.workspace }}/reports:/reports \
-            ghcr.io/jimmy058910/jmo-security:latest \
-            trends developers --branch main --format json > reports/developers.json
+            trends analyze --export-prometheus /reports/metrics.prom
 
       # Upload comprehensive audit package
       - name: Upload audit reports
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: weekly-security-audit-${{ github.run_number }}
           path: reports/
@@ -353,7 +344,6 @@ jobs:
 - Full scan (every applicable scanner)
 - 52-week trend analysis (1 year)
 - Prometheus metrics export
-- Developer attribution
 - 365-day artifact retention
 
 ---
@@ -388,7 +378,7 @@ security-scan:
     - |
       docker run --rm \
         -v $PWD:/scan \
-        -v $PWD/.jmo:/root/.jmo \
+        -v $PWD/.jmo:/scan/.jmo \
         $JMO_IMAGE \
         scan --repo /scan --results-dir /scan/results
   artifacts:
@@ -412,23 +402,23 @@ trend-analysis:
     # Analyze trends
     - |
       docker run --rm \
-        -v $PWD/.jmo:/root/.jmo \
+        -v $PWD/.jmo:/scan/.jmo \
         $JMO_IMAGE \
         trends analyze --branch ${CI_COMMIT_REF_NAME} --format terminal
     # Check regressions
     - |
       docker run --rm \
-        -v $PWD/.jmo:/root/.jmo \
+        -v $PWD/.jmo:/scan/.jmo \
         $JMO_IMAGE \
-        trends regressions --severity HIGH --format terminal
+        trends regressions --last 2 --fail-on-any
     # Export HTML report
     - mkdir -p reports
     - |
       docker run --rm \
-        -v $PWD/.jmo:/root/.jmo \
+        -v $PWD/.jmo:/scan/.jmo \
         -v $PWD/reports:/reports \
         $JMO_IMAGE \
-        trends analyze --export html --export-file /reports/trends.html
+        trends analyze --export-html /reports/trends.html
   artifacts:
     paths:
       - reports/trends.html
@@ -460,20 +450,20 @@ mr-security-check:
       - .jmo/
     policy: pull
   script:
-    # Compare MR branch vs target branch
+    # Score history of the target branch (this job runs no scan)
     - |
       docker run --rm \
-        -v $PWD/.jmo:/root/.jmo \
+        -v $PWD/.jmo:/scan/.jmo \
         $JMO_IMAGE \
-        trends score --branch ${CI_COMMIT_REF_NAME} --format terminal
+        trends score --branch ${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}
     # Post results to MR (requires GitLab API token)
     - |
-      SCORE=$(docker run --rm -v $PWD/.jmo:/root/.jmo $JMO_IMAGE \
-        trends score --branch ${CI_COMMIT_REF_NAME} --format json | jq -r '.score')
+      SCORE=$(docker run --rm -v $PWD/.jmo:/scan/.jmo $JMO_IMAGE \
+        trends analyze --branch ${CI_MERGE_REQUEST_TARGET_BRANCH_NAME} --format json | jq -er '.security_score.current_score')
       curl -X POST \
         "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/merge_requests/${CI_MERGE_REQUEST_IID}/notes" \
         -H "PRIVATE-TOKEN: ${GITLAB_API_TOKEN}" \
-        -d "body=Security Score: ${SCORE}/100"
+        -d "body=Security Score of ${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}: ${SCORE}/100"
 ```
 
 ### Environment-Specific Scans
@@ -491,14 +481,14 @@ Track trends per environment (dev/staging/prod):
     - |
       docker run --rm \
         -v $PWD:/scan \
-        -v $PWD/.jmo:/root/.jmo \
+        -v $PWD/.jmo:/scan/.jmo \
         ghcr.io/jimmy058910/jmo-security:latest \
         scan --repo /scan --results-dir /scan/results-${ENVIRONMENT}
     - |
       docker run --rm \
-        -v $PWD/.jmo:/root/.jmo \
+        -v $PWD/.jmo:/scan/.jmo \
         ghcr.io/jimmy058910/jmo-security:latest \
-        trends analyze --branch ${CI_COMMIT_REF_NAME}-${ENVIRONMENT} --format terminal
+        trends analyze --format terminal
 
 scan-dev:
   <<: *scan_template
@@ -566,7 +556,7 @@ pipeline {
                 sh """
                     docker run --rm \
                         -v ${WORKSPACE}:/scan \
-                        -v ${JMO_CACHE}:/root/.jmo \
+                        -v ${JMO_CACHE}:/scan/.jmo \
                         ${JMO_IMAGE} \
                         scan --repo /scan --results-dir /scan/results
                 """
@@ -577,7 +567,7 @@ pipeline {
             steps {
                 sh """
                     docker run --rm \
-                        -v ${JMO_CACHE}:/root/.jmo \
+                        -v ${JMO_CACHE}:/scan/.jmo \
                         ${JMO_IMAGE} \
                         trends analyze --branch ${BRANCH_NAME} --format terminal
                 """
@@ -590,9 +580,9 @@ pipeline {
                     def exitCode = sh(
                         script: """
                             docker run --rm \
-                                -v ${JMO_CACHE}:/root/.jmo \
+                                -v ${JMO_CACHE}:/scan/.jmo \
                                 ${JMO_IMAGE} \
-                                trends regressions --severity HIGH --format terminal
+                                trends regressions --last 2 --fail-on-any
                         """,
                         returnStatus: true
                     )
@@ -608,10 +598,10 @@ pipeline {
                 sh """
                     mkdir -p reports
                     docker run --rm \
-                        -v ${JMO_CACHE}:/root/.jmo \
+                        -v ${JMO_CACHE}:/scan/.jmo \
                         -v ${WORKSPACE}/reports:/reports \
                         ${JMO_IMAGE} \
-                        trends analyze --export html --export-file /reports/trends.html
+                        trends analyze --export-html /reports/trends.html
                 """
             }
         }
@@ -653,22 +643,23 @@ node {
         sh "mkdir -p ${jmoCache}"
     }
 
+    // JMo stores its history in .jmo/history.db under the folder the steps run in, and reads it from there
     stage('Security Scan') {
-        docker.image(jmoImage).inside("-v ${WORKSPACE}:/scan -v ${jmoCache}:/root/.jmo") {
+        docker.image(jmoImage).inside("-v ${WORKSPACE}:/scan") {
             sh "jmo scan --repo /scan --results-dir /scan/results"
         }
     }
 
     stage('Trend Analysis') {
-        docker.image(jmoImage).inside("-v ${jmoCache}:/root/.jmo") {
+        docker.image(jmoImage).inside {
             sh "jmo trends analyze --branch ${BRANCH_NAME} --format terminal"
         }
     }
 
     stage('Check Regressions') {
         try {
-            docker.image(jmoImage).inside("-v ${jmoCache}:/root/.jmo") {
-                sh "jmo trends regressions --severity HIGH --format terminal"
+            docker.image(jmoImage).inside {
+                sh "jmo trends regressions --last 2 --fail-on-any"
             }
         } catch (Exception e) {
             currentBuild.result = 'FAILURE'
@@ -678,9 +669,9 @@ node {
 
     stage('Export Reports') {
         sh "mkdir -p reports"
-        docker.image(jmoImage).inside("-v ${jmoCache}:/root/.jmo -v ${WORKSPACE}/reports:/reports") {
-            sh "jmo trends analyze --export html --export-file /reports/trends.html"
-            sh "jmo trends analyze --export prometheus --export-file /reports/metrics.prom"
+        docker.image(jmoImage).inside("-v ${WORKSPACE}/reports:/reports") {
+            sh "jmo trends analyze --export-html /reports/trends.html"
+            sh "jmo trends analyze --export-prometheus /reports/metrics.prom"
         }
     }
 
@@ -723,7 +714,7 @@ pipeline {
                 sh """
                     docker run --rm \
                         -v ${WORKSPACE}:/scan \
-                        -v ${JMO_CACHE}:/root/.jmo \
+                        -v ${JMO_CACHE}:/scan/.jmo \
                         ${JMO_IMAGE} \
                         scan --repo /scan --results-dir /scan/results
                 """
@@ -734,23 +725,23 @@ pipeline {
             steps {
                 sh """
                     docker run --rm \
-                        -v ${JMO_CACHE}:/root/.jmo \
+                        -v ${JMO_CACHE}:/scan/.jmo \
                         ${JMO_IMAGE} \
-                        trends analyze --branch ${BRANCH_NAME} --scans 10 --format terminal
+                        trends analyze --branch ${BRANCH_NAME} --last 10 --format terminal
                 """
             }
         }
 
-        stage('Compare with Main') {
+        stage('Branch Score History') {
             when {
                 not { branch 'main' }
             }
             steps {
                 sh """
                     docker run --rm \
-                        -v ${JMO_CACHE}:/root/.jmo \
+                        -v ${JMO_CACHE}:/scan/.jmo \
                         ${JMO_IMAGE} \
-                        trends score --branch ${BRANCH_NAME} --format terminal
+                        trends score --branch ${BRANCH_NAME}
                 """
             }
         }
@@ -761,10 +752,10 @@ pipeline {
             sh """
                 mkdir -p reports
                 docker run --rm \
-                    -v ${JMO_CACHE}:/root/.jmo \
+                    -v ${JMO_CACHE}:/scan/.jmo \
                     -v ${WORKSPACE}/reports:/reports \
                     ${JMO_IMAGE} \
-                    trends analyze --export html --export-file /reports/trends-${BRANCH_NAME}.html
+                    trends analyze --export-html /reports/trends-${BRANCH_NAME}.html
             """
             archiveArtifacts artifacts: 'reports/**', allowEmptyArchive: true
         }
@@ -802,14 +793,14 @@ steps:
 
   # Checkout repository
   - checkout: self
-    fetchDepth: 0  # Full history for git blame
+    fetchDepth: 0
 
   # Run security scan
   - script: |
       mkdir -p $(JMO_CACHE)
       docker run --rm \
         -v $(Build.SourcesDirectory):/scan \
-        -v $(JMO_CACHE):/root/.jmo \
+        -v $(JMO_CACHE):/scan/.jmo \
         $(JMO_IMAGE) \
         scan --repo /scan --results-dir /scan/results
     displayName: 'Run security scan'
@@ -817,7 +808,7 @@ steps:
   # Analyze trends
   - script: |
       docker run --rm \
-        -v $(JMO_CACHE):/root/.jmo \
+        -v $(JMO_CACHE):/scan/.jmo \
         $(JMO_IMAGE) \
         trends analyze --branch $(Build.SourceBranchName) --format terminal
     displayName: 'Analyze security trends'
@@ -825,9 +816,9 @@ steps:
   # Check regressions
   - script: |
       docker run --rm \
-        -v $(JMO_CACHE):/root/.jmo \
+        -v $(JMO_CACHE):/scan/.jmo \
         $(JMO_IMAGE) \
-        trends regressions --severity HIGH --format terminal
+        trends regressions --last 2 --fail-on-any
     displayName: 'Check for regressions'
     continueOnError: false
 
@@ -835,10 +826,10 @@ steps:
   - script: |
       mkdir -p $(Build.ArtifactStagingDirectory)/reports
       docker run --rm \
-        -v $(JMO_CACHE):/root/.jmo \
+        -v $(JMO_CACHE):/scan/.jmo \
         -v $(Build.ArtifactStagingDirectory)/reports:/reports \
         $(JMO_IMAGE) \
-        trends analyze --export html --export-file /reports/trends.html
+        trends analyze --export-html /reports/trends.html
     displayName: 'Generate trend report'
     condition: always()
 
@@ -888,7 +879,7 @@ jobs:
             mkdir -p .jmo
             docker run --rm \
               -v $(pwd):/scan \
-              -v $(pwd)/.jmo:/root/.jmo \
+              -v $(pwd)/.jmo:/scan/.jmo \
               ghcr.io/jimmy058910/jmo-security:latest \
               scan --repo /scan --results-dir /scan/results
 
@@ -897,7 +888,7 @@ jobs:
           name: Analyze trends
           command: |
             docker run --rm \
-              -v $(pwd)/.jmo:/root/.jmo \
+              -v $(pwd)/.jmo:/scan/.jmo \
               ghcr.io/jimmy058910/jmo-security:latest \
               trends analyze --branch ${CIRCLE_BRANCH} --format terminal
 
@@ -906,9 +897,9 @@ jobs:
           name: Check regressions
           command: |
             docker run --rm \
-              -v $(pwd)/.jmo:/root/.jmo \
+              -v $(pwd)/.jmo:/scan/.jmo \
               ghcr.io/jimmy058910/jmo-security:latest \
-              trends regressions --severity HIGH --format terminal
+              trends regressions --last 2 --fail-on-any
 
       # Export report
       - run:
@@ -916,10 +907,10 @@ jobs:
           command: |
             mkdir -p reports
             docker run --rm \
-              -v $(pwd)/.jmo:/root/.jmo \
+              -v $(pwd)/.jmo:/scan/.jmo \
               -v $(pwd)/reports:/reports \
               ghcr.io/jimmy058910/jmo-security:latest \
-              trends analyze --export html --export-file /reports/trends.html
+              trends analyze --export-html /reports/trends.html
           when: always
 
       # Save cache
@@ -967,22 +958,7 @@ cache:
 JMO_CACHE = "${JENKINS_HOME}/jmo-cache/${JOB_NAME}/${BRANCH_NAME}"
 ```
 
-### 2. Git History for Developer Attribution
-
-**Problem:** Cannot attribute findings to developers without git history
-
-**Solution:** Mount `.git` directory (read-only for safety)
-
-```bash
-docker run --rm \
-  -v "$(pwd):/scan" \
-  -v "$(pwd)/.git:/scan/.git:ro" \
-  -v ~/.jmo:/root/.jmo \
-  ghcr.io/jimmy058910/jmo-security:latest \
-  trends developers --limit 10
-```
-
-### 3. Cache Invalidation Strategy
+### 2. Cache Invalidation Strategy
 
 **Option 1: Time-based (recommended for main branch)**
 
@@ -1005,26 +981,26 @@ key: jmo-history-${{ github.ref_name }}-${{ hashFiles('**/*.py', '**/*.js') }}
 gh cache delete jmo-history-main  # GitHub CLI
 ```
 
-### 4. Regression Severity Thresholds
+### 3. Regression Severity Thresholds
 
 **Recommended thresholds by environment:**
 
-- **Production deployments:** `--severity HIGH` (block HIGH/CRITICAL)
-- **Staging deployments:** `--severity MEDIUM` (warn on MEDIUM+)
+- **Production deployments:** `--last 2 --fail-on-any` (block on a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count, between the two newest stored scans)
+- **Staging deployments:** `--last 2` without `--fail-on-any` (prints regressions; a regression does not fail the build)
 - **Development branches:** No gating (informational only)
 
 ```yaml
 # Production
-trends regressions --severity HIGH --format terminal
+trends regressions --last 2 --fail-on-any
 
 # Staging
-trends regressions --severity MEDIUM --format terminal || true
+trends regressions --last 2 || true
 
 # Development
-trends regressions --format terminal || true  # Never fail
+trends regressions || true  # Never fail
 ```
 
-### 5. Artifact Retention
+### 4. Artifact Retention
 
 **Retention guidelines:**
 
@@ -1044,38 +1020,33 @@ expire_in: 90 days  # Release branches
 archiveArtifacts artifacts: 'reports/**', daysToKeepStr: '30'
 ```
 
-### 6. Export to Monitoring Systems
+### 5. Export to Monitoring Systems
 
-**Integrate with observability platforms:**
+**A Prometheus metrics file:**
 
 ```bash
 # Prometheus metrics
+mkdir -p metrics
 docker run --rm \
-  -v ~/.jmo:/root/.jmo \
+  -v "$(pwd)/.jmo:/scan/.jmo" \
   -v $(pwd)/metrics:/metrics \
   ghcr.io/jimmy058910/jmo-security:latest \
-  trends analyze --export prometheus --export-file /metrics/jmo.prom
-
-# Push to Pushgateway
-curl -X POST http://pushgateway:9091/metrics/job/jmo-security < metrics/jmo.prom
+  trends analyze --export-prometheus /metrics/jmo.prom
 ```
 
-**Grafana dashboard import:**
+**A Grafana dashboard definition:**
 
 ```bash
-# Generate Grafana-compatible JSON
+# Export a Grafana dashboard definition (JSON)
+mkdir -p dashboards
 docker run --rm \
-  -v ~/.jmo:/root/.jmo \
+  -v "$(pwd)/.jmo:/scan/.jmo" \
   -v $(pwd)/dashboards:/dashboards \
   ghcr.io/jimmy058910/jmo-security:latest \
-  trends analyze --export grafana --export-file /dashboards/jmo.json
-
-# Import via Grafana API
-curl -X POST http://grafana:3000/api/dashboards/db \
-  -H "Authorization: Bearer $GRAFANA_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d @dashboards/jmo.json
+  trends analyze --export-grafana /dashboards/jmo.json
 ```
+
+The file is a JSON object with the keys `dashboard` and `overwrite`. The dashboard has five panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation" and "Tool Effectiveness".
 
 ---
 
@@ -1134,10 +1105,10 @@ curl -X POST http://grafana:3000/api/dashboards/db \
 1. **Check scan count:**
 
    ```bash
-   docker run --rm -v ~/.jmo:/root/.jmo \
+   docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" \
      ghcr.io/jimmy058910/jmo-security:latest \
-     trends show --format terminal
-   # Output: "10 scans in history for branch 'main'"
+     history stats
+   # Prints the number of scans, and under "Scans by Branch:" the number of scans of each branch
    ```
 
 2. **Lower p-value threshold (use with caution):**
@@ -1151,9 +1122,9 @@ curl -X POST http://grafana:3000/api/dashboards/db \
 3. **Analyze insights:**
 
    ```bash
-   docker run --rm -v ~/.jmo:/root/.jmo \
+   docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" \
      ghcr.io/jimmy058910/jmo-security:latest \
-     trends insights --branch main --format terminal
+     trends insights --branch main
    ```
 
 ### Regression False Positives
@@ -1174,8 +1145,8 @@ curl -X POST http://grafana:3000/api/dashboards/db \
    # Delete history after upgrading tools
    rm .jmo/history.db
 
-   # Or use branch-specific baseline
-   docker run --rm -v ~/.jmo:/root/.jmo \
+   # Or use a branch-specific baseline: scan a new git branch (here main-v2.0) after the upgrade, and analyze only its scans
+   docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" \
      ghcr.io/jimmy058910/jmo-security:latest \
      trends analyze --branch main-v2.0 --format terminal
    ```
@@ -1184,11 +1155,12 @@ curl -X POST http://grafana:3000/api/dashboards/db \
 
    ```bash
    # Always scan with the same tools for trend analysis
+   mkdir -p .jmo
    docker run --rm \
      -v $(pwd):/scan \
-     -v ~/.jmo:/root/.jmo \
+     -v "$(pwd)/.jmo:/scan/.jmo" \
      ghcr.io/jimmy058910/jmo-security:latest \
-     scan --repo /scan --tools trufflehog semgrep trivy
+     scan --repo /scan --tools trufflehog opengrep trivy
    ```
 
 3. **Normalize by codebase size:**
@@ -1201,49 +1173,6 @@ curl -X POST http://grafana:3000/api/dashboards/db \
    echo "Findings per 1000 LOC: $NORMALIZED"
    ```
 
-### Developer Attribution Not Working
-
-**Symptoms:** "Git repository not found" or "No git blame data"
-
-**Causes:**
-
-1. **`.git` directory not mounted**
-2. **Shallow clone** - `fetch-depth: 1` doesn't include full history
-3. **Detached HEAD** - CI checkouts often use commit SHA
-
-**Solutions:**
-
-1. **Mount `.git` directory:**
-
-   ```yaml
-   # GitHub Actions
-   - run: |
-       docker run --rm \
-         -v ${{ github.workspace }}:/scan \
-         -v ${{ github.workspace }}/.git:/scan/.git:ro \
-         -v ${{ github.workspace }}/.jmo:/root/.jmo \
-         ghcr.io/jimmy058910/jmo-security:latest \
-         trends developers --limit 10
-   ```
-
-2. **Fetch full history:**
-
-   ```yaml
-   # GitHub Actions
-   - uses: actions/checkout@v4
-     with:
-       fetch-depth: 0  # Full history (not shallow clone)
-   ```
-
-3. **Checkout branch (not commit):**
-
-   ```yaml
-   # GitHub Actions
-   - uses: actions/checkout@v4
-     with:
-       ref: ${{ github.head_ref }}  # Branch name, not SHA
-   ```
-
 ### CI Timeout on Large Repositories
 
 **Symptoms:** CI job times out during trend analysis
@@ -1251,34 +1180,27 @@ curl -X POST http://grafana:3000/api/dashboards/db \
 **Causes:**
 
 1. **Large history database** - 100+ scans with millions of findings
-2. **Developer attribution** - Git blame on large repos is slow
-3. **Export formats** - HTML generation with embedded data
+2. **Export formats** - HTML generation with embedded data
 
 **Solutions:**
 
 1. **Limit scan window:**
 
    ```bash
-   # Analyze last 20 scans only (not all history)
-   docker run --rm -v ~/.jmo:/root/.jmo \
+   # Analyze the last 20 scans only (the default is the last 30 days)
+   docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" \
      ghcr.io/jimmy058910/jmo-security:latest \
-     trends analyze --scans 20 --format terminal
+     trends analyze --last 20 --format terminal
    ```
 
-2. **Skip developer attribution in CI:**
+2. **Use lightweight exports:**
 
    ```bash
-   # Run attribution separately (scheduled job, not every commit)
-   # See "Scheduled Audits" example above
-   ```
-
-3. **Use lightweight exports:**
-
-   ```bash
-   # JSON export is fastest (no HTML rendering)
-   docker run --rm -v ~/.jmo:/root/.jmo -v $(pwd)/reports:/reports \
+   # JSON export (no HTML rendering)
+   mkdir -p reports
+   docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" -v $(pwd)/reports:/reports \
      ghcr.io/jimmy058910/jmo-security:latest \
-     trends analyze --export json --export-file /reports/trends.json
+     trends analyze --export-json /reports/trends.json
    ```
 
 ---

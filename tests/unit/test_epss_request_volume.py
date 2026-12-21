@@ -64,6 +64,8 @@ class RequestSpy:
 
     def __call__(self, url, **kwargs):
         self.urls.append(url)
+        if not url.startswith(EPSSClient.API_URL):
+            return FakeResponse({"vulnerabilities": []})
         asked = url.split("cve=", 1)[1].split(",") if "cve=" in url else []
         data = [
             {
@@ -77,13 +79,18 @@ class RequestSpy:
         ]
         return FakeResponse({"total": len(data), "data": data})
 
+    # Filter to EPSS URLs: lazy KEVClient initialization during
+    # calculate_priorities_bulk also calls requests.get on CISA's catalog URL
+    # while requests.get is patched globally.
     @property
     def bulk_urls(self):
-        return [u for u in self.urls if "," in u]
+        return [u for u in self.urls if u.startswith(EPSSClient.API_URL) and "," in u]
 
     @property
     def individual_urls(self):
-        return [u for u in self.urls if "," not in u]
+        return [
+            u for u in self.urls if u.startswith(EPSSClient.API_URL) and "," not in u
+        ]
 
 
 def _findings(cves):

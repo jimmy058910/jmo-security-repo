@@ -4,7 +4,10 @@ Unit tests for scripts/cli/scan_orchestrator.py
 Tests the ScanOrchestrator class extracted from cmd_scan() as part of PHASE 1 refactoring.
 """
 
+import codecs
+import json
 import logging
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -15,8 +18,10 @@ from scripts.cli.scan_orchestrator import (
     ScanOrchestrator,
     ScanTargets,
     _detect_msys_path_mangling,
+    _is_terraform_state,
     repo_result_names,
 )
+from tests.conftest import needs_permissions, path_mode, unix_only
 
 
 class TestScanTargets:
@@ -1154,6 +1159,357 @@ class TestRejectedTargetsAreNamed:
         second = orch.discover_targets(self._args())
 
         assert second.rejected == []
+
+
+STATE_REASON = "is Terraform state, which no tool JMo runs reads"
+
+# A state file as Terraform writes it: `lineage` and `serial` at the top level.
+STATE = {
+    "version": 4,
+    "terraform_version": "1.9.8",
+    "serial": 0,
+    "lineage": "5d3e0f6a-1b2c-4d5e-8f90-a1b2c3d4e5f6",
+    "outputs": {},
+    "resources": [],
+}
+
+
+@pytest.fixture
+def read_paths(monkeypatch):
+    """Every path read through `Path.read_bytes` while the test runs, which is
+    how the state check reads a file. Other code may read files too, so a test
+    asks about its own path only."""
+    paths: list[Path] = []
+    real = Path.read_bytes
+
+    def spy(self):
+        paths.append(self)
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", spy)
+    return paths
+
+
+class TestTerraformStateIsRefused:
+    """No tool JMo runs reads Terraform state, so a scan of a state file read
+    nothing and ended clean. Each of the three IaC file options refuses one,
+    under its own name, and lets every other file through as before."""
+
+    @staticmethod
+    def _discover(tmp_path, **kw):
+        orch = TestRejectedTargetsAreNamed._orchestrator(tmp_path)
+        return orch.discover_targets(TestRejectedTargetsAreNamed._args(**kw))
+
+    @staticmethod
+    def _file(tmp_path, name: str, content: bytes) -> Path:
+        path = tmp_path / name
+        path.write_bytes(content)
+        return path
+
+    @pytest.mark.parametrize(
+        "name", ["terraform.tfstate", "terraform.tfstate.backup", "TERRAFORM.TFSTATE"]
+    )
+    def test_a_state_name_is_refused_whatever_it_holds(self, tmp_path, name):
+        """Empty, so only the name can decide."""
+        path = self._file(tmp_path, name, b"")
+
+        targets = self._discover(tmp_path, terraform_state=str(path))
+
+        assert targets.rejected == [f"--terraform-state {path}: {STATE_REASON}"]
+        assert targets.iac_files == []
+
+    @pytest.mark.parametrize(
+        ("attr", "flag"),
+        [
+            ("terraform_state", "--terraform-state"),
+            ("cloudformation", "--cloudformation"),
+            ("k8s_manifest", "--k8s-manifest"),
+        ],
+    )
+    def test_state_content_is_refused_under_each_option(self, tmp_path, attr, flag):
+        path = self._file(tmp_path, "state.json", json.dumps(STATE).encode())
+
+        targets = self._discover(tmp_path, **{attr: str(path)})
+
+        assert targets.rejected == [f"{flag} {path}: {STATE_REASON}"]
+        assert targets.iac_files == []
+
+    @pytest.mark.parametrize(
+        "content",
+        [
+            pytest.param(
+                codecs.BOM_UTF8 + json.dumps(STATE).encode(), id="byte-order-mark"
+            ),
+            pytest.param(
+                json.dumps({"lineage": None, "serial": 0}).encode(),
+                id="keys-whose-values-are-empty",
+            ),
+        ],
+    )
+    def test_state_content_is_refused_in_every_form(self, tmp_path, content):
+        path = self._file(tmp_path, "state.json", content)
+
+        targets = self._discover(tmp_path, terraform_state=str(path))
+
+        assert targets.rejected == [f"--terraform-state {path}: {STATE_REASON}"]
+        assert targets.iac_files == []
+
+    def test_the_whole_file_is_read(self, tmp_path):
+        content = json.dumps({"padding": "x" * (1 << 20), **STATE}).encode()
+        assert content.index(b'"lineage"') > 1 << 20
+        path = self._file(tmp_path, "state.json", content)
+
+        targets = self._discover(tmp_path, terraform_state=str(path))
+
+        assert targets.rejected == [f"--terraform-state {path}: {STATE_REASON}"]
+        assert targets.iac_files == []
+
+    @pytest.mark.parametrize(
+        ("name", "content"),
+        [
+            pytest.param("main.tf", b"", id="empty-tf"),
+            pytest.param(
+                "main.tf",
+                b'resource "aws_s3_bucket" "logs" {\n  bucket = "logs"\n}\n',
+                id="tf",
+            ),
+            pytest.param(
+                "plan.json",
+                json.dumps(
+                    {
+                        "format_version": "1.2",
+                        "terraform_version": "1.9.8",
+                        "planned_values": {"root_module": {}},
+                        "resource_changes": [],
+                    }
+                ).encode(),
+                id="plan-json",
+            ),
+            pytest.param(
+                "show.json",
+                json.dumps(
+                    {
+                        "format_version": "1.0",
+                        "terraform_version": "1.9.8",
+                        "values": {"root_module": {"resources": []}},
+                    }
+                ).encode(),
+                id="show-json",
+            ),
+            pytest.param(
+                "template.json",
+                json.dumps(
+                    {
+                        "AWSTemplateFormatVersion": "2010-09-09",
+                        "Resources": {
+                            "Logs": {
+                                "Type": "AWS::S3::Bucket",
+                                "Metadata": {"lineage": "a", "serial": 1},
+                            }
+                        },
+                    }
+                ).encode(),
+                id="nested-keys",
+            ),
+            pytest.param(
+                "list.json", json.dumps(["lineage", "serial"]).encode(), id="list"
+            ),
+            pytest.param(
+                "only-lineage.json",
+                json.dumps({"lineage": "a", "resources": []}).encode(),
+                id="lineage-alone",
+            ),
+            pytest.param(
+                "only-serial.json",
+                json.dumps({"serial": 1, "resources": []}).encode(),
+                id="serial-alone",
+            ),
+            pytest.param("state.json", json.dumps(STATE).encode("utf-16"), id="utf-16"),
+            pytest.param("deep.json", b'{"a":' * 200_000, id="deeply-nested"),
+        ],
+    )
+    def test_a_file_that_is_not_state_is_still_a_target(self, tmp_path, name, content):
+        path = self._file(tmp_path, name, content)
+
+        targets = self._discover(tmp_path, terraform_state=str(path))
+
+        assert targets.rejected == []
+        assert targets.iac_files == [("terraform", path)]
+
+    def test_state_that_is_not_valid_utf8_is_a_target(self, tmp_path):
+        """Decoded strictly: one bad byte in a value, and it is not state."""
+        content = json.dumps({**STATE, "lineage": "LINEAGE"}).encode()
+        content = content.replace(b"LINEAGE", b"5d3e\xff0f6a")
+        path = self._file(tmp_path, "state.json", content)
+
+        targets = self._discover(tmp_path, terraform_state=str(path))
+
+        assert targets.rejected == []
+        assert targets.iac_files == [("terraform", path)]
+
+    def test_a_name_that_only_holds_the_suffix_is_a_target(self, tmp_path):
+        """The name must end in the suffix, not merely hold it."""
+        path = self._file(tmp_path, "prod.tfstate.json", b"{}")
+
+        targets = self._discover(tmp_path, terraform_state=str(path))
+
+        assert targets.rejected == []
+        assert targets.iac_files == [("terraform", path)]
+
+    @pytest.mark.parametrize("trailing", ["", "/"])
+    def test_a_folder_with_a_state_name_is_refused_by_its_name(
+        self, tmp_path, trailing
+    ):
+        folder = tmp_path / "x.tfstate"
+        folder.mkdir()
+        value = str(folder) + trailing
+
+        targets = self._discover(tmp_path, terraform_state=value)
+
+        assert targets.rejected == [f"--terraform-state {value}: {STATE_REASON}"]
+        assert targets.iac_files == []
+
+    @unix_only
+    def test_a_link_is_judged_by_the_content_it_leads_to(self, tmp_path):
+        real = self._file(tmp_path, "pulled", json.dumps(STATE).encode())
+        link = tmp_path / "current.json"
+        link.symlink_to(real)
+
+        targets = self._discover(tmp_path, terraform_state=str(link))
+
+        assert targets.rejected == [f"--terraform-state {link}: {STATE_REASON}"]
+        assert targets.iac_files == []
+
+    @unix_only
+    def test_a_link_with_a_state_name_is_refused_by_its_own_name(self, tmp_path):
+        real = self._file(tmp_path, "main.tf", b'resource "aws_s3_bucket" "a" {}\n')
+        link = tmp_path / "alias.tfstate"
+        link.symlink_to(real)
+
+        targets = self._discover(tmp_path, terraform_state=str(link))
+
+        assert targets.rejected == [f"--terraform-state {link}: {STATE_REASON}"]
+        assert targets.iac_files == []
+
+    @unix_only
+    def test_a_link_to_a_state_name_is_judged_by_its_content(self, tmp_path):
+        """The name of what it leads to does not count, only its content."""
+        real = self._file(tmp_path, "e.tfstate", b"")
+        link = tmp_path / "alias.json"
+        link.symlink_to(real)
+
+        targets = self._discover(tmp_path, terraform_state=str(link))
+
+        assert targets.rejected == []
+        assert targets.iac_files == [("terraform", link)]
+
+    def test_a_missing_state_file_is_refused_as_missing(self, tmp_path):
+        value = str(tmp_path / "nope.tfstate")
+
+        targets = self._discover(tmp_path, terraform_state=value)
+
+        assert targets.rejected == [f"--terraform-state {value}: file does not exist"]
+
+    def test_a_folder_is_not_read(self, tmp_path, read_paths):
+        folder = tmp_path / "state.json"
+        folder.mkdir()
+
+        targets = self._discover(tmp_path, terraform_state=str(folder))
+
+        assert targets.iac_files == [("terraform", folder)]
+        assert folder not in read_paths
+
+    def test_a_regular_file_is_read_to_check_it(self, tmp_path, read_paths):
+        """The control for the one above: the spy sees the read."""
+        path = self._file(tmp_path, "main.tf", b"")
+
+        self._discover(tmp_path, terraform_state=str(path))
+
+        assert path in read_paths
+
+    @needs_permissions
+    def test_state_that_cannot_be_read_is_not_refused_as_state(self, tmp_path):
+        path = self._file(tmp_path, "state.json", json.dumps(STATE).encode())
+
+        with path_mode(path, 0):
+            targets = self._discover(tmp_path, terraform_state=str(path))
+
+        assert targets.rejected == []
+        assert targets.iac_files == [("terraform", path)]
+
+    def test_a_read_that_fails_is_not_state_and_does_not_raise(
+        self, tmp_path, monkeypatch
+    ):
+        """The same on Windows, where a mode takes nothing away."""
+        path = self._file(tmp_path, "state.json", json.dumps(STATE).encode())
+        real = Path.read_bytes
+
+        def refuse(self):
+            if self == path:
+                raise PermissionError(13, os.strerror(13), str(self))
+            return real(self)
+
+        monkeypatch.setattr(Path, "read_bytes", refuse)
+
+        targets = self._discover(tmp_path, terraform_state=str(path))
+
+        assert targets.rejected == []
+        assert targets.iac_files == [("terraform", path)]
+
+    def test_a_state_name_is_refused_before_anything_is_read(
+        self, tmp_path, monkeypatch
+    ):
+        """The name decides first: one that cannot be read is still refused."""
+        path = self._file(tmp_path, "locked.tfstate", json.dumps(STATE).encode())
+        real = Path.read_bytes
+        tried: list[Path] = []
+
+        def refuse(self):
+            if self == path:
+                tried.append(self)
+                raise PermissionError(13, os.strerror(13), str(self))
+            return real(self)
+
+        monkeypatch.setattr(Path, "read_bytes", refuse)
+
+        targets = self._discover(tmp_path, terraform_state=str(path))
+
+        assert targets.rejected == [f"--terraform-state {path}: {STATE_REASON}"]
+        assert targets.iac_files == []
+        assert tried == []
+
+    @needs_permissions
+    def test_a_state_name_that_cannot_be_read_is_refused(self, tmp_path):
+        path = self._file(tmp_path, "locked.tfstate", json.dumps(STATE).encode())
+
+        with path_mode(path, 0):
+            targets = self._discover(tmp_path, terraform_state=str(path))
+
+        assert targets.rejected == [f"--terraform-state {path}: {STATE_REASON}"]
+        assert targets.iac_files == []
+
+    def test_a_file_too_large_to_read_is_not_state_and_does_not_raise(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """A file of several gigabytes can raise MemoryError on the read: the
+        base never read it, so it must still reach the tools."""
+        path = self._file(tmp_path, "big.json", json.dumps(STATE).encode())
+        real = Path.read_bytes
+
+        def too_large(self):
+            if self == path:
+                raise MemoryError
+            return real(self)
+
+        monkeypatch.setattr(Path, "read_bytes", too_large)
+
+        assert _is_terraform_state(path) is False
+        with caplog.at_level(logging.WARNING):
+            targets = self._discover(tmp_path, cloudformation=str(path))
+
+        assert targets.rejected == []
+        assert targets.iac_files == [("cloudformation", path)]
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 class TestApiSpecIsDiscovered:

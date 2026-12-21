@@ -192,6 +192,14 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Removed
 
+- **Breaking. `jmo trends developers` is removed, with the wizard's "Top remediators"
+  and the Python module `scripts.core.developer_attribution`.** Its ranking was not
+  true: it blamed today's working tree at the line a finding had in the old scan, so it
+  credited the wrong person, counted a finding that only moved as resolved, dropped
+  findings in deleted files without a word, and could credit commits made after the
+  scan, or edits not yet committed. `jmo trends developers` is now refused as an
+  invalid choice (exit 2), and the wizard's trend menu has seven entries, with Back
+  at 7.
 - **The Homebrew formula and the packaging install-tools scripts (#1286).**
   `packaging/homebrew/jmo-security.rb` could not install the current package (it asked for
   Python 3.10, pinned v1.0.0 with an empty sha256, and listed none of rich, rapidfuzz,
@@ -705,6 +713,153 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **Offline KEV cache fallback, atomic cache writes, and lazy priority client
+  initialization.** `KEVClient` now falls back to an existing expired
+  `kev_catalog.json` cache with an age warning when CISA KEV downloads fail,
+  preserves existing cached entries during failed refreshes, and parses before
+  writing downloaded catalog JSON atomically via a temporary `.part` file.
+  `PriorityCalculator` now defers `EPSSClient` and `KEVClient` initialization
+  until a finding contains a CVE and extracts CVEs once per finding during bulk
+  scoring so non-CVE reports perform no EPSS or KEV network requests (#1907).
+
+- **The Slack steps in a generated GitHub Actions workflow now work.** `jmo schedule
+  export` gave Slack's action the address as `webhook-url`, which is no input of it, so
+  the step failed before it reached Slack. It also runs after a clean scan, so it failed
+  that job too. The Slack examples in the guides had the same kind of error. **Export the
+  workflow again** to get the fix: a file you already have does not change.
+- **Attestation provenance preserves remaining tool versions when a dependency tool
+  is uninstalled.** `ProvenanceGenerator._get_tool_versions` now isolates per-tool
+  lookups so an uninstalled optional dependency (such as `yara-x`) records version
+  `"unknown"` instead of truncating later tools in `resolvedDependencies`, and
+  lazy-loads `ToolRegistry` only for registry-backed tools.
+- **Generated GitHub Actions workflows use current action versions.** `jmo schedule
+  export`, the wizard and the guides named versions up to three majors old. The new ones
+  need a runner at 2.327.1 or newer, which matters only if you host your own.
+- **The history maintenance commands close the database when they finish.** Optimize,
+  migrate and verify left it open until Python cleaned up. On Windows a repair in the same
+  process could then fail with "the process cannot access the file" (WinError 32). It
+  stopped before deleting anything.
+- **A newsletter signup no longer undoes an earlier opt-out.** Every signup told Resend
+  the address was subscribed, so an address that had unsubscribed was opted back in. JMo
+  now looks the address up first. It leaves an opted-out address alone, adds the others
+  to the one newsletter segment in `RESEND_AUDIENCE_ID`, and sends the welcome message
+  only to a new member. When Resend's answer is unclear, nothing is changed or sent. The
+  `email` extra now needs `resend` 2.43 or newer, the first version with these calls.
+- Report writers write every report (`findings.json`, `SUMMARY.md`, SARIF, YAML, CSV,
+  HTML dashboards, policy and suppression reports) to a temporary file and `os.replace()`
+  it into place, so an interrupted run cannot leave a truncated file over a previous
+  complete report (#1910).
+- **`jmo tools uninstall`, `ToolRegistry`, and `remove_tree` fixes.**
+  `jmo tools uninstall` now finishes `~/.jmo` cleanup and tool uninstall steps
+  before uninstalling the `jmo-security` pip package, leaves pip-installed
+  tool packages in the Python environment for manual removal while
+  `--all` removes `~/.jmo` (including isolated virtual environments under
+  `~/.jmo/tools/`), and updates `--all` help and documentation accordingly.
+  `ToolRegistry._find_versions_yaml` now checks only packaged and repository
+  `versions.yaml` files via `is_file()` without falling back to the current
+  working directory. `remove_tree` now accepts `raise_on_error=True`, avoids
+  retrying non-retryable or non-empty directory errors, and restores original
+  file or directory permissions when a retry fails.
+- **History database files, SQLite sidecars, and repair backups enforce `0o600`
+  permissions on POSIX systems.** History database initialization, writable
+  connections, SQLite sidecar files (`-wal`, `-shm`, `-journal`), and
+  `jmo history repair` backup files now consistently enforce owner-only (`0o600`)
+  file permissions while leaving read-only connections and parent directory
+  permissions unchanged.
+- **`jmo trends` HTML export escapes report fields and embedded chart JSON.**
+  `format_html_report` now escapes metadata, score, and insight text and attribute values
+  with HTML entities and escapes `<`, `>`, and `&` as `\u003c`, `\u003e`, and `\u0026` in
+  embedded Chart.js JSON.
+- **`pip` and `venv` Python subprocesses now start with `-P`.** Tool installation,
+  uninstallation, package checks, isolated virtual environment creation, and interactive
+  dependency installation now pass Python's `-P` option while leaving environment
+  variables unchanged.
+- **CLI validation, output formatting, and MCP setup fixes.** `jmo history prune --older-than`
+  and `jmo history list|export --since` now validate time deltas at parse time (positive
+  whole numbers with optional `d`/`h`/`m`/`s` suffix and an upper bound) and exit 2 before
+  opening the database. `--log-level` now rejects unknown values with exit 2 while
+  continuing to accept lowercase names and `WARNING` across every subcommand including
+  `attest` and `verify`. `--human-logs` now gates ANSI colour codes on terminal support so
+  redirected stderr receives plain text. `jmo mcp-server` handles a missing `pydantic`
+  dependency cleanly, recommends `pip install 'jmo-security[mcp]'` in manual install hints,
+  installs `mcp[cli]>=2.2.0` interactively, and updates `jmo_server.py`'s import guard
+  floor to `>=2.2.0`. `jmo tools outdated --json` prints `[]` with exit 0 when all tools
+  are up to date. `jmo history optimize|migrate|verify|repair --json` route progress and
+  prompts to stderr so stdout carries pure JSON (or stays empty when repair is cancelled),
+  and `jmo history repair` now writes its backup to `<name>.backup` (e.g.
+  `history.db.backup`) to match its confirmation prompt.
+
+- **`jmo attest --sign` finishes, writes the signing certificate as PEM, and can sign
+  the same file again.** With sigstore 4.6.0, the version `uv.lock` pins, every
+  `jmo attest --sign` stopped with "Signing failed: data must be str, not dict" after
+  sigstore had written the bundle, and wrote no `.crt` file. The `.crt` file beside the
+  attestation now holds the bundle's signing certificate in PEM form, and a bundle that
+  holds the certificate in `x509CertificateChain`, as older ones do, is read too, where
+  its `.crt` file was left empty. The `.sig` file holds the signature as before. Signing
+  the same file again replaces the bundle, the `.sig` and the `.crt` of the earlier
+  signing, where sigstore refused to overwrite the earlier bundle and every later
+  `--sign` failed until it was deleted. `jmo attest --sign` and `jmo verify` start
+  sigstore with Python's safe-path option `-P`, the setting JMo's own Python checks run
+  with, and hand it the environment unchanged.
+
+- **The Rekor link asks for the entry by its log index.** The link that
+  `jmo attest --sign` prints, and the one `jmo verify --rekor-check` looks up, read
+  `<rekor>/api/v1/log/entries/<index>`. Rekor reads that path as an entry's UUID and
+  answers 422 for a log index, so the link did not open the entry and `--rekor-check`
+  reported it as not found. Both now read
+  `<rekor>/api/v1/log/entries?logIndex=<index>`.
+
+- **An installed zap that cannot run for want of Java is reported as missing Java, and
+  the wizard's closing summary names a tool that failed.** For an installed zap with no
+  Java, `jmo tools check`, `jmo tools install zap` and the wizard said that zap "did not
+  report a version" and advised `jmo tools install zap --force`, which cannot help; the
+  wizard's re-check after an auto-fix counted zap in no "need attention", and
+  `jmo wizard --auto-fix --install-deps` installed no Java. Now they say
+  `Missing: java`, the re-check counts zap as needing attention, and `--install-deps`
+  installs Java for it. The wizard's closing summary said "Scan completed - no
+  findings" while a tool had failed; it now names the failed tools, as in
+  "Scan completed - no findings, but findings are missing from failed tool(s): zap".
+  The exit code is unchanged. `docs/CLI_REFERENCE.md` no longer says that the wizard
+  does not notice a missing Java once zap is installed.
+
+- **The `--encrypt-findings` refusal says how to add the `cryptography` package.** The
+  documented install, `uv tool install --python 3.12 "jmo-security[yara]"`, does not
+  bring `cryptography`, so there `jmo scan --encrypt-findings` and
+  `jmo ci --encrypt-findings` stop with exit 2 before anything is scanned. The error
+  said that the package cannot be imported and named no way to add it. It now names a
+  command that adds it:
+  `uv tool install --python 3.12 "jmo-security[yara]" --with cryptography (or pip install cryptography)`.
+  The uv command names the documented install, so for an install made without `[yara]`
+  or with another Python, change those parts to match yours. Name in it as well every
+  other extra and every `--with` package your install has, because the command drops
+  what it does not name: run as printed on an install made with `[yara,email]`, it
+  removes the `email` extra's package. Where encrypting or
+  decrypting stored findings cannot import the package, the library's message named an
+  `encryption` extra, `jmo-security[encryption]`, which does not exist; it now names
+  the same command.
+- **Sixteen of the seventeen `jmo scan` commands of `docs/HISTORY_GUIDE.md` no longer
+  pass `--store-history`, which `jmo scan` does not have.** A scan in which at least one
+  tool ran stores itself, so the option leaves each of the sixteen, and four of them also
+  lose `--branch` and one `--tag`, which `jmo scan` does not have either. The guide now
+  says that a `jmo scan --repo` records a branch and a tag only when the folder it scans
+  has `.git` at its top, and its multi-branch example checks each branch out with
+  `git -C ./myapp switch` before the scan. The defense-in-depth command has its comments
+  above it, where the comments after its backslashes broke it for a shell, and the words
+  beside the two commands that give `--encrypt-findings` with `--no-store-raw-findings`
+  say that no raw finding is stored, so nothing is encrypted, but the key is still
+  required. The CI metadata names the two columns the history has, `ci_provider`
+  (`github`, `gitlab` or `jenkins`) and `ci_build_id`, where it also named a
+  `ci_run_number` and other values; the unmeasured "~40%" saving of
+  `--no-store-raw-findings` is gone; and four sentences that told the reader to use
+  `--store-history` no longer name it.
+- **Terraform state is refused, where its scan ended clean.** `--terraform-state`,
+  `--cloudformation` and `--k8s-manifest` took a Terraform state file, and the scan
+  ended clean, though no tool JMo runs reads one. They now refuse a file named
+  `*.tfstate` or `*.tfstate.backup`, or a JSON object with `lineage` and `serial` at
+  its top level. A state file alone ends the scan with exit 2 and nothing scanned;
+  beside other targets, a warning names it and the rest is scanned. The help of
+  `--terraform-state`, the guides and the wizard no longer offer a state scan: they
+  name a Terraform file, such as `main.tf`.
 - **The wizard's trend analysis works.** After a scan, the first five entries of the
   wizard's trend menu printed "Trend analysis not available (missing dependencies)",
   and so did `jmo wizard --analyze-trends`: the menu imported a `cmd_trends_velocity`
@@ -712,13 +867,13 @@ All notable changes to JMo Security will be documented in this file.
   not read, so it compared nothing, and it stopped with an error when a scan in the
   history had no branch. Its export, `--export-trends-html` and `--export-trends-json`
   wrote no file. Now overall trend, regressions and security score print their
-  analysis, and top remediators starts the analysis of `jmo trends developers`;
+  analysis;
   compare lists a scan without a branch as `unknown` and compares the two scans
   chosen; and the exports write `<results>/summaries/trend_report.html` and
   `trend_report.json`.
   `--analyze-trends` no longer waits for Enter, so with stdin closed it no longer
   skips an export asked for beside it. The remediation velocity entry is gone, since
-  `jmo trends` has no velocity command: the menu is renumbered (Back is now 8), and
+  `jmo trends` has no velocity command: the menu is renumbered (Back is now 7), and
   the offer after a scan and the metrics explanation no longer mention velocity.
 - **A short scan id gives the real diff, and one that matches several scans is
   refused.** `jmo history list` prints the first eight characters of each scan id.
@@ -2477,6 +2632,10 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Security
 
+- **A release runs other projects' code only at versions this repository names.** Every
+  GitHub Action is pinned to a commit instead of a tag its owner can move, and the jobs
+  that publish a release or write to the repository install their Python packages from
+  `uv.lock`, checked by hash. The package files are the same as before.
 - **No value you write reaches a GitHub Actions workflow holding `${{` (#1552).** GitHub
   evaluates `${{ ... }}` anywhere in a workflow before the shell runs, quoted or not, so
   `jmo schedule create --image 'alpine${{ secrets.GITHUB_TOKEN }}'` followed by `jmo

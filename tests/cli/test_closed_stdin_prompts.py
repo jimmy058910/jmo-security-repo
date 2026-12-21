@@ -132,7 +132,7 @@ def test_mcp_server_says_how_to_install_instead_of_asking(closed_stdin, capsys):
     err = capsys.readouterr().err
     assert rc == 1
     assert "Not installing automatically" in err
-    assert "pip install 'mcp[cli]>=1.0.0'" in err
+    assert "pip install 'jmo-security[mcp]'" in err
 
 
 @pytest.fixture

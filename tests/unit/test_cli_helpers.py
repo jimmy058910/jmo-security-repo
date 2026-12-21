@@ -1,7 +1,11 @@
+import io
+import logging
+import sys
 import types
 from pathlib import Path
 
 from scripts.cli import jmo
+from scripts.cli.terminal import stream_supports_color
 
 _TOP_LEVEL_CFG = """
 tools: [trufflehog, trivy]
@@ -44,18 +48,92 @@ def test_effective_scan_settings_merge(tmp_path: Path, monkeypatch):
     assert eff["timeout"] == 5
 
 
-def test_log_json_and_human(capsys):
+def test_log_json_and_human(capsys, monkeypatch):
     # JSON logs at INFO and above
     args = types.SimpleNamespace(config=None, log_level="INFO", human_logs=False)
     jmo._log(args, "INFO", "hello json")
     err = capsys.readouterr().err
     assert "hello json" in err and err.strip().startswith("{")
 
-    # Human logs with color
+    # Human logs without TTY omit ANSI escape sequences
     args = types.SimpleNamespace(config=None, log_level="DEBUG", human_logs=True)
-    jmo._log(args, "DEBUG", "hello human")
+    monkeypatch.setattr(jmo, "stream_supports_color", lambda _s: False)
+    jmo._log(args, "DEBUG", "hello plain")
     err = capsys.readouterr().err
-    assert "hello human" in err and "\x1b[" in err
+    assert "hello plain" in err and "\x1b[" not in err
+
+    # Human logs on a color-capable TTY emit ANSI color and reset sequences
+    monkeypatch.setattr(jmo, "stream_supports_color", lambda _s: True)
+    jmo._log(args, "DEBUG", "hello tty")
+    err = capsys.readouterr().err
+    assert "hello tty" in err and "\x1b[36m" in err and "\x1b[0m" in err
+
+
+def test_scan_log_formatter_gates_ansi_on_color_support(monkeypatch):
+    class _Tty(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    record = logging.LogRecord(
+        "scripts.test", logging.WARNING, __file__, 1, "check output", None, None
+    )
+
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    plain = jmo._ScanLogFormatter(human=True).format(record)
+    assert "WARN" in plain and "check output" in plain
+    assert "\x1b[" not in plain
+
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setattr(sys, "stderr", _Tty())
+    colored = jmo._ScanLogFormatter(human=True).format(record)
+    assert "check output" in colored
+    assert "\x1b[33m" in colored and "\x1b[0m" in colored
+
+    # configure_scan_logging forwards stream_supports_color(sys.stderr)
+    plain_err = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", plain_err)
+    jmo.configure_scan_logging(types.SimpleNamespace(log_level="WARN", human_logs=True))
+    try:
+        logging.getLogger("scripts.test").warning("redirected warning")
+    finally:
+        jmo.reset_scan_logging()
+    assert "redirected warning" in plain_err.getvalue()
+    assert "\x1b[" not in plain_err.getvalue()
+
+    tty_err = _Tty()
+    monkeypatch.setattr(sys, "stderr", tty_err)
+    jmo.configure_scan_logging(types.SimpleNamespace(log_level="WARN", human_logs=True))
+    try:
+        logging.getLogger("scripts.test").warning("tty warning")
+    finally:
+        jmo.reset_scan_logging()
+    assert "tty warning" in tty_err.getvalue()
+    assert "\x1b[33m" in tty_err.getvalue() and "\x1b[0m" in tty_err.getvalue()
+
+
+def test_stream_supports_color(tmp_path: Path, monkeypatch):
+    class _Tty(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    log_file = tmp_path / "scan.log"
+    with open(log_file, "w", encoding="utf-8") as fh:
+        assert stream_supports_color(fh) is False
+    assert stream_supports_color(None) is False
+
+    closed = io.StringIO()
+    closed.close()
+    assert stream_supports_color(closed) is False
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert stream_supports_color(_Tty()) is True
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.delenv("TERM", raising=False)
+    monkeypatch.delenv("WT_SESSION", raising=False)
+    assert stream_supports_color(_Tty()) is False
+    monkeypatch.setenv("WT_SESSION", "1")
+    assert stream_supports_color(_Tty()) is True
 
 
 def _skip_tools_args(tmp_path: Path, **overrides):

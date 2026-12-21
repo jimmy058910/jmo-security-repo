@@ -478,7 +478,7 @@ jmo scan --image nginx:latest --results-dir results
 
 ### Infrastructure as Code Scanning
 
-Scan Terraform state files, CloudFormation templates, or K8s manifests:
+Scan Terraform files, CloudFormation templates, or K8s manifests:
 
 ```bash
 jmo wizard
@@ -488,19 +488,19 @@ jmo wizard
 
 1. Choose **native** mode (Checkov requires local install)
 2. Select target type: **iac**
-3. Enter file path: `./infrastructure.tfstate`
-4. Wizard auto-detects: **Terraform** (from extension/content)
+3. Enter file path: `./main.tf`
+4. Wizard detects: **Terraform** (its answer for `main.tf`)
 5. Review and execute
 
 **Generated Command:**
 
 ```bash
-jmo scan --terraform-state ./infrastructure.tfstate --results-dir results
+jmo scan --terraform-state ./main.tf --results-dir results
 ```
 
 **Supported IaC Types:**
 
-- **Terraform**: `*.tf`, `*.tfstate`, `*.tfvars`
+- **Terraform**: `*.tf`, `*.tfvars`
 - **CloudFormation**: `*.yaml`, `*.yml`, `*.json` (with AWS resources)
 - **Kubernetes**: `*.yaml`, `*.yml` (with K8s resources)
 
@@ -508,8 +508,8 @@ jmo scan --terraform-state ./infrastructure.tfstate --results-dir results
 
 The wizard automatically detects IaC type from:
 
-- File extension (`.tfstate` → Terraform)
-- File content (scans for `"terraform_version"`, `AWSTemplateFormatVersion`, `apiVersion: v1`)
+- File name (`cloudformation` or `cfn` in it → CloudFormation)
+- YAML content (`apiVersion:` with `kind:` → Kubernetes; `AWSTemplateFormatVersion:` or `Resources:` → CloudFormation; other YAML → Kubernetes); any other file → Terraform
 
 ### Web Application Scanning (DAST)
 
@@ -639,7 +639,7 @@ Run wizard 6 times (once per target type), then combine commands:
 jmo scan \
   --repo ./backend \
   --image myapp:latest \
-  --terraform-state infrastructure.tfstate \
+  --terraform-state main.tf \
   --url https://myapp.com \
   --gitlab-repo myorg/frontend \
   --k8s-context prod --k8s-namespace myapp \
@@ -702,7 +702,7 @@ Would you like to explore security trends? [y/N]: y
 
 ### Interactive Trend Menu
 
-Once you accept the trend prompt, the wizard displays a 9-option menu:
+Once you accept the trend prompt, the wizard displays an 8-option menu:
 
 ```text
 ╔════════════════════════════════════════════════════════════════════╗
@@ -718,11 +718,10 @@ Choose an option:
 5. 🔄 Compare two scans (side-by-side diff)
 6. 💡 Get insights & recommendations
 7. 📖 Explain statistical methods
-8. 👥 View developer attribution (who introduced/resolved)
-9. 📤 Export trend report (HTML/CSV/JSON)
+8. 📤 Export trend report (HTML/CSV/JSON)
 0. ⬅️  Exit
 
-Selection [0-9]:
+Selection [0-8]:
 ```
 
 ### Menu Options Explained
@@ -768,7 +767,6 @@ Severity Breakdown:
 💡 Key Insights:
   • 9 CRITICAL findings resolved (SQL injection, RCE)
   • High-severity trend statistically significant (p<0.001)
-  • Developer velocity: 3.2 fixes/week (above team average)
 
 Press Enter to continue...
 ```
@@ -955,12 +953,6 @@ Overall Change: 337 → 314 findings (-7%)
 
 🏆 Security Score: 57 → 72 (+15 points, C+ grade)
 
-Developer Attribution:
-  • alice@example.com: 12 fixed, 0 introduced (MVP!)
-  • bob@example.com: 6 fixed, 2 introduced
-  • charlie@example.com: 5 fixed, 0 introduced
-  • dave@example.com: 0 fixed, 4 introduced (needs review)
-
 Time Span: 4 weeks (28 days)
 Fix Velocity: 0.82 fixes/day
 
@@ -1025,7 +1017,6 @@ Generating insights...
 🏆 Positive Trends:
 
 ✅ SQL Injection: 75% reduction (12 → 3) - Great progress!
-✅ Developer velocity: 3.2 fixes/week (above 2.5 team avg)
 ✅ High-severity trend: Statistically significant improvement (p=0.001)
 
 🎯 Next Steps (Priority Order):
@@ -1126,87 +1117,12 @@ For more details, see:
 Press Enter to continue...
 ```
 
-#### Option 8: Developer Attribution
-
-See who introduced/resolved security issues:
-
-```text
-Selection: 8
-
-Analyzing developer contributions...
-
-╔════════════════════════════════════════════════════════════════════╗
-║                    Developer Attribution Report                      ║
-╚════════════════════════════════════════════════════════════════════╝
-
-Time Range: Last 10 scans (2 months)
-
-┌─ Top Contributors (by fixes) ──────────────────────────────────────
-│
-│ 1. alice@example.com
-│    • Introduced: 12 findings
-│    • Resolved:   28 findings
-│    • Active:     4 findings (avg age: 15 days)
-│    • Velocity:   4.2 fixes/week
-│    • Focus:      SQL Injection (9), Path Traversal (3)
-│    • Grade:      A+ (net positive contributor)
-│
-│ 2. charlie@example.com
-│    • Introduced: 5 findings
-│    • Resolved:   18 findings
-│    • Active:     2 findings (avg age: 22 days)
-│    • Velocity:   2.8 fixes/week
-│    • Focus:      XSS (5), CSRF (3)
-│    • Grade:      A (strong contributor)
-│
-│ 3. bob@example.com
-│    • Introduced: 8 findings
-│    • Resolved:   12 findings
-│    • Active:     3 findings (avg age: 45 days)
-│    • Velocity:   1.5 fixes/week
-│    • Focus:      Hardcoded Secrets (6), Config Issues (2)
-│    • Grade:      B (needs review for secret management)
-│
-└────────────────────────────────────────────────────────────────────┘
-
-⚠️  Attention Needed:
-
-  dave@example.com
-    • Introduced: 4 CSRF findings (all HIGH severity)
-    • Resolved:   0 findings
-    • Active:     4 findings (avg age: 7 days)
-    • Pattern:    Missing CSRF protection in admin endpoints
-    • Recommendation: Code review + CSRF middleware training
-
-Team Statistics:
-  • Total developers: 6
-  • Average velocity: 2.5 fixes/week
-  • Top category: SQL Injection (12 resolved)
-  • Most improved: alice@example.com (+16 net resolutions)
-
-Git Blame Attribution:
-  • Based on line-level blame analysis
-  • Tracks who last modified vulnerable code
-  • Age = days since introduction
-  • Velocity = fixes per week
-
-Note: Requires .git directory access for attribution.
-
-Press Enter to continue...
-```
-
-**Git Blame Integration:**
-
-- Runs `git blame` on vulnerable file locations
-- Extracts developer email and commit timestamp
-- Aggregates findings by developer
-
-#### Option 9: Export Reports
+#### Option 8: Export Reports
 
 Generate trend reports in multiple formats:
 
 ```text
-Selection: 9
+Selection: 8
 
 Choose export format:
   1. HTML (interactive dashboard with charts)
@@ -1227,7 +1143,6 @@ Report includes:
   • Interactive trend charts (Chart.js)
   • Severity breakdowns
   • Security score gauge
-  • Developer attribution table
   • Regression timeline
   • Insights & recommendations
 
@@ -1257,26 +1172,25 @@ jmo wizard --yes --analyze-trends
 **Workflow:**
 
 1. Runs scan with defaults
-2. After scan completes, automatically runs trend analysis
+2. After scan completes, automatically runs trend analysis when the history database holds at least 2 scans
 3. Displays terminal report
 4. Exits
 
 #### Export Trends After Scan
 
 ```bash
-jmo wizard --yes --export-trends-html trends.html
+jmo wizard --yes --export-trends-html
 ```
 
 **Workflow:**
 
 1. Runs scan
-2. Exports HTML trend report to `trends.html`
-3. Auto-opens in browser (if TTY)
+2. Exports the HTML trend report to `results/summaries/trend_report.html` when the history database holds at least 2 scans
 
 #### Export JSON for CI/CD
 
 ```bash
-jmo wizard --yes --export-trends-json trends.json
+jmo wizard --yes --export-trends-json
 ```
 
 **Use case:** Store trend data as CI/CD artifact
@@ -1284,23 +1198,24 @@ jmo wizard --yes --export-trends-json trends.json
 ```yaml
 # GitHub Actions example
 - name: Run scan with trends
-  run: jmo wizard --yes --export-trends-json trends.json
+  run: jmo wizard --yes --export-trends-json
 
 - name: Upload trends
-  uses: actions/upload-artifact@v4
+  uses: actions/upload-artifact@v7
   with:
     name: security-trends
-    path: trends.json
+    path: results/summaries/trend_report.json
 ```
+
+The file is written only when the history database holds at least 2 scans, and this example has no step that keeps `.jmo/history.db` between runs.
 
 #### Multiple Export Formats
 
 ```bash
 jmo wizard --yes \
   --analyze-trends \
-  --export-trends-html trends.html \
-  --export-trends-csv trends.csv \
-  --export-trends-json trends.json
+  --export-trends-html \
+  --export-trends-json
 ```
 
 ### Docker Volume Mounting for Trends
@@ -1311,34 +1226,35 @@ jmo wizard --yes \
 
 ```bash
 # Create persistent .jmo directory
-mkdir -p ~/.jmo
+mkdir -p .jmo
 
 # Run first scan (creates baseline)
 docker run --rm \
   -v "$(pwd):/scan" \
-  -v ~/.jmo:/root/.jmo \
+  -v "$(pwd)/.jmo:/scan/.jmo" \
   ghcr.io/jimmy058910/jmo-security:latest \
   scan --repo /scan --results-dir /scan/results
 
 # Run second scan (days/weeks later)
 docker run --rm \
   -v "$(pwd):/scan" \
-  -v ~/.jmo:/root/.jmo \
+  -v "$(pwd)/.jmo:/scan/.jmo" \
   ghcr.io/jimmy058910/jmo-security:latest \
   scan --repo /scan --results-dir /scan/results
 
 # Analyze trends (after ≥5 scans)
 docker run --rm \
-  -v ~/.jmo:/root/.jmo \
+  -v "$(pwd)/.jmo:/scan/.jmo" \
   ghcr.io/jimmy058910/jmo-security:latest \
   trends analyze --branch main --format terminal
 ```
 
 **Key Points:**
 
-- Volume mount `-v ~/.jmo:/root/.jmo` persists history database
+- Volume mount `-v "$(pwd)/.jmo:/scan/.jmo"` persists the history database, which a scan stores in `.jmo/history.db` under its working folder, `/scan` in the image
 - Branch isolation via `--branch main` (separate trends per branch)
 - Requires ≥5 scans for Mann-Kendall statistical significance
+- The image runs as the user `jmo` (uid 1000): these examples and the CI example below assume that the folders they mount can be written by uid 1000
 
 ### CI/CD Trend Integration
 
@@ -1355,13 +1271,13 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 0  # Full history for git blame
+          fetch-depth: 0
 
       # Restore history database from cache
       - name: Restore history cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .jmo
           key: jmo-history-${{ github.repository }}-main
@@ -1372,7 +1288,7 @@ jobs:
           mkdir -p .jmo
           docker run --rm \
             -v ${{ github.workspace }}:/scan \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
             scan --repo /scan --results-dir /scan/results
 
@@ -1380,32 +1296,32 @@ jobs:
       - name: Analyze trends
         run: |
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
             trends analyze --branch main --format terminal
 
-      # Check regressions (fail if new HIGH/CRITICAL)
+      # Check regressions (fail on a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count, between the two newest stored scans)
       - name: Check regressions
         run: |
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends regressions --severity HIGH --format terminal
+            trends regressions --last 2 --fail-on-any
 
       # Export HTML report
       - name: Export trend report
         run: |
           mkdir -p reports
           docker run --rm \
-            -v ${{ github.workspace }}/.jmo:/root/.jmo \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             -v ${{ github.workspace }}/reports:/reports \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends analyze --export html --export-file /reports/trends.html
+            trends analyze --export-html /reports/trends.html
 
       # Upload report
       - name: Upload trends
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-trends
           path: reports/trends.html
@@ -1415,7 +1331,7 @@ jobs:
 
 - `actions/cache` persists `.jmo/history.db` across runs
 - Branch-specific cache keys for isolation
-- Regression gating with `--severity HIGH`
+- Regression gating with `--last 2 --fail-on-any`
 - HTML report artifact upload
 
 ### Troubleshooting Trends
@@ -1450,31 +1366,14 @@ jmo trends analyze --branch main --format terminal
 - Continue running scans regularly for 2-4 weeks
 - Trends will emerge with more data
 
-#### Git blame not working in Docker
-
-**Cause:** Git history not available in container
-
-**Fix:**
-
-```bash
-# Mount .git directory
-docker run --rm \
-  -v $PWD:/scan \
-  -v $PWD/.git:/scan/.git:ro \
-  -v ~/.jmo:/root/.jmo \
-  ghcr.io/jimmy058910/jmo-security:latest \
-  trends developers --branch main --limit 10 --format terminal
-```
-
 ### Trend Analysis Best Practices
 
 1. **Consistent scanning:** Run scans on same schedule (weekly, post-fix, etc.)
 2. **Branch isolation:** Use `--branch main` vs `--branch develop` for separate trends
 3. **Sufficient data:** Wait for ≥5 scans before drawing conclusions
 4. **Tool consistency:** Scan with the same tool list each time for trend accuracy
-5. **Developer attribution:** Requires git repository access
-6. **Docker volume mounting:** Always mount `.jmo/` for persistence
-7. **CI/CD caching:** Use `actions/cache` or `cache:` in GitLab CI
+5. **Docker volume mounting:** Always mount `.jmo/` for persistence
+6. **CI/CD caching:** Use `actions/cache` or `cache:` in GitLab CI
 
 For complete documentation, see:
 
@@ -1557,10 +1456,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -1580,14 +1479,14 @@ jobs:
 
       - name: Upload Results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-results
           path: results/summaries/
 
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 ```
@@ -1617,7 +1516,7 @@ jobs:
       image: ghcr.io/jimmy058910/jmo-security:<version>  # the jmo release that generated it
     steps:
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run Security Scan
         run: |
@@ -1625,14 +1524,14 @@ jobs:
 
       - name: Upload Results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-results
           path: results/summaries/
 
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 ```

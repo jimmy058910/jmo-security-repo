@@ -53,7 +53,7 @@ jmo attest results/summaries/findings.json
 jmo attest results/summaries/findings.json --sign
 
 # Verify attestation
-jmo verify results/summaries/findings.json results/summaries/findings.json.att.json
+jmo verify results/summaries/findings.json
 ```
 
 Run each `jmo attest` line only after the scan succeeded, and only when the `results` folder was not there before the scan: a scan does not clear its results folder, and writes `summaries/findings.json` only when `json` is among its outputs (it is by default), so an older `findings.json` could be attested otherwise.
@@ -73,7 +73,7 @@ jobs:
       contents: read
       id-token: write  # Required for Sigstore OIDC
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install JMo Security
         run: |
@@ -87,7 +87,7 @@ jobs:
           jmo attest results/summaries/findings.json --sign
 
       - name: Upload attestations
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: attestations
           path: |
@@ -116,12 +116,14 @@ jmo attest results/summaries/findings.json --sign
 # Output:
 #   results/summaries/findings.json.att.json
 #   results/summaries/findings.json.att.json.sigstore.json
+#   results/summaries/findings.json.att.json.sig
+#   results/summaries/findings.json.att.json.crt
 
-# Custom options
+# Custom output path and tools (--sign uploads to Sigstore Rekor automatically)
 jmo attest results/summaries/findings.json \
   --output custom.att.json \
-  --sign \
-  --rekor-url https://rekor.sigstore.dev
+  --tools trivy opengrep \
+  --sign
 ```
 
 ---
@@ -131,26 +133,30 @@ jmo attest results/summaries/findings.json \
 **Verify attestation integrity and signatures.**
 
 ```bash
-# Basic verification (digest + structure)
-jmo verify results/summaries/findings.json results/summaries/findings.json.att.json
+# Basic verification (reads results/summaries/findings.json.att.json by default;
+# digest, statement structure, and timestamp/pattern tamper checks run automatically)
+jmo verify results/summaries/findings.json
 
-# With signature verification (requires .sigstore.json bundle)
-jmo verify results/summaries/findings.json results/summaries/findings.json.att.json \
-  --signature results/summaries/findings.json.att.sigstore.json
+# With an explicit attestation path (digest and tamper checks run automatically)
+jmo verify results/summaries/findings.json \
+  --attestation results/summaries/findings.json.att.json
 
-# With tamper detection (checks timestamps, builder consistency, tool versions)
-jmo verify results/summaries/findings.json results/summaries/findings.json.att.json \
-  --enable-tamper-detection
+# With signature verification (requires .att.json.sigstore.json bundle,
+# --cert-identity, and --cert-oidc-issuer; needs jmo-security[attestation])
+jmo verify results/summaries/findings.json \
+  --signature results/summaries/findings.json.att.json.sigstore.json \
+  --cert-identity you@example.com \
+  --cert-oidc-issuer https://oauth2.sigstore.dev/auth
 
-# With historical comparison (detect tool rollback attacks)
-jmo verify results/summaries/findings.json results/summaries/findings.json.att.json \
-  --historical-attestations previous-attestations/
-
-# Check Rekor transparency log
-jmo verify results/summaries/findings.json results/summaries/findings.json.att.json \
-  --signature results/summaries/findings.json.att.sigstore.json \
-  --check-rekor
+# Check Rekor transparency log (--signature defaults to
+# results/summaries/findings.json.att.json.sigstore.json)
+jmo verify results/summaries/findings.json \
+  --cert-identity you@example.com \
+  --cert-oidc-issuer https://oauth2.sigstore.dev/auth \
+  --rekor-check
 ```
+
+Digest, statement-structure, timestamp-anomaly, and suspicious-pattern tamper checks always run by default on `jmo verify`. Signature verification runs when both `--cert-identity` and `--cert-oidc-issuer` are provided; omitting all signature-related flags logs `Signature: NOT CHECKED`, while passing `--signature`, `--rekor-check`, or only one of `--cert-identity`/`--cert-oidc-issuer` exits 2. Cross-run builder-consistency and tool-rollback checks are not exposed on the CLI; they require passing `historical_attestations=[...]` to `AttestationVerifier().verify(...)` in the Python API (see [Tamper Detection](#tamper-detection)). Both `jmo attest` and `jmo verify` write logs to `stderr` (JSON lines by default; pass `--human-logs` for human-readable log lines).
 
 ---
 
@@ -240,6 +246,8 @@ In this file:
 
 **Advanced verification with multiple strategies:**
 
+Timestamp anomaly and suspicious-pattern checks run automatically on every `jmo verify` invocation. Builder consistency and tool version rollback checks compare against prior runs and run only when `historical_attestations` is passed to `AttestationVerifier().verify(...)` in the Python API (not exposed on the CLI).
+
 ### Timestamp Anomaly Detection
 
 | Anomaly | Description |
@@ -251,15 +259,19 @@ In this file:
 
 ### Builder Consistency Checks
 
+*Python API only — runs when `historical_attestations` is passed to `AttestationVerifier().verify(...)`.*
+
 | Check | Detects |
 |-------|---------|
 | CI platform changes | GitHub -> GitLab |
-| Builder version changes | Version mismatch |
+| Builder version changes | Version mismatch (when configured with `TamperDetector(allow_builder_version_change=False)`) |
 | Repository URL changes | Repo tampering |
 
 ### Tool Version Rollback Detection
 
-- Critical tool downgrades (trivy, semgrep, trufflehog)
+*Python API only — runs when `historical_attestations` is passed to `AttestationVerifier().verify(...)`.*
+
+- Critical tool downgrades (trivy, opengrep, trufflehog, syft)
 - Bypass attack detection (reverting to vulnerable versions)
 
 ### Suspicious Patterns
@@ -281,22 +293,16 @@ In this file:
 ### Example Verification Output
 
 ```bash
-$ jmo verify findings.json findings.json.att.json --enable-tamper-detection
-
-Attestation verified successfully
-Subject: findings.json
-Digest: abc123... (SHA-256)
-Builder: https://github.com/myorg/myrepo
-Build Time: 2025-11-05T12:45:23Z
-
-Tamper Detection Results:
-  [OK] Timestamp validation: PASSED
-  [OK] Builder consistency: PASSED
-  [!]  Tool version check: trivy downgraded from 0.68.0 to 0.65.0 (MEDIUM)
-  [OK] Suspicious patterns: PASSED
-
-No CRITICAL indicators detected.
+$ jmo verify findings.json --human-logs
+INFO  13:00:48 ✅ Attestation verified successfully
+INFO  13:00:48   Subject: findings.json
+INFO  13:00:48   SHA256: c6ffb909...
+INFO  13:00:48   Builder: https://github.com/myorg/myrepo
+INFO  13:00:48   Build time: 2026-12-07T13:00:48.161174+00:00
+WARN  13:00:48   Signature: NOT CHECKED - pass --cert-identity and --cert-oidc-issuer to check one
 ```
+
+Output is written to `stderr` (JSON lines by default; `--human-logs` prints human-readable log lines). Non-CRITICAL tamper indicators are logged as `WARN` lines (for example `[MEDIUM] Attestation is 120 days old (possible replay attack)`); any `CRITICAL` indicator fails verification with exit code `1`.
 
 ---
 
@@ -328,7 +334,7 @@ jobs:
       contents: read
       id-token: write  # CRITICAL for Sigstore
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install JMo Security
         run: |
@@ -365,16 +371,20 @@ security-scan:
 ### Verification Workflow
 
 ```bash
-# Verify signature + Rekor entry
-jmo verify findings.json findings.json.att.json \
-  --signature findings.json.att.sigstore.json \
-  --check-rekor
+# Verify signature + Rekor entry (--signature defaults to findings.json.att.json.sigstore.json)
+jmo verify findings.json \
+  --cert-identity you@example.com \
+  --cert-oidc-issuer https://oauth2.sigstore.dev/auth \
+  --rekor-check
 
-# Output:
-# [OK] Signature verified
-# [OK] Certificate valid
-# [OK] Rekor entry found: https://rekor.sigstore.dev/api/v1/log/entries/...
-# [OK] Attestation verified
+# Output on stderr (with --human-logs; JSON lines by default):
+# INFO  13:00:48 ✅ Attestation verified successfully
+# INFO  13:00:48   Subject: findings.json
+# INFO  13:00:48   SHA256: c6ffb909...
+# INFO  13:00:48   Builder: https://github.com/myorg/myrepo
+# INFO  13:00:48   Build time: 2026-12-07T13:00:48.161174+00:00
+# INFO  13:00:48   Signature: verified (findings.json.att.json.sigstore.json)
+# INFO  13:00:48   Rekor entry: https://rekor.sigstore.dev/api/v1/log/entries?logIndex=<log_index>
 ```
 
 ---
@@ -437,13 +447,16 @@ These examples are run by hand, and signing needs JMo installed with `pip instal
 ### 1. Compliance Audits (SOC 2, ISO 27001)
 
 ```bash
-# Scan, then attest and sign the findings, then package the attestations for auditors
+# Scan, then attest and sign the findings, then package the findings and attestations for auditors
 jmo scan --repo . && \
   jmo attest results/summaries/findings.json --sign && \
-  tar czf attestations-q4-2025.tar.gz results/summaries/*.att.json results/summaries/*.sigstore.json
+  tar czf attestations-q4-2025.tar.gz results/summaries/findings.json results/summaries/*.att.json results/summaries/*.sigstore.json
 
-# Auditor verification (independent)
-jmo verify findings.json findings.json.att.json --signature findings.json.att.sigstore.json --check-rekor
+# Auditor verification (independent, after extracting the archive)
+jmo verify results/summaries/findings.json \
+  --cert-identity you@example.com \
+  --cert-oidc-issuer https://oauth2.sigstore.dev/auth \
+  --rekor-check
 ```
 
 ### 2. Supply Chain Security (SBOM + Attestation)
@@ -462,16 +475,28 @@ jmo scan --image myapp:latest --tools syft trivy && \
 
 ### 3. Regression Prevention (Historical Comparison)
 
-```bash
-# Verify current attestation against history
-jmo verify findings.json findings.json.att.json \
-  --historical-attestations previous-scans/ \
-  --enable-tamper-detection
+The `jmo verify` CLI validates a single attestation only. To compare against prior attestations for builder changes or tool rollbacks, call `AttestationVerifier().verify(...)` with `historical_attestations`:
 
-# Detects:
-#   - Tool rollback attacks (trivy 0.68.0 -> 0.65.0)
-#   - Builder changes (GitHub -> GitLab)
-#   - Anomalous scan durations
+```python
+import sys
+
+from scripts.core.attestation.verifier import AttestationVerifier
+
+result = AttestationVerifier().verify(
+    "findings.json",
+    "findings.json.att.json",
+    historical_attestations=["previous-scans/prev.att.json"],
+)
+
+if not result.is_valid:
+    print(result.error_message, file=sys.stderr)
+    for indicator in result.tamper_indicators:
+        print(f"{indicator.severity.value}: {indicator.description}", file=sys.stderr)
+    sys.exit(1)
+
+# Detects (in addition to single-attestation digest, timestamp, and pattern checks):
+#   - Tool rollback attacks (trivy, opengrep, trufflehog, syft downgrades)
+#   - Builder ID changes (GitHub -> GitLab)
 ```
 
 ### 4. Multi-Organization Trust (Open Source Projects)
@@ -486,9 +511,10 @@ jmo scan --repo . && \
 # Downstream consumer verifies
 git clone https://github.com/org/project
 cd project
-jmo verify results/summaries/findings.json results/summaries/findings.json.att.json \
-  --signature results/summaries/findings.json.att.sigstore.json \
-  --check-rekor
+jmo verify results/summaries/findings.json \
+  --cert-identity maintainer@example.com \
+  --cert-oidc-issuer https://oauth2.sigstore.dev/auth \
+  --rekor-check
 
 # Rekor provides:
 #   - Independent timestamp proof
@@ -517,7 +543,9 @@ A checkout that holds these committed files has a `results` folder, so the check
 | Digest verification | <10ms |
 | Full verification | <100ms |
 | With Rekor check | <500ms (network latency) |
-| Tamper detection | <200ms (historical comparison) |
+| Tamper detection (cross-run) | <200ms (Python API only; requires `historical_attestations`) |
+
+Cross-run builder-consistency and tool-rollback checks require passing `historical_attestations=[...]` to `AttestationVerifier().verify(...)` in the Python API and are not available through the `jmo verify` CLI (which always runs single-attestation digest, statement-structure, timestamp-anomaly, and suspicious-pattern checks).
 
 ### Storage
 
@@ -539,14 +567,14 @@ A checkout that holds these committed files has a `results` folder, so the check
 ### "Rekor unavailable"
 
 - Check Rekor status: `https://status.sigstore.dev`
-- Retry with `--rekor-url https://rekor.sigstage.dev` (staging)
-- Skip Rekor check: remove `--check-rekor` flag (less secure)
+- Retry once the service recovers (`jmo attest` and `jmo verify` use the production Rekor endpoint)
+- Skip live Rekor lookup: omit `--rekor-check` (offline bundle verification still checks the bundle's embedded certificate chain and log entry)
 
 ### "Signature verification failed"
 
-- Ensure signature bundle path correct (`--signature findings.json.att.sigstore.json`)
-- Check certificate expiry (10-minute validity)
-- Verify with Sigstore directly: `sigstore verify --bundle findings.json.att.sigstore.json findings.json.att.json`
+- Ensure signature bundle path is correct (`--signature findings.json.att.json.sigstore.json`, the default when omitted)
+- Confirm `--cert-identity` and `--cert-oidc-issuer` match the signer's certificate (Fulcio certificates are short-lived and verified against the Rekor timestamp, not the current clock)
+- Verify with Sigstore directly: `sigstore verify identity --offline --bundle findings.json.att.json.sigstore.json --cert-identity <IDENTITY> --cert-oidc-issuer <ISSUER> findings.json.att.json`
 
 ### "CRITICAL tamper detected"
 
@@ -554,8 +582,8 @@ A checkout that holds these committed files has a `results` folder, so the check
 |-----------|---------|
 | Digest mismatch | findings.json modified after attestation |
 | Finish-before-start | Clock manipulation or corrupted attestation |
-| Tool rollback | Security bypass attempt (critical tool downgraded) |
-| Builder change | CI environment inconsistency |
+| Tool rollback | Security bypass attempt (critical tool downgraded; Python API with `historical_attestations`) |
+| Builder change | CI environment inconsistency (Python API with `historical_attestations`) |
 
 ### "Attestation file not found"
 

@@ -581,7 +581,7 @@ def test_github_actions_valid_yaml_structure_docker():
     assert "runs-on: ubuntu-latest" in result
     assert "container:" in result
     assert "steps:" in result
-    assert "uses: actions/checkout@v4" in result
+    assert "uses: actions/checkout@v7" in result
 
 
 def test_github_actions_valid_yaml_structure_native():

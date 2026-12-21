@@ -23,13 +23,21 @@ Usage:
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import sqlite3
+import stat
+import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from scripts.core.history_db import get_connection, init_database
+from scripts.core.history_db import (
+    _enforce_database_permissions,
+    get_connection,
+    init_database,
+)
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -61,7 +69,12 @@ def verify_database_integrity(db_path: Path) -> dict[str, Any]:
         >>> if not result["is_valid"]:
         ...     print(f"Errors: {result['errors']}")
     """
-    conn = get_connection(db_path)
+    with closing(get_connection(db_path)) as conn:
+        return _verify_integrity(conn, db_path)
+
+
+def _verify_integrity(conn: sqlite3.Connection, db_path: Path) -> dict[str, Any]:
+    """The checks of `verify_database_integrity`, on an open connection."""
     errors: list[str] = []
 
     logger.info(f"Verifying database integrity: {db_path}")
@@ -190,7 +203,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     Recover corrupted database by dump/reimport.
 
     This function:
-    1. Creates a backup of the corrupted database (.backup file)
+    1. Creates a backup of the corrupted database (<name>.backup, beside it)
     2. Dumps all data to SQL statements
     3. Creates a fresh database with init_database()
     4. Reimports all data from dump
@@ -218,9 +231,40 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     logger.info(f"Starting database recovery: {db_path}")
 
     # 1. Create backup
-    backup_path = db_path.with_suffix(".backup")
+    backup_path = db_path.with_name(db_path.name + ".backup")
     try:
-        shutil.copy2(db_path, backup_path)
+        if os.name == "nt":
+            shutil.copy2(db_path, backup_path)
+        else:
+            src_st = os.stat(db_path)
+            if not stat.S_ISREG(src_st.st_mode):
+                raise shutil.SpecialFileError(f"{db_path} is not a regular file")
+            with db_path.open("rb") as src:
+                if backup_path.exists() and os.path.samefile(db_path, backup_path):
+                    raise shutil.SameFileError(
+                        f"{db_path} and {backup_path} are the same file"
+                    )
+                tmp_path: str | None = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        mode="wb",
+                        dir=backup_path.parent,
+                        prefix=f".{backup_path.name}.",
+                        suffix=".tmp",
+                        delete=False,
+                    ) as dst:
+                        tmp_path = dst.name
+                        os.fchmod(dst.fileno(), 0o600)
+                        shutil.copyfileobj(src, dst)
+                    os.replace(tmp_path, backup_path)
+                    tmp_path = None
+                finally:
+                    if tmp_path is not None:
+                        try:
+                            Path(tmp_path).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+        _enforce_database_permissions(backup_path)
         logger.info(f"Created backup: {backup_path}")
     except (
         Exception
@@ -236,6 +280,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
         }
 
     # 2. Dump data from corrupted database
+    conn_old: sqlite3.Connection | None = None
     try:
         conn_old = get_connection(db_path)
 
@@ -255,9 +300,6 @@ def recover_database(db_path: Path) -> dict[str, Any]:
         logger.info(
             f"Dumped {len(scans)} scans, {len(findings)} findings, {len(schema_versions)} schema versions"
         )
-
-        # Close connection before file operations (required on Windows)
-        conn_old.close()
     except (
         Exception
     ) as e:  # Acceptable: dump failure is fatal for recovery — return early
@@ -270,11 +312,16 @@ def recover_database(db_path: Path) -> dict[str, Any]:
             "rows_recovered": {},
             "recovery_time_sec": time.time() - start_time,
         }
+    finally:
+        # Close connection before file operations (required on Windows)
+        if conn_old is not None:
+            conn_old.close()
 
     # 3. Create fresh database (delete old one first)
     try:
         db_path.unlink()  # Delete corrupted database
         init_database(db_path)  # Create fresh schema
+        _enforce_database_permissions(db_path)
         logger.info(f"Created fresh database: {db_path}")
     except (
         Exception
@@ -290,6 +337,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
         }
 
     # 4. Reimport data
+    conn_new: sqlite3.Connection | None = None
     try:
         conn_new = get_connection(db_path)
 
@@ -367,6 +415,10 @@ def recover_database(db_path: Path) -> dict[str, Any]:
             "rows_recovered": {},
             "recovery_time_sec": time.time() - start_time,
         }
+    finally:
+        if conn_new is not None:
+            conn_new.close()
+        _enforce_database_permissions(db_path)
 
     # 5. Verify recovery
     try:
@@ -380,6 +432,8 @@ def recover_database(db_path: Path) -> dict[str, Any]:
             )
     except Exception as e:  # Acceptable: post-recovery verification is best-effort — recovery still succeeded
         logger.warning(f"Post-recovery verification error: {e}")
+
+    _enforce_database_permissions(db_path)
 
     rows_recovered = {
         "scans": len(scans),

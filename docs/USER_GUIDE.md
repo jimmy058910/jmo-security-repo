@@ -349,12 +349,13 @@ jmo tools uninstall --yes
 
 Without `--all`, the command removes `config.yml`, `schedules.json`, `cache/` and `tmp/` from `~/.jmo`, keeps the security tools there (`bin/`, `tools/`, `yara-rules/`, `osv-db/`, `zap-home/`), and leaves every other entry, such as your `policies/` and `adapters/`, in place and names it. When nothing is left, `~/.jmo` itself goes, unless it is a link.
 
-**What gets removed with `--all`:** the whole `~/.jmo/` directory, the tools in it and your `policies/` and `adapters/` included.
+**What gets removed with `--all`:** the whole `~/.jmo/` directory — including JMo-managed tool binaries, isolated virtual environments under `~/.jmo/tools/`, and your `policies/` and `adapters/` — followed by the `jmo-security` package where pip shows it.
 
-Both modes remove the `jmo-security` package where pip shows it. A scan writes its history to `.jmo/history.db` in the folder it ran in; a `history.db` in `~/.jmo` is left in place without `--all` and removed with it.
+Both modes remove the `jmo-security` package where pip shows it as the final step, after `~/.jmo` cleanup completes. A scan writes its history to `.jmo/history.db` in the folder it ran in; a `history.db` in `~/.jmo` is left in place without `--all` and removed with it.
 
 **What requires manual removal:**
 
+- Pip-installed tool packages in your Python environment (run `pip uninstall <package>`)
 - Homebrew-installed tools (run `brew uninstall <tool>`)
 - System packages installed via apt
 
@@ -445,8 +446,8 @@ jmo scan --image nginx:latest --tools trivy syft
 # Scan multiple images from file
 jmo scan --images-file images.txt --results-dir ./image-scan
 
-# Scan Terraform state file
-jmo scan --terraform-state infrastructure.tfstate --tools checkov trivy
+# Scan a Terraform file
+jmo scan --terraform-state main.tf --tools checkov trivy
 
 # Scan CloudFormation template
 jmo scan --cloudformation template.yml --tools checkov trivy
@@ -473,7 +474,7 @@ jmo scan --k8s-context prod --k8s-all-namespaces --tools trivy
 jmo scan \
   --repo ./myapp \
   --image myapp:latest \
-  --terraform-state infrastructure.tfstate \
+  --terraform-state main.tf \
   --url https://myapp.com \
   --gitlab-repo myorg/backend \
   --k8s-context prod \
@@ -504,7 +505,7 @@ ghcr.io/myorg/api:main
 
 #### IaC Files
 
-- `--terraform-state FILE`: Terraform state file to scan
+- `--terraform-state FILE`: Terraform file to scan, such as main.tf (Terraform state is refused: no tool JMo runs reads it)
 - `--cloudformation FILE`: CloudFormation template (JSON/YAML)
 - `--k8s-manifest FILE`: Kubernetes manifest file
 
@@ -651,7 +652,7 @@ jobs:
   security:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Multi-Target Security Scan
         run: |
@@ -666,7 +667,7 @@ jobs:
 
           # Scan IaC files
           jmo scan \
-            --terraform-state terraform.tfstate \
+            --terraform-state main.tf \
             --k8s-manifest k8s/deployment.yaml \
             --results-dir ./results
 
@@ -678,13 +679,13 @@ jobs:
 
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 
       - name: Upload Dashboard
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-dashboard
           path: results/summaries/dashboard.html
@@ -700,7 +701,7 @@ Scan all infrastructure components in one command:
 jmo ci \
   --repo ./application-code \
   --image myregistry.io/app:v1.0.0 \
-  --terraform-state ./infra/terraform.tfstate \
+  --terraform-state ./infra/main.tf \
   --cloudformation ./infra/cloudformation.yml \
   --url https://app.example.com \
   --k8s-context prod \
@@ -2147,26 +2148,25 @@ jmo history query "SELECT scan_id, rule_id, path, start_line FROM findings WHERE
 
 ## Trend Analysis
 
-Analyze security scan trends over time using statistical methods, detect regressions, and track developer remediation efforts.
+Analyze security scan trends over time using statistical methods and detect regressions.
 
 **Key Features:**
 
 - **Statistical Trend Detection** - Mann-Kendall test (p < 0.05) for significant trends
-- **Regression Detection** - Identify new CRITICAL/HIGH findings between scans
+- **Regression Detection** - Identify a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count, between consecutive scans
 - **Security Score** - Quantify security posture (0-100 scale) with letter grades (A-F)
-- **Developer Attribution** - Track who fixed what using git blame integration
 
 **Quick Start:**
 
 ```bash
-# Run trend analysis (requires 2+ stored scans)
+# Run trend analysis (insights and regressions need 2+ stored scans)
 jmo trends analyze
 
 # Analyze specific time period
 jmo trends analyze --days 30
 
-# Export to JSON for dashboards
-jmo trends analyze --format json --output trends.json
+# Export to JSON
+jmo trends analyze --export-json trends.json
 ```
 
 **CLI Commands:**
@@ -2180,7 +2180,6 @@ jmo trends analyze --format json --output trends.json
 | `jmo trends compare` | Compare two specific scans |
 | `jmo trends insights` | Get automated insights |
 | `jmo trends explain` | Explain terminology (Mann-Kendall, etc.) |
-| `jmo trends developers` | Developer attribution analysis |
 
 **Complete Guide:** [TRENDS_GUIDE.md](TRENDS_GUIDE.md)
 
@@ -2226,12 +2225,12 @@ jmo diff baseline/ current/ --format json --only new
 
 **Supply chain attestation using SLSA provenance and Sigstore keyless signing.**
 
-Proves who scanned what, when, and with which tools - making scan results tamper-evident and verifiable. Target compliance: SLSA Level 2.
+Records the digests of a scan's findings file, when `jmo attest` ran, and the tools you name to it - making scan results tamper-evident and verifiable, with optional Sigstore signatures to show who signed. Target compliance: SLSA Level 2.
 
 **Key Benefits:**
 
 - **Tamper Evidence**: Detect if scan results were modified after generation
-- **Audit Trail**: Full provenance (commit, tools, CI environment)
+- **Audit Trail**: Provenance recording the tools named to `jmo attest`, JMo and Python versions, a builder ID, and the `HEAD` commit when a single git repository is passed via `--scan-args`
 - **Compliance**: Meet SOC 2, ISO 27001, PCI DSS supply chain requirements
 - **Keyless Signing**: Sigstore OIDC - no key management, uses GitHub/GitLab identity
 - **Public Transparency**: Rekor transparency log provides independent verification
@@ -2242,15 +2241,17 @@ Proves who scanned what, when, and with which tools - making scan results tamper
 # Generate attestation
 jmo attest results/summaries/findings.json
 
-# Sign with Sigstore (requires CI environment)
+# Sign with Sigstore (needs: pip install "jmo-security[attestation]"; CI OIDC or browser OAuth locally)
 jmo attest results/summaries/findings.json --sign
 
 # Verify attestation
-jmo verify findings.json findings.json.att.json
+jmo verify results/summaries/findings.json
 
 # Verify with signature and Rekor check
-jmo verify findings.json findings.json.att.json \
-  --signature findings.json.att.sigstore.json --check-rekor
+jmo verify results/summaries/findings.json \
+  --cert-identity you@example.com \
+  --cert-oidc-issuer https://oauth2.sigstore.dev/auth \
+  --rekor-check
 ```
 
 **CLI Commands:**
@@ -2258,10 +2259,10 @@ jmo verify findings.json findings.json.att.json \
 | Command | Purpose |
 |---------|---------|
 | `jmo attest <file>` | Generate SLSA provenance attestation |
-| `jmo attest <file> --sign` | Generate and sign with Sigstore |
-| `jmo verify <file> <attestation>` | Verify attestation integrity |
-| `--enable-tamper-detection` | Enable advanced tamper checks |
-| `--check-rekor` | Verify against Rekor transparency log |
+| `jmo attest <file> --sign` | Generate and sign with Sigstore (needs `jmo-security[attestation]`) |
+| `jmo verify <file>` | Verify attestation digest, structure, and built-in tamper checks |
+| `--signature` / `--cert-identity` / `--cert-oidc-issuer` | Verify Sigstore signature bundle (`--signature` defaults to `<attestation>.sigstore.json`) |
+| `--rekor-check` | Verify bundle entry against Rekor transparency log (requires signature check) |
 
 **Complete Guide:** [SLSA_GUIDE.md](SLSA_GUIDE.md)
 
@@ -2396,7 +2397,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run PR Security Scan
         run: |
@@ -2406,7 +2407,7 @@ jobs:
 
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 ```
@@ -2434,7 +2435,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Run Full Security Scan
         run: |
@@ -2444,7 +2445,7 @@ jobs:
 
       - name: Upload Results as Artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-results
           path: |
@@ -2454,7 +2455,7 @@ jobs:
 
       - name: Upload SARIF
         if: always()
-        uses: github/codeql-action/upload-sarif@v3
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 ```
@@ -2472,7 +2473,7 @@ To skip the install step, run the job in the Docker image instead (`container: g
 ```yaml
 # Cache tool installations between runs
 - name: Cache Security Tools
-  uses: actions/cache@v3
+  uses: actions/cache@v6
   with:
     path: |
       ~/.local/bin
@@ -2627,7 +2628,7 @@ Common failure modes in `.github/workflows/tests.yml` and how to fix them:
 
 - Codecov upload warnings (tokenless OIDC)
   - Symptom: Codecov step asks for a token or indicates OIDC not enabled.
-  - Context: Public repos usually don’t require `CODECOV_TOKEN`. This repo uses tokenless OIDC with `codecov/codecov-action@v5` and minimal permissions (`contents: read`).
+  - Context: Public repos usually don’t require `CODECOV_TOKEN`. This repo uses tokenless OIDC with `codecov/codecov-action` and minimal permissions (`contents: read`).
   - Fix: Ensure `coverage.xml` exists (the tests step emits it) and confirm OIDC is enabled in your Codecov org/repo. Action docs: <https://github.com/codecov/codecov-action> and OIDC docs: <https://docs.codecov.com/docs/tokenless-uploads>
 
 - Canceled runs (concurrency)

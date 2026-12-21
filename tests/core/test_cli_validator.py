@@ -186,7 +186,7 @@ class TestConstants:
         total = sum(len(v) for v in SUB_SUBCOMMANDS.values())
         # No literal: the count follows the parser. A floor catches a
         # derivation that quietly found nothing.
-        assert total >= 47, f"nested surface shrank to {total}"
+        assert total >= 46, f"nested surface shrank to {total}"
 
     def test_required_arg_count(self):
         assert len(REQUIRED_ARG_COMMANDS) == _REQUIRED_ARG_COUNT

@@ -126,6 +126,24 @@ def test_unrelated_binaries_are_not_matched(argv0: str) -> None:
         (["pip", "install", "bandit"], "pip install"),
         (["pip3", "install", "bandit"], "pip3 install"),
         (["python", "-m", "pip", "install", "bandit"], "python -m pip install"),
+        (["python", "-P", "-m", "pip", "install", "bandit"], "python -m pip install"),
+        (
+            ["python", "-PW", "ignore", "-m", "pip", "install", "bandit"],
+            "python -m pip install",
+        ),
+        (
+            ["python", "-PWignore", "-m", "pip", "install", "bandit"],
+            "python -m pip install",
+        ),
+        (
+            ["python", "-PX", "utf8", "-m", "pip", "install", "bandit"],
+            "python -m pip install",
+        ),
+        (
+            ["python", "-PXutf8", "-m", "pip", "install", "bandit"],
+            "python -m pip install",
+        ),
+        (["python", "-Pm", "pip", "install", "bandit"], "python -m pip install"),
         (["npm", "install", "-g", "@cyclonedx/cdxgen"], "npm install"),
         (["npx", "something"], "npx"),
         (["brew", "install", "trivy"], "brew install"),

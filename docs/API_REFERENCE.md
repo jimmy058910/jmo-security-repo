@@ -1,6 +1,6 @@
 # JMo Security API Reference
 
-**Programmatic access to trend analysis, developer attribution, MCP server, export functionality, and the history database.**
+**Programmatic access to trend analysis, MCP server, export functionality, and the history database.**
 
 This document provides comprehensive API documentation for developers who want to integrate JMo Security's programmatic capabilities into custom applications, dashboards, IDE integrations, or automation workflows.
 
@@ -11,12 +11,11 @@ All public APIs documented here are stable under semver for the v1.x line. Break
 ## Table of Contents
 
 1. [TrendAnalyzer API](#trendanalyzer-api)
-2. [DeveloperAttribution API](#developerattribution-api)
-3. [Trend Exporters API](#trend-exporters-api)
-4. [Statistical Functions](#statistical-functions)
-5. [MCP Server API](#mcp-server-api)
-6. [History DB Query API](#history-db-query-api)
-7. [Usage Examples](#usage-examples)
+2. [Trend Exporters API](#trend-exporters-api)
+3. [Statistical Functions](#statistical-functions)
+4. [MCP Server API](#mcp-server-api)
+5. [History DB Query API](#history-db-query-api)
+6. [Usage Examples](#usage-examples)
 
 ---
 
@@ -286,219 +285,6 @@ print(validation["trend"])       # "improving"
 print(validation["significant"]) # True
 print(validation["confidence"])  # 0.999
 print(validation["strength"])    # "strong"
-```
-
----
-
-## DeveloperAttribution API
-
-**Module:** `scripts.core.developer_attribution`
-
-**Purpose:** Track remediation efforts per developer using git blame, calculate developer velocity, and aggregate by team.
-
-### Class: `DeveloperAttribution`
-
-Analyzes which developers fixed which security findings using git blame attribution.
-
-#### Constructor
-
-```python
-DeveloperAttribution(repo_path: Path)
-```
-
-**Parameters:**
-
-- `repo_path` (Path): Path to Git repository root (must contain `.git` directory)
-
-**Raises:**
-
-- `RuntimeError`: If `repo_path` is not a valid Git repository
-
-**Example:**
-
-```python
-from pathlib import Path
-from scripts.core.developer_attribution import DeveloperAttribution
-
-# Initialize with repository path
-attrib = DeveloperAttribution(repo_path=Path("/path/to/repo"))
-```
-
-#### Methods
-
-##### `analyze_remediation_by_developer()`
-
-Analyze remediation efforts per developer by comparing baseline and current scans.
-
-```python
-def analyze_remediation_by_developer(
-    self,
-    baseline_findings: List[Dict[str, Any]],
-    current_findings: List[Dict[str, Any]]
-) -> Dict[str, DeveloperContribution]
-```
-
-**Parameters:**
-
-- `baseline_findings` (List[Dict]): Findings from baseline scan (CommonFinding format)
-- `current_findings` (List[Dict]): Findings from current scan (CommonFinding format)
-
-**Returns:** Dictionary mapping developer email → `DeveloperContribution`:
-
-```python
-{
-    "alice@example.com": DeveloperContribution(
-        email="alice@example.com",
-        name="Alice Johnson",
-        fixes=[
-            {
-                "id": "fingerprint-123",
-                "severity": "CRITICAL",
-                "rule_id": "CVE-2024-1234",
-                "file": "src/auth/oauth.py",
-                "line": 145,
-                "message": "SQL Injection vulnerability"
-            },
-            ...
-        ],
-        new_findings=[...],  # Findings introduced by this developer
-        severity_distribution={"CRITICAL": 1, "HIGH": 3, "MEDIUM": 2},
-        net_contribution=-4  # fixes - new_findings (negative = net improvement)
-    ),
-    ...
-}
-```
-
-**Example:**
-
-```python
-from scripts.core.history_db import get_connection, get_findings_for_scan
-from scripts.core.developer_attribution import DeveloperAttribution
-
-# Load baseline and current scans from history database
-conn = get_connection(".jmo/history.db")
-baseline_findings = get_findings_for_scan(conn, scan_id="baseline-123")
-current_findings = get_findings_for_scan(conn, scan_id="current-456")
-
-# Analyze developer contributions
-attrib = DeveloperAttribution(repo_path=Path("."))
-contributions = attrib.analyze_remediation_by_developer(
-    baseline_findings=baseline_findings,
-    current_findings=current_findings
-)
-
-# Show top contributors
-for email, contrib in sorted(contributions.items(), key=lambda x: len(x[1].fixes), reverse=True)[:5]:
-    print(f"{contrib.name}: {len(contrib.fixes)} fixes, net contribution: {contrib.net_contribution}")
-```
-
-##### `aggregate_by_team()`
-
-Aggregate developer contributions by team using team mapping.
-
-```python
-def aggregate_by_team(
-    self,
-    contributions: Dict[str, DeveloperContribution],
-    team_map: Dict[str, List[str]]
-) -> Dict[str, TeamContribution]
-```
-
-**Parameters:**
-
-- `contributions` (Dict): Output from `analyze_remediation_by_developer()`
-- `team_map` (Dict): Mapping of team name → list of developer emails
-
-**Team Map Format:**
-
-```python
-{
-    "Frontend Team": ["alice@example.com", "bob@example.com"],
-    "Backend Team": ["charlie@example.com", "dave@example.com"],
-    "DevOps Team": ["eve@example.com"]
-}
-```
-
-**Returns:** Dictionary mapping team name → `TeamContribution`:
-
-```python
-{
-    "Frontend Team": TeamContribution(
-        name="Frontend Team",
-        members=["alice@example.com", "bob@example.com"],
-        total_fixes=13,
-        total_new_findings=2,
-        severity_distribution={"CRITICAL": 1, "HIGH": 5, "MEDIUM": 5, "LOW": 2},
-        net_contribution=-11,  # Net improvement
-        member_count=2
-    ),
-    ...
-}
-```
-
-**Example:**
-
-```python
-import json
-from pathlib import Path
-
-# Load team mapping from JSON file
-team_map = json.loads(Path("teams.json").read_text())
-
-# Aggregate contributions by team
-team_contributions = attrib.aggregate_by_team(
-    contributions=contributions,
-    team_map=team_map
-)
-
-# Show team leaderboard
-for team_name, team in sorted(team_contributions.items(), key=lambda x: x[1].total_fixes, reverse=True):
-    print(f"{team_name}: {team.total_fixes} fixes ({team.member_count} members)")
-```
-
-##### `get_developer_velocity()`
-
-Calculate developer velocity metrics (fixes per week, average severity).
-
-```python
-def get_developer_velocity(
-    self,
-    contributions: Dict[str, DeveloperContribution],
-    time_window_days: int = 30
-) -> Dict[str, Dict[str, Any]]
-```
-
-**Parameters:**
-
-- `contributions` (Dict): Output from `analyze_remediation_by_developer()`
-- `time_window_days` (int): Time window for velocity calculation (default: 30 days)
-
-**Returns:** Dictionary mapping developer email → velocity metrics:
-
-```python
-{
-    "alice@example.com": {
-        "fixes_per_week": 12.5,
-        "avg_severity_score": 6.8,  # CRITICAL=10, HIGH=7, MEDIUM=4, LOW=2, INFO=1
-        "consistency": 0.85,         # 0-1 scale (1 = very consistent)
-        "trend": "increasing"        # "increasing" | "stable" | "decreasing"
-    },
-    ...
-}
-```
-
-**Example:**
-
-```python
-# Calculate 30-day velocity
-velocity = attrib.get_developer_velocity(
-    contributions=contributions,
-    time_window_days=30
-)
-
-# Show top performers
-for email, metrics in sorted(velocity.items(), key=lambda x: x[1]["fixes_per_week"], reverse=True)[:5]:
-    print(f"{email}: {metrics['fixes_per_week']:.1f} fixes/week (trend: {metrics['trend']})")
 ```
 
 ---
@@ -998,47 +784,7 @@ if __name__ == "__main__":
     track_security_posture()
 ```
 
-### Example 3: Developer Leaderboard
-
-```python
-import json
-from pathlib import Path
-from scripts.core.history_db import get_connection, get_findings_for_scan
-from scripts.core.developer_attribution import DeveloperAttribution
-
-def generate_developer_leaderboard(baseline_scan_id, current_scan_id, team_map_path):
-    """Generate developer leaderboard with team aggregation."""
-    # Load findings from history database
-    conn = get_connection(".jmo/history.db")
-    baseline = get_findings_for_scan(conn, baseline_scan_id)
-    current = get_findings_for_scan(conn, current_scan_id)
-
-    # Analyze developer contributions
-    attrib = DeveloperAttribution(repo_path=Path("."))
-    contributions = attrib.analyze_remediation_by_developer(baseline, current)
-
-    # Aggregate by team
-    team_map = json.loads(Path(team_map_path).read_text())
-    teams = attrib.aggregate_by_team(contributions, team_map)
-
-    # Print leaderboard
-    print("🏆 Developer Leaderboard:")
-    for email, contrib in sorted(contributions.items(), key=lambda x: len(x[1].fixes), reverse=True)[:10]:
-        print(f"  {contrib.name}: {len(contrib.fixes)} fixes (net: {contrib.net_contribution})")
-
-    print("\n🏆 Team Leaderboard:")
-    for team_name, team in sorted(teams.items(), key=lambda x: x[1].total_fixes, reverse=True):
-        print(f"  {team_name}: {team.total_fixes} fixes ({team.member_count} members)")
-
-if __name__ == "__main__":
-    generate_developer_leaderboard(
-        baseline_scan_id="baseline-123",
-        current_scan_id="current-456",
-        team_map_path="teams.json"
-    )
-```
-
-### Example 4: Custom Dashboard Data Pipeline
+### Example 3: Custom Dashboard Data Pipeline
 
 ```python
 from pathlib import Path
@@ -1071,7 +817,7 @@ if __name__ == "__main__":
     refresh_dashboard_data()
 ```
 
-### Example 5: Statistical Validation
+### Example 4: Statistical Validation
 
 ```python
 from scripts.core.trend_analyzer import mann_kendall_test, validate_trend_significance

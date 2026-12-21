@@ -11,8 +11,7 @@ Workflow:
 
 Environment Variables:
     RESEND_API_KEY: Resend API key (same key used by email_service.py)
-    RESEND_AUDIENCE_ID: Resend audience ID for the subscriber list. Find it at
-                        https://resend.com/audiences — copy the audience UUID.
+    RESEND_AUDIENCE_ID: The same explicit Resend segment ID used for signup.
     JMO_FROM_EMAIL: Sender address (default: marketing@jmotools.com)
 
 Usage (CLI):
@@ -59,7 +58,7 @@ except ImportError:
     RESEND_AVAILABLE = False
 
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
-RESEND_AUDIENCE_ID = os.getenv("RESEND_AUDIENCE_ID", "")
+RESEND_AUDIENCE_ID = os.getenv("RESEND_AUDIENCE_ID", "").strip()
 FROM_EMAIL = os.getenv("JMO_FROM_EMAIL", "marketing@jmotools.com")
 FROM_NAME = "JMo Security"
 
@@ -88,7 +87,7 @@ def create_broadcast(
     Args:
         subject: Email subject line.
         html: Full HTML body of the email.
-        audience_id: Resend audience UUID (find at resend.com/audiences).
+        audience_id: The explicit Resend segment ID for this newsletter.
         from_email: Sender email address.
         from_name: Sender display name.
         reply_to: Optional reply-to address.
@@ -100,11 +99,13 @@ def create_broadcast(
         RuntimeError: If Resend SDK unavailable, API key missing, or API error.
     """
     _check_sdk()
+    if not audience_id.strip():
+        raise ValueError("A newsletter segment is required")
 
     resend.api_key = RESEND_API_KEY
 
     params: dict = {
-        "audience_id": audience_id,
+        "segment_id": audience_id.strip(),
         "from": f"{from_name} <{from_email}>",
         "subject": subject,
         "html": html,

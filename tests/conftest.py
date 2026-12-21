@@ -1426,6 +1426,42 @@ _INSTALLER_ARGV_SHAPES: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 
+_PYTHON_INTERPRETER_FLAGS = frozenset("PIEsSBOuqvRbdix")
+
+
+def _python_pip_install_match(rest: list[str]) -> bool:
+    """Return True if Python argv tokens after argv[0] run ``-m pip install``."""
+    idx = 0
+    while idx < len(rest):
+        token = rest[idx]
+        if token == "--check-hash-based-pycs":
+            idx += 2
+            continue
+        if token.startswith("--check-hash-based-pycs="):
+            idx += 1
+            continue
+        if token == "-" or not token.startswith("-") or token.startswith("--"):
+            return False
+        step = 1
+        for i in range(1, len(token)):
+            ch = token[i]
+            if ch in ("W", "X"):
+                step = 1 if i + 1 < len(token) else 2
+                break
+            if ch == "m":
+                if i + 1 < len(token):
+                    module, tail = token[i + 1 :], rest[idx + 1 :]
+                elif idx + 1 < len(rest):
+                    module, tail = rest[idx + 1], rest[idx + 2 :]
+                else:
+                    return False
+                return module == "pip" and "install" in tail
+            if ch == "c" or ch not in _PYTHON_INTERPRETER_FLAGS:
+                return False
+        idx += step
+    return False
+
+
 def installer_argv_match(argv: list[str]) -> str | None:
     """Return a description of the install/download this argv performs, or None.
 
@@ -1438,8 +1474,8 @@ def installer_argv_match(argv: list[str]) -> str | None:
     exe = _basename(argv[0])
     rest = [str(a) for a in argv[1:]]
 
-    # `python -m pip install ...` reaches the same place by another route.
-    if exe.startswith("python") and rest[:2] == ["-m", "pip"] and "install" in rest:
+    # `python [flags...] -m pip install ...` reaches the same place by another route.
+    if exe.startswith("python") and _python_pip_install_match(rest):
         return "python -m pip install"
 
     for name, required in _INSTALLER_ARGV_SHAPES:

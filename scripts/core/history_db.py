@@ -21,10 +21,11 @@ import logging
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -59,6 +60,9 @@ SCHEMA_VERSION = "1.0.0"
 
 # Default database location
 DEFAULT_DB_PATH = Path(".jmo/history.db")
+
+# How to add the cryptography package, printed where encryption or decryption cannot import it
+CRYPTOGRAPHY_INSTALL_HINT = 'uv tool install --python 3.12 "jmo-security[yara]" --with cryptography (or pip install cryptography)'
 
 # SQL statements for schema creation
 CREATE_SCHEMA_VERSION_TABLE = """
@@ -328,6 +332,7 @@ def get_connection(
     else:
         db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(db_path), timeout=30.0)
+        _enforce_database_permissions(db_path)
     conn.row_factory = sqlite3.Row
 
     # Performance optimizations.
@@ -352,6 +357,7 @@ def get_connection(
             conn.execute("PRAGMA journal_mode=WAL;")
         except sqlite3.OperationalError:
             pass
+        _enforce_database_permissions(db_path)
     # The remaining pragmas are all connection-local, so they are safe on a
     # read-only handle and are left in place for both modes.
     conn.execute("PRAGMA synchronous=NORMAL;")
@@ -592,6 +598,7 @@ def init_database(db_path: Path = DEFAULT_DB_PATH) -> None:
     Every statement is `IF NOT EXISTS`, so a database written by an older
     version gains the tables it lacks here, on the next store.
     """
+    db_path = Path(db_path)
     conn = get_connection(db_path)
 
     try:
@@ -637,6 +644,7 @@ def init_database(db_path: Path = DEFAULT_DB_PATH) -> None:
                     (SCHEMA_VERSION, now, now_iso),
                 )
 
+        _enforce_database_permissions(db_path)
         logger.info(f"Database initialized: {db_path} (schema v{SCHEMA_VERSION})")
 
     except sqlite3.Error as e:
@@ -644,6 +652,8 @@ def init_database(db_path: Path = DEFAULT_DB_PATH) -> None:
         raise
     finally:
         conn.close()
+        if db_path.exists():
+            _enforce_database_permissions(db_path)
 
 
 def get_git_context(repo_path: Path) -> dict[str, Any]:
@@ -884,7 +894,7 @@ def encrypt_raw_finding(raw_json: str) -> str:
     except ImportError as e:
         raise ImportError(
             "cryptography library required for encryption. "
-            'Install with: pip install "jmo-security[encryption]"'
+            "Install with: " + CRYPTOGRAPHY_INSTALL_HINT
         ) from e
 
     # Get encryption key from environment variable
@@ -937,7 +947,7 @@ def decrypt_raw_finding(encrypted_str: str) -> str:
     except ImportError as e:
         raise ImportError(
             "cryptography library required for decryption. "
-            'Install with: pip install "jmo-security[encryption]"'
+            "Install with: " + CRYPTOGRAPHY_INSTALL_HINT
         ) from e
 
     # Get encryption key from environment variable
@@ -989,9 +999,40 @@ def _serialize_for_sqlite(value: Any) -> Any:
     return value
 
 
+def _chmod_regular_file(target: Path, mode: int) -> None:
+    """Apply `mode` to `target` when it is a regular file without following symlinks."""
+    if os.chmod in os.supports_follow_symlinks:
+        st = os.lstat(target)
+        if not stat.S_ISREG(st.st_mode):
+            return
+        os.chmod(target, mode, follow_symlinks=False)
+        logger.debug(f"Database permissions set to {oct(mode)}: {target}")
+        return
+
+    o_path = getattr(os, "O_PATH", None)
+    o_nofollow = getattr(os, "O_NOFOLLOW", None)
+    if o_path is not None and o_nofollow is not None and Path("/proc/self/fd").is_dir():
+        ofd = os.open(target, o_path | o_nofollow)
+        try:
+            st = os.fstat(ofd)
+            if not stat.S_ISREG(st.st_mode):
+                return
+            os.chmod(f"/proc/self/fd/{ofd}", mode)
+        finally:
+            os.close(ofd)
+        logger.debug(f"Database permissions set to {oct(mode)}: {target}")
+        return
+
+    st = os.lstat(target)
+    if not stat.S_ISREG(st.st_mode):
+        return
+    os.chmod(target, mode)
+    logger.debug(f"Database permissions set to {oct(mode)}: {target}")
+
+
 def _enforce_database_permissions(db_path: Path) -> None:
     """
-    Enforce restrictive file permissions on database file (Phase 6 Step 6.2).
+    Enforce restrictive file permissions on database and SQLite sidecar files (Phase 6 Step 6.2).
 
     Security requirement: Database contains sensitive security findings and
     MUST NOT be readable by other users on the system.
@@ -1008,22 +1049,28 @@ def _enforce_database_permissions(db_path: Path) -> None:
         This function is idempotent - safe to call multiple times.
         On Windows, this is a no-op (permissions handled by NTFS ACLs).
     """
-    if not db_path.exists():
-        return
-
     # Skip on Windows (permissions work differently with NTFS ACLs)
     if os.name == "nt":
         logger.debug("Skipping permission enforcement on Windows (NTFS ACLs used)")
         return
 
-    # Set restrictive permissions: owner read/write only
-    try:
-        os.chmod(db_path, 0o600)
-        logger.debug(f"Database permissions set to 0o600: {db_path}")
-    except (
-        Exception
-    ) as e:  # Acceptable: chmod may fail on Windows or restricted filesystems
-        logger.warning(f"Failed to set database permissions: {e}")
+    db_path = Path(db_path)
+    targets = (
+        db_path,
+        Path(f"{db_path}-wal"),
+        Path(f"{db_path}-shm"),
+        Path(f"{db_path}-journal"),
+    )
+
+    for target in targets:
+        try:
+            _chmod_regular_file(target, 0o600)
+        except FileNotFoundError:
+            continue
+        except (
+            Exception
+        ) as e:  # Acceptable: chmod may fail on Windows or restricted filesystems
+            logger.warning(f"Failed to set database permissions on {target}: {e}")
 
 
 def _scanned_repo_paths(results_dir: Path) -> list[Path]:
@@ -2547,8 +2594,12 @@ def optimize_database(db_path: Path) -> dict[str, Any]:
         >>> result = optimize_database(Path(".jmo/history.db"))
         >>> print(f"Reclaimed {result['space_reclaimed_mb']:.2f} MB")
     """
-    conn = get_connection(db_path)
+    with closing(get_connection(db_path)) as conn:
+        return _optimize(conn, db_path)
 
+
+def _optimize(conn: sqlite3.Connection, db_path: Path) -> dict[str, Any]:
+    """The work of `optimize_database`, on an open connection."""
     # Get size before
     size_before = db_path.stat().st_size
 

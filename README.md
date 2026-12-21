@@ -135,7 +135,7 @@ jmo scan --repo ./myapp
 jmo scan --image nginx:latest
 
 # IaC files
-jmo scan --terraform-state terraform.tfstate
+jmo scan --terraform-state main.tf
 
 # Live web app
 jmo scan --url https://example.com --tools zap
@@ -201,7 +201,7 @@ jmo report ./results
       ci --repo /scan --fail-on HIGH
 
 - name: Upload SARIF
-  uses: github/codeql-action/upload-sarif@v2
+  uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: results/summaries/findings.sarif
 ```

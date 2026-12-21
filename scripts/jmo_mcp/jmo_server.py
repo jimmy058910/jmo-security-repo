@@ -73,19 +73,23 @@ except ImportError:
         _installed_mcp = None
     if _installed_mcp:
         raise ImportError(
-            f"MCP SDK {_installed_mcp} is installed but JMo needs mcp>=2.0.0 "
+            f"MCP SDK {_installed_mcp} is installed but JMo needs mcp>=2.2.0 "
             "(2.0 renamed FastMCP to MCPServer with no shim). Upgrade with:\n"
-            "  pip install 'mcp[cli]>=2.0.0'\n"
+            "  pip install 'jmo-security[mcp]'\n"
             "or:\n"
-            "  uv add 'mcp[cli]>=2.0.0'\n"
+            "  pip install 'mcp[cli]>=2.2.0'\n"
+            "or:\n"
+            "  uv add 'mcp[cli]>=2.2.0'\n"
             "If a scanner pinned it down, install "
             "that scanner with `jmo tools install`, which isolates it."
         )
     raise ImportError(
         "MCP SDK not installed. Install with:\n"
-        "  pip install 'mcp[cli]>=2.0.0'\n"
+        "  pip install 'jmo-security[mcp]'\n"
         "or:\n"
-        "  uv add 'mcp[cli]>=2.0.0'"
+        "  pip install 'mcp[cli]>=2.2.0'\n"
+        "or:\n"
+        "  uv add 'mcp[cli]>=2.2.0'"
     )
 
 from scripts.core.exceptions import ConfigurationException

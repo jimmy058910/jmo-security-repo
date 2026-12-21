@@ -2,7 +2,7 @@
 """
 CLI commands for trend analysis (jmo trends).
 
-Phase 3: All 8 CLI commands for comprehensive trend analysis
+Phase 3: All 7 CLI commands for comprehensive trend analysis
 Phase 4: Rich terminal visualizations with sparklines and charts
 
 Commands:
@@ -13,12 +13,10 @@ Commands:
 5. compare  - Compare two specific scans
 6. insights - List all automated insights
 7. explain  - Explain how metrics are calculated
-8. developers - Show developer remediation rankings (requires git blame)
 """
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -28,18 +26,11 @@ from scripts.cli.trend_formatters import (
     format_json_report,
     format_terminal_report,
 )
-from scripts.core.developer_attribution import (
-    DeveloperAttribution,
-    format_developer_stats,
-    format_team_stats,
-    load_team_mapping,
-)
 from scripts.core.history_db import (
     DEFAULT_DB_PATH,
     AmbiguousScanIdError,
     compute_diff,
     get_connection,
-    get_findings_for_scan,
     get_scan_by_id,
 )
 from scripts.core.trend_analyzer import (
@@ -850,243 +841,6 @@ def cmd_trends_explain(args) -> int:
 
 
 # ============================================================================
-# Command 8: jmo trends developers
-# ============================================================================
-
-
-def cmd_trends_developers(args) -> int:
-    """
-    Show developer remediation rankings via git blame analysis.
-
-    Analyzes git history to attribute security finding remediation efforts
-    to developers and teams. Provides insights into:
-    - Top remediators by findings resolved
-    - Focus areas (files) per developer
-    - Tool effectiveness per developer
-    - Team performance aggregation
-
-    Usage:
-        jmo trends developers
-        jmo trends developers --last 30
-        jmo trends developers --last 30 --top 10
-        jmo trends developers --branch dev --last 30
-
-    Note: Requires git repository access for attribution.
-    """
-    try:
-        # Get parameters. argparse creates these attributes and sets them to
-        # None when the flag is omitted, so a getattr() default never fires --
-        # which is how `--last` unset used to reach the user as 'last None'.
-        last_n = getattr(args, "last", None)
-        top = getattr(args, "top", None) or 10
-        branch = getattr(args, "branch", None)
-        repo_path = Path(getattr(args, "repo", None) or Path.cwd())
-        team_file = getattr(args, "team_file", None)
-        db_path = getattr(args, "db", None)
-        if db_path:
-            db_path = Path(db_path)
-
-        # Validate git repository
-        if not (repo_path / ".git").exists():
-            sys.stderr.write(f"Error: Not a git repository: {repo_path}\n")
-            sys.stderr.write("Git blame attribution requires a git repository.\n")
-            sys.stderr.write(
-                "Use --repo to specify the repository path, or run from within a repo.\n"
-            )
-            return 1
-
-        safe_write("\n👥 Developer Attribution Analysis\n")
-        sys.stdout.write("=" * 70 + "\n\n")
-
-        # Analyze trends to get resolved findings
-        window = f"last {last_n} scans" if last_n is not None else "the default window"
-        sys.stdout.write(f"Analyzing {window} for resolved findings...\n")
-
-        # Use default db_path if not specified
-        analyzer_kwargs = {"db_path": db_path} if db_path else {}
-        with TrendAnalyzer(**analyzer_kwargs) as analyzer:
-            report = analyzer.analyze_trends(branch=branch, last_n=last_n)
-            # Get connection while we have the db_path from analyzer
-            effective_db_path = analyzer.db_path
-
-        if report["metadata"].get("status") == "no_data":
-            safe_write(f"{report['metadata']['message']}\n")
-            return 0
-
-        scan_count = report["metadata"]["scan_count"]
-        if scan_count < 2:
-            safe_write("⚠️  Need at least 2 scans to detect resolved findings.\n")
-            sys.stdout.write(f"   Found {scan_count} scan(s) in history.\n")
-            sys.stdout.write("   Run more scans to enable developer attribution.\n")
-            return 0
-
-        # Get resolved fingerprints (first scan - last scan)
-        conn = get_connection(effective_db_path, read_only=True)
-        scan_ids = [s["id"] for s in report["scans"]]
-
-        first_scan = get_scan_by_id(conn, scan_ids[0])
-        last_scan = get_scan_by_id(conn, scan_ids[-1])
-
-        if not first_scan or not last_scan:
-            sys.stderr.write("Error: Could not load scan data from database.\n")
-            return 1
-
-        first_findings = get_findings_for_scan(conn, scan_ids[0])
-        last_findings = get_findings_for_scan(conn, scan_ids[-1])
-
-        # get_findings_for_scan returns list[dict], not list[tuple]. Indexing
-        # by position raised KeyError: 1 on every real database -- masked
-        # until now by the KeyError: 'scan_count' three lines above it, so
-        # this command had never run to completion.
-        first_fps = {f["fingerprint"] for f in first_findings}
-        last_fps = {f["fingerprint"] for f in last_findings}
-
-        resolved_fps = first_fps - last_fps
-
-        if not resolved_fps:
-            sys.stdout.write(
-                f"No resolved findings between first and last scan ({scan_count} scans).\n"
-            )
-            sys.stdout.write(
-                "Developer attribution requires findings to be resolved over time.\n"
-            )
-            return 0
-
-        sys.stdout.write(f"Found {len(resolved_fps)} resolved findings.\n")
-        sys.stdout.write("Running git blame attribution...\n\n")
-
-        # Perform attribution
-        attrib = DeveloperAttribution(repo_path)
-
-        # Create a simple history DB adapter for get_finding_by_fingerprint
-        class HistoryDBAdapter:
-            """Adapter to provide get_finding_by_fingerprint interface."""
-
-            def __init__(self, connection):
-                self.conn = connection
-
-            def get_finding_by_fingerprint(self, fp: str) -> dict | None:
-                """Get finding details by fingerprint."""
-                cursor = self.conn.execute(
-                    """
-                    SELECT
-                        f.fingerprint,
-                        f.severity,
-                        f.tool,
-                        f.rule_id,
-                        f.path,
-                        f.start_line,
-                        f.end_line,
-                        f.message,
-                        f.raw_finding
-                    FROM findings f
-                    WHERE f.fingerprint = ?
-                    LIMIT 1
-                    """,
-                    (fp,),
-                )
-                row = cursor.fetchone()
-                if not row:
-                    return None
-
-                # Parse raw_finding JSON if available
-                raw = None
-                if row[8]:  # raw_finding column
-                    try:
-                        raw = json.loads(row[8])
-                    except (json.JSONDecodeError, TypeError, ValueError):
-                        pass
-
-                return {
-                    "fingerprint": row[0],
-                    "severity": row[1],
-                    "tool": row[2],
-                    "rule_id": row[3],
-                    "path": row[4],
-                    "start_line": row[5],
-                    "end_line": row[6],
-                    "message": row[7],
-                    "risk": raw.get("risk", {}) if raw else {},
-                }
-
-        hdb = HistoryDBAdapter(conn)
-        dev_stats = attrib.analyze_remediation_by_developer(resolved_fps, hdb)
-
-        if not dev_stats:
-            sys.stdout.write("No developer attribution data available.\n")
-            sys.stdout.write(
-                "This can happen if:\n"
-                "- Files were deleted or moved\n"
-                "- git blame cannot access the repository\n"
-                "- Findings are in non-tracked files\n"
-            )
-            return 0
-
-        # Display results
-        safe_write(f"📊 Top {min(top, len(dev_stats))} Developers by Remediation:\n")
-        sys.stdout.write("=" * 70 + "\n\n")
-
-        for i, dev in enumerate(dev_stats[:top], 1):
-            output = format_developer_stats(dev, rank=i)
-            sys.stdout.write(output + "\n\n")
-
-        # Team aggregation if team file provided
-        if team_file:
-            sys.stdout.write("\n")
-            sys.stdout.write("=" * 70 + "\n")
-            sys.stdout.write("Team Performance Aggregation\n")
-            sys.stdout.write("=" * 70 + "\n\n")
-
-            try:
-                team_mapping = load_team_mapping(Path(team_file))
-                team_stats = attrib.aggregate_by_team(dev_stats, team_mapping)
-
-                for i, team in enumerate(team_stats[:5], 1):
-                    output = format_team_stats(team, rank=i)
-                    sys.stdout.write(output + "\n\n")
-
-            except FileNotFoundError:
-                sys.stderr.write(f"Warning: Team file not found: {team_file}\n")
-            except Exception as e:
-                sys.stderr.write(f"Warning: Failed to load team mapping: {e}\n")
-
-        # Summary statistics
-        sys.stdout.write("\n")
-        sys.stdout.write("=" * 70 + "\n")
-        safe_write("📈 Summary Statistics\n")
-        sys.stdout.write("=" * 70 + "\n\n")
-
-        total_resolved = sum(d.findings_resolved for d in dev_stats)
-        avg_resolved = total_resolved / len(dev_stats) if dev_stats else 0
-
-        sys.stdout.write(f"Total developers: {len(dev_stats)}\n")
-        sys.stdout.write(f"Total findings resolved: {total_resolved}\n")
-        sys.stdout.write(f"Average per developer: {avg_resolved:.1f}\n")
-
-        # Top contributors summary
-        if len(dev_stats) >= 3:
-            top3_resolved = sum(d.findings_resolved for d in dev_stats[:3])
-            top3_percent = (
-                (top3_resolved / total_resolved * 100) if total_resolved > 0 else 0
-            )
-            sys.stdout.write(
-                f"Top 3 contributors: {top3_resolved} findings ({top3_percent:.1f}%)\n"
-            )
-
-        sys.stdout.write("\n")
-
-        conn.close()
-        return 0
-
-    except Exception as e:
-        sys.stderr.write(f"Error during developer attribution: {e}\n")
-        import traceback
-
-        traceback.print_exc()
-        return 1
-
-
-# ============================================================================
 # Main Command Router
 # ============================================================================
 
@@ -1109,12 +863,10 @@ def cmd_trends(args) -> int:
         return cmd_trends_insights(args)
     elif subcommand == "explain":
         return cmd_trends_explain(args)
-    elif subcommand == "developers":
-        return cmd_trends_developers(args)
     else:
         sys.stderr.write("Error: Unknown trends subcommand\n")
         sys.stderr.write(
-            "Usage: jmo trends {analyze|show|regressions|score|compare|insights|explain|developers}\n"
+            "Usage: jmo trends {analyze|show|regressions|score|compare|insights|explain}\n"
         )
         # Usage error, not a verdict -- see "Exit Codes" in CLI_REFERENCE.md.
         return 2

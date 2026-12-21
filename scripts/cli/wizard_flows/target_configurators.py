@@ -180,8 +180,8 @@ def configure_iac_target(
 
     while True:
         path = _prompt_text(
-            "Path to IaC file (.tfstate, .yaml, .json)",
-            default="./infrastructure.tfstate",
+            "Path to IaC file (.tf, .yaml, .json)",
+            default="./main.tf",
         )
         validated = validate_path(path, must_exist=True)
         if validated:
@@ -193,7 +193,7 @@ def configure_iac_target(
             # Confirm or override
             print("\nIaC file types:")
             types = [
-                ("terraform", "Terraform state file (.tfstate)"),
+                ("terraform", "Terraform file (.tf, .tf.json)"),
                 ("cloudformation", "CloudFormation template (.yaml/.json)"),
                 ("k8s-manifest", "Kubernetes manifest (.yaml)"),
             ]

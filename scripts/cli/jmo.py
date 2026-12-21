@@ -17,7 +17,7 @@ from scripts.cli.ci_orchestrator import SCAN_RAISED, SCAN_WROTE_RESULTS
 from scripts.cli.ci_orchestrator import cmd_ci as _cmd_ci_impl
 from scripts.cli.cpu_utils import auto_detect_threads as _auto_detect_threads_shared
 from scripts.cli.diff_commands import cmd_diff
-from scripts.cli.history_commands import cmd_history
+from scripts.cli.history_commands import cmd_history, parse_time_delta
 from scripts.cli.policy_commands import cmd_policy
 from scripts.cli.report_orchestrator import cmd_report as _cmd_report_impl
 from scripts.cli.report_orchestrator import config_file_refused, settings_refused
@@ -34,13 +34,14 @@ from scripts.cli.scan_orchestrator import (
     summarize_target,
 )
 from scripts.cli.schedule_commands import cmd_schedule
-from scripts.cli.terminal import stream_is_tty
+from scripts.cli.terminal import stream_is_tty, stream_supports_color
 from scripts.cli.trend_commands import cmd_trends
 from scripts.core import wizard_outcome
 from scripts.core.config import load_config, load_config_with_env_overrides
 from scripts.core.exceptions import (
     ConfigurationException,
 )
+from scripts.core.history_db import CRYPTOGRAPHY_INSTALL_HINT
 from scripts.core.scan_timings import OFF_TARGET_REASONS, Reason, State, ToolRun
 from scripts.core.unicode_utils import (
     harden_console_streams,
@@ -197,8 +198,12 @@ def _add_target_args(parser: argparse.ArgumentParser, target_group: Any = None) 
     )
     parser.add_argument("--images-file", help="File with one image per line")
 
-    # IaC/Terraform state scanning
-    parser.add_argument("--terraform-state", help="Terraform state file to scan")
+    # IaC file scanning
+    parser.add_argument(
+        "--terraform-state",
+        help="Terraform file to scan, such as main.tf (Terraform state is refused: "
+        "no tool JMo runs reads it)",
+    )
     parser.add_argument("--cloudformation", help="CloudFormation template to scan")
     parser.add_argument("--k8s-manifest", help="Kubernetes manifest file to scan")
 
@@ -392,10 +397,26 @@ def _add_scan_config_args(parser: argparse.ArgumentParser) -> None:
     )
 
 
+_VALID_LOG_LEVELS = ("DEBUG", "INFO", "WARN", "ERROR")
+
+
+def _log_level(value: str) -> str:
+    """argparse type validating and normalizing a CLI --log-level value."""
+    normalized = value.strip().upper()
+    if normalized == "WARNING":
+        normalized = "WARN"
+    if normalized not in _VALID_LOG_LEVELS:
+        raise argparse.ArgumentTypeError(
+            f"expected one of {', '.join(_VALID_LOG_LEVELS)}, got {value!r}"
+        )
+    return normalized
+
+
 def _add_logging_args(parser: argparse.ArgumentParser) -> None:
     """Add common logging arguments."""
     parser.add_argument(
         "--log-level",
+        type=_log_level,
         default=None,
         help="Log level: DEBUG|INFO|WARN|ERROR (default: from config)",
     )
@@ -758,8 +779,8 @@ Two tiers:
   full       Real tools, real scans, Docker builds
 
 Examples:
-  jmo validate                     # Quick validation (244 checks)
-  jmo validate --tier full         # Full validation (272 checks)
+  jmo validate                     # Quick validation (243 checks)
+  jmo validate --tier full         # Full validation (271 checks)
   jmo validate --category cli      # CLI checks only
   jmo validate -v                  # Verbose per-check details
   jmo validate --json              # Machine-readable output
@@ -894,8 +915,11 @@ Options:
                keep the security tools there (bin/, tools/, yara-rules/,
                osv-db/, zap-home/), and leave every other entry, such as
                your policies/ and adapters/, in place and name it
-  --all        Remove the whole ~/.jmo folder, the tools in it and your
-               policies/ and adapters/ included
+  --all        Remove the whole ~/.jmo folder, including JMo-managed tools,
+               isolated virtual environments under ~/.jmo/tools/, and your
+               policies/ and adapters/. Pip-installed tool packages in your
+               Python environment are left in place for manual removal
+               (pip uninstall <package>).
 
 Both modes remove the jmo-security package where pip shows it.
 
@@ -910,7 +934,14 @@ Examples:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     uninstall_parser.add_argument(
-        "--all", "-a", action="store_true", help="Also uninstall all security tools"
+        "--all",
+        "-a",
+        action="store_true",
+        help=(
+            "Remove the whole ~/.jmo folder (including JMo-managed tools and "
+            "isolated venvs; pip-installed tools in your Python environment "
+            "require manual removal)"
+        ),
     )
     uninstall_parser.add_argument(
         "--dry-run",
@@ -1295,7 +1326,9 @@ See: docs/HISTORY_GUIDE.md for complete documentation.
     _add_logging_args(list_parser)
     list_parser.add_argument("--branch", help="Filter by branch name")
     list_parser.add_argument(
-        "--since", help="Filter by time delta (e.g., 7d, 30d, 90d)"
+        "--since",
+        type=_time_delta,
+        help="Filter by time delta (e.g., 7d, 30d, 90d)",
     )
     list_parser.add_argument(
         "--limit", type=int, default=50, help="Maximum number of results (default: 50)"
@@ -1338,6 +1371,7 @@ See: docs/HISTORY_GUIDE.md for complete documentation.
     prune_parser.add_argument(
         "--older-than",
         required=True,
+        type=_time_delta,
         help="Delete scans older than time delta (e.g., 30d, 90d, 180d)",
     )
     prune_parser.add_argument(
@@ -1359,7 +1393,9 @@ See: docs/HISTORY_GUIDE.md for complete documentation.
         "--scan-id", help="Export specific scan by UUID (optional)"
     )
     export_parser.add_argument(
-        "--since", help="Export scans from time delta (e.g., 30d)"
+        "--since",
+        type=_time_delta,
+        help="Export scans from time delta (e.g., 30d)",
     )
     export_parser.add_argument(
         "--format",
@@ -1459,6 +1495,15 @@ See: docs/HISTORY_GUIDE.md for complete documentation.
     return history_parser
 
 
+def _time_delta(value: str) -> str:
+    """argparse type validating a positive time delta string (e.g., 7d, 24h)."""
+    try:
+        parse_time_delta(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+    return value
+
+
 def _positive_int(value: str) -> int:
     """argparse type for a count that must be at least 1.
 
@@ -1556,8 +1601,8 @@ Usage Examples:
 
         Note:
             --history-db goes on every trend subcommand that reads the database.
-            --branch goes on the five that filter by it (analyze, regressions,
-            score, insights, developers); show and compare take scan IDs.
+            --branch goes on the four that filter by it (analyze, regressions,
+            score, insights); show and compare take scan IDs.
 
         """
         parser.add_argument(
@@ -1751,48 +1796,6 @@ Usage Examples:
         help="Metric to explain (default: all)",
     )
 
-    # DEVELOPERS
-    developers_parser = trends_subparsers.add_parser(
-        "developers", help="Show developer remediation rankings (Phase 5)"
-    )
-    _add_logging_args(developers_parser)
-    developers_parser.add_argument(
-        "--last",
-        type=_positive_int,
-        help="Last N scans to analyze",
-    )
-    developers_parser.add_argument(
-        "--top",
-        type=_positive_int,
-        default=10,
-        help="Show top N developers (default: 10)",
-    )
-    # cmd_trends_developers has always READ these two; no flag defined them, so
-    # `repo` could only ever be Path.cwd() and the `if team_file:` branch was
-    # unreachable from any real invocation (#974).
-    #
-    # Added rather than deleted, for two measured reasons. The team machinery
-    # behind that branch is complete and tested -- aggregate_by_team,
-    # load_team_mapping, format_team_stats and TeamStats, with 24 references in
-    # tests/unit/test_developer_attribution.py -- so deleting the branch would
-    # orphan a working feature whose only defect was having no door. And the
-    # command already tells the user "Use --repo to specify the repository
-    # path" when it is run outside a git repo: advice for a flag that did not
-    # exist, which is the same defect class as #790.
-    developers_parser.add_argument(
-        "--repo",
-        help="Repository path for git blame attribution (default: current directory)",
-    )
-    developers_parser.add_argument(
-        "--team-file",
-        type=_expand_home,
-        help=(
-            "JSON file mapping developer email to team name, to aggregate the "
-            'rankings by team (e.g. {"alice@example.com": "Backend Team"})'
-        ),
-    )
-    add_common_trend_args(developers_parser)
-
     return trends_parser
 
 
@@ -1935,14 +1938,7 @@ Example:
     attest_parser.add_argument(
         "--tools", nargs="+", help="Tools used in scan (e.g., trivy opengrep)"
     )
-    attest_parser.add_argument(
-        "--human-logs",
-        action="store_true",
-        help="Use human-friendly colored logs instead of JSON",
-    )
-    attest_parser.add_argument(
-        "--log-level", choices=["DEBUG", "INFO", "WARN", "ERROR"], help="Set log level"
-    )
+    _add_logging_args(attest_parser)
 
 
 def _add_verify_args(subparsers: argparse._SubParsersAction) -> None:
@@ -2008,14 +2004,7 @@ Example:
         help="Confirm the signature bundle's Rekor transparency log entry "
         "exists (requires a signature check; makes a network request)",
     )
-    verify_parser.add_argument(
-        "--human-logs",
-        action="store_true",
-        help="Use human-friendly colored logs instead of JSON",
-    )
-    verify_parser.add_argument(
-        "--log-level", choices=["DEBUG", "INFO", "WARN", "ERROR"], help="Set log level"
-    )
+    _add_logging_args(verify_parser)
 
 
 def _add_diff_args(subparsers: argparse._SubParsersAction) -> Any:
@@ -2630,10 +2619,7 @@ def _collect_email_opt_in(args) -> None:
                         "\n✅ Thanks! Check your inbox for a welcome message.\n"
                     )
                 elif subscribed:
-                    _safe_print(
-                        "\n✅ You're subscribed. (Welcome email failed — you'll"
-                        " still receive newsletters.)\n"
-                    )
+                    _safe_print("\n✅ Your subscription is confirmed.\n")
                 else:
                     # Audience add failed — saved locally, retry path available.
                     # No `jmo subscribe` command exists, and the
@@ -2648,7 +2634,7 @@ def _collect_email_opt_in(args) -> None:
                     _log(
                         args,
                         "DEBUG",
-                        "Email saved locally but Resend unreachable; pending retry",
+                        "Email saved locally but subscription unconfirmed",
                     )
             else:
                 _safe_print("\n❌ Invalid email address. Skipping...\n")
@@ -3259,7 +3245,10 @@ def cmd_scan(args) -> int:
 
             importlib.import_module("cryptography.fernet")
         except ImportError:
-            missing.append("the cryptography package cannot be imported")
+            missing.append(
+                "the cryptography package cannot be imported; add it with: "
+                + CRYPTOGRAPHY_INSTALL_HINT
+            )
         if missing:
             _log(
                 args,
@@ -4120,7 +4109,10 @@ def _check_mcp_dependencies() -> tuple[bool, str | None]:
         Tuple of (is_ok, error_message). If is_ok is True, error_message is None.
     """
     # Check 1: Is pydantic v2+ installed? (MCP requires TypeAdapter from pydantic v2)
-    import pydantic
+    try:
+        import pydantic
+    except ImportError:
+        return False, "mcp_missing"
 
     if not hasattr(pydantic, "TypeAdapter"):
         return False, "pydantic_v1"
@@ -4155,10 +4147,12 @@ def _prompt_install_dependency(dep_type: str) -> bool:
         sys.stderr.write(
             "   This is a common issue when other packages pin pydantic to v1.\n\n"
         )
-        package = "pydantic>=2.11.0"
+        hint_package = "pydantic>=2.11.0"
+        install_package = "pydantic>=2.11.0"
     else:
         sys.stderr.write("\n⚠️  MCP SDK is not installed.\n\n")
-        package = "mcp[cli]>=1.0.0"
+        hint_package = "jmo-security[mcp]"
+        install_package = "mcp[cli]>=2.2.0"
 
     # Do not read stdin unless a human is on the other end of it.
     #
@@ -4181,20 +4175,22 @@ def _prompt_install_dependency(dep_type: str) -> bool:
     ):
         sys.stderr.write(
             f"  Not installing automatically: stdin is not a terminal.\n"
-            f"  Install it with: pip install '{package}'\n"
+            f"  Install it with: pip install '{hint_package}'\n"
         )
         return False
 
     try:
-        response = input(f"Install {package}? [Y/n]: ").strip().lower()
+        response = input(f"Install {install_package}? [Y/n]: ").strip().lower()
     except (EOFError, KeyboardInterrupt):
         return False
 
     if response in ("", "y", "yes"):
-        sys.stderr.write(f"\nInstalling {package}...\n")
+        sys.stderr.write(f"\nInstalling {install_package}...\n")
         try:
+            from scripts.cli.installers.pip_installer import python_command
+
             result = subprocess.run(
-                [sys.executable, "-m", "pip", "install", package],
+                python_command("-m", "pip", "install", install_package),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -4202,17 +4198,19 @@ def _prompt_install_dependency(dep_type: str) -> bool:
                 timeout=120,
             )
             if result.returncode == 0:
-                sys.stderr.write(f"✓ {package} installed successfully!\n\n")
+                sys.stderr.write(f"✓ {install_package} installed successfully!\n\n")
                 return True
             else:
                 sys.stderr.write(f"✗ Installation failed: {result.stderr[:200]}\n")
-                sys.stderr.write(f"  Try manually: pip install '{package}'\n")
+                sys.stderr.write(f"  Try manually: pip install '{hint_package}'\n")
                 return False
         except subprocess.TimeoutExpired:
             sys.stderr.write("✗ Installation timed out. Try manually.\n")
             return False
     else:
-        sys.stderr.write(f"\nSkipped. To install manually: pip install '{package}'\n")
+        sys.stderr.write(
+            f"\nSkipped. To install manually: pip install '{hint_package}'\n"
+        )
         return False
 
 
@@ -4271,8 +4269,7 @@ def cmd_mcp_server(args):
 
     except ImportError as e:
         sys.stderr.write("ERROR: MCP SDK not installed.\n")
-        sys.stderr.write("Install with: pip install 'mcp[cli]>=1.0.0'\n")
-        sys.stderr.write("Or: uv add 'mcp[cli]>=1.0.0'\n")
+        sys.stderr.write("Install with: pip install 'jmo-security[mcp]'\n")
         sys.stderr.write(f"\nDetails: {e}\n")
         return 1
     except FileNotFoundError as e:
@@ -4609,6 +4606,14 @@ def main():
         wizard_outcome.note(ended=True)
 
 
+_LEVEL_COLORS = {
+    "DEBUG": "\x1b[36m",
+    "INFO": "\x1b[32m",
+    "WARN": "\x1b[33m",
+    "ERROR": "\x1b[31m",
+}
+
+
 def _log(args, level: str, message: str, *, always: bool = False) -> None:
     # `always`: a line no log level hides, such as the one that says a scan is
     # about to download its missing tools.
@@ -4627,13 +4632,9 @@ def _log(args, level: str, message: str, *, always: bool = False) -> None:
     if not always and rank.get(level, 20) < rank.get(effective, 20):
         return
     if getattr(args, "human_logs", False):
-        color = {
-            "DEBUG": "\x1b[36m",
-            "INFO": "\x1b[32m",
-            "WARN": "\x1b[33m",
-            "ERROR": "\x1b[31m",
-        }.get(level, "")
-        reset = "\x1b[0m"
+        use_color = stream_supports_color(sys.stderr)
+        color = _LEVEL_COLORS.get(level, "") if use_color else ""
+        reset = "\x1b[0m" if color else ""
         ts = datetime.now(UTC).strftime("%H:%M:%S")
         # safe_write probes the payload against the stream's real codec, applies
         # the fallback table, then replaces only what the table missed. The
@@ -4660,22 +4661,22 @@ class _ScanLogFormatter(logging.Formatter):
     MISSING from this scan" arrived as a bare line among JSON.
     """
 
-    def __init__(self, human: bool) -> None:
+    def __init__(self, human: bool, color: bool | None = None) -> None:
         super().__init__()
         self.human = human
+        self.color = color
 
     def format(self, record: logging.LogRecord) -> str:
         level = "WARN" if record.levelname == "WARNING" else record.levelname
         message = record.getMessage()
         if self.human:
-            color = {
-                "DEBUG": "\x1b[36m",
-                "INFO": "\x1b[32m",
-                "WARN": "\x1b[33m",
-                "ERROR": "\x1b[31m",
-            }.get(level, "")
+            use_color = (
+                stream_supports_color(sys.stderr) if self.color is None else self.color
+            )
+            color = _LEVEL_COLORS.get(level, "") if use_color else ""
+            reset = "\x1b[0m" if color else ""
             ts = datetime.now(UTC).strftime("%H:%M:%S")
-            return f"{color}{level:5}\x1b[0m {ts} {message}"
+            return f"{color}{level:5}{reset} {ts} {message}"
         line = {
             "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             "level": level,
@@ -4734,7 +4735,12 @@ def configure_scan_logging(args) -> None:
     }.get(level_name, logging.WARNING)
 
     handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(_ScanLogFormatter(bool(getattr(args, "human_logs", False))))
+    handler.setFormatter(
+        _ScanLogFormatter(
+            bool(getattr(args, "human_logs", False)),
+            color=stream_supports_color(sys.stderr),
+        )
+    )
     handler.setLevel(level)
 
     scripts_logger.setLevel(level)

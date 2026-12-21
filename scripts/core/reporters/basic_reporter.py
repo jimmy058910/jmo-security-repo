@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from scripts.core.jmo_version import get_jmo_version
+from scripts.core.reporters.atomic_write import atomic_write_text
 from scripts.core.reporters.compliance_reporter import FRAMEWORK_TAGS_NOTICE
 
 SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
@@ -96,9 +97,7 @@ def write_json(
     # Wrap findings in metadata structure (v1.0.0 format)
     output = {"meta": metadata, "findings": findings}
 
-    p.write_text(
-        json.dumps(output, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-    )
+    atomic_write_text(p, json.dumps(output, indent=2, ensure_ascii=False) + "\n")
 
 
 def _get_severity_emoji(severity: str) -> str:
@@ -621,7 +620,7 @@ def write_markdown(
     body = to_markdown_summary(findings)
     if unanalysed:
         body += _unanalysed_section(unanalysed)
-    p.write_text(body, encoding="utf-8")
+    atomic_write_text(p, body)
 
 
 def _unanalysed_section(unanalysed: list[tuple[str, str, str]]) -> str:

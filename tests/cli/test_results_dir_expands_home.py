@@ -35,7 +35,6 @@ PATH_OPTIONS = {
     "--emit-gha",
     "--attestation",
     "--findings-file",
-    "--team-file",
     "--repo-root",
     "--export-json",
     "--export-html",

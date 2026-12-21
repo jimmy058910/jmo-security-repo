@@ -68,9 +68,8 @@ def test_unset_means_no_audience_not_the_production_one(monkeypatch):
     )
 
 
-def test_the_canonical_id_is_still_recorded(monkeypatch):
-    """Dropping the default must not lose the record of WHICH audience is the
-    right one -- that is the thing a maintainer exports."""
+def test_the_original_id_is_still_recorded(monkeypatch):
+    """Retain compatibility with callers that import the original ID."""
     monkeypatch.delenv("RESEND_AUDIENCE_ID", raising=False)
     es, _ = _reload_both()
     assert es.JMO_UPDATES_AUDIENCE_ID == "fb900b6d-10de-4171-97df-e4e5eebf20fd"

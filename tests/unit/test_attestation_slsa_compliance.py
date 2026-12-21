@@ -20,8 +20,19 @@ Test Coverage: 25 tests for SLSA Level 2 validation
 
 import hashlib
 import json
+from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import urlparse
+
+# The signing certificate as the sigstore uv.lock pins writes it in a bundle.
+FIXTURE_CERTIFICATE = json.loads(
+    (
+        Path(__file__).parents[1]
+        / "attestation"
+        / "fixtures"
+        / "bundle-v03.sigstore.json"
+    ).read_bytes()
+)["verificationMaterial"]["certificate"]
 
 # ============================================================================
 # Test Class 1: Provenance Existence (5 tests)
@@ -312,7 +323,10 @@ class TestNonFalsifiableProvenance:
         bundle_path = tmp_path / "findings.json.att.json.sigstore.json"
         bundle_data = {
             "messageSignature": {"signature": "sig123"},
-            "verificationMaterial": {"certificate": "cert123", "tlogEntries": []},
+            "verificationMaterial": {
+                "certificate": FIXTURE_CERTIFICATE,
+                "tlogEntries": [],
+            },
         }
         bundle_path.write_text(json.dumps(bundle_data))
 
@@ -343,7 +357,7 @@ class TestNonFalsifiableProvenance:
         bundle_data = {
             "messageSignature": {"signature": "sig123"},
             "verificationMaterial": {
-                "certificate": "base64-certificate-data",
+                "certificate": FIXTURE_CERTIFICATE,
                 "tlogEntries": [],
             },
         }
@@ -374,7 +388,7 @@ class TestNonFalsifiableProvenance:
         bundle_data = {
             "messageSignature": {"signature": "sig123"},
             "verificationMaterial": {
-                "certificate": "cert123",
+                "certificate": FIXTURE_CERTIFICATE,
                 "tlogEntries": [{"logIndex": "12345", "logID": "rekor-id"}],
             },
         }
@@ -717,7 +731,7 @@ class TestSLSAComplianceChecker:
         bundle_data = {
             "messageSignature": {"signature": "sig123"},
             "verificationMaterial": {
-                "certificate": "cert123",
+                "certificate": FIXTURE_CERTIFICATE,
                 "tlogEntries": [{"logIndex": "12345"}],
             },
         }
