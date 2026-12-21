@@ -1,7 +1,7 @@
 schema_version: '1.0'
 python_tools:
   checkov:
-    version: 3.4.11
+    version: 3.4.15
     pypi_package: checkov
     description: IaC security scanner
     update_check: pip index versions checkov
@@ -14,7 +14,7 @@ python_tools:
     critical: false
 binary_tools:
   trufflehog:
-    version: 3.100.1
+    version: 3.100.2
     github_repo: trufflesecurity/trufflehog
     description: Secrets scanner (working tree and git history)
     release_pattern: trufflehog_{version}_linux_{arch}.tar.gz
@@ -36,7 +36,7 @@ binary_tools:
     critical: true
     brew_package: gitleaks
   syft:
-    version: 1.57.2
+    version: 1.58.0
     github_repo: anchore/syft
     description: SBOM generator
     release_pattern: syft_{version}_linux_{arch}.tar.gz
@@ -59,7 +59,7 @@ binary_tools:
     apt_package: null
     notes: 'CRITICAL: Outdated versions miss CVEs (see ROADMAP.md #14)'
   hadolint:
-    version: 2.15.1
+    version: 2.17.0
     github_repo: hadolint/hadolint
     description: Dockerfile linter
     release_pattern: hadolint-Linux-{arch}
@@ -70,7 +70,7 @@ binary_tools:
     critical: false
     brew_package: hadolint
   shfmt:
-    version: 3.14.1
+    version: 3.15.0
     github_repo: mvdan/sh
     description: Shell formatter
     release_pattern: shfmt_v{version}_linux_{arch}
@@ -101,7 +101,7 @@ binary_tools:
     critical: false
     notes: 'no Windows arm64 build upstream: jmo tools install fetches the x86_64 one there'
   osv-scanner:
-    version: 2.7.1
+    version: 2.8.0
     github_repo: google/osv-scanner
     description: Dependency vulnerability scanner (lockfiles, offline OSV databases)
     # Raw binaries named by OS and arch, no version in the name; checksums in
@@ -114,7 +114,7 @@ binary_tools:
     critical: false
     notes: v2.0.0 - reads lockfiles against offline databases; a scan never downloads
   opengrep:
-    version: 2.1.0
+    version: 2.2.0
     github_repo: opengrep/opengrep
     description: Multi-language SAST scanner (runs JMo's offline rule bundle)
     # No version in the asset name. Linux and macOS get a bare binary (the
@@ -129,7 +129,7 @@ binary_tools:
     notes: 'no Windows arm64 build upstream: jmo tools install fetches the x86 one there'
 special_tools:
   zap:
-    version: 2.17.0
+    version: 2.17.1
     github_repo: zaproxy/zaproxy
     description: OWASP ZAP - Dynamic Application Security Testing
     release_pattern: ZAP_{version}_Linux.tar.gz
@@ -137,7 +137,7 @@ special_tools:
     critical: true
     installation: tar.gz with Java dependency
   opa:
-    version: 1.23.0
+    version: 1.23.3
     github_repo: open-policy-agent/opa
     description: Open Policy Agent (policy-as-code engine)
     release_pattern: opa_linux_{arch}_static
@@ -188,6 +188,78 @@ update_policies:
   automated_check_schedule: Weekly (Sunday 00:00 UTC)
   manual_review_schedule: First Monday of each month
 version_history:
+- date: '2026-12-20'
+  action: Updated opa
+  tools_updated:
+  - tool: opa
+    old_version: 1.23.0
+    new_version: 1.23.3
+  updated_by: update_versions.py
+  notes: Manual update via --tool flag
+- date: '2026-12-20'
+  action: Updated zap
+  tools_updated:
+  - tool: zap
+    old_version: 2.17.0
+    new_version: 2.17.1
+  updated_by: update_versions.py
+  notes: Manual update via --tool flag
+- date: '2026-12-20'
+  action: Updated opengrep
+  tools_updated:
+  - tool: opengrep
+    old_version: 2.1.0
+    new_version: 2.2.0
+  updated_by: update_versions.py
+  notes: Manual update via --tool flag
+- date: '2026-12-20'
+  action: Updated osv-scanner
+  tools_updated:
+  - tool: osv-scanner
+    old_version: 2.7.1
+    new_version: 2.8.0
+  updated_by: update_versions.py
+  notes: Manual update via --tool flag
+- date: '2026-12-20'
+  action: Updated shfmt
+  tools_updated:
+  - tool: shfmt
+    old_version: 3.14.1
+    new_version: 3.15.0
+  updated_by: update_versions.py
+  notes: Manual update via --tool flag
+- date: '2026-12-20'
+  action: Updated hadolint
+  tools_updated:
+  - tool: hadolint
+    old_version: 2.15.1
+    new_version: 2.17.0
+  updated_by: update_versions.py
+  notes: Manual update via --tool flag
+- date: '2026-12-20'
+  action: Updated syft
+  tools_updated:
+  - tool: syft
+    old_version: 1.57.2
+    new_version: 1.58.0
+  updated_by: update_versions.py
+  notes: Manual update via --tool flag
+- date: '2026-12-20'
+  action: Updated trufflehog
+  tools_updated:
+  - tool: trufflehog
+    old_version: 3.100.1
+    new_version: 3.100.2
+  updated_by: update_versions.py
+  notes: Manual update via --tool flag
+- date: '2026-12-20'
+  action: Updated checkov
+  tools_updated:
+  - tool: checkov
+    old_version: 3.4.11
+    new_version: 3.4.15
+  updated_by: update_versions.py
+  notes: Manual update via --tool flag
 - date: '2026-11-29'
   action: Updated opa
   tools_updated:
