@@ -713,6 +713,13 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The pull request diff example no longer runs text from a branch name.**
+  `docs/examples/github-actions-diff.yml` wrote the names of the pull request's two
+  branches straight into its shell scripts. Whoever opens a pull request chooses its
+  branch name, and a name holding `;` or `$(...)` could run a command in the job. The
+  example now passes both names through `env:` and quotes them. **If you copied this
+  example, make the same change in your copy:** a file you already have does not change
+  (#1958).
 - **Offline KEV cache fallback, atomic cache writes, and lazy priority client
   initialization.** `KEVClient` now falls back to an existing expired
   `kev_catalog.json` cache with an age warning when CISA KEV downloads fail,

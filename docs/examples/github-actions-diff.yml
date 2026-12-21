@@ -42,16 +42,20 @@ jobs:
           pip install jmo-security
 
       - name: Scan baseline (main branch)
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           echo "📊 Scanning baseline (main branch)..."
-          git checkout ${{ github.base_ref }}
+          git checkout "$BASE_REF"
           jmo scan --repo . --tools trufflehog opengrep trivy --results-dir baseline-results/
           echo "✅ Baseline scan complete"
 
       - name: Scan current (PR branch)
+        env:
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           echo "📊 Scanning current (PR branch)..."
-          git checkout ${{ github.head_ref }}
+          git checkout "$HEAD_REF"
           jmo scan --repo . --tools trufflehog opengrep trivy --results-dir current-results/
           echo "✅ Current scan complete"
 
