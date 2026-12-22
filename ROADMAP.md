@@ -46,8 +46,11 @@ what shipped in which release. This file covers only what has *not* shipped yet.
 |---------|----------|--------------|
 | Plugin system for custom adapters | High | [#34](https://github.com/jimmy058910/jmo-security-repo/issues/34) |
 | Homebrew + Winget packaging | High | TBD |
+| Confirmed fixes in `jmo diff`: a finding counts as fixed only if its scanner ran again | High | TBD, after v2.0.0 |
 | IDE integration (LSP) | Medium | [#52](https://github.com/jimmy058910/jmo-security-repo/issues/52) |
 | Docker image optimization | Medium | [#48](https://github.com/jimmy058910/jmo-security-repo/issues/48) |
+| SSVC decision (Track, Track\*, Attend or Act) for findings with a CVE | Medium | TBD, after v2.0.0 |
+| AI code review results (SARIF) as an input, deduplicated against scanner findings | Medium | TBD, after v2.0.0 |
 | Remediation adapter framework | Low | [#53](https://github.com/jimmy058910/jmo-security-repo/issues/53) |
 | Web UI for results viewing | Low | [#38](https://github.com/jimmy058910/jmo-security-repo/issues/38) |
 
@@ -63,6 +66,7 @@ design pass before they are schedulable.
 | GitHub App integration | [#37](https://github.com/jimmy058910/jmo-security-repo/issues/37) |
 | Contextual security education | [#54](https://github.com/jimmy058910/jmo-security-repo/issues/54) |
 | Secret management integration | [#55](https://github.com/jimmy058910/jmo-security-repo/issues/55) |
+| Cryptography inventory (libraries, algorithms, certificates) for post-quantum migration | After v2.0.0 |
 | `jmo fix` CLI (AI remediation) | Deferred from v1.0.0 |
 | SLSA Level 3 compliance | Hardware attestation, FedRAMP path |
 | Fly.io dashboard deployment | Cloud-hosted results viewing |
