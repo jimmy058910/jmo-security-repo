@@ -44,15 +44,11 @@ what shipped in which release. This file covers only what has *not* shipped yet.
 
 | Feature | Priority | GitHub Issue |
 |---------|----------|--------------|
-| Plugin system for custom adapters | High | [#34](https://github.com/jimmy058910/jmo-security-repo/issues/34) |
 | Homebrew + Winget packaging | High | TBD |
 | Confirmed fixes in `jmo diff`: a finding counts as fixed only if its scanner ran again | High | TBD, after v2.0.0; builds on [#1979](https://github.com/jimmy058910/jmo-security-repo/issues/1979) |
-| IDE integration (LSP) | Medium | [#52](https://github.com/jimmy058910/jmo-security-repo/issues/52) |
-| Docker image optimization | Medium | [#48](https://github.com/jimmy058910/jmo-security-repo/issues/48) |
 | SSVC decision (Track, Track\*, Attend or Act) for findings with a CVE | Medium | [#1980](https://github.com/jimmy058910/jmo-security-repo/issues/1980), after v2.0.0 |
 | AI code review results (SARIF) as an input, deduplicated against scanner findings | Medium | [#1248](https://github.com/jimmy058910/jmo-security-repo/issues/1248), after v2.0.0 |
 | Remediation adapter framework | Low | [#53](https://github.com/jimmy058910/jmo-security-repo/issues/53) |
-| Web UI for results viewing | Low | [#38](https://github.com/jimmy058910/jmo-security-repo/issues/38) |
 
 ---
 
@@ -63,9 +59,7 @@ design pass before they are schedulable.
 
 | Feature | GitHub Issue |
 |---------|--------------|
-| GitHub App integration | [#37](https://github.com/jimmy058910/jmo-security-repo/issues/37) |
 | Contextual security education | [#54](https://github.com/jimmy058910/jmo-security-repo/issues/54) |
-| Secret management integration | [#55](https://github.com/jimmy058910/jmo-security-repo/issues/55) |
 | Cryptography inventory (libraries, algorithms, certificates) for post-quantum migration | After v2.0.0 |
 | `jmo fix` CLI (AI remediation) | Deferred from v1.0.0 |
 | SLSA Level 3 compliance | Hardware attestation, FedRAMP path |
