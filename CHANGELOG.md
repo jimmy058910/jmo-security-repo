@@ -713,6 +713,26 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The four example policies in `docs/examples/custom-policy-examples.md` now do what
+  the guide says. If you copied one, copy it again:** a file you already have does not
+  change, and the corrected ones say `"version": "1.1.0"`. **The container gate allowed
+  every image**, because it read the EPSS score from a field that JMo does not write.
+  The cloud blocker did not compile, and its steps never installed it. It now also
+  judges JMo's own OpenGrep rules for Terraform, Kubernetes, Dockerfiles, AWS JSON files
+  and AWS CDK code. The SQL injection blocker passed every MEDIUM finding, and one that
+  only its message called SQL injection, and it blocked cross-site scripting and command
+  injection. It now goes by CWE-89 and CWE-564 and by the words of the finding's rule
+  id, in five forms that the guide lists. It reads each entry of `risk.cwe` that is a
+  text or a whole number, and there it reads every CWE-89 and CWE-564 that JMo's
+  compliance mapper reads. In a list or a mapping it reads every text. The mapper reads
+  the whole entry as Python writes it out, where an escape sequence can spell a CWE that
+  no text holds, and the policy misses a CWE-564 of that kind. A digit of another script
+  after the number does not hide it: `CWE-89９` is blocked, where the mapper reads
+  another number. For a finding with no CWE it goes by the words "SQL injection" or the
+  number of the CWE in the message, so a package that is only named `sqlinjection`
+  passes. The CWE Top 25 example failed a scan while it listed no violation and said
+  "PASSED", and the SQL injection blocker did the same for a finding with no source line
+  (#1825).
 - **`jmo schedule install` and `jmo schedule uninstall` keep your other cron jobs.**
   Both read the whole crontab and write it back, and three faults there could lose or
   change jobs that were not theirs (points 1 to 3 of #1868). Every line outside the

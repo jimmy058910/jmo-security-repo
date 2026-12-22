@@ -33,24 +33,38 @@ everywhere is ``tests/unit/test_policy_field_contract.py``.
 from __future__ import annotations
 
 import argparse
+import functools
 import itertools
 import json
 import os
+import random
+import re
+import shlex
+import shutil
+import subprocess
 import sys
 import tempfile
+import unicodedata
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from scripts.cli import jmo
 from scripts.cli.policy_commands import cmd_policy_test
 from scripts.core.adapters.nuclei_adapter import NucleiAdapter
 from scripts.core.adapters.opengrep_adapter import OpengrepAdapter
 from scripts.core.adapters.trufflehog_adapter import TruffleHogAdapter
-from scripts.core.compliance_mapper import enrich_findings_with_compliance
-from scripts.core.policy_engine import PolicyEngine
+from scripts.core.common_finding import map_tool_severity
+from scripts.core.compliance_mapper import (
+    enrich_findings_with_compliance,
+    normalise_cwe_ids,
+)
+from scripts.core.epss_integration import EPSSClient, EPSSScore
+from scripts.core.kev_integration import KEVClient
+from scripts.core.policy_engine import PolicyEngine, _opa_env
 from scripts.core.reporters.policy_reporter import (
     evaluate_policies,
     write_policy_report,
@@ -353,6 +367,7 @@ def test_metadata_matches_opa_reading_of_the_policys_own_package():
                 "json",
                 f"data.{package}.metadata",
             ],
+            env=_opa_env(),
             capture_output=True,
             encoding="utf-8",
             errors="replace",
@@ -1161,3 +1176,1451 @@ def test_no_opa_variable_changes_what_is_valid(
 
     # Why it is invalid, too: OPA_CHECK_SCHEMA gave exit 1 for its own reason.
     assert ("rego_parse_error" in capsys.readouterr().out) is (code == 1)
+
+
+# --- The example policies in docs/examples/custom-policy-examples.md ---------
+#
+# Users copy these four, and nothing ran them: one did not compile, and the
+# container gate allowed every image (#1825). The policies here are the guide's
+# own text, and the findings are raw scanner output through `jmo report`, so a
+# field that JMo writes elsewhere, or in another shape, fails a test. They are in
+# this file because CI's policy-gate job runs it, after a step that fails the job
+# when there is no OPA for these to run.
+
+ROOT = Path(__file__).resolve().parents[2]
+GUIDE = ROOT / "docs" / "examples" / "custom-policy-examples.md"
+
+SQL = "sql-injection-blocker"
+CONTAINER = "container-vulnerability-gate"
+CWE_25 = "cwe-top-25"
+CLOUD = "cloud-misconfiguration-blocker"
+EXAMPLES = (SQL, CONTAINER, CWE_25, CLOUD)
+
+# Rules of JMo's own OpenGrep bundle. The Apex ones are about SOQL, and their
+# message says that other languages know the flaw as SQL injection.
+_NCINO = "apex.lang.security.ncino.injection"
+SOQL_PARAM = f"{_NCINO}.ApexSOQLInjectionUnescapedParam.soql-injection-unescaped-param"
+SOQL_URL = (
+    f"{_NCINO}.ApexSOQLInjectionFromUnescapedURLParam"
+    ".soql-injection-unescaped-url-param"
+)
+IAM_ADMIN = "terraform.aws.security.aws-iam-admin-policy.aws-iam-admin-policy"
+# All that JMo has for AWS CDK code. The first two report HIGH, the others MEDIUM.
+_CDK = "typescript.aws-cdk.security"
+CDK_HIGH = (
+    f"{_CDK}.audit.awscdk-bucket-encryption.awscdk-bucket-encryption",
+    f"{_CDK}.audit.awscdk-bucket-enforcessl.aws-cdk-bucket-enforcessl",
+)
+CDK_MEDIUM = (
+    f"{_CDK}.audit.awscdk-sqs-unencryptedqueue.awscdk-sqs-unencryptedqueue",
+    f"{_CDK}.awscdk-bucket-grantpublicaccessmethod.awscdk-bucket-grantpublicaccessmethod",
+    f"{_CDK}.awscdk-codebuild-project-public.awscdk-codebuild-project-public",
+)
+# Command injection, HIGH: in a Lambda handler, and in a script of an Argo workflow.
+LAMBDA = "python.aws-lambda.security.dangerous-system-call.dangerous-system-call"
+_ARGO = "argo-workflow-parameter-command-injection"
+ARGO = f"yaml.argo.security.{_ARGO}.{_ARGO}"
+# SQL injection under another CWE (915, 704 and 915), so only their id tells.
+_TAINTED = "security.injection.tainted-sql-string.tainted-sql-string"
+DJANGO_SQL = f"python.django.{_TAINTED}"
+FLASK_SQL = f"python.flask.{_TAINTED}"
+_SQLI = "javascript.lang.security.audit.sqli"
+POSTGRES_SQL = f"{_SQLI}.node-postgres-sqli.node-postgres-sqli"
+OTHER_CWE = {DJANGO_SQL, FLASK_SQL, POSTGRES_SQL}
+
+
+def _guide_blocks() -> dict[str, tuple[str, str]]:
+    """Each example's policy and its usage block, by the policy's name."""
+    blocks = {}
+    text = GUIDE.read_text(encoding="utf-8")
+    for section in re.split(r"(?m)^## (?=\d+\. )", text)[1:]:
+        policy = re.search(
+            r"(?ms)^### Policy \(`([\w-]+)\.rego`\)\n+```rego\n(.*?)^```$", section
+        )
+        usage = re.search(r"(?ms)^### Usage\n+```bash\n(.*?)^```$", section)
+        assert policy and usage, f"no policy or no usage block in: {section[:60]}"
+        blocks[policy[1]] = (policy[2], usage[1])
+    return blocks
+
+
+@functools.lru_cache
+def _bundle() -> dict[str, dict[str, Any]]:
+    """Every rule of JMo's OpenGrep bundle, by id."""
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)  # 9 times as fast
+    return {
+        rule["id"]: rule
+        for path in sorted((ROOT / "scripts" / "jmo_rules").glob("*.yaml"))
+        for rule in yaml.load(path.read_bytes(), loader)["rules"]
+    }
+
+
+def _cwes(rule: dict[str, Any]) -> list[str]:
+    cwe = rule["metadata"].get("cwe") or []
+    return [cwe] if isinstance(cwe, str) else cwe
+
+
+def _sast(
+    rule: str,
+    severity: str,
+    message: str,
+    *cwe: Any,
+    path: str = "app.py",
+    line: int = 7,
+) -> dict[str, Any]:
+    """An opengrep result. ERROR becomes HIGH, WARNING MEDIUM and INFO LOW."""
+    return {
+        "check_id": rule,
+        "path": path,
+        "start": {"line": line},
+        "end": {"line": line},
+        "extra": {
+            "message": message,
+            "severity": severity,
+            "metadata": {"cwe": list(cwe)} if cwe else {},
+        },
+    }
+
+
+def _bundled(rule_id: str, path: str) -> dict[str, Any]:
+    """The opengrep result of a rule of the bundle, with its own metadata."""
+    rule = _bundle()[rule_id]
+    message = rule["message"]
+    return _sast(rule_id, rule["severity"], message, *_cwes(rule), path=path)
+
+
+def _opengrep(*results: dict[str, Any]) -> dict[str, Any]:
+    return {"errors": [], "results": list(results)}
+
+
+def _cve(number: int, severity: str) -> dict[str, Any]:
+    return {
+        "VulnerabilityID": f"CVE-2099-{number:04d}",
+        "PkgName": f"package-{number}",
+        "InstalledVersion": "1.0",
+        "Severity": severity,
+        "Title": f"package-{number}: remote code execution",
+    }
+
+
+def _secret(rule: str) -> dict[str, Any]:
+    lines = {"StartLine": 7, "EndLine": 7}
+    return {"RuleID": rule, "Title": "Token", "Severity": "CRITICAL", **lines}
+
+
+def _trivy(target: str, kind: str, *items: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "Trivy": {"Version": "0.74.0"},
+        "ArtifactName": target,
+        "Results": [{"Target": target, kind: list(items)}],
+    }
+
+
+def _checkov(framework: str, rule: str, path: str) -> dict[str, Any]:
+    failed = {
+        "check_id": rule,
+        "check_name": f"Ensure that {rule} holds",
+        "file_path": path,
+        "file_line_range": [7, 7],
+        "severity": "HIGH",
+    }
+    return {"check_type": framework, "results": {"failed_checks": [failed]}}
+
+
+def _osv(rule: str, package: str) -> dict[str, Any]:
+    """An osv-scanner result (SARIF), HIGH by its rule's score. JMo reads the
+    package out of the message, which is worded as osv-scanner words it."""
+    path = {"artifactLocation": {"uri": "requirements.txt"}}
+    result = {
+        "ruleId": rule,
+        "message": {"text": f"Package '{package}' is vulnerable to '{rule}'."},
+        "locations": [{"physicalLocation": path}],
+    }
+    rules = [{"id": rule, "properties": {"security-severity": "7.5"}}]
+    driver = {"name": "osv-scanner", "version": "2.0.0", "rules": rules}
+    return {
+        "version": "2.1.0",
+        "runs": [{"tool": {"driver": driver}, "results": [result]}],
+    }
+
+
+def _raw_results() -> dict[str, Any]:
+    """Scanner output, by its place in a results folder."""
+    images = _trivy(
+        "app.jar",
+        "Vulnerabilities",
+        _cve(1, "CRITICAL"),
+        _cve(2, "HIGH"),
+        _cve(3, "HIGH"),
+        _cve(4, "HIGH"),
+        _cve(5, "MEDIUM"),
+    )
+    pod = {
+        "Namespace": "default",
+        "Kind": "Pod",
+        "Name": "web",
+        "Metadata": [{"RepoTags": ["web:1"]}],
+        "Results": [{"Target": "app.jar", "Vulnerabilities": [_cve(7, "HIGH")]}],
+    }
+    return {
+        "individual-repos/app/opengrep.json": _opengrep(
+            _sast(
+                "r.query",
+                "ERROR",
+                "User input reaches a query",
+                "CWE-89: Improper Neutralization of Special Elements in an SQL Command",
+            ),
+            _sast("r.query-underscore", "ERROR", "Query built from input", "CWE_89"),
+            _sast("r.query-medium", "WARNING", "Formatted query", "CWE-89"),
+            _sast("r.hibernate", "ERROR", "User input reaches HQL", "CWE-564"),
+            # A no-break space, which JMo's mapping reads as a space.
+            _sast("r.hibernate-space", "ERROR", "HQL", "CWE\u00a0564: Hibernate"),
+            _sast("r.hibernate-number", "ERROR", "User input reaches HQL", 564),
+            # A digit that OPA knows, and Python only from 3.14 on.
+            _sast("r.hibernate-digit", "ERROR", "HQL", "CWE-564\U00010d40"),
+            _sast("r.soql", "ERROR", "Related flaw: SQL injection", "CWE\u00a0943"),
+            # `- CWE-564: SQL Injection, Hibernate` without quotes is a mapping.
+            _sast("r.map", "ERROR", "HQL", {"CWE-564": "SQL Injection, Hibernate"}),
+            _sast("r.map-id", "ERROR", "HQL", {"id": "CWE-564"}),
+            _sast("r.list", "ERROR", "HQL", ["CWE-564"]),
+            _sast("r.soql-id", "ERROR", "Unlike SQL injection", {"id": "CWE-943"}),
+            _sast("r.named", "ERROR", "SQL injection (CWE-89)"),
+            _sast("r.phrase", "ERROR", "Possible SQL injection in a search form"),
+            _sast("r.short", "ERROR", "Possible SQLi in a search form"),
+            _sast("r.line-break", "ERROR", "Possible SQL\ninjection in a form"),
+            _sast("r.number", "ERROR", "Unsafe query, see CWE-89"),
+            _sast("r.number-hibernate", "ERROR", "Unsafe query (CWE-564)"),
+            _sast("r.sql-injection", "ERROR", "Unsafe query"),
+            _sast("r.comment-sqli", "ERROR", "Input in a comment", "CWE-79"),
+            _sast("app.sql.injection", "ERROR", "Unsafe query", "CWE-915"),
+            # A fraction is no decimal digit, so it ends a word.
+            _sast("app.sqli½", "ERROR", "Unsafe query", "CWE-915"),
+            _sast("app.sql⅓injection", "ERROR", "Unsafe query", "CWE-915"),
+            _sast("app.sql-injection½", "ERROR", "Unsafe query", "CWE-915"),
+            _sast("r.passing", "ERROR", "Unlike SQL injection (CWE-89)", "CWE-79"),
+            _sast("r.nosql", "ERROR", "NoSQL injection in a filter"),
+            # U+0345 is no letter, but case folding once made it one in the policy.
+            _sast("r.sign-1", "ERROR", "SQL injection\u0345nosql"),
+            _sast("r.sign-2", "ERROR", "nosql\u0345sql injection"),
+            _sast("r.sign-3", "ERROR", "no\u0345sql injection"),
+            _sast("r.sign-4", "ERROR", "\u0345no-sql injection"),
+            _sast("r.nul", "ERROR", "NoS\u0000QL injection in MongoDB"),
+            _sast("r.sqlite", "ERROR", "SQLite database is not encrypted"),
+            _sast("r.xss", "ERROR", "User input in innerHTML", "CWE-79: XSS"),
+            _sast("r.xss-medium", "WARNING", "Unescaped template", "CWE-79: XSS"),
+            _sast("r.command", "ERROR", "User input in a command", "CWE-78"),
+            _bundled(SOQL_PARAM, "query.cls"),
+            _bundled(SOQL_URL, "query.cls"),
+            _bundled(DJANGO_SQL, "views.py"),
+            _bundled(FLASK_SQL, "views.py"),
+            _bundled(POSTGRES_SQL, "db.js"),
+            _bundled(IAM_ADMIN, "iam.tf"),
+            *(_bundled(rule, f"{rule}.ts") for rule in CDK_HIGH + CDK_MEDIUM),
+            _bundled(LAMBDA, "handler.py"),
+            _bundled(ARGO, "workflow.yaml"),
+        ),
+        "individual-repos/lib/trivy.json": _trivy(
+            "package-lock.json", "Vulnerabilities", _cve(6, "CRITICAL")
+        ),
+        # Two tools at one place, seven times. The report merges each pair, and
+        # the finding's own tool, rule id and message are the first tool's.
+        "individual-repos/merged-1/hadolint.json": [
+            {
+                "code": "DL4000",
+                "level": "error",
+                "line": 7,
+                "file": "Dockerfile",
+                "message": "MAINTAINER is deprecated",
+            }
+        ],
+        "individual-repos/merged-1/trivy.json": _trivy(
+            "Dockerfile",
+            "Misconfigurations",
+            {
+                "ID": "DS-0022",
+                "Title": "Deprecated MAINTAINER used",
+                "Severity": "HIGH",
+                "CauseMetadata": {"StartLine": 7, "EndLine": 7},
+            },
+        ),
+        "individual-repos/merged-2/trivy.json": _trivy(
+            "disk.tf", "Secrets", _secret("token-beside-checkov")
+        ),
+        "individual-repos/merged-2/checkov.json": _checkov(
+            "terraform", "CKV_AWS_3", "disk.tf"
+        ),
+        "individual-repos/merged-3/trivy.json": _trivy(
+            "iam.tf", "Secrets", _secret("token-beside-opengrep")
+        ),
+        "individual-repos/merged-3/opengrep.json": _opengrep(
+            _bundled(IAM_ADMIN, "iam.tf")
+        ),
+        "individual-repos/merged-4/trivy.json": _trivy(
+            "views.py", "Secrets", _secret("token-beside-sql")
+        ),
+        "individual-repos/merged-4/opengrep.json": _opengrep(
+            _bundled(DJANGO_SQL, "views.py")
+        ),
+        # A vulnerability with no CWE, whose kind only trivy's title gives.
+        "individual-repos/merged-5/osv-scanner.json": _osv(
+            "CVE-2099-0009", "package-9@1.0"
+        ),
+        "individual-repos/merged-5/trivy.json": _trivy(
+            "requirements.txt",
+            "Vulnerabilities",
+            {**_cve(9, "HIGH"), "Title": "package-9: SQL injection in order_by"},
+        ),
+        # A vulnerability of another kind, in a package whose name says "sqli".
+        "individual-repos/merged-6/osv-scanner.json": _osv(
+            "CVE-2099-0010", "protego-sqli@1.0.1"
+        ),
+        "individual-repos/merged-6/trivy.json": _trivy(
+            "requirements.txt",
+            "Vulnerabilities",
+            {
+                **_cve(10, "CRITICAL"),
+                "PkgName": "protego-sqli",
+                "InstalledVersion": "1.0.1",
+                "Title": "Resource exhaustion in parser",
+            },
+        ),
+        "individual-repos/merged-7/trivy.json": _trivy(
+            "query.py", "Secrets", _secret("token-beside-sql.injection")
+        ),
+        "individual-repos/merged-7/opengrep.json": _opengrep(
+            _sast(
+                "app.sql.injection", "ERROR", "Unsafe query", "CWE-915", path="query.py"
+            )
+        ),
+        # A package whose name holds "nosql" and ends in "sql".
+        "individual-repos/nosql/trivy.json": _trivy(
+            "yarn.lock",
+            "Vulnerabilities",
+            {**_cve(11, "HIGH"), "Title": "nosql2sql injection of HTML into logs"},
+        ),
+        "individual-repos/pipeline/checkov.json": _checkov(
+            "github_actions", "CKV_GHA_7", "ci.yml"
+        ),
+        "individual-images/nginx/trivy.json": images,
+        "individual-images/keys/trivy.json": _trivy(
+            "/app/.env", "Secrets", _secret("token-in-image")
+        ),
+        # Packages that syft only lists. The first has a real name from PyPI.
+        "individual-images/syft/syft.json": {
+            "artifacts": [
+                {"name": "sqlinjection", "version": "0.0.6"},
+                {"name": "nosql2sql", "version": "injection-1"},
+            ],
+            "vulnerabilities": [{"id": "CVE-2099-0008", "severity": "High"}],
+        },
+        "individual-k8s/cluster/trivy.json": {"Resources": [pod]},
+        "individual-iac/main/trivy.json": _trivy(
+            "main.tf",
+            "Misconfigurations",
+            {"ID": "AWS-0107", "Title": "Open security group", "Severity": "CRITICAL"},
+            {"ID": "AWS-0104", "Title": "Open egress", "Severity": "MEDIUM"},
+        ),
+        "individual-iac/disk/checkov.json": _checkov(
+            "terraform", "CKV_AWS_3", "disk.tf"
+        ),
+        "individual-iac/key/checkov.json": _checkov(
+            "secrets", "CKV_SECRET_6", "key.tf"
+        ),
+        "individual-web/site/nuclei.json": {
+            "template-id": "exposed-panel",
+            "info": {
+                "name": "Exposed admin panel",
+                "severity": "high",
+                "tags": ["misconfig"],
+            },
+            "matched-at": "https://example.com/admin",
+        },
+    }
+
+
+# CVE-2099-0004 has none, as when EPSS does not list it or cannot be reached.
+# 0.5 is a whole percentage, which the gate's message once printed as `%!f(...)`.
+EPSS = {
+    "CVE-2099-0001": 0.5,
+    "CVE-2099-0002": 0.1,
+    "CVE-2099-0003": 0.0999,
+    "CVE-2099-0005": 0.9,
+    "CVE-2099-0006": 0.9,
+    "CVE-2099-0007": 0.9,
+    "CVE-2099-0008": 0.9,
+}
+
+#: Each finding of `_raw_results`, and the examples meant to block it. The packages that
+#: syft lists share one rule id, so they are here by their messages.
+BLOCKED_BY: dict[str, set[str]] = {
+    "r.query": {SQL, CWE_25},
+    "r.query-underscore": {SQL, CWE_25},
+    "r.query-medium": {SQL},
+    "r.hibernate": {SQL},
+    "r.hibernate-space": {SQL},
+    "r.hibernate-number": {SQL},
+    "r.hibernate-digit": {SQL},
+    "r.soql": set(),
+    "r.map": {SQL},
+    "r.map-id": {SQL},
+    "r.list": {SQL},
+    "r.soql-id": set(),
+    # Another CWE: the rule id decides, and the message does not.
+    DJANGO_SQL: {SQL},
+    FLASK_SQL: {SQL},
+    POSTGRES_SQL: {SQL},
+    "r.comment-sqli": {SQL, CWE_25},
+    "app.sql.injection": {SQL},
+    "app.sqli½": {SQL},
+    "app.sql⅓injection": {SQL},
+    "app.sql-injection½": {SQL},
+    "r.passing": {CWE_25},
+    # No CWE: the message says it in words or by the CWE's number, or the rule id.
+    "r.named": {SQL},
+    "r.phrase": {SQL},
+    "r.short": set(),  # one word, which could be a package's name
+    "r.line-break": {SQL},
+    "r.number": {SQL},
+    "r.number-hibernate": {SQL},
+    "r.sql-injection": {SQL},
+    "r.nosql": set(),
+    "r.sign-1": {SQL},
+    "r.sign-2": {SQL},
+    "r.sign-3": set(),
+    "r.sign-4": set(),
+    "r.nul": set(),
+    "r.sqlite": set(),
+    "r.xss": {CWE_25},
+    "r.xss-medium": set(),
+    "r.command": {CWE_25},
+    SOQL_PARAM: set(),
+    SOQL_URL: set(),
+    IAM_ADMIN: {CLOUD},
+    **{rule: {CLOUD} for rule in CDK_HIGH},
+    **{rule: set() for rule in CDK_MEDIUM},
+    # A flaw of the program, whatever file holds it, and not of the cloud's setup.
+    LAMBDA: {CWE_25},
+    ARGO: {CWE_25},
+    "CVE-2099-0001": {CONTAINER},
+    "CVE-2099-0002": {CONTAINER},  # EPSS exactly 0.1
+    "CVE-2099-0003": set(),  # just below
+    "CVE-2099-0004": set(),  # no EPSS score
+    "CVE-2099-0005": set(),  # MEDIUM
+    "CVE-2099-0006": set(),  # in a repository
+    "CVE-2099-0007": {CONTAINER},  # in a Kubernetes cluster
+    "CVE-2099-0008": {CONTAINER},  # from syft
+    "token-in-image": {CWE_25},
+    "token-beside-checkov": {CWE_25, CLOUD},
+    "token-beside-opengrep": {CWE_25, CLOUD},
+    "token-beside-sql": {CWE_25, SQL},
+    "token-beside-sql.injection": {CWE_25, SQL},
+    "CVE-2099-0009": {SQL},
+    "CVE-2099-0010": set(),  # only its package's name says "sqli"
+    "CVE-2099-0011": set(),
+    "Package discovered: sqlinjection 0.0.6": set(),
+    "Package discovered: nosql2sql injection-1": set(),
+    "DL4000": {CLOUD},
+    "AWS-0107": {CLOUD},
+    "AWS-0104": set(),  # MEDIUM
+    "CKV_AWS_3": {CLOUD},
+    "CKV_SECRET_6": {CLOUD},  # JMo tags it `iac`; the guide says so
+    "CKV_GHA_7": set(),  # a CI/CD pipeline
+    "exposed-panel": set(),  # `misconfig` too, but of a web site
+}
+MERGED = {
+    "DL4000": ["hadolint", "trivy"],
+    "token-beside-checkov": ["trivy", "checkov"],
+    "token-beside-opengrep": ["trivy", "opengrep"],
+    "token-beside-sql": ["trivy", "opengrep"],
+    "token-beside-sql.injection": ["trivy", "opengrep"],
+    "CVE-2099-0009": ["osv-scanner", "trivy"],
+    "CVE-2099-0010": ["trivy", "osv-scanner"],
+}
+
+
+@pytest.fixture(scope="module")
+def reported(tmp_path_factory) -> dict[str, dict[str, Any]]:
+    """What `jmo report` writes to findings.json for `_raw_results`, by rule id, or by
+    message for a package."""
+    root = tmp_path_factory.mktemp("guide")
+    for name, output in _raw_results().items():
+        path = root / "results" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(output), encoding="utf-8")
+    (root / "jmo.yml").write_text("outputs: [json]\n", encoding="utf-8")
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.chdir(root)
+        patched.setattr(Path, "home", staticmethod(lambda: root / "home"))
+        patched.setattr(sys, "argv", ["jmo", "report", "results"])
+        # The lowest JMo accepts, so that every pair of `MERGED` merges whatever
+        # this machine sets: the place alone is enough.
+        patched.setenv("JMO_DEDUP_THRESHOLD", "0.5")
+        # The two lookups that would go to the network.
+        patched.setattr(KEVClient, "_load_catalog", lambda self: None)
+        patched.setattr(
+            EPSSClient,
+            "get_scores_bulk",
+            lambda self, cves: {
+                cve: EPSSScore(cve, EPSS[cve], 0.5, "2026-01-01")
+                for cve in cves
+                if cve in EPSS
+            },
+        )
+        assert jmo.cmd_report(jmo.parse_args()) == 0
+
+    written = root / "results" / "summaries" / "findings.json"
+    findings = json.loads(written.read_text(encoding="utf-8"))["findings"]
+    by_rule = {
+        f["message" if f["ruleId"] == "SBOM.PACKAGE" else "ruleId"]: f for f in findings
+    }
+    # Meta-guards: nothing was lost, and what should merge did, and nothing else.
+    assert len(findings) == len(by_rule)
+    assert set(by_rule) == set(BLOCKED_BY)
+    assert {
+        rule: [tool["name"] for tool in finding["detected_by"]]
+        for rule, finding in by_rule.items()
+        if "detected_by" in finding
+    } == MERGED
+    return by_rule
+
+
+def _judge(name: str, findings: list[dict[str, Any]], folder: Path) -> dict[str, Any]:
+    """The violations the guide's policy lists, by finding id, once its verdict
+    and its message have been checked against them."""
+    policy = folder / f"{name}.rego"
+    policy.write_text(_guide_blocks()[name][0], encoding="utf-8")
+    result = PolicyEngine().evaluate(findings, policy)
+
+    listed = {violation["fingerprint"]: violation for violation in result.violations}
+    assert len(listed) == len(result.violations), result.violations
+    said = (result.passed, len(listed), result.message)
+    assert result.passed is (not listed), said
+    if listed:
+        assert re.match(rf"(🚨 BLOCKED|❌ FAILED): {len(listed)} ", result.message), (
+            said
+        )
+    else:
+        assert result.message.startswith("✅ "), said
+    return listed
+
+
+def test_the_guide_has_the_four_examples():
+    """The meta-guard: these tests read every policy the guide prints."""
+    assert tuple(_guide_blocks()) == EXAMPLES
+    assert GUIDE.read_text(encoding="utf-8").count("```rego\n") == len(EXAMPLES)
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_a_guide_policy_is_valid_and_allows_an_empty_scan(name, tmp_path):
+    policy = tmp_path / f"{name}.rego"
+    policy.write_text(_guide_blocks()[name][0], encoding="utf-8")
+    assert PolicyEngine().validate_policy(policy) == (True, "")
+
+    assert _judge(name, [], tmp_path) == {}
+
+
+@pytest.mark.parametrize("rule", BLOCKED_BY)
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_a_guide_policy_blocks_what_the_guide_says(name, rule, reported, tmp_path):
+    finding = reported[rule]
+    expected = {finding["id"]} if name in BLOCKED_BY[rule] else set()
+
+    assert set(_judge(name, [finding], tmp_path)) == expected
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_a_guide_policy_lists_every_finding_it_blocks(name, reported, tmp_path):
+    """All of them at once: one that is dropped must not hide behind another."""
+    listed = _judge(name, list(reported.values()), tmp_path)
+
+    assert {rule for rule, finding in reported.items() if finding["id"] in listed} == {
+        rule for rule, names in BLOCKED_BY.items() if name in names
+    }
+
+
+#: The ten digits of two other scripts: fullwidth, and Arabic-Indic.
+OTHER_DIGITS = [
+    str.maketrans("0123456789", "".join(chr(zero + i) for i in range(10)))
+    for zero in (0xFF10, 0x0660)
+]
+
+
+@pytest.mark.parametrize(
+    ("message", "cwes", "mapped", "blocked"),
+    [
+        ("A query", ["CWE-89: Improper Neutralization (CWE-707)"], [], True),
+        ("A query", ["CWE-707: Improper Neutralization (CWE-89)"], [], True),
+        ("A query", ["CWE-79", "CWE-564"], [], True),
+        ("A query", ["CWE-79", 564], [], True),
+        ("A query", ["CWE-089"], [], True),
+        ("A query", ["CWE: 89"], [], True),
+        ("A query", [], ["CWE-89"], True),  # JMo's mapping alone
+        ("SQL injection", ["CWE-890"], [], False),
+        ("SQL injection", [890], [], False),
+        ("SQL injection", [], ["CWE-79"], False),
+        ("SQL injection", [], [None], False),  # mapped, so it has a CWE
+        ("SQL injection", ["NVD-CWE-noinfo"], [], True),  # that is no CWE
+        # A digit of another script before the ASCII digits makes it another CWE. One
+        # after them does not: JMo's Python and OPA may not both take it for a digit.
+        ("Unlike SQL injection", ["CWE-\uff19\uff14\uff13"], [], False),
+        ("SQL injection", ["CWE-\uff1989"], [], False),
+        ("SQL injection", ["CWE-\uff1089"], [], False),
+        ("SQL injection", ["CWE-\uff17\uff19: 89 rows"], [], False),
+        ("A query", ["CWE-89\uff19"], [], True),
+        ("A query", ["CWE-564\uff19"], [], True),
+        # A fraction is no digit: it can stand before the number, and is none itself.
+        ("A query", ["CWE\u00bd89"], [], True),
+        ("SQL injection", ["CWE-\u00bd"], [], True),
+        # The same where only one of the policy's two readings finds the CWE: the one in
+        # ASCII digits, and the one in the digits of any script.
+        ("HQL", ["CWE\u00bd89\uff19"], [], True),
+        ("SQL injection", ["CWE\u00bd\uff19\uff14\uff13"], [], False),
+        # Two letters that case folding takes for "k" and "s".
+        ("A query", ["CWE\u212a564"], [], True),
+        ("A query", ["CWE\u017f564"], [], True),
+        # Inside an entry, every text is read, and nothing that is not a text.
+        ("A query", [{"CWE\u2028564": "Hibernate"}], [], True),
+        ("A query", [{"a": [{"b": "CWE-79"}, "CWE-564"]}], [], True),
+        ("SQL injection", [{"id": 943}, [943], True, None], [], True),
+        ("A query", [{"id": 89}, [89]], [], False),
+        # A fraction is no CWE, neither the one it is near to nor any other.
+        ("A query", [89.5, 564.99], [], False),
+        ("SQL injection", [0.1], [], True),
+    ],
+)
+def test_the_guide_sql_blocker_goes_by_the_cwe(
+    message, cwes, mapped, blocked, reported, tmp_path
+):
+    """In each of the two places alone: the mapping would hide a spelling that the
+    policy does not know."""
+    finding = {
+        **reported["r.xss"],
+        "message": message,
+        "risk": {"cwe": cwes},
+        "compliance": {"cweTop25_2024": [{"id": cwe} for cwe in mapped]},
+    }
+
+    assert bool(_judge(SQL, [finding], tmp_path)) is blocked
+
+
+def _nested(text: str) -> list[Any]:
+    """Entries of `risk.cwe` that hold the text at some depth. The mapper reads an
+    entry of any shape, through `str`."""
+    return [
+        {text: "a description"},
+        {"id": text},
+        [text],
+        [[text]],
+        [{"a": {"id": text}}],
+    ]
+
+
+def test_the_guide_sql_blocker_knows_a_cwe_before_a_digit_that_python_may_not(
+    reported, tmp_path
+):
+    """U+10D40 is a digit for OPA and from Python 3.14 on. On an older Python, JMo's
+    mapper reads CWE-564 here, and the policy once let it pass. The mapper is not
+    asked, because its answer depends on the Python that runs it."""
+    text = "CWE-564\U00010d40"
+    given = {**reported["r.xss"], "message": "User input reaches HQL", "compliance": {}}
+    findings = [
+        {**given, "id": repr(entry), "risk": {"cwe": [entry]}}
+        for entry in (text, *_nested(text))
+    ]
+
+    listed = _judge(SQL, findings, tmp_path)
+
+    assert set(listed) == {finding["id"] for finding in findings}
+
+
+@functools.lru_cache
+def _separators() -> list[str]:
+    """What JMo's compliance mapper takes between "CWE" and the number: the mapper
+    itself is asked, about nothing and about every character there is."""
+    every = map(chr, range(sys.maxunicode + 1))
+    return [c for c in ("", *every) if normalise_cwe_ids(f"CWE{c}89") == ["CWE-89"]]
+
+
+@pytest.mark.parametrize(
+    ("number", "message", "blocked"),
+    [
+        ("89", "A finding", True),
+        ("564", "A finding", True),
+        ("943", "SQL injection", False),
+        # Not the CWE that JMo's tables know, but a CWE, so the message does not decide.
+        *(
+            (number.translate(digits), "SQL injection", False)
+            for digits in OTHER_DIGITS
+            for number in ("89", "564", "943")
+        ),
+    ],
+)
+def test_the_guide_sql_blocker_reads_each_cwe_that_jmo_reads(
+    number, message, blocked, reported, tmp_path
+):
+    """The policy and the mapper each parse a CWE. One that only the mapper read
+    was lost: the policy let CWE-564 pass, and went by the message of CWE-943.
+
+    This covers texts that begin with the letters CWE, each as an entry itself and
+    in five entries that hold it. The next test is about a CWE that no text holds."""
+    assert {"", "-", "_", " ", "\u00a0"} <= set(_separators())
+    texts = [
+        f"{cwe}{separator}{number}{description}"
+        for cwe in ("CWE", "cwe", "Cwe")
+        for separator in _separators()
+        for description in ("", ": a description")
+    ]
+    inside = [entry for text in texts for entry in _nested(text)]
+    # It misses one that `str` writes as an escape; the policy may read that.
+    known = [entry for entry in inside if normalise_cwe_ids([entry])]
+    assert len(known) >= len(inside) / 8
+    whole = [int(number)] if number.isascii() else []
+    findings = []
+    for entry in [*whole, *texts, *known]:
+        assert normalise_cwe_ids([entry]) == [f"CWE-{number}"]
+        finding = {**reported["r.xss"], "id": repr(entry), "message": message}
+        findings.append({**finding, "risk": {"cwe": [entry]}, "compliance": {}})
+
+    listed = _judge(SQL, findings, tmp_path)
+
+    assert set(listed) == ({f["id"] for f in findings} if blocked else set())
+
+
+@pytest.mark.parametrize(
+    ("cwes", "blocked"),
+    [
+        ([{"id": "\u200cWE-564"}], False),
+        ([["\fwe-564"]], False),
+        ([{"\u001cWE_564": "x"}], False),
+        ([["CWE-564"]], True),
+    ],
+    ids=["zero-width", "form-feed", "separator", "plain"],
+)
+def test_the_guide_sql_blocker_reads_texts_and_not_how_python_writes_them(
+    cwes, blocked, reported, tmp_path
+):
+    """JMo's mapper reads a list or a mapping as `str` writes it. There a character
+    that is not printable is an escape, and one that ends in "c" can stand where the
+    "C" is. No text holds that CWE, so the policy, which reads the texts, has none."""
+    assert normalise_cwe_ids(cwes) == ["CWE-564"]
+    finding = {
+        **reported["r.xss"],
+        "message": "User input reaches HQL",
+        "risk": {"cwe": cwes},
+        "compliance": {},
+    }
+
+    assert bool(_judge(SQL, [finding], tmp_path)) is blocked
+
+
+def _blocked(field: str, texts: Any, finding: dict[str, Any], folder: Path) -> set[str]:
+    """Those of the texts that the SQL blocker blocks, each as the finding's field."""
+    findings = [{**finding, "id": text, field: text} for text in texts]
+    return set(_judge(SQL, findings, folder))
+
+
+def test_the_guide_sql_blocker_goes_by_the_words_of_a_message(reported, tmp_path):
+    names_it = {
+        "Possible SQL injections in a form",
+        "MySQL injection",
+        "T-SQL Injection",
+        "NoSQL injection, or sql injection",
+        "Say no. SQL injection is possible",
+        "SQl injection",
+        "SQL injection",
+        "sQL InJeCtIoN",
+        # It is cut before each capital, so no word of it holds "nosql".
+        "nOsQl injection",
+        # The long s does not spell "nosql".
+        "no\u017fqlsql injection",
+        "no-\u017fqlsql injection",
+        # The Kelvin sign is a letter, so "no" and "sql" are not joined over it.
+        "no\u212asql injection",
+        # A combining mark ends a word.
+        "SQL injection\u0345nosql",
+        "nosql\u0345sql injection",
+        # What stands after a word that holds "nosql" is read on its own.
+        "NoSQL and SQL injection",
+        "NoSQL/SQL injection",
+        "nosql sql injection",
+        "nosql-sql injection",
+        "nosql2Sql injection",
+        "NoSqlSql injection",
+        # So it is after a fraction, which is no digit and ends a word.
+        "nosql½sql injection",
+        "mongonosql½sql injection",
+        "SQL injection½nosql",
+        # The "no" is the end of another word.
+        "Mono SQL injection",
+        "v2no-sql injection",
+        # "no" and "SQL" are two words of plain English here.
+        "No SQL injection found",
+        "no SQL injection protection on this query",
+        "no\tSQL injection",
+        "no\u00a0SQL injection",
+        "CWE-89: unsafe query",
+        "Unsafe query, cwe 89",
+    }
+    does_not = {
+        "Unsafe query (CWE-890)",
+        "SQL, or an injection",
+        "NoSQL injection",
+        "no-sql injection",
+        "no_sql injection",
+        "MongoNoSql injection",
+        "MongoNOSql injection in a document filter",
+        "NO-SQL injection",
+        "NOSQL injection",
+        "\u017fql injection",
+        "no\u0345sql injection",
+        "\u0345no-sql injection",
+        # A U+0000 of the message is a separator like a hyphen, and not white space.
+        "NoS\u0000QL injection",
+        "no\u0000sql injection",
+        "S\u0000QL injection",
+        "SQL\u0000injection",
+        "SQL\u0000 injection",
+        "SQL \u0000injection",
+        "SQL inj\u0000ection",
+        "AWSNoSQL injection",
+        "MONGONOSQL injection",
+        "no½sql injection",
+        "no½SQL injection",
+        "½no-sql injection",
+        # One word that holds "nosql" goes whole, with its end and its start.
+        "nosql2sql injection of HTML into logs",
+        "mongonosql2sql injection",
+        "SQL injection4nosql",
+        # Cut before the last capital: without the NoSQL word, "injectio" is left.
+        "SQL INJECTIONnosql",
+        "SQL injectioNoSQL",
+        # The words beside a NoSQL word do not close up when it goes.
+        "SQL NoSQL injection",
+        "no-sql2sql injection",
+        "NoSQLSQL injection",
+        "NoSQLmysql injection",
+        "NoSQL注入和SQL injection",
+        # Written as one word, each can be a package, a file or a rule.
+        "Package discovered: sqli 1.0",
+        "Package discovered: sql-injection 1.0",
+        "Package discovered: sql_injection 1.0",
+        "Package discovered: sqlinjection 0.0.6",
+    }
+    texts = names_it | does_not
+
+    assert _blocked("message", texts, reported["r.phrase"], tmp_path) == names_it
+
+
+def test_the_guide_sql_blocker_knows_nosql_in_a_message_and_in_an_id(
+    reported, tmp_path
+):
+    """NoSQL injection is another flaw. The "no" at the end of another word is not
+    part of it: Mono is a framework, and its SQL injection must not pass. With a
+    space, "no SQL" is plain English in a message. An id is only a list of words, so
+    what stands between them does not matter there."""
+    sql = {"SQL", "MySQL", "mono-sql", "Mono SQL", "MonoSql", "CASINO-SQL", "v2no-sql"}
+    nosql = {"NoSQL", "nosql", "NOSQL", "no-sql", "NO_SQL", "MongoNoSql"}
+    nosql |= {"NOSql", "MongoNOSql", "MongoNO-SQL", "v2NO-SQL"}
+    nosql_in_an_id = {"No SQL", "no--sql"}
+
+    for field, given, words, names_it in (
+        ("message", reported["r.phrase"], "{} injection", sql | nosql_in_an_id),
+        ("ruleId", reported["r.xss"], "app.{}.injection", sql),
+    ):
+        texts = {words.format(name) for name in sql | nosql | nosql_in_an_id}
+        blocked = _blocked(field, texts, given, tmp_path)
+        assert blocked == {words.format(name) for name in names_it}
+
+
+def test_the_guide_sql_blocker_takes_any_white_space_between_the_words(
+    reported, tmp_path
+):
+    """OPA's `\\s` is ASCII only, and a scanner's message can break the line. After
+    "no", too: white space there does not make it NoSQL."""
+    spaces = [*filter(str.isspace, map(chr, range(sys.maxunicode + 1))), "\r\n", " \t"]
+    texts = {f"SQL{space}injection" for space in spaces}
+    texts |= {f"no{space}SQL injection" for space in spaces}
+
+    assert _blocked("message", texts, reported["r.phrase"], tmp_path) == texts
+
+
+def _ask(query: str, given: Any, folder: Path) -> Any:
+    """What OPA answers when a query uses the SQL blocker's own rules."""
+    (folder / "sql.rego").write_text(_guide_blocks()[SQL][0], encoding="utf-8")
+    opa = find_tool("opa")
+    assert opa
+    done = subprocess.run(
+        [opa, "eval", "--data", "sql.rego", "--stdin-input", query],
+        input=json.dumps(given),
+        cwd=folder,
+        # Without the `OPA_*` variables, as JMo runs it
+        env=_opa_env(),
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    return json.loads(done.stdout)["result"][0]["expressions"][0]["value"]
+
+
+def test_the_guide_sql_blocker_reads_an_id_as_words(tmp_path):
+    words = {
+        "-app..tainted/sql_string x-": "app tainted sql string x",
+        "TaintedSqlURL": "tainted sql url",
+        "TaintedSQLUrl": "tainted sql url",
+        "SQLInjection": "sql injection",
+        "SQLIInjection": "sqli injection",
+        "app.mysql2Injection": "app mysql2 injection",
+        "ÄnderungSqlÖffnen.Éingabe": "änderung sql öffnen éingabe",
+        "注入SQL-注入": "注入sql 注入",
+        # Of the numeric characters, only a decimal digit belongs to a word.
+        "app.sql٣.sqli½": "app sql٣ sqli",
+        "a½SQL⅓Injection²ⅣQuery": "a sql injection query",
+        "v²no-sql": "v no",
+        # OPA's `lower` makes an ASCII "i" of U+0130, after its capital has cut.
+        "app.SQL\u0130.sql\u0130": "app sqli sql i",
+        "app.sql\u0130njection": "app sql injection",
+        "a\u0000sqli\u0001b": "a sqli b",
+        # One name each, although its capitals look like the start of a word.
+        "BlindSQLi": "blind sqli",
+        "SQLiteInjection": "sqlite injection",
+        "SQLinjection": "sqlinjection",
+        # One name each, although it is cut.
+        "php.MySQLiQuery": "php mysqli query",
+        "php.my-sqli": "php mysqli",
+        "php.checkSQLiMySQLiQuery": "php check sqli mysqli query",
+        "MySQLiMySQLi": "mysqli mysqli",
+        "app.TaintedMySqlString": "app tainted mysql string",
+        "PostgreSQL.postgre-sql": "postgresql postgresql",
+        "MsSql.PgSQL": "ms sql pg sql",
+        # NoSQL, and names in which "no" is the end of another word.
+        "MongodbNoSQLi.x": "mongodb no x",
+        "TaintedNoSqlQuery": "tainted no query",
+        "app.no-sql.injection": "app no injection",
+        "app.no--sql": "app no",
+        "app.MongoNO-SQL.NOSql": "app mongo no no",
+        "ensure-no-sql-injection": "ensure no injection",
+        "app.v2no-sql": "app v2no sql",
+        "app.MonoSql.mono-sql": "app mono sql mono sql",
+    }
+    query = "[data.jmo.policy.sql_injection.words(id) | some id in input]"
+
+    assert dict(zip(words, _ask(query, list(words), tmp_path), strict=True)) == words
+
+
+#: Rule ids by whether they name SQL injection.
+NAMES_IT = [
+    "app.sqli",
+    "app.session_sqli.read",
+    "audit.sqli.node-postgres-sqli",
+    "app.SQLi",
+    "app.BlindSQLi",
+    "app.sql-injection",
+    "app.sql_injection",
+    "app.sql.injection",
+    "app.sql/injection",
+    "app.SqlInjection",
+    "app.SQLInjection",
+    "app.SQLinjection",
+    "app.sqlinjection",
+    "app.mysql-injection",
+    "app.mysql_injection",
+    "app.psql.injection",
+    "app.sqlite-injection",
+    "app.injection.sql",
+    "app.injection-sql",
+    "app.injection-mysql",
+    "app.injection.mysql.query",
+    "app.InjectionSqlString",
+    "app.injectionsql",
+    "app.tainted_sql",
+    "app.tainted-sql-string",
+    "app.tainted-postgresql",
+    "app.tainted-user-sql",
+    "app.tainted-user-mysql",
+    "app.TaintedSqlString",
+    "app.TaintedMySqlString",
+    "app.TaintedSqlURL",
+    "app.formatted.sql",
+    "app.formatted.mysql",
+    "app.raw-sql",
+    "app.raw-mssql",
+    "app.rawsql",
+    "app.rawmysql",
+    "app.sql-formatted",
+    "app.SQL_FORMATTED",
+    "app.mysqlformatted",
+    "app.mono-sql-injection",
+    "app.v2no-sql-injection",
+    "app.NoSQL.SQLInjection",
+    "app.sql-injections",
+    "app.sqlformatted",
+    "app.mysqli-injection",
+    "app.MySQLiInjection",
+    "app.sqliMySQLi",
+    "php.checkSQLiMySQLiQuery",
+    "php.TaintedSqlMySQLi",
+    "app.injection-MySQL",
+    "app.injection.PostgreSQL",
+    "app.RawImageMySql",
+    "app.sqli½",
+    "app.sql⅓injection",
+    "app.sql-injection½",
+    "app.SQL\u0130",
+    "app.sql\u0130njection",
+    # The forms written as one word, in their full width.
+    "app.mysqlinjections",
+    "app.mysqliinjection",
+    "app.sqliteinjection",
+    "app.injectionmysql",
+    "app.taintedusersql",
+    "app.formattedmysql",
+    "app.rawpostgresql",
+    "app.postgresqlformatted",
+]
+DOES_NOT = [
+    "app.nosql-injection",
+    "app.nosql.injection",
+    "app.no-sql.injection",
+    "app.no-sql-injection",
+    "app.no--sql-injection",
+    "app.ensure-no-sql-injection",
+    "app.v2NO-SQL-injection",
+    "app.MongoNO-SQL-Injection",
+    "app.tainted-no-sql",
+    "app.no-sqli",
+    "app.injection.nosql",
+    "app.nosqli",
+    "app.NoSQLi",
+    "app.nosql-formatted",
+    "MongoNoSqlInjection",
+    "TaintedNoSqlQuery",
+    "app.soql-injection",
+    "php.mysqli-query",
+    "php.MySQLiQuery",
+    "app.MySQLiMySQLi",
+    "app.my-sqli-rule",
+    "app.tainted-mysqli",
+    "app.postgre-sqli",
+    "app.POSTGRESQLi",
+    # "no" is a word of its own here, or more words stand between.
+    "app.no½sql-injection",
+    "v²no-sql-injection",
+    "app.injection½a½sql",
+    "app.raw½a½b½sql",
+    "app.sql\u0130",
+    "app.\u017fql-injection",
+    "app.sql-injectionless",
+    "app.sql-injection2",
+    "app.sqlinjectionless",
+    "app.injections.sql",
+    "app.sqlite-version",
+    "app.raw-sqlite-version",
+    "RAW_SQLITE_VERSION",
+    "injection.sqlite-version",
+    "app.draw-sql",
+    "app.drawsql",
+    "app.untainted-sql",
+    "app.noinjection-sql",
+    "app.sql-formatter",
+    "app.sql-formattedtext",
+    "app.tainted-by-user-sql",
+    "app.sql-database-ssl",
+    "gcp.cloud-sql.public-ip",
+    "B608",
+]
+
+
+def test_the_guide_sql_blocker_goes_by_the_rule_id(reported, tmp_path):
+    """Under CWE-79, with a message that does not say it."""
+    # ZAP's, for an alert with no CWE number, has a space in it.
+    names_it = {*NAMES_IT, "ZAP-SQL Injection"}
+    texts = names_it | set(DOES_NOT)
+
+    assert _blocked("ruleId", texts, reported["r.xss"], tmp_path) == names_it
+
+
+#: Words for generated ids, each with the spellings that must be read as that word.
+SPELLINGS = {
+    "sql": ["sql", "Sql", "SQL"],
+    "sqli": ["sqli", "Sqli", "SQLi", "SQLI"],
+    "sqlite": ["sqlite", "Sqlite", "SQLite", "SQLITE"],
+    "mysql": ["mysql", "Mysql", "MySql", "MySQL", "MYSQL", "my-sql"],
+    "mysqli": ["mysqli", "Mysqli", "MySqli", "MySQLi", "MYSQLI", "my_sqli"],
+    "postgresql": ["postgresql", "Postgresql", "PostgreSql", "PostgreSQL"]
+    + ["POSTGRESQL"],
+    "nosql": ["nosql", "Nosql", "NoSql", "NoSQL", "NOSQL", "NOSql"]
+    + ["no-sql", "No_Sql", "NO-SQL", "no--sql"],
+    "v2no": ["v2no"],  # "v2No" is two words
+    **{
+        word: [word, word.capitalize(), word.upper()]
+        for word in ("no", "my", "postgre", "injection", "injections")
+        + ("injectionless", "injection2", "tainted", "formatted", "raw", "draw")
+        + ("mono", "string", "query")
+    },
+}
+JOINTS = ["", ".", "-", "_", "/", "--", "._", "½"]
+
+
+def _is_cut(left: str, right: str) -> bool:
+    """Whether mixed case shows where one word ends and the next begins. The two
+    capitals after the S of `SQLi` and `SQLite` count as lower case."""
+    right = re.sub("^SQL(?=[a-z])", "Sql", right)
+    before, first, second = map(unicodedata.category, left[-1] + right[:2])
+    return first == "Lu" and (before != "Lu" or second == "Ll")
+
+
+def _generated_ids() -> dict[str, list[str]]:
+    """Ids by the words they are built from: every two words in every spelling with
+    every joint, and 40,000 of the many millions of three words.
+
+    With nothing between them, only where mixed case shows the joint: nobody can
+    tell the words of `SQLNOSQL` or `RAWformatted`."""
+    every = [(word, text) for word, texts in SPELLINGS.items() for text in texts]
+    ids = {
+        f"{one}{joint}{two}": [first, second]
+        for (first, one), joint, (second, two) in itertools.product(
+            every, JOINTS, every
+        )
+        if joint or _is_cut(one, two)
+    }
+    draw = random.Random(1825)
+    wanted = len(ids) + 40_000
+    while len(ids) < wanted:
+        words, texts = zip(*draw.choices(every, k=3), strict=True)
+        joints = draw.choices(JOINTS, k=2)
+        if all(j or _is_cut(*texts[i : i + 2]) for i, j in enumerate(joints)):
+            ids[f"{texts[0]}{joints[0]}{texts[1]}{joints[1]}{texts[2]}"] = [*words]
+    return ids
+
+
+def _read(words: list[str]) -> list[str]:
+    """The guide's rule on names that are joined again, and on NoSQL."""
+    read: list[str] = []
+    for word in words:
+        if read and read[-1] in ("no", "my", "postgre") and word.startswith("sql"):
+            read[-1] += word
+        else:
+            read.append(word)
+    return ["no" if "nosql" in word else word for word in read]
+
+
+def _has_a_form(words: list[str]) -> bool:
+    """The guide's five forms, each part a word of its own."""
+    return any(
+        word == "sqli"
+        or (
+            word.endswith(("sql", "sqli", "sqlite"))
+            and after in ("injection", "injections")
+        )
+        or (word == "injection" and after.endswith("sql"))
+        or (
+            word in ("tainted", "formatted", "raw")
+            and (after.endswith("sql") or later.endswith("sql"))
+        )
+        or (word.endswith("sql") and after == "formatted")
+        for word, after, later in zip(words, [*words[1:], ""], [*words[2:], "", ""])
+    )
+
+
+def test_the_guide_sql_blocker_agrees_with_the_rule_in_words(tmp_path):
+    """Each review found one more spelling that a pattern did not know. Here every
+    spelling meets every other, and the test knows the words without cutting an id."""
+    ids = _generated_ids()
+    expected = {rule: _read(words) for rule, words in ids.items()}
+    policy = "data.jmo.policy.sql_injection"
+    query = f"""{{
+        "words": {{f.ruleId: {policy}.words(f.ruleId) | some f in input.findings}},
+        "blocked": [f.ruleId | some f in {policy}.sql_injection_findings],
+    }}"""
+    other = {"message": "A finding", "risk": {"cwe": ["CWE-79"]}}
+
+    said = _ask(query, {"findings": [{"ruleId": i, **other} for i in ids]}, tmp_path)
+
+    given = {rule: said["words"].get(rule) for rule in ids}
+    wrong = [(i, w) for i, w in given.items() if w != " ".join(expected[i])]
+    assert wrong[:20] == []
+    named = {rule for rule, words in expected.items() if _has_a_form(words)}
+    assert len(ids) > 70_000
+    assert len(named) > 10_000
+    assert sorted(named ^ set(said["blocked"]))[:20] == []
+
+
+def test_the_guide_names_each_form_of_a_rule_id(tmp_path):
+    """The guide promises which ids count, so its text and the policy must agree:
+    each form in the policy has one point in the text, whose example has it."""
+    section = GUIDE.read_text(encoding="utf-8").split("\n## 1. ")[1]
+    prose = section.split("### Policy")[0].replace("\n  ", " ")
+    points = re.findall(r"(?m)^- (.*), as in `([^`]+)`\.$", prose)
+    query = """[forms |
+        some id in input
+        words := data.jmo.policy.sql_injection.words(id)
+        forms := [form |
+            some form in data.jmo.policy.sql_injection.sql_injection_ids
+            regex.match(form, words)
+        ]
+    ]"""
+
+    forms = _ask(query, [example for _, example in points], tmp_path)
+
+    assert [len(form) for form in forms] == [1] * 5, points
+    assert len({form[0] for form in forms}) == 5
+    for (text, _), named in zip(
+        points,
+        (
+            ["`sqli`"],
+            ["`sql`", "`sqli`", "`sqlite`", "`injection`", "`injections`"],
+            ["`injection`", "`sql`"],
+            ["`tainted`", "`formatted`", "`raw`", "`sql`", "one word between"],
+            ["`sql`", "`formatted`"],
+        ),
+        strict=True,
+    ):
+        assert all(name in text for name in named), text
+    for promise in (
+        "cover every SQL injection rule of JMo's own rule bundle that does not carry",
+        "An id in any other form is not read as SQL injection",
+        "CWE-89 or CWE-564 in its metadata, which always decides",
+        'both read as "mysqli", the name of a PHP extension, and `PostgreSQL` as',
+        'other name that mixed case cuts stays two words: `MsSql` is read as "ms sql"',
+        "`ensure-no-sql-injection`, is read as NoSQL as well. Such an id alone does not",
+        "the finding's CWE decides, and for a finding with no CWE its message does.",
+        "ends in `sql` counts whatever stands between, such as `rawmysql`",
+        "neither a letter nor a decimal digit, so also at a sign such as `½`",
+        "a capital that follows a lower-case letter or a decimal digit",
+        'a word that holds "nosql" is left out as a whole, as in "NoSQL injection" and',
+        'can stand between "no" and "sql", as in "no-sql injection", but not white',
+        '"NoSQL and SQL injection" counts too, because its second "SQL" is a word',
+    ):
+        assert promise in " ".join(prose.split())
+
+
+def _bundle_findings(folder: Path, **replaced: Any) -> list[dict[str, Any]]:
+    """One HIGH finding for each rule of the bundle, through the real adapter."""
+    results = []
+    for line, (rule_id, rule) in enumerate(_bundle().items(), start=1):
+        cwes = replaced.get("cwes", _cwes(rule))
+        message = replaced.get("message", rule["message"])
+        results.append(_sast(rule_id, "ERROR", message, *cwes, line=line))
+    output = folder / "opengrep.json"
+    output.write_text(json.dumps(_opengrep(*results)), encoding="utf-8")
+    findings = [finding.to_dict() for finding in OpengrepAdapter().parse(output)]
+    assert len(findings) == len(_bundle())
+    return findings
+
+
+def _is_sql_injection(rule: dict[str, Any]) -> bool:
+    by_cwe = any(re.match(r"CWE-(89|564)\b", cwe) for cwe in _cwes(rule))
+    return by_cwe or rule["id"] in OTHER_CWE
+
+
+def test_the_rules_with_another_cwe_are_all_known():
+    """`OTHER_CWE` is written by hand, and the guide's promise rests on it. A new
+    rule of the bundle that says "SQL injection" under another CWE belongs there,
+    unless it is about another language, as the two about SOQL are."""
+    says_it = {
+        rule_id
+        for rule_id, rule in _bundle().items()
+        if re.search(r"(?i)(?<!no)sql\s+injection", rule["message"])
+        and not any(re.match(r"CWE-(89|564)\b", cwe) for cwe in _cwes(rule))
+    }
+
+    assert says_it == OTHER_CWE | {SOQL_PARAM, SOQL_URL}
+
+
+def test_the_guide_sql_blocker_knows_the_ids_of_jmos_own_rules(tmp_path):
+    """The id alone: every rule under CWE-79, with a message that says nothing.
+
+    No other rule may match. Fifteen of the CWE-89 rules do not, because their id
+    does not name SQL injection (`laravel-unsafe-validator`); their CWE does."""
+    findings = _bundle_findings(tmp_path, cwes=["CWE-79"], message="A finding")
+
+    listed = _judge(SQL, findings, tmp_path)
+
+    known = {f["ruleId"] for f in findings if f["id"] in listed}
+    assert not {rule for rule in known if not _is_sql_injection(_bundle()[rule])}
+    assert len(known) >= 71
+
+
+def _is_cloud(rule: dict[str, Any]) -> bool:
+    """Whether the rule reads a description of infrastructure: Terraform, Kubernetes,
+    Dockerfiles, AWS JSON files or AWS CDK code. By its language and its technology,
+    and not by its id, which is what the policy uses.
+
+    Left out, as the guide says:
+    - docker-compose and Bicep. They describe infrastructure too, but their rules
+      report MEDIUM, which the gate lets pass
+      (`test_a_family_the_guide_cloud_blocker_leaves_out_reports_medium`).
+    - web server configuration, such as nginx: it is no setting of the cloud.
+    - program code and scripts, whatever file holds them: Lambda handlers, code that
+      calls Docker, and scripts in CI and workflow definitions (GitHub Actions, Argo
+      Workflows). What those rules find is a flaw of the program.
+    """
+    languages = set(rule["languages"])
+    technology = set(rule["metadata"].get("technology") or ())
+    return bool(
+        languages & {"hcl", "terraform", "dockerfile"}
+        or (languages & {"yaml", "json"} and technology & {"kubernetes", "aws"})
+        or "AWS-CDK" in technology
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "is_meant", "at_least"),
+    [(SQL, _is_sql_injection, 80), (CLOUD, _is_cloud, 280)],
+    ids=[SQL, CLOUD],
+)
+def test_a_guide_policy_knows_jmos_own_rules(name, is_meant, at_least, tmp_path):
+    """A rule that a policy should know and does not would pass the gate, and
+    nothing would say so."""
+    findings = _bundle_findings(tmp_path)
+
+    listed = _judge(name, findings, tmp_path)
+
+    meant = {rule_id for rule_id, rule in _bundle().items() if is_meant(rule)}
+    assert len(meant) >= at_least
+    assert {f["ruleId"] for f in findings if f["id"] in listed} == meant
+
+
+@pytest.mark.parametrize("described_in", ["docker-compose", "bicep"])
+def test_a_family_the_guide_cloud_blocker_leaves_out_reports_medium(described_in):
+    """These rules describe infrastructure too. The guide leaves them out only because
+    they report MEDIUM, so one that reports more belongs in the policy."""
+    severities = {
+        rule_id: map_tool_severity("opengrep", rule["severity"])
+        for rule_id, rule in _bundle().items()
+        if described_in in json.dumps(rule).lower()
+    }
+
+    assert severities  # the guide names the family, so there is one
+    assert not {r: s for r, s in severities.items() if s in ("CRITICAL", "HIGH")}
+
+
+@pytest.mark.parametrize(
+    ("name", "rule", "reads"),
+    [
+        (SQL, "r.phrase", ()),
+        (SQL, "r.query", ("risk",)),
+        (CONTAINER, "CVE-2099-0001", ("priority",)),
+        (CWE_25, "r.xss", ("compliance",)),
+        (CLOUD, "AWS-0107", ("tags",)),
+        (CLOUD, IAM_ADMIN, ()),
+    ],
+)
+def test_a_guide_policy_needs_no_optional_field(name, rule, reads, reported, tmp_path):
+    """Only what the schema requires, and the one field that makes it a match:
+    no source line, no remediation, and no mapping the policy only quotes."""
+    schema = json.loads(
+        (ROOT / "docs" / "schemas" / "common_finding.v1.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    full = reported[rule]
+    bare = {field: full[field] for field in (*schema["required"], *reads)}
+    bare["location"] = {"path": full["location"]["path"]}
+
+    assert set(_judge(name, [bare], tmp_path)) == {full["id"]}
+
+
+def test_the_guide_container_gate_reads_every_reporter(reported, tmp_path):
+    """The merged finding is made here: only trivy and syft read an image today.
+    One more tool that leads by name, as osv-scanner would, must not open the
+    gate (#1355 did that to two built-in policies)."""
+    finding = reported["CVE-2099-0001"]
+    leads = {"name": "osv-scanner", "version": "2.0.0"}
+    merged = {**finding, "tool": leads, "detected_by": [leads, finding["tool"]]}
+
+    assert set(_judge(CONTAINER, [merged], tmp_path)) == {finding["id"]}
+    assert _judge(CONTAINER, [{**finding, "tool": leads}], tmp_path) == {}
+
+
+@pytest.mark.parametrize(
+    ("name", "rule", "words"),
+    [
+        (CONTAINER, "CVE-2099-0001", "(EPSS 0.5): package-1"),
+        (CWE_25, "r.xss", "(Mapped to: CWE-79)"),
+        (CLOUD, "AWS-0107", "Open security group (CIS Controls: 4.1, 4.2, "),
+    ],
+)
+def test_a_guide_policy_says_why(name, rule, words, reported, tmp_path):
+    (violation,) = _judge(name, [reported[rule]], tmp_path).values()
+
+    assert words in violation["message"]
+
+
+def _inside(home: Path, written: str) -> Path:
+    """The path the guide writes, which must lead into the test's own home."""
+    path = Path(os.path.normpath(written.replace("~", str(home), 1)))
+    assert path.is_relative_to(home), f"{written} is outside the home folder"
+    return path
+
+
+@pytest.mark.parametrize("written", ["/etc", "policies", "~/../elsewhere"])
+def test_a_guide_path_outside_the_home_is_refused(written, tmp_path):
+    with pytest.raises(AssertionError, match="outside the home folder"):
+        _inside(tmp_path / "home", written)
+
+
+#: What each usage block scans, and the command that fails the build on it.
+ENFORCES = {
+    SQL: ["jmo ci --repo ."],
+    CONTAINER: ["jmo scan --image nginx:latest", "jmo report results/"],
+    CWE_25: ["jmo ci --repo ."],
+    CLOUD: [
+        "jmo scan --terraform-state main.tf",
+        "jmo report results/",
+        "jmo scan --k8s-manifest deployment.yaml",
+        "jmo report results/",
+    ],
+}
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_a_guide_usage_block_works_in_a_new_home(name, reported, tmp_path, monkeypatch):
+    """The block's own steps, in order. A scan judges nothing. Each `jmo` command
+    after it finds the policy installed and fails the build on a violation."""
+    policy, usage = _guide_blocks()[name]
+    (tmp_path / f"{name}.rego").write_text(policy, encoding="utf-8")
+    home = tmp_path / "home"
+    home.mkdir()
+    opa_dir = str(Path(find_tool("opa") or "").parent)
+    monkeypatch.setenv("PATH", os.pathsep.join([opa_dir, os.environ["PATH"]]))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+    installed = home / ".jmo" / "policies" / f"{name}.rego"
+
+    validated = 0
+    enforces = []
+    for line in usage.splitlines():
+        words = shlex.split(line, comments=True)
+        match words:
+            case []:
+                continue
+            case ["mkdir", "-p", folder]:
+                _inside(home, folder).mkdir(parents=True, exist_ok=True)
+            case ["cp", source, folder]:
+                assert source == f"{name}.rego"
+                target = _inside(home, folder)
+                assert target.is_dir(), f"{line}: there is no such folder yet"
+                shutil.copy(tmp_path / source, target)
+            case ["jmo", command, *_]:
+                monkeypatch.setattr(sys, "argv", words)
+                args = jmo.parse_args()
+                if words[1:3] == ["policy", "validate"]:
+                    assert args.policy == name
+                    assert jmo.cmd_policy(args) == 0
+                    validated += 1
+                    continue
+                if command != "scan":
+                    assert args.policies == [name], line
+                    assert args.fail_on_policy_violation is True, line
+                    assert installed.is_file(), f"not installed yet: {line}"
+                enforces.append(line.split(" --policy ")[0])
+            case _:
+                pytest.fail(f"a step this test does not know: {line}")
+    assert validated == 1
+    assert enforces == ENFORCES[name]
+
+    results = evaluate_policies(
+        list(reported.values()), [name], BUILTIN_DIR, installed.parent
+    )
+    assert results[name].passed is False
