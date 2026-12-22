@@ -310,10 +310,11 @@ All notable changes to JMo Security will be documented in this file.
   installed and its pinned rules are not, the rules are fetched with the rest. On a
   machine with none of the scanners, a repository scan downloads ten of them,
   OSV-Scanner's offline databases (about 280 MB) and YARA-X's rules, which takes some
-  minutes. Opengrep, ShellCheck and zizmor are downloaded with no checksum, as
+  minutes. Opengrep and zizmor are downloaded with no checksum, as
   `jmo tools install` downloads them, and the scan prints the installer's warning. A
-  tool whose install fails is named with its reason, and the scan goes on without it.
-  Ctrl-C during the install exits 130. The new `--no-install` installs nothing and asks
+  tool whose install fails is named with its reason, and the scan goes on: a release
+  binary whose install failed is not there, but ZAP can be left unpacked by an install
+  that fails late, and the scan then runs it. Ctrl-C during the install exits 130. The new `--no-install` installs nothing and asks
   nothing, and a missing tool stays `failed:not installed`; `--allow-missing-tools`
   installs nothing either. Scans inside the Docker image and scans the wizard starts
   install nothing.
@@ -832,6 +833,42 @@ All notable changes to JMo Security will be documented in this file.
   - When a crontab was edited by hand so that another job stands alone between the two
     marker lines of a schedule, that job is replaced or removed with the schedule, since
     nothing in a job line names its schedule.
+- **JMo runs its own copy of a tool it installed, and judges an install by that copy.**
+  With an older ShellCheck on `PATH`, `jmo tools install --force shellcheck` put the
+  pinned version in `~/.jmo/bin`, asked the older copy for its version, and failed. `jmo
+  tools check` then showed the older copy, and scans ran it and could miss findings. For
+  the tools that `jmo tools install` puts in `~/.jmo/bin` (the release binaries, ZAP and
+  OPA), scans and `jmo tools` now look there before `PATH`. On Linux and macOS, a file
+  there without permission to run is passed over when `PATH` holds the tool, but for one
+  case of ZAP
+  ([Known limitations](docs/KNOWN_LIMITATIONS.md#on-windows-jmo-uses-its-own-copy-of-a-tool-even-when-you-may-not-run-it));
+  on Windows, JMo's own copy is used when the file is there. **A newer copy on `PATH`
+  now loses to JMo's own.** Removing JMo's from `~/.jmo/bin` makes JMo use the one on
+  `PATH`. When JMo reads an older version than the pinned one from its copy, `jmo tools
+  update` replaces it, and `jmo tools check` shows it as outdated (for OPA, `jmo tools
+  check opa` does) (point 1 of #1863).
+- **A release binary of another version than the pinned one is not installed.** `jmo tools
+  install` without tool names, the wizard and a scan's own install compared nothing. A
+  named or forced install and `jmo tools update` did compare, and failed, but left the
+  refused program in `~/.jmo/bin`. Now each of them asks the new program for its version
+  before it gets the tool's name, and an install that fails leaves the program in
+  `~/.jmo/bin` as it was. The program is replaced in one step, so an install that is cut
+  off leaves no half of one. (Opengrep's DLLs on Windows are replaced one by one before it
+  and not put back, so an install that fails after the first can leave an Opengrep that
+  does not start: see `docs/KNOWN_LIMITATIONS.md`.) When `~/.jmo/bin/<tool>`
+  is a symbolic link, the link is replaced; an install or an update wrote the new version
+  into the program it led to. A folder in the program's place makes the install fail, and
+  an install warns when JMo will run another copy than the new one, or could not tell. A
+  program that reports no version is still installed. The wizard now prints the whole
+  message of a failed install (point 1 of #1863).
+- **A ShellCheck download is checked before it is unpacked.** ShellCheck publishes no
+  checksums, so whatever arrived was installed and run. JMo now carries the sha256 of
+  each ShellCheck release file it can download. When a download differs, the install
+  fails with `sha256 mismatch for <file>`, and a ShellCheck installed before stays as it
+  was. A file JMo has no value for is refused too. `jmo tools install` then exits 1; a scan
+  that was installing its missing tools says why and goes on without ShellCheck. zizmor,
+  Opengrep and ZAP still install with a warning that they were not verified, which a failed
+  install and the wizard now show too (the ShellCheck part of #1587).
 - **The pull request diff example no longer runs text from a branch name.**
   `docs/examples/github-actions-diff.yml` wrote the names of the pull request's two
   branches straight into its shell scripts. Whoever opens a pull request chooses its
@@ -1374,12 +1411,13 @@ All notable changes to JMo Security will be documented in this file.
   `jmo tools install <name>`, as every tool without an apt or pip line already was. Such
   a line carries `--force` when the command that printed the script was given `--force`:
   without it, a tool present in an older version reads "already installed" and is left as
-  it was. With it, a named tool whose older copy PATH finds first, as PATH finds a
-  ShellCheck installed by apt, can still fail and stop the script: see the first of the
-  installer's faults below. A line carries `--yes`, which skips JMo's question "Proceed
-  with installation?", when that command was given `--yes`, and on the lines that replace
-  an apt or pip line (ShellCheck on Linux, Checkov): `apt-get -y` and `pip install` put
-  no question of their own, though `sudo` could ask for a password. Every other
+  it was. With it, the pinned version goes into `~/.jmo`, and JMo runs that one before an
+  older copy on PATH. Where nothing in `~/.jmo/bin` can be run (a filesystem mounted
+  `noexec`), JMo still takes the copy on PATH, and the install says so. A line carries
+  `--yes`, which skips JMo's question "Proceed with installation?", when that command
+  was given `--yes`, and on the lines that replace an apt or pip line (ShellCheck on
+  Linux, Checkov): `apt-get -y` and `pip install` put no question of their own, though
+  `sudo` could ask for a password. Every other
   `jmo tools install` line asks that question and can be declined, as before; so do the
   lines of `jmo setup --print-commands`, which prints the same script. "Asks" means at a
   terminal with someone there: JMo does not ask, and installs, when standard input is not
@@ -1408,21 +1446,12 @@ All notable changes to JMo Security will be documented in this file.
     as `jmo tools install` does, where the old lines used `apt` and `pip`. So for these
     two tools it behaves as that installer does, faults included, as the installer
     already does for anyone who runs `jmo tools install` directly. This change does not
-    repair the installer: its faults are to be repaired there, under an issue of their
-    own, and the missing ShellCheck checksum is already #1587. Six faults are known:
-    - **An older ShellCheck on PATH, with `--force`.** JMo looks for ShellCheck on PATH
-      before it looks in `~/.jmo/bin`, so when ShellCheck is named with `--force` and the
-      first ShellCheck on PATH is older than the pin, the line puts the pinned one in
-      `~/.jmo/bin`, checks the one PATH finds and reports failure, and the script stops
-      there (`set -e`), before the tools after it, where the old `apt` line installed the
-      distribution's ShellCheck and the script went on; without `--force` this cannot
-      happen, because a ShellCheck that is found gets no line.
-    - **No checksum for ShellCheck.** On Linux, ShellCheck is downloaded from its GitHub
-      release and nothing verifies the download, because ShellCheck publishes no
-      checksums (`jmo tools install` says it was not verified), where the old `apt` line
-      installed a package the distribution signs.
-    - **`curl` or `wget`.** That download needs `curl` or `wget`, and without either the
-      line fails, where the old `apt` line needed neither.
+    repair the installer: its faults are repaired there. Two of the six that were known,
+    an older ShellCheck on PATH and a ShellCheck download that nothing checked, are
+    repaired in this version, in entries of their own. Four are left (#1863):
+    - **`curl` or `wget`.** On Linux, ShellCheck is downloaded from its GitHub release
+      with `curl` or `wget`, and without either the line fails, where the old `apt` line
+      needed neither.
     - **A virtual environment for Checkov.** Checkov goes into a virtual environment of
       its own, and where it has none yet, JMo's own Python must be able to create one
       (for the system Python of Debian and Ubuntu, that takes the `python3-venv`
@@ -2772,13 +2801,15 @@ All notable changes to JMo Security will be documented in this file.
   file (trivy, syft, trufflehog, gitleaks, nuclei, hadolint, osv-scanner, opa): the
   download is checked before it is extracted or installed, and a mismatch, an asset the
   file does not list, or a checksum file that cannot be fetched fails the install and
-  leaves the binary already installed alone. zizmor, shellcheck, opengrep and ZAP publish
-  no checksum file; they install with `[WARN] not verified: <why>` under their row. Every
+  leaves the binary already installed alone. shellcheck, zizmor, opengrep and ZAP publish
+  no checksum file. shellcheck is checked against values pinned in JMo (#1587, under
+  Fixed); the other three install with `[WARN] not verified: <why>` under their row. Every
   binary now comes from its pinned release: Linux no longer installs shellcheck with
   `apt` (the distribution's version, not the pin), and Linux and macOS no longer run
   trivy's and syft's install scripts, which were fetched from their `main` branches.
   hadolint's URLs use its release's own asset names. Measured with real installs from
-  GitHub at the pins: 8 verified, 4 reported unverified, 12 installed.
+  GitHub at the pins, before shellcheck had its values: 8 verified, 4 reported
+  unverified, 12 installed.
 - **The workflow `jmo wizard` generates uploads `results/summaries/`, not all of
   `results/` (#1329).** The raw trufflehog and gitleaks outputs under `results/individual-*/`
   held every secret found in plaintext, and a CI artifact is readable by anyone who can read

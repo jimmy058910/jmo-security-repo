@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import importlib.metadata
 import importlib.util
+import io
 import json
 import logging
 import os
+import secrets
 import shutil
 import signal
 import subprocess
@@ -26,7 +28,8 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import asdict, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import IO, Any
 
 from rich.console import Console
 from rich.progress import (
@@ -41,6 +44,7 @@ from rich.progress import (
 
 from scripts.cli.installers.models import InstallProgress, InstallResult
 from scripts.cli.installers.pip_installer import pip_install_command, python_command
+from scripts.cli.tool_commands import _is_link
 from scripts.cli.tool_manager import ToolManager, needs_install
 from scripts.cli.ui.progress import ParallelInstallProgress
 from scripts.core.archive_security import (
@@ -61,6 +65,7 @@ from scripts.core.install_config import (
     EXTRACT_APP_URLS,
     INSTALL_PRIORITIES,
     ISOLATED_TOOLS,
+    PINNED_SHA256,
     SPECIAL_INSTALL,
     UNCHECKSUMMED,
     YARA_RULES_BUNDLE,
@@ -81,7 +86,7 @@ from scripts.core.tool_registry import (
     ToolRegistry,
     detect_platform,
 )
-from scripts.core.tool_utils import tool_exists
+from scripts.core.tool_utils import find_tool, own_copy_places, tool_exists
 from scripts.core.validation import (
     sanitize_subprocess_output,
     validate_tool_name,
@@ -279,6 +284,88 @@ def _venv_reusable(venv_dir: Path) -> bool:
     return False
 
 
+def _join_warnings(*warnings: str | None) -> str | None:
+    """Every warning there is, as the one that an InstallResult carries."""
+    return "; ".join(w for w in warnings if w) or None
+
+
+def _is_the_copy(used: Path, placed: Path) -> bool:
+    """`used` is the program that was put at `placed`. The filesystem is asked, and
+    not the text of the paths: `bin/x/..` is `bin`, and `bin/zap/../other` is not in
+    `bin/zap`. ZAP is put there as a folder, and what a scan runs is the jar beside
+    the launcher. So its folder is compared, and not the launcher, which can be a
+    link in a folder with another jar. Not the copy when nothing can tell."""
+    try:
+        return os.path.samefile(used.parent if placed.is_dir() else used, placed)
+    except OSError:
+        return False
+
+
+def _say_if_unused(
+    result: InstallResult, placed: Path, used: str | None
+) -> InstallResult:
+    """Warn when JMo runs another copy, `used`, than the one it just placed. An
+    isolated environment comes before ~/.jmo/bin, and PATH does when nothing in
+    ~/.jmo/bin can be run (a filesystem mounted `noexec`). None is no copy."""
+    if used is None:
+        lost = f"JMo could not find the program it just installed, {placed}"
+        result.warning = _join_warnings(result.warning, lost)
+    elif not _is_the_copy(Path(used), placed):
+        result.message += f", but JMo runs {used}"
+        unused = f"JMo does not use the copy it installed, {placed}: it runs {used}"
+        result.warning = _join_warnings(result.warning, unused)
+    return result
+
+
+class _EmptyMembers(zipfile.ZipFile):
+    """A zip whose members are unpacked as empty files, to see where each one goes."""
+
+    def open(self, *_args: Any, **_kwargs: Any) -> IO[bytes]:
+        return io.BytesIO()
+
+
+def _dlls_beside(program: Path, unpacked: Path, archive: Path) -> list[Path]:
+    """The DLLs in the folder of a Windows program that was unpacked.
+
+    One that is missed stays the earlier version's, beside the new program. So a
+    folder that cannot be listed raises (`glob` gives nothing for one, on Python
+    3.13 and later), and so does a set that is not the one a zip itself lists. No
+    DLLs at all is such a set too, but only in a folder that the zip has the
+    program in: in any other, nothing listed and nothing unpacked would be equal.
+    """
+    with os.scandir(program.parent) as beside:
+        dlls = sorted(Path(e) for e in beside if Path(e).suffix.lower() == ".dll")
+    if archive.suffix != ".zip":
+        return dlls
+
+    def inside(path: str | Path, folder: Path) -> PurePosixPath:
+        # Windows does not tell `A.DLL` from `a.dll`, in a file's name or a folder's.
+        return PurePosixPath(Path(os.path.relpath(path, folder)).as_posix().lower())
+
+    # `extract` names the path it gave a member, which can differ from the member's
+    # name: it leaves out `..`. It is the step of `extractall` that unpacked these.
+    again = unpacked.with_name("again")
+    with _EmptyMembers(archive) as packed:
+        members = {inside(packed.extract(m, again), again) for m in packed.namelist()}
+    at = inside(program, unpacked)
+    if at not in members:
+        raise OSError(
+            f"{archive.name} lists no {program.name} in the folder where it was "
+            "found, so JMo cannot tell which DLLs belong to it. Nothing was installed"
+        )
+    listed = {m.name for m in members if m.parent == at.parent and m.suffix == ".dll"}
+    found = {dll.name.lower() for dll in dlls}
+    if found != listed:
+        raise OSError(
+            f"{archive.name} lists {len(listed)} DLLs beside {program.name}, and "
+            f"{len(found)} were unpacked. "
+            f"Only in the archive: {', '.join(sorted(listed - found)) or 'none'}. "
+            f"Only unpacked: {', '.join(sorted(found - listed)) or 'none'}. "
+            "Nothing was installed"
+        )
+    return dlls
+
+
 class ToolInstaller:
     """Cross-platform tool installation manager."""
 
@@ -299,7 +386,9 @@ class ToolInstaller:
         self._registry = registry
         self._manager = manager
         self.platform = detect_platform()
-        self.install_dir = install_dir or Path.home() / ".jmo" / "bin"
+        # Absolute, as `find_tool` names what is in it, and otherwise as it was
+        # given: see `_jmo_bin` for what `os.path.abspath` would do to it.
+        self.install_dir = (install_dir or Path.home() / ".jmo" / "bin").absolute()
         self._progress_callback: Callable[[str, int, int], None] | None = None
 
     @property
@@ -357,13 +446,24 @@ class ToolInstaller:
         Yields:
             Path to the temporary directory
         """
-        with secure_temp_dir(prefix="jmo_install_") as tmppath:
-            try:
-                yield tmppath
-            finally:
-                # Use safe cleanup with retry on Windows (in addition to
-                # secure_temp_dir's own cleanup, handles WinError 32 retries)
-                self._safe_cleanup_tempdir(tmppath)
+        temp = secure_temp_dir(prefix="jmo_install_")
+        tmppath = temp.__enter__()
+        try:
+            yield tmppath
+        finally:
+            # Its own cleanup asks `exists()`, which can raise. It is told of no
+            # error: the one in flight, if any, goes on from here by itself.
+            self._clean_up(tmppath, lambda: temp.__exit__(None, None, None))
+
+    def _clean_up(self, folder: Path, remove: Callable[[], object]) -> None:
+        """Remove a folder of an install. An error is logged and goes no further:
+        what the install did, or why it failed, is its result."""
+        try:
+            # With retry on Windows (WinError 32), before the plain removal.
+            self._safe_cleanup_tempdir(folder)
+            remove()
+        except Exception as e:
+            logger.warning(f"Could not remove {folder}: {type(e).__name__}: {e}")
 
     def _validate_installed_version(
         self, result: InstallResult, expected_version: str
@@ -389,7 +489,8 @@ class ToolInstaller:
                 result.version_mismatch = True
                 logger.warning(
                     f"Version mismatch for {result.tool_name}: "
-                    f"installed={result.version_installed}, expected={expected_version}"
+                    f"it reports {result.version_installed}, "
+                    f"expected {expected_version}"
                 )
                 if result.method in PINNED_INSTALL_METHODS:
                     # The version check decides the verdict, not the installer's
@@ -398,12 +499,20 @@ class ToolInstaller:
                     # said expected=1.175.0, then "All 6 tool(s) updated
                     # successfully!" at exit 0.
                     result.success = False
-                    result.message = (
-                        f"version mismatch after {result.method} install: JMo "
-                        f"resolves {result.tool_name} {result.version_installed}, "
-                        f"versions.yaml pins {expected_version} -- the binary the "
-                        "scanner runs did not change"
-                    )
+                    if result.method == "binary":
+                        # `_install_binary` asks before the download gets the
+                        # tool's name, so what JMo runs is what it ran before.
+                        result.message = (
+                            f"version mismatch: the downloaded {result.tool_name} "
+                            f"reports {result.version_installed}, versions.yaml "
+                            f"pins {expected_version}. Nothing was installed."
+                        )
+                    else:
+                        result.message = (
+                            f"version mismatch after {result.method} install: JMo "
+                            f"runs {result.tool_name} {result.version_installed}, "
+                            f"versions.yaml pins {expected_version}"
+                        )
 
         return result
 
@@ -537,6 +646,7 @@ class ToolInstaller:
         methods = [method] if method else INSTALL_PRIORITIES.get(self.platform, [])
         attempted_methods = []
         last_error = ""
+        warning: str | None = None
 
         for install_method in methods:
             logger.debug(f"Trying {install_method} for {tool_name}")
@@ -549,10 +659,13 @@ class ToolInstaller:
                     tool_name,
                     self._validate_installed_version(result, tool_info.version),
                 )
-            elif result.message and "not available" not in result.message:
+            elif result.version_mismatch:
+                return result
+            elif not result.not_applicable:
                 # Method was attempted but failed
                 attempted_methods.append(install_method)
                 last_error = result.message
+                warning = _join_warnings(warning, result.warning)
                 logger.debug(
                     f"{install_method} failed for {tool_name}: {result.message}"
                 )
@@ -573,6 +686,7 @@ class ToolInstaller:
             success=False,
             message=error_msg,
             duration_seconds=duration,
+            warning=warning,
         )
 
     def install_tools(
@@ -1306,6 +1420,7 @@ class ToolInstaller:
         """Try a specific installation method."""
         import time
 
+        applies, said = False, f"Method {method} does not apply to {tool_name}"
         try:
             if method == "pip" and tool_info.pypi_package:
                 return self._install_pip(tool_name, tool_info, start_time)
@@ -1313,13 +1428,15 @@ class ToolInstaller:
                 return self._install_binary(tool_name, tool_info, start_time)
         except Exception as e:
             logger.debug(f"Install method {method} failed for {tool_name}: {e}")
+            applies, said = True, str(e) or type(e).__name__
 
         return InstallResult(
             tool_name=tool_name,
             success=False,
             method=method,
-            message=f"Method {method} not available or failed",
+            message=said,
             duration_seconds=time.time() - start_time,
+            not_applicable=not applies,
         )
 
     def _install_pip(
@@ -1361,7 +1478,8 @@ class ToolInstaller:
             )
 
             if result.returncode == 0:
-                # Verify installation
+                # Verify installation, past the "not installed" memoised before it
+                self.manager.invalidate_status_cache(tool_name)
                 status = self.manager.check_tool(tool_name)
                 return InstallResult(
                     tool_name=tool_name,
@@ -1495,7 +1613,10 @@ class ToolInstaller:
         # Log URL for debugging (helps users report issues with specific asset names)
         logger.debug(f"Downloading {tool_name} from: {url}")
 
+        warning: str | None = None
         try:
+            dest = self._destination(tool_name)
+
             # Download to temp file (preserve extension for archive detection)
             # Use Windows-safe temp directory handler to avoid WinError 32
             with self._windows_safe_tempdir() as tmppath:
@@ -1575,42 +1696,48 @@ class ToolInstaller:
                         method="binary",
                         message="Could not find binary in downloaded archive",
                         duration_seconds=time.time() - start_time,
+                        warning=warning,
                     )
 
-                # Move to install directory
-                # On Windows, ensure .exe extension for executable binaries.
-                # Keyed on the destination platform, NOT on how upstream
-                # packaged the download: trufflehog, a .tar.gz on Windows, was
-                # installed with no .exe and silently never scanned (measured).
-                if self.platform == "windows" and not tool_name.lower().endswith(
-                    ".exe"
-                ):
-                    dest = self.install_dir / f"{tool_name}.exe"
-                else:
-                    dest = self.install_dir / tool_name
-                shutil.copy2(binary_path, dest)
-                dest.chmod(0o755)  # No-op on Windows, but harmless
                 # A Windows build that loads DLLs ships them beside its exe
-                # (opengrep 2.0.0's zip: six, four of them imported by the
-                # exe itself). Windows looks for them in the exe's own
-                # directory, so they go where the exe goes.
+                # (opengrep 2.0.0's zip: six, four of them imported by the exe
+                # itself). Windows looks for them in the exe's own directory, so
+                # they go where the exe goes.
+                dlls: list[Path] = []
                 if self.platform == "windows" and binary_path.is_relative_to(
                     extract_dir
                 ):
-                    for dll in binary_path.parent.glob("*.dll"):
-                        shutil.copy2(dll, self.install_dir / dll.name)
+                    dlls = _dlls_beside(binary_path, extract_dir, download_file)
 
-                # Verify
-                status = self.manager.check_tool(tool_name)
-                return InstallResult(
-                    tool_name=tool_name,
-                    success=True,
-                    method="binary",
-                    message=f"Installed binary to {dest}",
-                    version_installed=status.installed_version,
-                    duration_seconds=time.time() - start_time,
-                    warning=warning,
-                )
+                # Finished and asked for its version in a folder beside `dest`,
+                # before it gets the name. JMo prefers this folder to PATH, so
+                # a copy whose version is refused must never be found in it.
+                with self._staging(dest) as folder:
+                    program = folder / dest.name
+                    shutil.copy2(binary_path, program)
+                    program.chmod(0o755)  # No-op on Windows, but harmless
+                    staged = [
+                        Path(shutil.copy2(dll, folder / dll.name)) for dll in dlls
+                    ]
+                    version, _ = self.manager._get_tool_version(tool_name, str(program))
+                    installed = self._validate_installed_version(
+                        InstallResult(
+                            tool_name=tool_name,
+                            success=True,
+                            method="binary",
+                            message=f"Installed binary to {dest}",
+                            version_installed=version,
+                            duration_seconds=time.time() - start_time,
+                            warning=warning,
+                        ),
+                        tool_info.version,
+                    )
+                    if not installed.success:
+                        return installed
+                    self._put_in_place(program, staged, dest)
+
+                # In place: nothing from here on makes it a failed install.
+                return self._ask_which_runs(installed, dest)
 
         except subprocess.TimeoutExpired:
             return InstallResult(
@@ -1619,6 +1746,7 @@ class ToolInstaller:
                 method="binary",
                 message="Download timed out",
                 duration_seconds=time.time() - start_time,
+                warning=warning,
             )
         except Exception as e:
             return InstallResult(
@@ -1627,7 +1755,137 @@ class ToolInstaller:
                 method="binary",
                 message=str(e),
                 duration_seconds=time.time() - start_time,
+                warning=warning,
             )
+
+    def _destination(self, tool_name: str) -> Path:
+        """Where a release binary goes: the place `find_tool` reads it from.
+
+        That is `<tool>`, and `<tool>.exe` on Windows. Keyed on the destination
+        platform, NOT on how upstream packaged the download: trufflehog, a
+        .tar.gz on Windows, was installed with no .exe and silently never
+        scanned (measured).
+
+        A real folder of that name takes the program inside it, when `find_tool`
+        looks there (`<tool>/<tool>`). A symbolic link to a folder is not
+        followed: on Linux and macOS the program replaces the link itself, and
+        the folder is not touched. Anything else raises, before a download: on
+        Windows every folder, junction or link to one, which nothing can replace.
+        """
+        windows = self.platform == "windows"
+        dest = self.install_dir / (f"{tool_name}.exe" if windows else tool_name)
+        if not (dest.is_dir() or dest.is_junction()):
+            return dest
+        if not windows and dest.is_symlink():
+            return dest
+        inside = dest / dest.name
+        places = own_copy_places(tool_name, self.install_dir)
+        if not _is_link(dest) and inside in places:
+            if inside.is_symlink() or not inside.is_dir():
+                return inside
+            dest = inside
+        raise FileExistsError(
+            f"{dest} is a folder, or a link to one, and JMo looks for the program "
+            f"{tool_name} there. Move it away and install again. Nothing was "
+            "installed"
+        )
+
+    @contextmanager
+    def _staging(self, dest: Path) -> Iterator[Path]:
+        """A folder beside `dest`, so that `os.replace` can move a file out of it
+        to its name. Removed at the end."""
+        folder = dest.with_name(f".jmo_install_{secrets.token_hex(4)}")
+        # Not `mkdtemp`: Windows reads its mode, 0o700, as "this user alone", and
+        # a file made in such a folder keeps that when it moves out of it.
+        folder.mkdir(mode=0o755)
+        try:
+            yield folder
+        finally:
+            self._clean_up(folder, lambda: folder.exists() and remove_tree(folder))
+
+    def _put_in_place(self, program: Path, dlls: list[Path], dest: Path) -> None:
+        """Give a finished program the name `dest`, and its DLLs theirs beside it.
+
+        `os.replace` changes a name in one step. An install that is killed leaves
+        the old program or the new one there, never half of one, and a symbolic
+        link is itself replaced: the file it leads to is not JMo's to change.
+
+        Several names cannot change in one step. The DLLs of a Windows program
+        (today opengrep's) go first and it goes last: a failed install then never
+        leaves the new program, which reports the pinned version, beside old
+        DLLs. JMo first asks whether the earlier program can be written to.
+
+        Nothing is put back. A failure after the first DLL leaves new DLLs beside
+        the earlier program, which may then not start, and the error names them.
+        An install that is killed between two files, or two installs at the same
+        time, can leave such a mix with no message (docs/KNOWN_LIMITATIONS.md).
+        """
+        if dlls:
+            try:
+                self._patiently(lambda: dest.open("r+b").close())
+            except FileNotFoundError:
+                pass  # a first install
+            except OSError as e:
+                raise OSError(
+                    f"{dest} is in use or cannot be written ({e}). Nothing was changed"
+                ) from e
+        new: list[str] = []  # each file whose step is done
+        running = ""  # the file whose step has begun
+        try:
+            for file in [*dlls, program]:
+                running = file.name
+                self._patiently(os.replace, file, dest.with_name(running))
+                new.append(running)
+        except BaseException as e:
+            # Ctrl-C can arrive when a step is done and not counted yet.
+            stopped = not isinstance(e, Exception)
+            begun = running if stopped and running not in new else ""
+            if not dlls or dest.name in new or not (new or begun):
+                raise  # no two files are of different versions
+            said = [f"{str(e) or type(e).__name__}. The install "]
+            said[0] += "was stopped." if stopped else "failed."
+            if new:
+                said.append(f"Already the new ones in {dest.parent}: {', '.join(new)}.")
+            if begun:
+                said.append(f"{begun} may be new{' as well' if new else ''}.")
+            if begun != dest.name:
+                said.append(
+                    f"{dest.name} was not replaced, and an earlier one, if it is "
+                    "there, may not start with new DLLs beside it."
+                )
+            said.append(
+                f"What to do: close whatever runs {dest.name}, then run "
+                f"`jmo tools install {dest.stem} --force`"
+            )
+            problem = " ".join(said)
+            # Logged too: a parallel install that was cancelled drops its results.
+            logger.error(problem)
+            if stopped:
+                raise
+            raise OSError(problem) from e
+
+    def _ask_which_runs(self, installed: InstallResult, dest: Path) -> InstallResult:
+        """Say when JMo will run another copy than the one now at `dest`, or that
+        it could not tell: `find_tool` can raise, for a folder it may not read."""
+        try:
+            # The manager memoised "not installed" before this.
+            self.manager.invalidate_status_cache(installed.tool_name)
+            return _say_if_unused(installed, dest, find_tool(installed.tool_name))
+        except Exception as e:
+            unknown = f"JMo could not tell which copy of {dest.stem} it will run: "
+            unknown += str(e) or type(e).__name__
+            installed.warning = _join_warnings(installed.warning, unknown)
+            return installed
+
+    def _patiently(self, step: Callable[..., None], *paths: Path) -> None:
+        """A step on a file, tried again on Windows, where antivirus can hold a
+        program that has just run (see `_safe_cleanup_tempdir`)."""
+        for wait in (0.5, 1.0) if self.platform == "windows" else ():
+            try:
+                return step(*paths)
+            except PermissionError:
+                time.sleep(wait)
+        return step(*paths)
 
     def _install_special(
         self, tool_name: str, tool_info: ToolInfo, start_time: float
@@ -1699,7 +1957,11 @@ class ToolInstaller:
             f"to fetch: {detail} -- re-run `jmo tools update` to retry"
         )
         note = f" (osv-scanner installed; {warning})"
-        return replace(result, message=result.message + note, warning=warning)
+        return replace(
+            result,
+            message=result.message + note,
+            warning=_join_warnings(result.warning, warning),
+        )
 
     def _install_yara_rules(self, result: InstallResult) -> InstallResult:
         """Install the pinned rule bundle into ~/.jmo/yara-rules/.
@@ -1881,6 +2143,7 @@ class ToolInstaller:
 
         logger.debug(f"Downloading {tool_name} from: {url}")
 
+        warning: str | None = None
         try:
             # Use Windows-safe temp directory handler to avoid WinError 32
             with self._windows_safe_tempdir() as tmppath:
@@ -1972,7 +2235,7 @@ class ToolInstaller:
                 self.manager.invalidate_status_cache(tool_name)
                 status = self.manager.check_tool(tool_name)
                 if status.installed:
-                    return InstallResult(
+                    installed = InstallResult(
                         tool_name=tool_name,
                         success=True,
                         method="extract_app",
@@ -1981,6 +2244,7 @@ class ToolInstaller:
                         duration_seconds=time.time() - start_time,
                         warning=warning,
                     )
+                    return _say_if_unused(installed, app_dir, status.binary_path)
                 else:
                     return InstallResult(
                         tool_name=tool_name,
@@ -1988,6 +2252,7 @@ class ToolInstaller:
                         method="extract_app",
                         message="Extraction succeeded but tool not detected",
                         duration_seconds=time.time() - start_time,
+                        warning=warning,
                     )
 
         except Exception as e:
@@ -1998,6 +2263,7 @@ class ToolInstaller:
                 method="extract_app",
                 message=str(e),
                 duration_seconds=time.time() - start_time,
+                warning=warning,
             )
 
     def _get_os_name(self) -> str:
@@ -2024,32 +2290,49 @@ class ToolInstaller:
     def _verify_release_asset(
         self, tool_name: str, version: str, asset: Path
     ) -> tuple[str | None, str | None]:
-        """Check a downloaded release asset against the sha256 its release
-        publishes (#1374). Returns (failure, warning): a failure when it does
-        not match, is not listed, or the checksum file cannot be fetched; a
-        warning when the project publishes no checksum, so the install says it
-        was not verified rather than implying it was."""
-        if tool_name not in CHECKSUM_URLS:
+        """Check a downloaded release asset against the sha256 JMo pins for it
+        (#1587) or its release publishes (#1374). Returns (failure, warning): a
+        failure when it does not match, has no pin or is not listed, or the
+        checksum file cannot be fetched; a warning for the tools UNCHECKSUMMED
+        names, so the install says it was not verified rather than implying it
+        was. Any other tool is refused."""
+        if tool_name in PINNED_SHA256:
+            source = "JMo pins"
+            expected = PINNED_SHA256[tool_name].get(asset.name)
+            if expected is None:
+                return (
+                    f"JMo pins no sha256 for {asset.name}, so the download "
+                    "cannot be verified"
+                ), None
+        elif tool_name in CHECKSUM_URLS:
+            source = "the release publishes"
+            sums_url = CHECKSUM_URLS[tool_name].format(
+                version=version, asset=asset.name
+            )
+            sums_file = asset.with_name(asset.name + ".checksums")
+            fetched = self._download(sums_url, sums_file)
+            if fetched is None or fetched.returncode != 0:
+                return f"could not fetch the release's checksum file {sums_url}", None
+            expected = parse_sha256sums(
+                sums_file.read_bytes().decode("utf-8", errors="replace")
+            ).get(asset.name)
+            if expected is None:
+                return f"{sums_url} lists no sha256 for {asset.name}", None
+        elif tool_name in UNCHECKSUMMED:
             # TODO(issue-#1587): check these against the sha256 digest GitHub's
             # API reports for each release asset.
-            reason = UNCHECKSUMMED.get(tool_name, f"{tool_name} has no checksum source")
-            return None, f"not verified: {reason}"
+            return None, f"not verified: {UNCHECKSUMMED[tool_name]}"
+        else:
+            return (
+                f"no checksum source is known for {tool_name}, so the download "
+                "cannot be verified"
+            ), None
 
-        sums_url = CHECKSUM_URLS[tool_name].format(version=version, asset=asset.name)
-        sums_file = asset.with_name(asset.name + ".checksums")
-        fetched = self._download(sums_url, sums_file)
-        if fetched is None or fetched.returncode != 0:
-            return f"could not fetch the release's checksum file {sums_url}", None
-        expected = parse_sha256sums(
-            sums_file.read_bytes().decode("utf-8", errors="replace")
-        ).get(asset.name)
-        if expected is None:
-            return f"{sums_url} lists no sha256 for {asset.name}", None
         actual = file_sha256(asset)
         if actual != expected:
             return (
-                f"sha256 mismatch for {asset.name}: the release publishes "
-                f"{expected}, the download is {actual}"
+                f"sha256 mismatch for {asset.name}: {source} {expected}, "
+                f"the download is {actual}"
             ), None
         return None, None
 
@@ -2202,6 +2485,8 @@ def print_install_progress(
             # Not truncated: failure messages carry the asset URL, which is the
             # only way to tell a version mismatch from a bad platform template.
             print(f"  {icon} {result.tool_name} - {result.message}")
+            if result.warning:  # an unverified program has run, for its version
+                print(f"      {colorize('[WARN]', 'yellow')} {result.warning}")
 
     print("-" * 50)
     summary_parts = [f"Total: {progress.total}"]

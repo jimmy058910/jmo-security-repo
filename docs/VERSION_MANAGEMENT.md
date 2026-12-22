@@ -253,6 +253,22 @@ git add versions.yaml Dockerfile
 git commit -m "deps(tools): update trivy to v0.68.0"
 ```
 
+**ShellCheck needs one more step.** Its project publishes no checksum file, so
+`jmo tools install` checks the download against sha256 values pinned in
+`PINNED_SHA256` ([install_config.py](../scripts/core/install_config.py)), by file name,
+and each name carries the version. When `update_versions.py` changes the ShellCheck
+version, it prints the files to hash; it writes no hashes itself. For that list it needs
+`requests`, which the workflows install: without it, it changes the version, warns that it
+could not read the pins, and prints no list. Until the new values are there,
+`jmo tools install shellcheck` refuses the download, and
+`tests/unit/test_tool_installer_checksums.py` is the test that fails.
+
+The weekly update pull request does not move ShellCheck while its version is `0.x`: it
+runs `--update-all --level=minor`, and the script counts every change of a `0.x` version
+as major. ShellCheck moves when someone updates it by hand, as above, or runs
+`--update-all` at its default level, as the release preparation does
+([RELEASE.md](RELEASE.md)). Whoever does that adds the new values in the same change.
+
 ### Validate Consistency
 
 ```bash
