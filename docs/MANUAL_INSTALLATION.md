@@ -103,6 +103,8 @@ jmo tools install
 
 ### Manual Tool Installation
 
+JMo uses a tool you install by hand when it has no copy of its own: an isolated virtual environment (Checkov) comes first, then `~/.jmo/bin/`, then your `PATH` ([which copy JMo runs](TOOLS.md#which-copy-jmo-runs)).
+
 #### Secrets Scanning
 
 **TruffleHog** (Verified secrets detection):

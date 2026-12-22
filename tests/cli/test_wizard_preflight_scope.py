@@ -22,6 +22,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.cli import wizard
+from scripts.cli.installers.models import InstallResult
 from scripts.cli.scan_orchestrator import ScanTargets, tools_read_by
 from scripts.cli.tool_manager import ToolManager
 from scripts.cli.wizard_flows.config_models import TargetConfig
@@ -164,10 +165,7 @@ def zap_missing(monkeypatch: pytest.MonkeyPatch, events) -> set[str]:
             missing.difference_update(tools)
             return SimpleNamespace(
                 results=[
-                    SimpleNamespace(
-                        tool_name=tool, success=True, method="binary", message=""
-                    )
-                    for tool in tools
+                    InstallResult(tool, success=True, method="binary") for tool in tools
                 ]
             )
 

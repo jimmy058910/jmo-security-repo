@@ -443,12 +443,12 @@ Each tool in the per-tool dict carries:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `installed` | bool | Binary found on PATH |
+| `installed` | bool | Binary found: JMo's own copy, else one on PATH, else one in a folder that `jmo tools` also looks in ([which copy JMo runs](TOOLS.md#which-copy-jmo-runs)) |
 | `installed_version` | string \| null | Detected version |
 | `expected_version` | string \| null | Pinned expected version from `versions.yaml` |
 | `is_outdated` | bool | Installed version is older than expected |
 | `is_critical` | bool | Tool is marked `critical` in `versions.yaml` |
-| `binary_path` | string \| null | Absolute path to the discovered binary |
+| `binary_path` | string \| null | Path to the discovered binary, as JMo found it: a relative entry of PATH gives a relative one. A scan does not find one in `~/.local/bin` or `/usr/local/bin` unless that folder is on PATH |
 | `manual_install` | bool | Tool requires manual installation (added v1.0.5) — when `installed=false` AND `manual_install=true`, the tool is intentionally absent in containerized usage rather than truly missing |
 
 **jmo tools install**

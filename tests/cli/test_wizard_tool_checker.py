@@ -99,6 +99,7 @@ class MockInstallResult:
         self.tool_name = tool_name
         self.success = success
         self.message = message
+        self.warning = None
         self.method = method
 
 

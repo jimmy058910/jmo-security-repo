@@ -2434,8 +2434,8 @@ def _install_missing_tools(
                 _log(
                     args,
                     "ERROR",
-                    f"{name} could not be installed ({took}): {message}. The "
-                    "scan goes on without it.",
+                    f"{name} could not be installed ({took}): "
+                    f"{message.rstrip('.')}. The scan goes on without it.",
                 )
             if warning:
                 _log(args, "WARN", f"{name}: {warning}", always=True)

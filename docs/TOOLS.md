@@ -184,6 +184,24 @@ Platform differences:
 
 Every tool installs natively on Windows, Linux and macOS. For installing a tool by hand, see [MANUAL_INSTALLATION.md](MANUAL_INSTALLATION.md).
 
+### Which copy JMo runs
+
+A machine can hold more than one copy of a tool. Scans and `jmo tools` use the first of these:
+
+1. the one in JMo's isolated virtual environment (Checkov)
+2. JMo's own copy in `~/.jmo/bin/` (the release binaries, ZAP and OPA)
+3. the first one on `PATH`
+
+So a copy that `jmo tools install` made is used even when `PATH` holds another, older or newer. When JMo reads an older version than the pinned one from its copy, `jmo tools update` replaces it. `jmo tools check` shows such a scanner as outdated. For OPA it prints only the version in use: `jmo tools check opa` and `jmo tools check --json` say that it is outdated.
+
+On Linux and macOS, a file in `~/.jmo/bin/` without permission to run is passed over when `PATH` holds the tool. When `PATH` holds none, that file is still found, and `jmo tools check` reports a release binary as not ready. ZAP can still read as ready, because its version is read from a file. ZAP is an exception in one case: when `~/.jmo/bin/zap/zap.sh` has no permission to run and `PATH` holds ZAP only as `zap`, and not as `zap.sh`, a scan and `jmo tools` still take that script. On Windows, JMo's own copy is used when the file is there ([Known limitations](KNOWN_LIMITATIONS.md#on-windows-jmo-uses-its-own-copy-of-a-tool-even-when-you-may-not-run-it)).
+
+When none of the three has the tool, `jmo tools` also looks in `~/.local/bin/`, in `/usr/local/bin/` and, for ZAP, in `~/zap/`, `/opt/zaproxy/` and `/usr/share/zaproxy/`. A scan does not. So `jmo tools check` can show a tool as installed that a scan does not find: put its folder on `PATH`.
+
+An install or update of a release binary that fails leaves the program in `~/.jmo/bin/` as it was. (Opengrep on Windows comes with DLLs, which are replaced before it and not put back, so it may then not start: [Known limitations](KNOWN_LIMITATIONS.md#on-windows-an-opengrep-install-that-does-not-finish-can-leave-a-mix-of-two-versions).) One that works puts a new file there. When the tool's name is a symbolic link, the link is replaced, and what it led to is not changed. A folder where the program has to go makes the install fail, and the message names it. When JMo will run another copy than the one just installed, the install says which, and it says so when JMo could not tell.
+
+To use another copy, put it on `PATH` and remove JMo's: `rm ~/.jmo/bin/trivy`, for example, or the folder `~/.jmo/bin/zap/` for ZAP. No setting chooses a tool's path. `jmo tools check --json` gives the path in use as `binary_path`.
+
 ## Policy engine (OPA)
 
 [Open Policy Agent](https://www.openpolicyagent.org/) evaluates policy-as-code: the Rego policies in `policies/`, `jmo policy ...`, and `jmo report --policy`. It runs in the report phase against findings that the scanners have already produced. It scans nothing, so it is not in the matrix and `--tools` cannot select it.

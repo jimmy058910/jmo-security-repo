@@ -694,6 +694,44 @@ def _print_classification_json() -> int:
     return 0
 
 
+def _print_sha256_to_pin(
+    tool: str, old_version: str, version: str, repo: str | None
+) -> None:
+    """Say which release files of `tool` need a sha256 in PINNED_SHA256 before
+    `jmo tools install` accepts this version. Nothing for a tool with no pins,
+    or when the pins are this version's already.
+
+    It only prints: a hash is worth pinning after someone has looked at the
+    release, and until then the unit test on the pins fails.
+    """
+    try:  # not at the top: it needs requests, and --help only PyYAML and packaging
+        from scripts.core.install_config import PINNED_SHA256
+    except ImportError as e:
+        warn(f"{tool}: could not read whether JMo pins its sha256 values: {e}")
+        return
+
+    def whole(number: str) -> re.Pattern[str]:
+        """`number` as the whole version in a file name: v0.11.0.linux.x86_64"""
+        return re.compile(rf"(?<=v){re.escape(number)}(?=\.[a-z])")
+
+    pinned = PINNED_SHA256.get(tool, {})
+    if all(whole(version).search(name) for name in pinned):
+        return
+    warn(
+        f"{tool}: `jmo tools install` refuses {version} until PINNED_SHA256 "
+        "(scripts/core/install_config.py) holds the sha256 of its release files."
+    )
+    print("  Download each file, run sha256sum on it, compare the value with the")
+    print("  digest GitHub shows for it, and replace the entries of the old version.")
+    for name in pinned if repo else ():
+        # Pins of a still older version do not hold the old one: no address then.
+        new_name, moved = whole(old_version).subn(lambda _: version, name)
+        if moved:
+            print(
+                f"    https://github.com/{repo}/releases/download/v{version}/{new_name}"
+            )
+
+
 def update_tool_version(tool: str, new_version: str) -> bool:
     """Update a specific tool's version in versions.yaml."""
     versions = load_versions()
@@ -728,6 +766,12 @@ def update_tool_version(tool: str, new_version: str) -> bool:
 
             save_versions(versions)
             ok(f"Updated {tool}: {old_version} → {new_version}")
+            _print_sha256_to_pin(
+                tool,
+                old_version,
+                new_version,
+                versions[category][tool].get("github_repo"),
+            )
             updated = True
             break
 

@@ -810,13 +810,12 @@ class ToolManager:
 
     def _find_binary(self, binary_name: str) -> str | None:
         """
-        Find binary in PATH or common locations.
+        Find binary where a scan finds it, then in common install locations.
 
-        Priority order (highest to lowest):
-        1. Isolated venvs (~/.jmo/tools/venvs/<tool_name>/) - for pip conflict tools
-        2. JMo managed locations (~/.jmo/bin/) - for extracted/cloned tools
-        3. User local bin (~/.local/bin/)
-        4. System PATH
+        The order is find_tool's (scripts/core/tool_utils.py), which scans use:
+        with an order of its own here, `jmo tools check` could name one copy of
+        a tool while the scan ran another. After it come folders that need not
+        be on PATH: ~/.local/bin, /usr/local/bin and ZAP's usual ones.
 
         Args:
             binary_name: Name of the binary to find
@@ -825,35 +824,6 @@ class ToolManager:
             Full path to binary or None if not found
         """
         home = Path.home()
-
-        # Phase 3: Check isolated venv paths FIRST (highest priority)
-        # This ensures the isolated tools (checkov) use their
-        # isolated venv executables instead of any system version
-        # Note: Lazy import to avoid circular dependency with tool_installer
-        from scripts.core.install_config import ISOLATED_TOOLS
-        from scripts.core.paths import get_isolated_tool_path
-
-        tool_name = binary_name.removesuffix(".exe")  # Normalize for lookup
-        if tool_name in ISOLATED_TOOLS:
-            isolated_path = get_isolated_tool_path(tool_name)
-            if isolated_path is not None:
-                return str(isolated_path)
-
-        # Check for tools with special installation paths SECOND
-        # (before PATH lookup, to prefer our managed versions)
-
-        # ZAP is extracted to ~/.jmo/bin/zap/ directory
-        # The actual script is at ~/.jmo/bin/zap/zap.sh (Unix) or zap.bat (Windows)
-        if binary_name in ("zap.sh", "zap.bat"):
-            # The cross-platform zip ships both launchers side by side, so
-            # this platform's comes first: zap.bat cannot run on Linux/macOS.
-            launchers = ("zap.bat", "zap.sh")
-            if self.platform != "windows":
-                launchers = ("zap.sh", "zap.bat")
-            for script_name in launchers:
-                zap_path = home / ".jmo" / "bin" / "zap" / script_name
-                if zap_path.exists():
-                    return str(zap_path)
 
         # yara-x's engine is a Python library, the yara extra of JMo (Phase 6,
         # J2; #1577), not a CLI binary: check that it imports.
@@ -869,22 +839,15 @@ class ToolManager:
                 pass
             return None
 
-        # Now check PATH for standard tools
         path = find_tool(binary_name)
         if path:
             return path
 
         # Check common installation locations
         common_paths = [
-            home / ".jmo" / "bin" / binary_name,
             home / ".local" / "bin" / binary_name,
             Path("/usr/local/bin") / binary_name,
         ]
-
-        # Windows: Also check for .exe extension
-        if os.name == "nt":
-            common_paths.append(home / ".jmo" / "bin" / f"{binary_name}.exe")
-
         for p in common_paths:
             if p.exists() and p.is_file():
                 return str(p)

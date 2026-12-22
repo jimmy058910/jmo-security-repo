@@ -298,11 +298,30 @@ CHECKSUM_URLS: dict[str, str] = {
     "opa": "https://github.com/open-policy-agent/opa/releases/download/v{version}/{asset}.sha256",
 }
 
-# The tools whose project publishes no checksum file, and what it publishes
+# For a tool whose project publishes no checksum file: the sha256 of each release
+# asset JMo can ask for, pinned here by the asset's file name (#1587). A download
+# that does not match, or whose name has no pin, is refused.
+#
+# ShellCheck's names carry its version, so a version bump leaves every new name
+# without a pin, and tests/unit/test_tool_installer_checksums.py fails until the
+# new values are here; `update_versions.py` prints the files to hash. Each value
+# is `sha256sum` of the asset, downloaded on 2026-12-21, and equals the digest
+# GitHub's API gives for it. armv6hf is left out: BINARY_URLS cannot name it.
+PINNED_SHA256: dict[str, dict[str, str]] = {
+    "shellcheck": {
+        "shellcheck-v0.11.0.linux.x86_64.tar.xz": "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198",
+        "shellcheck-v0.11.0.linux.aarch64.tar.xz": "12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588",
+        "shellcheck-v0.11.0.linux.riscv64.tar.xz": "693c987777e7b524dd311d9b8c704885a39c889c9804bb1ef1fd29b48567b0b3",
+        "shellcheck-v0.11.0.darwin.x86_64.tar.xz": "3c89db4edcab7cf1c27bff178882e0f6f27f7afdf54e859fa041fca10febe4c6",
+        "shellcheck-v0.11.0.darwin.aarch64.tar.xz": "56affdd8de5527894dca6dc3d7e0a99a873b0f004d7aabc30ae407d3f48b0a79",
+        "shellcheck-v0.11.0.zip": "8a4e35ab0b331c85d73567b12f2a444df187f483e5079ceffa6bda1faa2e740e",
+    },
+}
+
+# The tools whose download nothing checks, and what the project publishes
 # instead: `jmo tools install` installs them and says they were not verified.
 UNCHECKSUMMED: dict[str, str] = {
     "zizmor": "zizmor publishes no checksums",
-    "shellcheck": "shellcheck publishes no checksums",
     "opengrep": "opengrep publishes signatures (.sig), no checksums",
     "zap": "ZAP publishes its checksums only in its release notes",
 }

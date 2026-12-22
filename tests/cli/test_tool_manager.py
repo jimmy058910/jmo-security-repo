@@ -504,10 +504,12 @@ def test_compare_version_direction_unknown():
 # ========== Category 8: Binary Finding ==========
 
 
-def test_find_binary_in_path():
+def test_find_binary_in_path(tmp_path, monkeypatch):
     """Test _find_binary finds tool in PATH."""
     from scripts.cli.tool_manager import ToolManager
 
+    # A home with no tool of JMo's: its own copy comes before PATH (#1863).
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     manager = ToolManager()
 
     with patch("shutil.which", return_value="/usr/bin/trivy"):
@@ -529,15 +531,16 @@ def test_find_binary_not_found():
 
 
 def test_find_binary_zap_special_path(tmp_path):
-    """Test _find_binary finds ZAP in special location."""
+    """Test _find_binary finds ZAP in special location, by this system's launcher."""
     from scripts.cli.tool_manager import ToolManager
+    from scripts.core import tool_utils
 
     manager = ToolManager()
 
     # Create mock ZAP path
     zap_dir = tmp_path / ".jmo" / "bin" / "zap"
     zap_dir.mkdir(parents=True)
-    zap_script = zap_dir / "zap.sh"
+    zap_script = zap_dir / ("zap.bat" if tool_utils._is_windows() else "zap.sh")
     zap_script.touch()
 
     with patch("shutil.which", return_value=None):
@@ -545,6 +548,23 @@ def test_find_binary_zap_special_path(tmp_path):
             result = manager._find_binary("zap.sh")
 
     assert result == str(zap_script)
+
+
+def test_windows_finds_no_zap_where_only_the_posix_launcher_is(tmp_path, monkeypatch):
+    """Windows cannot run zap.sh, so a folder with only that holds no ZAP."""
+    from scripts.cli.tool_manager import ToolManager
+    from scripts.core import tool_utils
+
+    script = tmp_path / ".jmo" / "bin" / "zap" / "zap.sh"
+    script.parent.mkdir(parents=True)
+    script.touch()
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+    monkeypatch.setattr(tool_utils, "_is_windows", lambda: True)
+
+    assert tool_utils.find_tool("zap.sh") is None
+    # The folders `_find_binary` tries after it can hold a ZAP of this machine.
+    assert ToolManager()._find_binary("zap.sh") != str(script)
 
 
 # ========== Category 9: Matrix Functions ==========
@@ -930,10 +950,12 @@ class TestFindBinary:
 
         assert result is None
 
-    def test_find_tool_in_path(self, monkeypatch):
+    def test_find_tool_in_path(self, tmp_path, monkeypatch):
         """Test finding tool in system PATH."""
         from scripts.cli.tool_manager import ToolManager
 
+        # A home with no tool of JMo's: its own copy comes before PATH (#1863).
+        monkeypatch.setattr(Path, "home", lambda: tmp_path)
         manager = ToolManager()
 
         with patch("shutil.which", return_value="/usr/bin/trivy"):
@@ -977,17 +999,19 @@ class TestFindBinary:
         FAILED (measured 2026-10-21, Debian 13, ZAP 2.17.0).
         """
         from scripts.cli.tool_manager import ToolManager
+        from scripts.core import tool_utils
 
         zap_dir = tmp_path / ".jmo" / "bin" / "zap"
         zap_dir.mkdir(parents=True)
         for name in ("zap.bat", "zap.sh"):
             (zap_dir / name).touch()
+            (zap_dir / name).chmod(0o755)
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
+        # PATH holds another ZAP, on every machine this runs on.
+        monkeypatch.setattr("shutil.which", lambda _name: "/usr/bin/zap.sh")
+        monkeypatch.setattr(tool_utils, "_is_windows", lambda: platform == "windows")
 
-        manager = ToolManager()
-        manager.platform = platform
-
-        assert manager._find_binary(binary_name) == str(zap_dir / launcher)
+        assert ToolManager()._find_binary(binary_name) == str(zap_dir / launcher)
 
 
 # #1283. Two misreads, one symptom. In the image the JVM prints a four-part Java

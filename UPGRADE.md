@@ -171,7 +171,11 @@ policy:
     timeout: 30
 ```
 
-JMo runs the OPA on `PATH` or in `~/.jmo/bin`, as before, and warns by itself when that OPA is older than 0.70.0. `timeout` now works: each policy evaluation in `jmo scan`, `jmo ci` and `jmo report` may take that many seconds, from 1 to 3600. Any other value is ignored, and 30 is used.
+JMo runs the OPA in `~/.jmo/bin`, or else the one on `PATH`, and warns by itself when that OPA is older than 0.70.0. `timeout` now works: each policy evaluation in `jmo scan`, `jmo ci` and `jmo report` may take that many seconds, from 1 to 3600. Any other value is ignored, and 30 is used.
+
+### JMo's own copy of a tool comes before the one on `PATH`
+
+v1.x ran the copy of a tool that `PATH` found first, and the one `jmo tools install` had put in `~/.jmo/bin` only when `PATH` had none. v2.0.0 looks in `~/.jmo/bin` first, for the release binaries, ZAP and OPA. If you keep a newer copy of such a tool on `PATH` and want JMo to use it, remove JMo's own from `~/.jmo/bin`. See [Which copy JMo runs](docs/TOOLS.md#which-copy-jmo-runs).
 
 ### Every tool gets a row: `scan-timings.json` v4
 

@@ -457,6 +457,66 @@ rules, which would hide that the volume's copy is stale.
 **What to do:** run `jmo tools install yara-x` in a container with the volume
 mounted, or delete `yara-rules` from the volume to use the image's rules.
 
+### In Docker, a scanner in a `~/.jmo` volume is run instead of the image's
+
+The image's scanners are on `PATH`, outside `~/.jmo`, so a volume mounted on
+`/home/jmo/.jmo` does not hide them. But JMo runs its own copy of a tool, in
+`~/.jmo/bin`, before one on `PATH`
+([which copy JMo runs](TOOLS.md#which-copy-jmo-runs)), and with such a volume that
+folder is in the volume. A scanner once installed there, for example with
+`jmo tools install --force trivy`, is therefore still run after you move to a newer
+image, whose own copy is newer. `jmo tools check` in the container then shows it as
+outdated. `tools update`, the command that fills OSV-Scanner's databases, also replaces
+such an older copy, in the volume.
+
+Mounting the `~/.jmo` of your own machine does the same with that machine's scanners.
+The native programs of a Mac, or of a machine with another processor, cannot start in
+the container, so each such tool fails.
+
+**What to do:** give the container a volume of its own for `/home/jmo/.jmo`, a named one
+as in `-v jmo-home:/home/jmo/.jmo`
+([DOCKER_README.md](DOCKER_README.md#osv-scanners-offline-databases)). Do not mount
+a `~/.jmo` that another kind of machine installed into. For a volume that already holds
+scanners, there are two ways out:
+
+- Run `jmo tools update` in a container with the volume mounted. It replaces the scanners
+  that report an older version. One that cannot start reports none, so it stays as it is;
+  `jmo tools install --force <tool>` replaces it. If the volume is a folder of your
+  machine, both write the container's Linux programs into that machine's own `~/.jmo`.
+- Delete `bin` from the volume, and the image's scanners are used. A Checkov that JMo
+  installed into the volume is in `tools/venvs/checkov`, and is used until that folder is
+  deleted too. If the volume is a folder of your machine, this deletes the tools JMo
+  installed on that machine.
+
+### On Windows, an Opengrep install that does not finish can leave a mix of two versions
+
+Opengrep for Windows is a program with DLLs beside it. `jmo tools install` and `jmo tools
+update` first ask whether the earlier program can be written to. Then they replace the
+DLLs one file at a time, and the program last. Nothing is put back. An install that fails
+after the first DLL leaves new DLLs beside the earlier `opengrep.exe`, which may then not
+start. Its error names the files that are already new.
+
+An install that is killed between two files, or two installs at the same time, can leave
+the same mix with no message. A killed one also leaves a folder `.jmo_install_*` in
+`~/.jmo/bin`, which you can delete.
+
+**What to do:** close whatever runs Opengrep, then run `jmo tools install opengrep --force`.
+`jmo tools update` repairs it by itself only while the earlier program still starts.
+
+### On Windows, JMo uses its own copy of a tool even when you may not run it
+
+On Linux and macOS, JMo passes over a file in `~/.jmo/bin` without permission to run when
+`PATH` holds the tool. On Windows it cannot ask that: a file's access rules can forbid
+running it, and JMo sees only that the file is there. So it uses that copy, and not a
+working one on `PATH`. The tool then fails.
+
+ZAP is an exception on Linux and macOS, in one case. When `~/.jmo/bin/zap/zap.sh` has no
+permission to run and `PATH` holds ZAP only as `zap`, and not as `zap.sh`, a scan and
+`jmo tools` still take that script.
+
+**What to do:** run `jmo tools install <tool> --force`, or remove the file from
+`~/.jmo/bin`.
+
 ### zizmor runs offline, so its online audits never run
 
 JMo runs zizmor with `--offline`. zizmor reads `GH_TOKEN` and `GITHUB_TOKEN` from the

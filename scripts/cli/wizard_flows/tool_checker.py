@@ -23,6 +23,7 @@ from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # pragma: no cover - annotation only
+    from scripts.cli.installers.models import InstallResult
     from scripts.cli.tool_manager import ToolManager
 
 logger = logging.getLogger(__name__)
@@ -634,6 +635,7 @@ def _auto_fix_tools(
 
             # Count results - all results are for our tools now
             for result in progress.results:
+                _print_install_warning(result)
                 if result.success:
                     if result.method != "skipped":
                         fixed += 1
@@ -650,7 +652,7 @@ def _auto_fix_tools(
                     failed_tools.append(result.tool_name)
                     print(
                         colorize(
-                            f"   {FALLBACKS.get('❌', '[X]')} {result.tool_name}: {result.message[:60]}",
+                            f"   {FALLBACKS.get('❌', '[X]')} {result.tool_name}: {result.message}",
                             "red",
                         )
                     )
@@ -870,9 +872,13 @@ def _install_missing_tools_interactive(
         progress = InstallProgress(total=len(missing))
         for status in missing:
             result = installer.install_tool(status.name)
+            _print_install_warning(result)
             progress.add_result(result)
             if result.success:
                 available.append(status.name)
+            else:  # whole: it can hold what to do now
+                failed = f"{FALLBACKS.get('❌', '[X]')} {status.name}: {result.message}"
+                print(colorize(f"   {failed}", "red"))
 
         # Summary
         print()
@@ -1016,6 +1022,14 @@ def _check_policy_tools(
             print("Please enter 1, 2, or 3")
 
 
+def _print_install_warning(result: InstallResult) -> None:
+    """What the installer warns of: a download that was not verified, or an
+    installed copy that is not the one JMo uses."""
+    if result.warning:
+        text = f"   [WARN] {result.tool_name}: {result.warning}"
+        print(_get_colorize()(text, "yellow"))
+
+
 def _install_opa_tool() -> tuple[bool, bool]:
     """
     Install OPA tool.
@@ -1033,11 +1047,12 @@ def _install_opa_tool() -> tuple[bool, bool]:
 
         installer = ToolInstaller()
         result = installer.install_tool("opa")
+        _print_install_warning(result)
 
         if result.success:
             print(
                 colorize(
-                    f"{FALLBACKS.get('✅', '[OK]')} OPA installed successfully",
+                    f"{FALLBACKS.get('✅', '[OK]')} OPA: {result.message}",
                     "green",
                 )
             )

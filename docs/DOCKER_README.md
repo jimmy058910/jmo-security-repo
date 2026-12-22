@@ -603,6 +603,8 @@ not hide them, and `tools update` leaves them alone. `tools install yara-x` run
 against that volume puts a copy in `/home/jmo/.jmo/yara-rules`, which is then
 read instead of the image's, until you delete it from the volume
 ([Known limitations](KNOWN_LIMITATIONS.md#in-docker-a-jmo-volume-holding-older-yara-x-rules-overrides-the-images)).
+A scanner installed into that volume is likewise run instead of the image's
+([Known limitations](KNOWN_LIMITATIONS.md#in-docker-a-scanner-in-a-jmo-volume-is-run-instead-of-the-images)).
 
 ### Suppression File
 
