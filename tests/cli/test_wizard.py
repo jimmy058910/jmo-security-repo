@@ -179,7 +179,9 @@ def test_docker_tag_is_one_the_release_publishes():
     major, minor, *_ = __version__.split(".")
     published = set()
     for step in steps:
-        for pattern in re.findall(r"type=semver,pattern=(\S+)", step["with"]["tags"]):
+        for pattern in re.findall(
+            r"type=semver,pattern=([^,\s]+)", step["with"]["tags"]
+        ):
             published.add(
                 pattern.replace("{{version}}", __version__)
                 .replace("{{major}}", major)

@@ -114,8 +114,11 @@ third reads a verdict on the product:
   `acceptance-release` is red on `dev`. A v2.0.0 tag can still be pushed, but nothing is
   published until that check is green on the tagged commit. That is intended.
 
-  Start a dry run from a branch. A dry run started from a `v*` tag is not held back by
-  this check.
+  Start a dry run from a branch. One started from a tag, `v*` or any other, stops in the
+  first step of `pypi-publish`, before anything is built or pushed, and its error says to
+  start it from a branch. A dry run pushes one image tag, `dryrun-<run id>`, never a
+  release's own, and at the end deletes the package version that holds it. If that version
+  also holds another tag, it is left alone and a warning names it.
 
 ---
 
