@@ -1,18 +1,23 @@
-"""A release is refused unless `acceptance-release` passed on the tagged commit.
+"""A release is refused unless all four acceptance checks passed on the tagged commit.
 
 `release.yml` published any `v*` tag, whatever the acceptance gate said of its
 commit. On 2bc967ea, the base of this change, every check the pull request showed
 was green (`acceptance-pr` and its suffixes, `acceptance-selftest`) and the
 release rule's `acceptance-release` was red: a tag there would have published.
 `pre-release-check` now fetches the commit's check runs and gives them to
-`scripts/dev/require_acceptance.py`, which refuses unless the newest
-`acceptance-release` run finished green.
+`scripts/dev/require_acceptance.py`, which refuses unless the newest run of each of
+the four, `acceptance-release` and its `-j03`, `-j13` and `-j14`, finished green.
+Until 2026-12-21 it read the first only, so a tag could publish while the Docker
+image's rows or the Windows row were red.
 
-The first half tests that script on the API's answer as `gh api --paginate
---slurp` writes it. The second reads `release.yml`: where the step sits, how it
-fetches, the job's token, and when the Docker Hub page is updated. The step, its
-job and the job's condition are compared with the text written here, so that an
-added key, command or comment fails a test. The `if:` expressions are evaluated
+The first part tests how that script decides one check, on the API's answer as
+`gh api --paginate --slurp` writes it. The second tests what it makes of the four.
+The names begin alike and a passing check prints a line too, so a name somewhere
+in the output proves nothing: these tests compare the exit code and the whole last
+line. The third reads `release.yml`: where the step sits, how it fetches, the
+job's token, and when the Docker Hub page is updated. It also runs the step's own
+script in bash. The step, its job and the job's condition are compared with the
+text written here, so that an added key, command or comment fails a test. The `if:` expressions are evaluated
 for each kind of run, by a small evaluator that knows only what they use and
 fails on anything else.
 """
@@ -20,8 +25,11 @@ fails on anything else.
 from __future__ import annotations
 
 import ast
+import itertools
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -33,15 +41,23 @@ from scripts.dev import require_acceptance
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+ACCEPTANCE = ROOT / ".github" / "workflows" / "acceptance.yml"
 SCRIPT = ROOT / "scripts" / "dev" / "require_acceptance.py"
 
 SHA = "2bc967ea0cdfc673cc8a0d561932566d9db1f97e"
 OTHER_SHA = "11496c09b2b09460134d6e5e8784f3bb64a31bd5"
 NAME = "acceptance-release"
+# Written out, and not read from the script: a name dropped there fails here.
+CHECKS = (
+    "acceptance-release",
+    "acceptance-release-j03",
+    "acceptance-release-j13",
+    "acceptance-release-j14",
+)
 JOB_URL = "https://github.com/jimmy058910/jmo-security-repo/actions/runs/{}/job/{}"
 
 
-# --- the script -------------------------------------------------------------
+# --- the script, on one check -----------------------------------------------
 
 
 def _run(
@@ -70,13 +86,27 @@ def _run(
     }
 
 
-def _decide(tmp_path, capsys, *pages, extra: tuple[str, ...] = ()) -> tuple[int, str]:
-    """Write the pages as `gh api --paginate --slurp` does, and run the script."""
-    path = tmp_path / "check-runs.json"
+def _slurped(*pages) -> bytes:
+    """The pages as `gh api --paginate --slurp` writes them."""
     slurped = [{"total_count": len(p), "check_runs": list(p)} for p in pages]
-    path.write_bytes(json.dumps(slurped).encode("utf-8"))
+    return json.dumps(slurped).encode("utf-8")
+
+
+def _judge(tmp_path, capsys, *pages, extra: tuple[str, ...] = ()) -> tuple[int, str]:
+    """Run the script on the pages, as release.yml does: it names no check."""
+    path = tmp_path / "check-runs.json"
+    path.write_bytes(_slurped(*pages))
     code = require_acceptance.main([str(path), SHA, *extra])
     return code, capsys.readouterr().out
+
+
+def _decide(tmp_path, capsys, *pages, extra: tuple[str, ...] = ()) -> tuple[int, str]:
+    """Run the script for `acceptance-release` alone. The last line must be exactly
+    the one that goes with the exit code; the lines before it are returned."""
+    code, out = _judge(tmp_path, capsys, *pages, extra=("--name", NAME, *extra))
+    *reason, last = out.splitlines()
+    assert last == (f"Refused: {NAME}" if code else f"Passed: {NAME}")
+    return code, "\n".join(reason)
 
 
 def _base_commit_runs() -> list[dict]:
@@ -148,8 +178,9 @@ def test_an_empty_answer_refuses(tmp_path, capsys) -> None:
 
 
 def test_suffixed_checks_alone_do_not_count(tmp_path, capsys) -> None:
-    # Only the name without a suffix is required for now; its suffixes, and any
-    # name that merely starts with it, stand in for nothing.
+    # Each check is judged on its own runs. The three with a suffix are required
+    # too, but none of them, nor any name that merely starts with this one,
+    # stands in for it.
     suffixed = [
         _run(f"{NAME}{suffix}", suite=10, run_id=100 + i)
         for i, suffix in enumerate(("-j03", "-j13", "-j14", "x", " "))
@@ -470,9 +501,7 @@ def test_the_script_run_as_a_program_exits_with_its_decision(tmp_path) -> None:
         ).encode("utf-8")
     )
     green = tmp_path / "green.json"
-    green.write_bytes(
-        json.dumps([{"check_runs": [_run(suite=1, run_id=1)]}]).encode("utf-8")
-    )
+    green.write_bytes(json.dumps([{"check_runs": _four()}]).encode("utf-8"))
     for path, expected in ((red, 1), (tmp_path / "absent.json", 2), (green, 0)):
         done = subprocess.run(
             [sys.executable, str(SCRIPT), str(path), SHA],
@@ -497,6 +526,193 @@ def test_the_script_needs_only_the_standard_library() -> None:
         if isinstance(node, ast.ImportFrom) and node.module
     }
     assert imported - {"__future__"} <= set(sys.stdlib_module_names), imported
+
+
+# --- the script, on all four checks -------------------------------------------
+
+
+def _four(
+    changed: dict[str, dict | None] | None = None, *, suite: int = 10
+) -> list[dict]:
+    """The four checks of one Acceptance run, green but for those `changed`, where
+    None leaves a check out. In reverse, so no order in the file is the table's."""
+    changes: dict[str, dict | None] = {name: {} for name in CHECKS}
+    changes.update(changed or {})
+    return [
+        _run(name, suite=suite, run_id=suite * 10 + CHECKS.index(name), **change)
+        for name, change in reversed(changes.items())
+        if change is not None
+    ]
+
+
+def _last(out: str) -> str:
+    return out.splitlines()[-1]
+
+
+RED = {"conclusion": "failure"}
+RUNNING = {"status": "in_progress", "conclusion": None}
+ALL_PASSED = f"Passed: {' '.join(CHECKS)}"
+ALL_REFUSED = f"Refused: {' '.join(CHECKS)}"
+
+
+def test_four_green_checks_pass(tmp_path, capsys) -> None:
+    code, out = _judge(tmp_path, capsys, _four())
+    assert code == 0
+    assert _last(out) == ALL_PASSED
+    assert "Refused" not in out
+
+
+@pytest.mark.parametrize("name", CHECKS)
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        pytest.param(RED, "status completed, conclusion failure", id="red"),
+        pytest.param(RUNNING, "status in_progress, conclusion null", id="running"),
+        pytest.param(
+            {"conclusion": "cancelled"},
+            "status completed, conclusion cancelled",
+            id="cancelled",
+        ),
+        pytest.param(
+            {"conclusion": "skipped"},
+            "status completed, conclusion skipped",
+            id="skipped",
+        ),
+        pytest.param(None, None, id="no-run"),
+    ],
+)
+def test_one_check_that_did_not_pass_refuses_the_release(
+    tmp_path, capsys, name, change, reason
+) -> None:
+    code, out = _judge(tmp_path, capsys, _four({name: change}))
+    assert code == 1
+    assert _last(out) == f"Refused: {name}"
+    lines = out.splitlines()
+    if reason is None:
+        assert f"No {name} check run from GitHub Actions on {SHA}." in lines
+    else:
+        url = JOB_URL.format(10, 100 + CHECKS.index(name))
+        assert f"{name} on {SHA}: {reason}, {url}" in lines
+    # The other three were decided too, and each passed.
+    assert lines.count("Passed.") == 3
+
+
+@pytest.mark.parametrize(("one", "other"), [*itertools.combinations(CHECKS, 2)])
+def test_two_checks_that_did_not_pass_are_both_named(
+    tmp_path, capsys, one, other
+) -> None:
+    for first, second in ((RED, RUNNING), (None, RED)):
+        code, out = _judge(tmp_path, capsys, _four({one: first, other: second}))
+        assert code == 1
+        assert _last(out) == f"Refused: {one} {other}"
+
+
+def test_a_pull_requests_checks_never_count(tmp_path, capsys) -> None:
+    # Green on the same commit, by the rule that lets a row stay red.
+    runs = [
+        _run("acceptance-pr-j13", suite=10, run_id=100),
+        _run("acceptance-pr", suite=10, run_id=101),
+    ]
+    code, out = _judge(tmp_path, capsys, runs)
+    assert code == 1
+    assert _last(out) == ALL_REFUSED
+
+
+def test_a_refusal_says_that_one_run_makes_all_four(tmp_path, capsys) -> None:
+    # Each check with no run says to start the Acceptance workflow. Started four
+    # times, the last one's four checks would be the ones to wait for.
+    _, out = _judge(tmp_path, capsys, [])
+    assert out.count("gh workflow run acceptance.yml") == 4
+    assert "start it once at most" in out.splitlines()[-2]
+
+
+@pytest.mark.parametrize(
+    ("change", "code", "last"),
+    [
+        pytest.param({}, 0, ALL_PASSED, id="green"),
+        pytest.param(RED, 1, "Refused: acceptance-release-j14", id="red"),
+    ],
+)
+def test_a_required_check_past_the_page_limit_is_read(
+    tmp_path, capsys, change, code, last
+) -> None:
+    # The fetch asks for every check of the commit, 100 to a page.
+    *first, late = sorted(
+        _four({"acceptance-release-j14": change}), key=lambda r: r["id"]
+    )
+    assert late["name"] == "acceptance-release-j14"
+    filler = [_run("unrelated", suite=1, run_id=i) for i in range(97)]
+    pages = filler + first, [late]
+    assert [len(p) for p in pages] == [100, 1]
+    found, out = _judge(tmp_path, capsys, *pages)
+    assert (found, _last(out)) == (code, last)
+
+
+def test_a_newer_run_of_the_workflow_must_pass_all_four_again(tmp_path, capsys) -> None:
+    # The same commit pushed to `dev` after the green run for `main`.
+    green, newer = _four(suite=10), _four(dict.fromkeys(CHECKS, RUNNING), suite=20)
+    code, out = _judge(tmp_path, capsys, green + newer)
+    assert (code, _last(out)) == (1, ALL_REFUSED)
+    # And with only its Docker check still going.
+    newer = _four({"acceptance-release-j13": RUNNING}, suite=20)
+    code, out = _judge(tmp_path, capsys, green + newer)
+    assert (code, _last(out)) == (1, "Refused: acceptance-release-j13")
+
+
+@pytest.mark.parametrize("undecidable", CHECKS)
+def test_a_check_that_cannot_be_decided_exits_2_and_the_others_are_decided(
+    tmp_path, capsys, undecidable
+) -> None:
+    # Its newest run is in the file twice, green and still going. Another check
+    # is red, before it or after it in the table; 2 outranks that one's 1.
+    red = CHECKS[-1] if undecidable != CHECKS[-1] else CHECKS[0]
+    runs = _four({red: RED})
+    (twin,) = [r for r in runs if r["name"] == undecidable]
+    code, out = _judge(tmp_path, capsys, [*runs, {**twin, **RUNNING}])
+    assert code == 2
+    named = [name for name in CHECKS if name in (undecidable, red)]
+    assert _last(out) == f"Refused: {' '.join(named)}"
+    assert f"Cannot decide: the newest {undecidable} run, " in out
+    assert out.splitlines().count("Passed.") == 2
+
+
+@pytest.mark.parametrize("content", [None, b"", b'{"check_runs":[]}'])
+def test_an_unreadable_file_gives_one_message_and_judges_nothing(
+    tmp_path, capsys, content
+) -> None:
+    path = tmp_path / "check-runs.json"
+    if content is not None:
+        path.write_bytes(content)
+    assert require_acceptance.main([str(path), SHA]) == 2
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line.startswith("Cannot decide: ")
+
+
+def test_a_short_sha_gives_one_message_and_judges_nothing(tmp_path, capsys) -> None:
+    path = tmp_path / "check-runs.json"
+    path.write_bytes(_slurped(_four()))
+    assert require_acceptance.main([str(path), SHA[:8]]) == 2
+    (line,) = capsys.readouterr().out.splitlines()
+    assert line == f"{SHA[:8]!r} is not a full commit sha"
+
+
+def test_names_given_by_hand_replace_the_four(tmp_path, capsys) -> None:
+    runs = _four({"acceptance-release": RED})
+    names = ("acceptance-release-j03", "acceptance-release-j14")
+    by_hand = tuple(word for name in names for word in ("--name", name))
+    code, out = _judge(tmp_path, capsys, runs, extra=by_hand)
+    assert (code, _last(out)) == (0, f"Passed: {' '.join(names)}")
+
+
+def test_the_script_requires_every_check_of_the_release_rule() -> None:
+    # A job added to the Acceptance workflow makes a check that a release must
+    # wait for too. Each job there is named acceptance-release and its suffix.
+    text = ACCEPTANCE.read_bytes().decode("utf-8")
+    rows = yaml.safe_load(text)["jobs"]["rows"]
+    assert rows["name"].endswith("'release' }}${{ matrix.suffix }}")
+    suffixes = [job["suffix"] for job in rows["strategy"]["matrix"]["include"]]
+    assert tuple(f"acceptance-release{suffix}" for suffix in suffixes) == CHECKS
+    assert require_acceptance.REQUIRED == CHECKS
 
 
 # --- release.yml --------------------------------------------------------------
@@ -551,7 +767,7 @@ def test_the_fetch_goes_to_a_file_and_the_script_reads_that_file() -> None:
     )
 
 
-def test_the_fetch_is_a_get_of_every_run_of_that_name() -> None:
+def test_the_fetch_is_a_get_of_every_check_run_of_the_commit() -> None:
     _, guard = _guard()
     fetch = next(c for c in _commands(guard["run"]) if c.startswith("gh api "))
     words = fetch.split()
@@ -559,7 +775,8 @@ def test_the_fetch_is_a_get_of_every_run_of_that_name() -> None:
     url = re.search(r'"(repos/[^"]+/check-runs\?[^"]+)"', fetch)
     assert url, fetch
     query = set(url[1].split("?", 1)[1].split("&"))
-    assert query == {"filter=all", "check_name=acceptance-release", "per_page=100"}
+    # No check_name: it takes one name, and the script needs the runs of four.
+    assert query == {"filter=all", "per_page=100"}
     # Any field makes `gh api` send a POST.
     for flag in ("-f", "-F", "--field", "--raw-field", "-X", "--method", "--input"):
         assert flag not in words, flag
@@ -603,7 +820,7 @@ def test_pre_release_check_holds_only_contents_and_checks_read() -> None:
 GUARD_RUN = (
     "gh api --paginate --slurp \\\n"
     '  "repos/${GITHUB_REPOSITORY}/commits/${TAGGED_COMMIT}/check-runs'
-    '?filter=all&check_name=acceptance-release&per_page=100" \\\n'
+    '?filter=all&per_page=100" \\\n'
     '  > "$RUNNER_TEMP/acceptance-check-runs.json"\n'
     "python3 scripts/dev/require_acceptance.py "
     '"$RUNNER_TEMP/acceptance-check-runs.json" \\\n'
@@ -621,6 +838,74 @@ def test_the_guard_step_runs_exactly_this_script() -> None:
     # of it: Bash does not continue a comment line that ends in a backslash.
     _, guard = _guard()
     assert guard["run"] == GUARD_RUN
+
+
+# `gh` for the step below: it writes down its arguments, prints the answer it was
+# given, and exits as it was told.
+FAKE_GH = """#!/bin/sh
+printf '%s\\n' "$@" > "$FAKE_GH_ARGUMENTS"
+cat "$FAKE_GH_ANSWER"
+exit "$FAKE_GH_EXIT"
+"""
+
+needs_bash = pytest.mark.skipif(
+    sys.platform == "win32" or not (shutil.which("bash") and shutil.which("python3")),
+    reason="runs the step's script in bash, with python3",
+)
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("change", "gh_exit", "code", "last"),
+    [
+        pytest.param({}, 0, 0, ALL_PASSED, id="pass"),
+        pytest.param(RED, 0, 1, "Refused: acceptance-release-j14", id="refusal"),
+        # The answer is whole and green, and still the step must fail, with the
+        # fetch's own code: the script may not run at all.
+        pytest.param({}, 4, 4, None, id="failed-fetch"),
+    ],
+)
+def test_the_step_run_in_bash_fails_unless_all_four_passed(
+    tmp_path, change, gh_exit, code, last
+) -> None:
+    _, guard = _guard()
+    step, gh = tmp_path / "step.sh", tmp_path / "bin" / "gh"
+    step.write_text(guard["run"], encoding="utf-8")
+    gh.parent.mkdir()
+    gh.write_text(FAKE_GH, encoding="utf-8")
+    gh.chmod(0o755)
+    answer, arguments = tmp_path / "answer.json", tmp_path / "arguments"
+    answer.write_bytes(_slurped(_four({"acceptance-release-j14": change})))
+
+    # As GitHub runs a step with no shell of its own on Linux: `bash -e <file>`.
+    ran = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-e", str(step)],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}",
+            "GITHUB_REPOSITORY": "owner/repo",
+            "GITHUB_RUN_ID": "4242",
+            "RUNNER_TEMP": str(tmp_path),
+            "TAGGED_COMMIT": SHA,
+            "FAKE_GH_ANSWER": str(answer),
+            "FAKE_GH_ARGUMENTS": str(arguments),
+            "FAKE_GH_EXIT": str(gh_exit),
+        },
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+
+    assert ran.returncode == code, ran
+    assert ran.stdout.splitlines()[-1:] == ([last] if last else []), ran
+    assert arguments.read_text(encoding="utf-8").splitlines() == [
+        "api",
+        "--paginate",
+        "--slurp",
+        f"repos/owner/repo/commits/{SHA}/check-runs?filter=all&per_page=100",
+    ]
 
 
 def test_the_guard_step_env_is_exactly_its_token_and_the_commit() -> None:

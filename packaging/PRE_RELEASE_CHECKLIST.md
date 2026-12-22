@@ -303,7 +303,7 @@ gh release edit v0.9.0 --draft=false
 **This triggers:**
 
 - `release.yml` workflow
-- First, a refusal unless `acceptance-release` passed on the tagged commit, so nothing is published while that check is red there; its `-j03`, `-j13` and `-j14` checks are not read yet ([RELEASE.md](../docs/RELEASE.md), "The publish.")
+- First, a refusal unless all four acceptance checks passed on the tagged commit: `acceptance-release`, `acceptance-release-j03`, `acceptance-release-j13` and `acceptance-release-j14`. Nothing is published while one of them is red, missing or still running there, so push the tag only after all four have finished green ([RELEASE.md](../docs/RELEASE.md), "The publish.")
 - PyPI publish (OIDC)
 - Docker builds (GHCR/ECR/Docker Hub)
 - WinGet automation
