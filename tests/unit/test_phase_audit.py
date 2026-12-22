@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -1012,3 +1013,94 @@ def test_git_and_gh_are_bounded_by_a_timeout(monkeypatch: pytest.MonkeyPatch) ->
     phase_audit._gh("issue", "list")
     assert len(seen) == 2
     assert all(kwargs.get("timeout") for kwargs in seen)
+
+
+# --------------------------------------------------------------------------
+# A list cut at its limit is never taken for the whole list
+#
+# `gh ... list` stops at `--limit` and exits 0. On 2026-12-21 the repository
+# had 1,015 issues and the read asked for 1,000, so the 15 oldest were missing
+# and `verify` reported #34 as "scheduled but does not exist" on every pull
+# request. The merged pull requests, at 806, were on their way to the same, and
+# there the loss is silent: `closers` would check fewer PRs and still say 0.
+# --------------------------------------------------------------------------
+
+GH_ROWS = {
+    "issue": lambda n: {
+        "number": n,
+        "state": "OPEN",
+        "labels": [],
+        "author": None,
+        "title": "",
+    },
+    "pr": lambda n: {
+        "number": n,
+        "baseRefName": "dev",
+        "body": "",
+        "mergedAt": "2026-12-21T00:00:00Z",
+        "closingIssuesReferences": [],
+    },
+    "label": lambda n: {"name": f"label-{n}"},
+}
+
+
+def _gh_holding(
+    monkeypatch: pytest.MonkeyPatch, totals: dict[str, int | None]
+) -> list[tuple[str, ...]]:
+    """A `gh` that cuts each list at `--limit`, newest first, like the real one.
+
+    `None` is a list longer than any limit: the answer is always full.
+    """
+    calls: list[tuple[str, ...]] = []
+
+    def fake_gh(*args: str) -> str:
+        calls.append(args)
+        assert args[1] == "list", f"unexpected call: gh {' '.join(args)}"
+        limit = int(args[args.index("--limit") + 1])
+        total = totals[args[0]]
+        newest = limit if total is None else total
+        oldest = max(1, newest - limit + 1)
+        row = GH_ROWS[args[0]]
+        return json.dumps([row(n) for n in range(newest, oldest - 1, -1)])
+
+    monkeypatch.setattr(phase_audit, "_gh", fake_gh)
+    return calls
+
+
+def test_reads_every_issue_past_a_thousand(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The defect: 1,015 issues, and #1 to #15 were not in the answer."""
+    _gh_holding(monkeypatch, {"issue": 1015})
+    assert set(phase_audit.fetch_issues()) == set(range(1, 1016))
+
+
+def test_reads_every_merged_pr_past_a_thousand(monkeypatch: pytest.MonkeyPatch) -> None:
+    _gh_holding(monkeypatch, {"pr": 1015})
+    assert {pr.number for pr in phase_audit.fetch_merged_prs()} == set(range(1, 1016))
+
+
+@pytest.mark.parametrize(
+    "read",
+    [
+        lambda: phase_audit.fetch_issues(),
+        lambda: phase_audit.fetch_issues(state="open"),
+        lambda: phase_audit.fetch_merged_prs(),
+    ],
+    ids=["issues", "open-issues", "merged-prs"],
+)
+def test_a_list_as_long_as_its_limit_stops_instead_of_returning(
+    monkeypatch: pytest.MonkeyPatch, read: Callable[[], object]
+) -> None:
+    """Whatever the limit is, an answer that fills it may be missing rows."""
+    _gh_holding(monkeypatch, {"issue": None, "pr": None})
+    with pytest.raises(RuntimeError, match="may be cut short"):
+        read()
+
+
+def test_labels_stops_on_a_cut_label_list_before_it_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A label missing from a cut list reads as one still to be created."""
+    calls = _gh_holding(monkeypatch, {"issue": 3, "label": None})
+    with pytest.raises(RuntimeError, match="gh label list .*may be cut short"):
+        cmd_labels(parse_plan(BASE), apply=True)
+    assert [c[:2] for c in calls] == [("issue", "list"), ("label", "list")]
