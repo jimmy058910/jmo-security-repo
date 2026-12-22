@@ -121,7 +121,7 @@ def test_a_hung_crontab_is_a_schedule_error_not_a_traceback() -> None:
         with pytest.raises(CronInstallError, match="crontab -l"):
             installer._get_crontab()
         with pytest.raises(CronInstallError, match="installing"):
-            installer._set_crontab(["# line"])
+            installer._set_crontab([b"# line"])
 
 
 @pytest.mark.parametrize(
