@@ -3,15 +3,13 @@
 Tests cover:
 - Full lifecycle: create → list → get → update → delete
 - Export workflows (GitHub Actions, GitLab CI)
-- Install/uninstall from local cron
+- Install to local cron and uninstall, with a stand-in for the real crontab
 - Label filtering
 - Error handling
 """
 
 import json
 import os
-
-# Skip all tests on Windows (cron not supported)
 import platform
 import subprocess
 import sys
@@ -20,11 +18,19 @@ from pathlib import Path
 import pytest
 import yaml
 
-# Only the cron test needs cron. This module-level skip used to cover all five
-# tests with the reason "Local cron not supported on Windows", so the whole
-# schedule round-trip -- create, list, get, delete, export to both backends,
-# label filtering -- had **no** integration coverage on Windows, for a reason
-# that applies to one of its tests. The narrow marker now sits on that one test.
+from tests.unit.test_cron_installer_keeps_other_jobs import (
+    BACKUP,
+    Crontab,
+    only_the_stand_in,
+)
+
+# Only the install test needs this: `jmo schedule install` refuses Windows, and
+# the stand-in `crontab` that the test gives it is a /bin/sh script. The skip
+# used to cover the whole module, all five tests, with the reason "Local cron
+# not supported on Windows", so the whole schedule round-trip -- create, list,
+# get, delete, export to both backends, label filtering -- had **no**
+# integration coverage on Windows, for a reason that applies to one of its
+# tests. The narrow marker now sits on that one test.
 requires_cron = pytest.mark.skipif(
     platform.system() == "Windows", reason="Local cron not supported on Windows"
 )
@@ -361,88 +367,54 @@ def test_schedule_export_gitlab_ci(tmp_path):
     assert any("jmo scan" in cmd for cmd in job["script"])
 
 
-@pytest.mark.skipif(
-    platform.system() == "Darwin", reason="Requires Linux for safe cron testing"
-)
 @requires_cron
 def test_schedule_install_local_cron(tmp_path):
-    """Test installing schedule to local cron (Linux only).
+    """A schedule is installed and removed again, and the user's own job stays.
 
-    IMPORTANT: This test modifies the actual crontab.
-    Only run in CI or test environments.
+    The real crontab is never read or written. `crontab` ignores HOME, so a home
+    of its own does not keep a child away from it: PATH does, which for every
+    child is one folder that holds a stand-in `crontab` and nothing else.
     """
+    crontab = Crontab(tmp_path)
+    crontab.text = BACKUP
     env = _get_test_env(tmp_path)
+    env["PATH"] = str(crontab.bin)
+    only_the_stand_in(crontab.program, env["PATH"])
 
-    # Create schedule
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "scripts.cli.jmo",
-            "schedule",
-            "create",
-            "--name",
-            "cron-test",
-            "--cron",
-            "0 5 * * *",
-            "--repos-dir",
-            "~/repos",
-            "--backend",
-            "local-cron",
-        ],
-        capture_output=True,
-        env=env,
-        cwd=str(REPO_ROOT),
-    )
-
-    # Install to cron
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "scripts.cli.jmo",
-            "schedule",
-            "install",
-            "cron-test",
-        ],
-        capture_output=True,
-        text=True,
-        env=env,
-        cwd=str(REPO_ROOT),
-    )
-
-    # May fail if crontab not available
-    if result.returncode == 0:
-        assert "Installed schedule 'cron-test' to crontab" in result.stderr
-
-        # Verify installation
-        crontab_result = subprocess.run(
-            ["crontab", "-l"],
+    def schedule(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "scripts.cli.jmo", "schedule", *args],
             capture_output=True,
-            text=True,
-        )
-
-        assert "JMo Security Schedule: cron-test" in crontab_result.stdout
-        assert "0 5 * * *" in crontab_result.stdout
-
-        # Uninstall
-        uninstall_result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "scripts.cli.jmo",
-                "schedule",
-                "uninstall",
-                "cron-test",
-            ],
-            capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             env=env,
             cwd=str(REPO_ROOT),
+            timeout=60,
         )
 
-        assert uninstall_result.returncode == 0
-        assert "Removed schedule 'cron-test' from crontab" in uninstall_result.stderr
+    created = schedule(
+        *("create", "--name", "cron-test", "--cron", "0 5 * * *"),
+        *("--repos-dir", "~/repos", "--backend", "local-cron"),
+    )
+    assert created.returncode == 0, created.stderr
+    assert "Created schedule 'cron-test'" in created.stderr
+    _assert_isolated(tmp_path)
+
+    installed = schedule("install", "cron-test")
+    assert installed.returncode == 0, installed.stderr
+    assert "Installed schedule 'cron-test' to crontab" in installed.stderr
+    with_block = crontab.text
+    assert with_block.startswith(BACKUP)
+    block = with_block.removeprefix(BACKUP)
+    assert block.startswith(b"# JMo Security Schedule: cron-test\n0 5 * * * ")
+    assert block.endswith(b"\n# End JMo Schedule\n")
+
+    removed = schedule("uninstall", "cron-test")
+    assert removed.returncode == 0, removed.stderr
+    assert "Removed schedule 'cron-test' from crontab" in removed.stderr
+    # The user has what they had before, and only the block was taken out.
+    assert crontab.text == BACKUP
+    assert crontab.text + block == with_block
 
 
 def test_schedule_label_filtering(tmp_path):
