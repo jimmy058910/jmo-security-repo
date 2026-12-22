@@ -31,6 +31,7 @@ import pytest
 
 from tests.conftest import IS_WINDOWS, scanner_states
 from tests.unit.test_cron_entry_folder_and_launcher import cron_reads
+from tests.unit.test_cron_installer_keeps_other_jobs import only_the_stand_in
 from tests.unit.test_own_children_import_path import plant
 
 pytestmark = pytest.mark.skipif(
@@ -99,23 +100,22 @@ class Machine:
             "#!/bin/sh\n"
             'case "$1" in\n'
             f'  -l) [ -f {kept} ] || {{ echo "no crontab" >&2; exit 1; }}\n'
-            f"      cat {kept} ;;\n"
-            f"  -)  cat > {kept} ;;\n"
-            f'  *)  cat "$1" > {kept} ;;\n'
+            f"      /bin/cat {kept} ;;\n"
+            f"  -)  /bin/cat > {kept} ;;\n"
+            f'  *)  /bin/cat "$1" > {kept} ;;\n'
             "esac\n",
         )
 
     def env(self, *path: Path, **more: str) -> dict[str, str]:
-        """The child's environment: the stand-in `crontab` first on PATH, then
-        the given folders, then cron's."""
+        """The child's environment: on PATH the stand-in `crontab` and the
+        given folders. Not /usr/bin or /bin, which hold the user's own: `jmo
+        schedule` starts no other program that it needs."""
         env = {
             "HOME": str(self.home),
-            "PATH": os.pathsep.join([str(self.cron_bin), *map(str, path), CRON_PATH]),
+            "PATH": os.pathsep.join([str(self.cron_bin), *map(str, path)]),
             **more,
         }
-        # Never the user's own crontab.
-        found = shutil.which("crontab", path=env["PATH"])
-        assert found == str(self.cron_bin / "crontab"), found
+        only_the_stand_in(self.cron_bin / "crontab", env["PATH"])
         return env
 
     def jmo(
@@ -200,7 +200,9 @@ class Machine:
 
 @pytest.fixture
 def machine(tmp_path: Path) -> Machine:
-    return Machine(tmp_path)
+    made = Machine(tmp_path)
+    made.env()  # fails here, before the test, unless `crontab` is the stand-in
+    return made
 
 
 def _project(root: Path, config: bytes | None = None) -> Path:
@@ -411,7 +413,7 @@ def test_a_current_folder_that_cannot_be_read_is_an_error_not_a_traceback(
         [
             "/bin/sh",
             "-c",
-            'rmdir "$PWD" && exec "$0" schedule install nightly',
+            '/bin/rmdir "$PWD" && exec "$0" schedule install nightly',
             str(launcher),
         ],
         doomed,
@@ -421,6 +423,52 @@ def test_a_current_folder_that_cannot_be_read_is_an_error_not_a_traceback(
     assert "current folder" in installed.stderr
     assert "Traceback" not in installed.stderr
     assert not machine.crontab.exists()
+
+
+@pytest.mark.parametrize("command", ["install", "uninstall"])
+def test_a_crontab_that_cannot_be_read_is_reported_and_not_replaced(
+    command, tmp_path, machine
+):
+    """`crontab -` replaces the whole crontab, so after a failed `crontab -l`
+    the user's other jobs were gone (#1868). The user is told what it said."""
+    project = _project(tmp_path / "project")
+    launcher = _launcher(tmp_path / "bin" / "jmo")
+    machine.create([str(launcher)], project)
+    jobs = b"0 1 * * * /usr/bin/backup.sh\n"
+    machine.crontab.write_bytes(jobs)
+    _write(
+        machine.cron_bin / "crontab",
+        "#!/bin/sh\n"
+        '[ "$1" = -l ] && { echo "tester: Permission denied" >&2; exit 1; }\n'
+        f"/bin/cat > {shlex.quote(str(machine.crontab))}\n",
+    )
+
+    done = machine.jmo([str(launcher), "schedule", command, "nightly"], project)
+
+    assert done.returncode == 1, done.stderr
+    assert "tester: Permission denied" in done.stderr
+    assert "Nothing was changed" in done.stderr
+    assert "Traceback" not in done.stderr
+    assert machine.crontab.read_bytes() == jobs
+
+
+def test_a_schedule_name_that_ends_in_a_new_line_is_not_stored(tmp_path, machine):
+    """`$` in the name's pattern also matched before a last new line. Such a
+    schedule was installed again beside itself, and not found by its name."""
+    launcher = _launcher(tmp_path / "bin" / "jmo")
+
+    created = machine.jmo(
+        [
+            *(str(launcher), "schedule", "create", "--name", "nightly\n"),
+            *("--cron", "0 2 * * *", "--repos-dir", "/srv/repos"),
+        ],
+        _project(tmp_path / "project"),
+    )
+
+    assert created.returncode == 1, created.stderr
+    assert "Invalid schedule name" in created.stderr
+    stored = (machine.home / ".jmo" / "schedules.json").read_text(encoding="utf-8")
+    assert "nightly" not in stored
 
 
 @pytest.fixture

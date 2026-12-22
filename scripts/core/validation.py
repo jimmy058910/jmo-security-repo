@@ -490,7 +490,7 @@ def validate_url(url: str) -> bool:
 # =============================================================================
 
 # Pattern for valid schedule names
-SCHEDULE_NAME_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}$")
+SCHEDULE_NAME_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]{0,63}\Z")
 
 
 def validate_schedule_name(name: str) -> bool:

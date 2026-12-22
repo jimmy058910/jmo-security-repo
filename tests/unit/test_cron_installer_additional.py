@@ -71,7 +71,9 @@ def test_uninstall_schedule_not_found():
         existing_crontab = """# Other user cron job
 0 1 * * * /usr/bin/backup.sh
 """
-        mock_run.return_value = MagicMock(returncode=0, stdout=existing_crontab)
+        mock_run.return_value = MagicMock(
+            returncode=0, stdout=existing_crontab.encode(), stderr=b""
+        )
 
         installer = CronInstaller()
         result = installer.uninstall("nonexistent-schedule")
@@ -90,7 +92,7 @@ def test_get_crontab_empty():
     """Test _get_crontab returns empty list when crontab is empty."""
     with patch("subprocess.run") as mock_run:
         # Mock crontab -l with empty output
-        mock_run.return_value = MagicMock(returncode=0, stdout="")
+        mock_run.return_value = MagicMock(returncode=0, stdout=b"", stderr=b"")
 
         installer = CronInstaller()
         result = installer._get_crontab()
@@ -99,15 +101,15 @@ def test_get_crontab_empty():
 
 
 def test_get_crontab_whitespace_only():
-    """Test _get_crontab handles whitespace-only crontab."""
+    """Blank lines are the user's too, and are kept as they are."""
     with patch("subprocess.run") as mock_run:
         # Mock crontab -l with whitespace
-        mock_run.return_value = MagicMock(returncode=0, stdout="  \n  \n  ")
+        mock_run.return_value = MagicMock(returncode=0, stdout=b"  \n  \n", stderr=b"")
 
         installer = CronInstaller()
         result = installer._get_crontab()
 
-        assert result == []
+        assert result == [b"  ", b"  "]
 
 
 # ========== Category 3: _generate_cron_entry() - Container Images ==========

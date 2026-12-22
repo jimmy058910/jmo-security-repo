@@ -713,6 +713,64 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo schedule install` and `jmo schedule uninstall` keep your other cron jobs.**
+  Both read the whole crontab and write it back, and three faults there could lose or
+  change jobs that were not theirs (points 1 to 3 of #1868). Every line outside the
+  schedule's own block is now written back as `crontab -l` printed it, in the same order.
+  In the cases below, but for a write that fails, JMo stops, says why and writes nothing.
+  When one line is the cause, JMo's own message gives that line's number and not its text,
+  which can hold a password. What `crontab` itself prints when a read or a write fails is
+  repeated.
+  - **A crontab that cannot be read is no longer replaced.** When `crontab -l` ended with
+    an error, an install took that for an empty crontab and wrote the new schedule alone,
+    so your other jobs were gone; a removal said that the schedule was not there. Now only
+    four exact answers mean that you have no crontab yet: `no crontab for NAME` (cronie
+    and Vixie cron), `crontab: no crontab for NAME` (macOS),
+    `crontab: can't open 'NAME': No such file or directory` (BusyBox) and `no crontab`
+    alone. `NAME` is made of ASCII letters, digits, `_`, `.`, `-` and `@`, and can end in
+    a `$`. Any other failure stops the command, and so does a listing that comes with an
+    error message. If your `crontab` answers in another way and you have no crontab yet,
+    make one with `crontab -e` and run the command again.
+  - **A schedule is found by its whole name, and its block is the three lines JMo
+    wrote.** Installing or removing `nightly` also removed `nightly-prod`, and everything
+    between the start of a block and the next `# End JMo Schedule` line. A block is now
+    its start line, one line and its end line. When a start line with the schedule's name
+    does not begin such a block, or the block stands inside another schedule's, the command
+    stops: repair the block with `crontab -e`, then run it again. A job that you switched
+    off with a `#` still belongs to its block.
+  - **An install stops when another schedule's block has lost its end line** and no other
+    end line follows, since JMo could not remove the new block below it again. Complete
+    or remove that block with `crontab -e`, then run the install again.
+  - **Your other lines are not decoded or trimmed.** A line that is not valid UTF-8 came
+    back changed, and blank lines at the start and the end were dropped.
+  - **A last line with no line end stops the command.** cron needs the line end, and
+    adding it could start a job that does not run today.
+  - **A line outside the block that ends in the two characters `\r`, with no backslash
+    before them, stops the command.** `crontab -l` on Debian and Ubuntu prints a carriage
+    return that way, as after a line saved with Windows line ends. The job inside the
+    block goes with it, however it ends.
+  - **A write that prints an error is no longer a success.** BusyBox's `crontab` can print
+    a write error, on a full disk for one, and still exit 0. JMo now says that the crontab
+    may have been written incompletely, and to look at it with `crontab -l`.
+  - **A schedule name that ends in a new line is refused.** It was accepted, and the
+    schedule was then not found by that name.
+  - **A setting that holds a line break stops the install.** A web address or a `threads`
+    value that ended in one was accepted, and split the job over two lines.
+
+  Left as they are:
+  - On Debian and Ubuntu, a carriage return elsewhere in a line, or after a backslash at
+    its end, and a backspace anywhere, are printed as `\r` and `\b`, and are written back
+    as those characters. JMo cannot tell them from the same text in a job of yours, such
+    as `printf 'a\r\n'`.
+  - The crontab is read and then written in two steps, so a job that another program adds
+    between them can be lost.
+  - A listing that `crontab -l` cuts short without an error cannot be told from a whole
+    one, so the jobs it left out are lost.
+  - When `crontab` reports an error after it has replaced the crontab, JMo cannot undo that
+    write.
+  - When a crontab was edited by hand so that another job stands alone between the two
+    marker lines of a schedule, that job is replaced or removed with the schedule, since
+    nothing in a job line names its schedule.
 - **The pull request diff example no longer runs text from a branch name.**
   `docs/examples/github-actions-diff.yml` wrote the names of the pull request's two
   branches straight into its shell scripts. Whoever opens a pull request chooses its
@@ -1120,8 +1178,7 @@ All notable changes to JMo Security will be documented in this file.
     the `cd`, also with `PYTHONPATH` empty, and the install warns that cron will look for
     it on its own PATH. The confirmation names the folder and the command. A schedule
     installed before this keeps its old line until `jmo schedule install NAME` is run
-    again, from the project's folder, unless installing another schedule removes it
-    first (see below).
+    again, from the project's folder.
   - **A `%` in the folder or the `jmo` path** is written outside the quotes, as `\%`,
     with the rest of the path quoted around it. Vixie cron (cronie) turns `\%` into `%`
     before the shell reads the line; BusyBox cron does not read `%` at all, and hands
@@ -1242,13 +1299,6 @@ All notable changes to JMo Security will be documented in this file.
     `jmo tools install` installed is.
   - The folder is the one the install is run from, not one recorded when the schedule was
     created, so installing a schedule again from another folder moves it there.
-  - Installing a schedule still also removes the crontab entry of any schedule whose name
-    starts with its name: installing `nightly` removes `nightly-prod`.
-  - The install still reads the crontab with replacement, so a line of the user's own in
-    it that is not valid UTF-8 is rewritten on any install. And when `crontab -l` exits
-    with an error, for any reason and not only because there is no crontab yet, the
-    install still takes that for an empty crontab; a `crontab` that does not answer in
-    time, or is not installed, stops the install with an error.
   - A `%` in a path that the schedule itself names, such as its repositories folder, is
     written as before: inside the quotes, as `\%`, which BusyBox cron hands to the shell
     with the backslash in it.
