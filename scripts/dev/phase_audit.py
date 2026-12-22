@@ -80,6 +80,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -97,6 +98,11 @@ LABEL_PREFIX = "phase:"
 # Seconds for one `git` or `gh` call. A hung `gh` held the CI phase-audit job
 # until the job's own timeout (#1250); python-safety.rules.md asks for one.
 SUBPROCESS_TIMEOUT = 120
+
+# The most rows one `gh ... list` read may return. `gh` pages up to it, so a
+# high limit costs nothing on a short list, and `_gh_list` refuses an answer
+# that reaches it.
+LIST_LIMIT = 10_000
 LABEL_COLOR = "0e8a16"
 
 # The sections of versions.yaml that `update_versions.check_latest_versions`
@@ -396,19 +402,40 @@ def _gh(*args: str) -> str:
     return proc.stdout
 
 
-def fetch_issues(state: str = "all", limit: int = 1000) -> dict[int, Issue]:
-    raw = _gh(
+def _gh_list(*args: str) -> list[dict[str, Any]]:
+    """Every row of one `gh ... list` read, or an error: never a partial list.
+
+    `gh` cuts a list at `--limit`, newest first for issues and pull requests,
+    and exits 0 without a word. At a limit of 1,000 the repository's 1,015
+    issues lost the 15 oldest, and `verify` reported #34 as "scheduled but does
+    not exist" on every pull request (2026-12-21). An answer as long as the
+    limit may be cut short, so it raises.
+
+    For unfiltered lists only. With `--search` or `--label`, `gh` asks GitHub's
+    search, which stops at 1,000 rows under any limit, and this check would
+    not see it.
+    """
+    rows: list[dict[str, Any]] = json.loads(_gh(*args, "--limit", str(LIST_LIMIT)))
+    if len(rows) >= LIST_LIMIT:
+        raise RuntimeError(
+            f"gh {' '.join(args)} returned {len(rows)} rows, as many as its "
+            "--limit, so the list may be cut short. Raise LIST_LIMIT in "
+            "scripts/dev/phase_audit.py."
+        )
+    return rows
+
+
+def fetch_issues(state: str = "all") -> dict[int, Issue]:
+    rows = _gh_list(
         "issue",
         "list",
         "--state",
         state,
-        "--limit",
-        str(limit),
         "--json",
         "number,state,labels,author,title",
     )
     out: dict[int, Issue] = {}
-    for row in json.loads(raw):
+    for row in rows:
         out[row["number"]] = Issue(
             number=row["number"],
             state=row["state"].upper(),
@@ -468,14 +495,12 @@ class MergedPR:
     linked: set[int] = field(default_factory=set)
 
 
-def fetch_merged_prs(limit: int = 1000) -> list[MergedPR]:
-    raw = _gh(
+def fetch_merged_prs() -> list[MergedPR]:
+    rows = _gh_list(
         "pr",
         "list",
         "--state",
         "merged",
-        "--limit",
-        str(limit),
         "--json",
         "number,baseRefName,body,mergedAt,closingIssuesReferences",
     )
@@ -487,7 +512,7 @@ def fetch_merged_prs(limit: int = 1000) -> list[MergedPR]:
             named=closing_keywords(row.get("body") or ""),
             linked={ref["number"] for ref in row["closingIssuesReferences"]},
         )
-        for row in json.loads(raw)
+        for row in rows
     ]
 
 
@@ -738,10 +763,7 @@ def cmd_derive(plan: PlanIndex, as_json: bool) -> int:
 def cmd_labels(plan: PlanIndex, apply: bool) -> int:
     issues = fetch_issues()
     wanted = {LABEL_PREFIX + str(p) for p in plan.phases}
-    existing = {
-        row["name"]
-        for row in json.loads(_gh("label", "list", "--limit", "200", "--json", "name"))
-    }
+    existing = {row["name"] for row in _gh_list("label", "list", "--json", "name")}
     to_create = sorted(wanted - existing, key=lambda s: int(s.split(":")[1]))
     for name in to_create:
         number_part = name.split(":")[1]
