@@ -17,6 +17,7 @@ from scripts.core.diff_engine import (
     PRIORITY_CHANGE_THRESHOLD,
     DiffEngine,
 )
+from tests.scan_records import EVERY_SCANNER_CHECKED
 
 
 def finding(fid, severity="HIGH", message="msg", **extra):
@@ -61,6 +62,7 @@ class TestClusterIdentity:
             [consensus("abc123", ["def456"])],
             None,
             None,
+            EVERY_SCANNER_CHECKED,
         )
         assert result.statistics["total_resolved"] == 0
         assert result.statistics["total_new"] == 0
@@ -74,6 +76,7 @@ class TestClusterIdentity:
             [finding("abc123")],
             None,
             None,
+            EVERY_SCANNER_CHECKED,
         )
         assert result.statistics["total_resolved"] == 0
         assert result.statistics["total_new"] == 0
@@ -93,6 +96,7 @@ class TestClusterIdentity:
             [consensus("bbb", ["aaa"])],
             None,
             None,
+            EVERY_SCANNER_CHECKED,
         )
         assert result.statistics["total_resolved"] == 0
         assert result.statistics["total_new"] == 0
@@ -106,6 +110,7 @@ class TestClusterIdentity:
             [finding("abc123"), consensus("zzz999", ["yyy888"])],
             None,
             None,
+            EVERY_SCANNER_CHECKED,
         )
         assert result.statistics["total_new"] == 1
         assert result.statistics["total_resolved"] == 0
@@ -119,6 +124,7 @@ class TestClusterIdentity:
             [finding("abc123")],
             None,
             None,
+            EVERY_SCANNER_CHECKED,
         )
         assert result.statistics["total_resolved"] == 1
         assert result.resolved[0]["id"] == "gone111"
@@ -131,6 +137,7 @@ class TestClusterIdentity:
             [consensus("aaa", ["bbb"])],
             None,
             None,
+            EVERY_SCANNER_CHECKED,
         )
         stats = result.statistics
         assert stats["total_unchanged"] == 1
@@ -265,7 +272,9 @@ class TestMalformedInputIsReported:
             {"id": "", "severity": "HIGH", "message": "empty id"},
             {"id": None, "severity": "HIGH", "message": "null id"},
         ]
-        result = engine._compare_findings(baseline, [finding("keep")], None, None)
+        result = engine._compare_findings(
+            baseline, [finding("keep")], None, None, EVERY_SCANNER_CHECKED
+        )
         stats = result.statistics
         assert stats["total_resolved"] == 0, "an unclassifiable finding read as fixed"
         assert stats["total_unchanged"] == 1

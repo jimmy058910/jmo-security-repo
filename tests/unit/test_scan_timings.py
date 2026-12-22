@@ -24,6 +24,8 @@ from pathlib import Path
 import pytest
 
 from scripts.cli.scan_jobs.tool_loop import _row_from_results
+from scripts.cli.scan_session import ScanSession
+from scripts.core.history_db import _scan_tool_runs
 from scripts.core.scan_timings import (
     FAIL_REASONS,
     SCAN_TIMINGS_FILENAME,
@@ -34,6 +36,7 @@ from scripts.core.scan_timings import (
     State,
     ToolRun,
     read_scan_root,
+    read_scan_timings,
     write_scan_timings,
 )
 from scripts.core.tool_descriptors import DESCRIPTORS
@@ -170,6 +173,57 @@ def test_a_row_without_own_config_says_null_and_an_older_row_reads_as_none(
     assert doc["tools"][0]["own_config"] is None
     older = {k: v for k, v in doc["tools"][0].items() if k != "own_config"}
     assert ToolRun.from_dict(older).own_config is None
+
+
+@pytest.mark.parametrize("tool", [None, "", 7, {"extra": "PRIVATE"}])
+def test_a_row_that_names_no_tool_is_refused(tool):
+    """`str(None)` made a scanner named "None" of it, which ran. The readers put
+    the error in a warning, so it does not quote the value."""
+    row = ToolRun("trivy", State.RAN).to_dict() | {"tool": tool}
+    with pytest.raises(ValueError, match="names no tool$"):
+        ToolRun.from_dict(row)
+
+
+def test_every_reader_skips_a_row_that_names_no_tool(tmp_path, caplog):
+    """The report, the history and a resumed session, each with its own words."""
+    good = ToolRun("trivy", State.RAN).to_dict()
+    bad = good | {"tool": None}
+    folder = tmp_path / "individual-repos" / "app"
+    folder.mkdir(parents=True)
+    write_scan_timings(folder, {}, target="app", target_type="repo", wall_seconds=1.0)
+    path = folder / SCAN_TIMINGS_FILENAME
+    document = json.loads(path.read_text(encoding="utf-8")) | {"tools": [good, bad]}
+    path.write_text(json.dumps(document), encoding="utf-8")
+    said: list[str] = []
+    timings = read_scan_timings(folder, lambda text, *args: said.append(text % args))
+    assert timings is not None and timings.rows is not None
+    assert [row.tool for row in timings.rows] == ["trivy"]
+    assert len(said) == 1 and "is ignored" in said[0]
+
+    where = {"target": "app", "target_type": "repo"}
+    (tmp_path / ".scan_metadata.json").write_text(
+        json.dumps({"tool_runs": [good | where, bad | where]}), encoding="utf-8"
+    )
+    assert [run[2] for run in _scan_tool_runs(tmp_path)] == ["trivy"]
+    assert "Skipping unreadable tool_runs row 2 (ValueError)" in caplog.text
+
+    session = ScanSession.from_dict(
+        {
+            "session_id": "s",
+            "config_hash": "c",
+            "targets": {
+                "repo:app": {
+                    "target_id": "app",
+                    "target_type": "repo",
+                    "completed": True,
+                    "rows": {"trivy": good, "None": bad},
+                }
+            },
+        }
+    )
+    resumed = session.completed_rows("repo", "app")
+    assert resumed is not None and list(resumed[1]) == ["trivy"]
+    assert "Session row for app/None unreadable" in caplog.text
 
 
 def test_never_serializes_tool_stdout_or_stderr(tmp_path: Path) -> None:

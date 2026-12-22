@@ -50,6 +50,8 @@ pytest.importorskip("playwright")
 
 from playwright.sync_api import Page, expect
 
+from tests.scan_records import ran, write_target
+
 ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = ROOT / "tests" / "fixtures" / "golden"
 
@@ -248,6 +250,8 @@ def diff_html(base: Path) -> Path:
     added["extra"]["message"] = "A finding the second scan added"
     opengrep["results"].append(added)
     new = _seed(base / "new", {"trivy": trivy, "opengrep": opengrep})
+    # A finding is resolved only where its scanner is on record as having run.
+    write_target(new, [ran("trivy"), ran("opengrep")])
     _report(old, base)
     _report(new, base)
     out = base / "diff.html"

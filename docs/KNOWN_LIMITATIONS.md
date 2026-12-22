@@ -708,6 +708,126 @@ very little, because there is nothing for them to agree on.
 
 ## Comparing scans
 
+### A scanner that ran may not have read everything
+
+`jmo diff` calls a finding resolved when every scanner that reported it checked its
+target again, and the second scan's own record says whether it did
+([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)). A scanner counts as having checked
+when its row says `ran`, or that it was skipped because the target holds none of the files
+it reads. In these cases it had not read, or JMo did not report, everything:
+
+- The scan could not read a folder of the target, for example because of its permissions.
+  The files in it are not seen, neither when JMo decides whether to skip a scanner nor by
+  a scanner that runs, and the scan does not record that. Their findings then read as
+  resolved.
+- opengrep with `--baseline-commit` in `per_tool.opengrep.flags` read only the files
+  changed since that commit.
+- hadolint, shellcheck, zizmor and osv-scanner are handed at most 300 files each. The
+  scan logs a warning that names how many were left out.
+- zizmor could not read one of the workflows it was handed, or zap read a target only in
+  part.
+- The tool's output could not be parsed, so the report holds none of its findings.
+- The target's own configuration for the scanner (`.hadolint.yaml`, `.gitleaks.toml`,
+  `osv-scanner.toml`) now hides the finding.
+- The finding is now suppressed in `jmo.suppress.yml`. Suppressed findings are taken out
+  before `findings.json` is written.
+- `summaries/findings.json` is older than the scanners' rows beside it: the scan ended and
+  was stopped before its report, the report failed, it was written elsewhere with `--out`,
+  or `json` is not among its outputs.
+- A results directory was used for more than one scan, and its `.scan_metadata.json` is
+  gone. The folder of a target the last scan did not visit then still says `ran`. A copy
+  made without the files whose names begin with a dot (`cp -r results/* elsewhere/`) is
+  such a directory, and it has also lost the sign of a scan that did not finish. A killed
+  scan can leave an old timing file beside output that it had already removed. The cost of
+  such a directory can also be the opposite one: a single folder whose `scan-timings.json`
+  is missing, cannot be read or is of JMo v1.x keeps every finding of its target type
+  without a match not checked, except for repositories.
+
+**What to do about it.** Read the second scan's warnings before you act on a finding
+that disappeared without a change to its file. Compare scans made with the same
+configuration, by a user who can read the whole target, each into a results directory of
+its own.
+
+### A target is known by the name the scan gave it
+
+`jmo diff` compares each target of the first scan with the target of the same type and
+label in the second. The label is a name, not proof that the two are the same thing:
+
+- Two repositories whose folder and parent folder have the same names
+  (`/srv/alice/src/app` and `/srv/bob/src/app`) are `src__app` and `src__app-2`, in the
+  order they were given. In the other order, each stands for the other.
+- Two IaC files of one type and one file name (`prod/main.tf` and `dev/main.tf`) share the
+  label `terraform:main.tf`. In two results directories, every one with that label must
+  have been checked; if only the other file was scanned the second time, it stands for
+  both. The history database keeps one row for the two.
+- A `scan-timings.json` in the first directory that could not be rewritten names the
+  target of an earlier scan.
+
+The name decides whether a scanner checked a target. Whether two findings are the same one
+depends on the target's results folder as well, because its name is part of a finding's
+id. Two URLs on one host get the folders `example.org` and `example.org-2`, in the order
+they were given. In another order, or without the first of them, a URL gets another folder,
+and its findings are listed as resolved and as new, although nothing changed.
+
+The comparison can also keep findings open that were fixed. A results directory that is
+used again for other targets keeps the folders of the earlier scan. When one of them names
+the same target with other scanners, a finding of a scanner that is not among them is
+listed as not checked. And when the name of a Kubernetes context has a backslash in it (`corp\prod`),
+every finding of that target without a match stays not checked between two results
+directories, with the reason `the finding names no target`.
+
+**What to do about it.** Give the targets in the same order each time, or scan each into a
+results directory of its own. Scan into an empty directory when you want to compare.
+
+### A scan that did not finish is known by a file it leaves
+
+While `jmo scan` runs, its results directory holds `.scan_session.json`, and the file goes
+when the scan ends. A comparison resolves nothing against a directory that holds it
+([Diff Guide](DIFF_GUIDE.md#when-a-scan-did-not-finish)). In these cases the file does not
+tell the truth:
+
+- Someone removed it by hand. The stopped scan then reads as a finished one.
+- The scan could not write it. It warned `Failed to save scan session checkpoint` and went
+  on, and then it was stopped.
+- Two scans ran into one results directory at the same time. The first to finish removes
+  the file of the other.
+- The scan was resumed with other targets, or with the same ones in another order. `jmo
+  scan --resume` does not compare its targets with those of the stopped scan. It skips a
+  target that was completed, by its name, while another target can be given that folder
+  and replace its output. The scan then ends as a finished one, and the findings of the
+  first target read as resolved, from two results directories and from the history
+  database.
+- The scan finished and could not remove the file. It may warn `Failed to delete session
+  file`, but the file can also stay without a warning. Every finding without a match then
+  reads as not checked against that directory.
+
+**What to do about it.** Resume a scan with the arguments it was started with, in the same
+order, or start afresh with `--no-resume`. Without either option JMo can ask, in a
+terminal, whether to resume, and takes Enter for yes. Use one results directory for one scan at a
+time. In the last case, remove `.scan_session.json` yourself.
+
+### Two scans from the history database are compared less exactly
+
+`jmo diff --scan A --scan B` reads the history database, which stores neither a
+finding's target nor every scanner that reported it, nor whether a secret scanner read
+git history. So:
+
+- With several targets, a finding is resolved only when its scanner checked every target
+  it had in the first scan. One target that failed keeps the scanner's findings on the
+  others not checked too.
+- A finding several scanners reported is resolved only when every scanner of the first
+  scan checked again.
+- When the scanner that leads such a finding stops reporting it and another still does,
+  the comparison shows the old one as resolved or not checked and the other's as new. The
+  two results directories show one finding, unchanged or modified.
+- A finding that an earlier scan left in a reused results directory was stored with the
+  later scan, and is judged by the later scan's targets.
+- A secret found only in git history reads as resolved when the second scan ran the
+  scanner and did not read the history.
+
+**What to do about it.** Compare the two results directories while you have them. They
+name each finding's target and all its scanners.
+
 ### A finding whose message text changes is reported as resolved plus new
 
 `jmo diff` matches findings by their id, and that id is a hash of

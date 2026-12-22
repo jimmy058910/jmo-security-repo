@@ -1,6 +1,6 @@
 # Machine-Readable Diffs Guide
 
-**Compare two security scans to identify new, resolved, and modified findings.**
+**Compare two security scans to identify new, resolved, and modified findings, and the ones the second scan did not check.**
 
 The `jmo diff` command enables intelligent comparison of scan results using fingerprint-based matching, supporting PR reviews, CI/CD gates, remediation tracking, and trend analysis.
 
@@ -12,6 +12,7 @@ The `jmo diff` command enables intelligent comparison of scan results using fing
 - [Two Comparison Modes](#two-comparison-modes)
   - [Directory Mode (Primary)](#1-directory-mode-primary)
   - [SQLite Mode (Historical)](#2-sqlite-mode-historical)
+- [Resolved and Not Checked](#resolved-and-not-checked)
 - [CLI Reference](#cli-reference)
 - [Output Formats](#output-formats)
   - [JSON (Machine-Readable)](#json-machine-readable)
@@ -34,7 +35,7 @@ The `jmo diff` command enables intelligent comparison of scan results using fing
 | Feature | Description |
 |---------|-------------|
 | **Fingerprint Matching** | O(n) performance with stable finding IDs |
-| **Four Classifications** | NEW, RESOLVED, UNCHANGED, MODIFIED |
+| **Five Classifications** | NEW, RESOLVED, NOT CHECKED, UNCHANGED, MODIFIED |
 | **Modification Detection** | Tracks severity upgrades, compliance changes, priority shifts |
 | **Four Output Formats** | JSON, Markdown (PR comments), HTML (interactive), SARIF 2.1.0 |
 | **Flexible Filtering** | By severity, tool, category, or combination |
@@ -94,6 +95,60 @@ jmo diff \
 
 ---
 
+## Resolved and Not Checked
+
+A finding of the first scan that has no match in the second is one of two things:
+
+- **Resolved**: every scanner that reported it checked its target again, and none of them reports it any more.
+- **Not checked**: a scanner that reported it did not check its target again, so nobody knows whether the finding is still there. It is listed apart with the reason, and it counts neither as resolved nor towards the net change and the trend.
+
+A finding that several scanners reported (`detected_by`) is resolved only when all of them checked. The reason names the ones that did not.
+
+The second scan's own record of its scanners decides. In a results directory that is `.scan_metadata.json`, which a scan writes when it ends, and the `scan-timings.json` in each target's folder. A scanner checked a target when no part of the record that is there says otherwise. Either part alone is enough when the other is missing, and both are asked when both are there: in a directory that is used again, a `scan-timings.json` can be left from an earlier scan. Without `.scan_metadata.json`, a folder of the target's type whose `scan-timings.json` is missing, cannot be read or is of JMo v1.x may be the target's own, so no finding of a target of that type is resolved; a repository needs only its own folder. Both parts count only for a scan that finished ([below](#when-a-scan-did-not-finish)). The history database has one row per target and scanner (`jmo history show <scan-id> --json` prints them all).
+
+**Whether a scanner checked is decided target by target.** A target is known by its type and by the label the scan recorded for it: the name of a repository's results folder, `nginx:1.27`, `terraform:main.tf`, a GitLab project's path, a cluster's `<context>:<namespace>`, or a whole URL. So `http` and `https`, an added `/` at the end, or another query string make another target of a URL.
+
+**Whether two findings are the same one is decided by their ids, and a finding's id holds the name of its target's results folder.** Two URLs on one host have the same folder name, so the scan numbers them in the order they are given: `example.org` and `example.org-2`. In another order a URL gets another folder, and its findings are listed as resolved and as new, although nothing changed and the scanner ran both times. Give the targets in the same order each time.
+
+| What the second scan recorded | The finding is | Reason shown |
+|---|---|---|
+| The scanner ran | resolved | |
+| The scanner was skipped because the target holds none of the files it reads: `no Dockerfiles`, `no shell scripts`, `no GitHub Actions workflows`, `no lockfile`, `no JS/TS, .env, Firebase rules or Supabase migrations` | resolved: deleting the only Dockerfile does resolve its findings | |
+| The scanner was skipped for any other reason | not checked | the row's reason, for example `not installed` |
+| The scanner failed, also when a part of it worked and kept findings | not checked | the row's reason, for example `timed out` or `unaccepted exit code` |
+| The scanner was not asked for on that target (`--tools`, `--skip-tools`) | not checked | `not requested` |
+| The finding was read from git history, and the second scan did not read it (a shallow clone, usual in CI) | not checked | `git history not read` |
+| The scan gave the target up before its scanners ran, for example because its clone failed | not checked | `target not scanned` |
+| The target is not part of the second scan | not checked | `target not in the second scan` |
+| The scanner's row is damaged | not checked | `its row in the second scan's record could not be read` |
+| The first results directory does not say which target the finding is from | not checked | `the first scan has no record of this target` |
+| The second scan was stopped before its end | not checked | `the second scan did not finish` |
+| The first scan was stopped before its end | not checked | `the first scan did not finish` |
+| There is no record, or it cannot be read | not checked | `the second scan has no record of which scanners ran` |
+| The finding names no target (JMo v1.x wrote it) | not checked | `the finding names no target` |
+
+Two skips look like the second row of the table and are not. `no files in a language the rule bundle reads` (opengrep) and `no IaC files` (checkov) can both apply while a file the scanner reported on is still there: opengrep has rules that read any file, and checkov reads `.hcl` files and some CloudFormation templates that the skip does not recognise.
+
+**When the second scan has no record**, every finding without a match is not checked. That is the case for a results directory of JMo v1.x, for one whose `.scan_metadata.json` as a whole cannot be read, for a scan stored in the history database before v2.0.0, and for a directory that holds only `summaries/`, such as a CI artifact. One damaged row in a `.scan_metadata.json` that can be read does not take the record away. When the row says which target and which scanner it is for, it concerns only those, and the other rows still decide. When it does not say which target it is for, it may be any target's: a target that the metadata does not list then has the reason `its row in the second scan's record could not be read`, and not `target not in the second scan`. Compare two full results directories in the job that made them, as [the examples below](#cicd-integration-examples) do. Do not upload the full directory to get around it: it holds the tools' raw output ([Results Guide](RESULTS_GUIDE.md#the-results-directory-structure)).
+
+**A baseline of `summaries/` alone** is enough for repositories. For images, IaC files, URLs, GitLab projects and clusters it resolves nothing: the label of such a target is in its folder's `scan-timings.json`, which `summaries/` does not hold.
+
+**Comparing two scans from the history database** is stricter, because the database stores neither a finding's target nor every scanner that reported it. A finding is resolved only when its scanner checked every target it had in the first scan, and a merged finding only when every scanner of the first scan did. If the first scan has no rows, the reason is `the first scan has no record of the targets it checked`.
+
+**A results directory that is used again** can keep fixed findings on the not-checked list. A folder of an earlier scan stays in it, and when its `scan-timings.json` names the same target with other scanners, the finding's scanner reads as `not requested` there. Scan into an empty directory when you want to compare.
+
+### When a scan did not finish
+
+A scan that was stopped with Ctrl-C, was killed, or raised an error before its end has checked only a part of its targets, and in a directory that was used before, the record there is still the earlier scan's. So nothing is resolved against such a scan, whether it is the first or the second of the two: every finding without a match is not checked. A scan that ran to its end did finish, also when it exits with 1, for example because one target produced nothing.
+
+`jmo scan` keeps a file `.scan_session.json` in the results directory from before its first target until its end, and `jmo diff` goes by that file. Finish the scan with `jmo scan --resume` and the same arguments, with the targets in the same order, or scan again.
+
+A scan that you store in the history database from such a directory (`jmo history store`) is stored with its findings, but without its targets and without its scanner rows, which are the record of what ran. `jmo history show` then has no "Tool Runs" part for it. It and `jmo history list --json` still name the scan's tools, because those names come from the findings. A comparison gives the reason `the second scan has no record of which scanners ran` or `the first scan has no record of the targets it checked`.
+
+What the record cannot show is in [Known limitations](KNOWN_LIMITATIONS.md#a-scanner-that-ran-may-not-have-read-everything).
+
+---
+
 ## CLI Reference
 
 ```bash
@@ -126,8 +181,8 @@ jmo diff [OPTIONS] [BASELINE] [CURRENT]
 | Option | Description |
 |--------|-------------|
 | `--severity SEV [SEV...]` | CRITICAL, HIGH, MEDIUM, LOW, INFO |
-| `--tool TOOL [TOOL...]` | Filter by tool names |
-| `--only CATEGORY` | `new`, `resolved`, `modified` |
+| `--tool TOOL [TOOL...]` | Filter by tool names. A finding several tools reported is matched by its lead, the one in `tool.name` |
+| `--only CATEGORY` | `new`, `resolved`, `modified`. Each leaves the not-checked findings out |
 | `--no-modifications` | Skip modification detection (faster) |
 
 ### Behavior Options
@@ -161,15 +216,26 @@ Schema with metadata wrapper:
     "net_change": -8,
     "trend": "improving",
     "new_by_severity": {},
-    "resolved_by_severity": {}
+    "resolved_by_severity": {},
+    "total_unchecked": 3,
+    "unchecked_by_severity": {}
   },
-  "findings": {
-    "new": [],
-    "resolved": [],
-    "modified": []
-  }
+  "new_findings": [],
+  "resolved_findings": [],
+  "modified_findings": [],
+  "unchecked_findings": [
+    {
+      "id": "abc123...",
+      "ruleId": "DL3006",
+      "not_checked": [
+        {"tool": "hadolint", "state": "failed", "reason": "unaccepted exit code"}
+      ]
+    }
+  ]
 }
 ```
+
+Each entry of `unchecked_findings` is the finding as the first scan reported it, plus `not_checked`: every scanner that did not check, the state of its row (`ran`, `skipped`, `failed`, or `null` when it has none) and the reason.
 
 **Use Case:** CI/CD automation, programmatic analysis
 
@@ -188,6 +254,7 @@ Human-readable format with collapsible details:
 |--------|-------|--------|
 | **New Findings** | 12 | +12 |
 | **Resolved Findings** | 20 | -20 |
+| **Not Checked Findings** | 3 | 3 |
 | **Net Change** | -8 | Improving |
 
 ## New Findings (12)
@@ -203,6 +270,12 @@ Human-readable format with collapsible details:
 **Message:** Unsanitized user input flows into SQL query...
 
 </details>
+
+## Not Checked Findings (3)
+
+### hadolint: unaccepted exit code (3)
+
+- HIGH **Last USER should not be root** in `Dockerfile:2` (hadolint, DL3002)
 ```
 
 **Use Case:** GitHub/GitLab PR comments, team reviews
@@ -241,6 +314,17 @@ GitHub/GitLab Code Scanning integration with `baselineState` annotations:
   }]
 }
 ```
+
+A finding without a line, such as one in a package, an image or a URL, has no `region`.
+
+| `baselineState` | Finding |
+|-----------------|---------|
+| `new` | New |
+| `absent`, with a suppression | Resolved. A code-scanning service closes the alert |
+| `updated` | Modified |
+| `unchanged`, `diff_category` `unchecked` | Not checked. The alert stays open, and the message ends with `(NOT CHECKED in current scan: <scanner>: <reason>)` |
+
+Findings that are in both scans and did not change are not written.
 
 **Use Case:** GitHub Security tab, GitLab SAST dashboard
 
@@ -339,6 +423,8 @@ jobs:
             });
 ```
 
+Both scans and the comparison are in one job, on the two full results directories. A later `jmo diff` on two downloaded `summaries/` artifacts has no record of which scanners ran, and lists every finding without a match as [not checked](#resolved-and-not-checked).
+
 **Complete example:** [docs/examples/github-actions-diff.yml](examples/github-actions-diff.yml)
 
 ---
@@ -402,6 +488,8 @@ jmo diff \
 jq '.statistics.resolved_by_severity' sprint-kpis.json
 ```
 
+Read `.statistics.total_unchecked` beside it: a finding whose scanner did not run at the end of the sprint is there, and not among the resolved.
+
 ### 3. Release Validation
 
 ```bash
@@ -422,10 +510,10 @@ NET=$(jq '.statistics.net_change' diff.json)
 ```bash
 # Check if PR introduces new OWASP Top 10 findings
 jmo diff baseline/ current/ --format json --only new --output diff.json
-jq '[.findings.new[] | select(.compliance.owaspTop10_2021 != null)]' diff.json
+jq '[.new_findings[] | select(.compliance.owaspTop10_2021 != null)]' diff.json
 
 # Fail if any OWASP findings
-COUNT=$(jq '[.findings.new[] | select(.compliance.owaspTop10_2021 != null)] | length' diff.json)
+COUNT=$(jq '[.new_findings[] | select(.compliance.owaspTop10_2021 != null)] | length' diff.json)
 [ "$COUNT" -eq 0 ] || exit 1
 ```
 
@@ -465,6 +553,13 @@ COUNT=$(jq '[.findings.new[] | select(.compliance.owaspTop10_2021 != null)] | le
 
 - Check filtering: Remove `--severity` or `--only` flags
 - Verify scans actually differ: `diff baseline/summaries/findings.json current/summaries/findings.json`
+
+### "Findings are listed as not checked"
+
+- The reason beside them says what the second scan recorded. `jmo tools check` names a scanner that is `not installed`; `jmo history show <scan-id> --json` prints every row.
+- `the second scan has no record of which scanners ran`: compare full results directories, not `summaries/` alone, and scans made by v2.0.0 or later. A scan stored from a directory whose scan [did not finish](#when-a-scan-did-not-finish) has no record either.
+- `the second scan did not finish` or `the first scan did not finish`: finish it with `jmo scan --resume`, or scan again. If the scan itself logged `Wrote reports to`, it did finish. Then look whether `.scan_session.json` is in its results directory. If it is, the scan could not remove it: remove it yourself. If it is not, `jmo diff` could not ask for it: check that you may read the directory and, on a network drive, that it can be reached.
+- `not requested`, though the scanner ran: the results directory was used before. Scan into an empty one.
 
 ### "Modified findings not detected"
 

@@ -3840,9 +3840,6 @@ def cmd_scan(args) -> int:
 
     _log(args, "INFO", f"Scan complete. Results written to {results_dir}")
 
-    # Clean exit: delete session file (no crash recovery needed)
-    delete_session(session_path)
-
     # Write scan metadata for the report phase
     scan_metadata_path = results_dir / ".scan_metadata.json"
     scan_metadata = {
@@ -3876,6 +3873,12 @@ def cmd_scan(args) -> int:
         "repo_paths": [str(Path(r).resolve()) for r in targets.repos],
     }
     scan_metadata_path.write_text(json.dumps(scan_metadata), encoding="utf-8")
+
+    # Clean exit: delete session file (no crash recovery needed). After the
+    # metadata, never before: while the session file is there, the metadata is
+    # read as an earlier scan's (`scan_unfinished`), which it still is when the
+    # write above fails (#1979).
+    delete_session(session_path)
     setattr(args, SCAN_WROTE_RESULTS, True)
     wizard_outcome.note(scanned=True)
 

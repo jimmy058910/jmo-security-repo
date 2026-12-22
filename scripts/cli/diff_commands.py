@@ -4,13 +4,17 @@ import os
 import subprocess
 import sys
 from collections import Counter
-from datetime import UTC
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from scripts.core.diff_engine import DiffEngine, DiffResult, ModifiedFinding
+from scripts.core.diff_engine import (
+    DiffEngine,
+    DiffResult,
+    ModifiedFinding,
+    UncheckedFinding,
+)
 from scripts.core.history_db import DEFAULT_DB_PATH
-from scripts.core.jmo_version import get_jmo_version
 from scripts.core.reporters import (
     diff_html_reporter,
     diff_json_reporter,
@@ -207,6 +211,9 @@ def print_diff_summary_rich(diff_result: DiffResult) -> None:
     # Create summary panel
     summary_text = f"[bold cyan]{stats['total_new']}[/bold cyan] new  |  "
     summary_text += f"[bold green]{stats['total_resolved']}[/bold green] resolved  |  "
+    unchecked = stats.get("total_unchecked", 0)
+    if unchecked:
+        summary_text += f"[bold magenta]{unchecked}[/bold magenta] not checked  |  "
     summary_text += f"[bold yellow]{stats['total_modified']}[/bold yellow] modified"
 
     # Determine trend color. The engine emits exactly improving/stable/
@@ -244,6 +251,7 @@ def print_diff_summary_rich(diff_result: DiffResult) -> None:
     # there is no data source to point it at.
     new_by_sev = stats.get("new_by_severity") or {}
     resolved_by_sev = stats.get("resolved_by_severity") or {}
+    unchecked_by_sev = (stats.get("unchecked_by_severity") or {}) if unchecked else {}
     if new_by_sev or resolved_by_sev:
         table = Table(
             title="Findings by Severity",
@@ -253,19 +261,23 @@ def print_diff_summary_rich(diff_result: DiffResult) -> None:
         table.add_column("Severity", style="cyan", no_wrap=True)
         table.add_column("New", justify="right", style="yellow")
         table.add_column("Resolved", justify="right", style="green")
+        if unchecked:
+            table.add_column("Not checked", justify="right", style="magenta")
         table.add_column("Change", justify="right")
 
         rows = 0
         for sev in VALID_SEVERITIES:
             new_count = new_by_sev.get(sev, 0)
             resolved_count = resolved_by_sev.get(sev, 0)
-            if new_count > 0 or resolved_count > 0:
+            unchecked_count = unchecked_by_sev.get(sev, 0)
+            if new_count > 0 or resolved_count > 0 or unchecked_count > 0:
                 delta = new_count - resolved_count
                 change_style = "red" if delta > 0 else "green"
                 table.add_row(
                     sev,
                     str(new_count),
                     str(resolved_count),
+                    *([str(unchecked_count)] if unchecked else []),
                     f"[{change_style}]{delta:+d}[/{change_style}]",
                 )
                 rows += 1
@@ -464,7 +476,7 @@ def cmd_diff(args) -> int:
                 # Write to stdout
                 import json
 
-                output = _build_json_output(diff_result)
+                output = diff_json_reporter.build_json_diff(diff_result)
                 print(json.dumps(output, indent=2, ensure_ascii=False))
 
         elif format_type == "md":
@@ -509,54 +521,15 @@ def cmd_diff(args) -> int:
             print_diff_summary_rich(diff_result)
         else:
             stats = diff_result.statistics
+            unchecked = stats.get("total_unchecked", 0)
             safe_print(
                 f"\n📊 Summary: {stats['total_new']} new, {stats['total_resolved']} resolved, "
-                f"{stats['total_modified']} modified (trend: {stats['trend']})",
+                + (f"{unchecked} not checked, " if unchecked else "")
+                + f"{stats['total_modified']} modified (trend: {stats['trend']})",
                 stream=sys.stderr,
             )
 
     return 0
-
-
-def _build_json_output(diff: DiffResult) -> dict[str, Any]:
-    """Build JSON output structure for stdout."""
-    from datetime import datetime
-
-    return {
-        "meta": {
-            "diff_version": "1.0.0",
-            # Same value the file-writing path reports. These disagreed: the
-            # stdout document said 1.0.0 while `--output` said the real
-            # version, for the same command over the same data.
-            "jmo_version": get_jmo_version(),
-            "timestamp": datetime.now(UTC).isoformat(),
-            "baseline": {
-                "source_type": diff.baseline_source.source_type,
-                "path": diff.baseline_source.path,
-                "timestamp": diff.baseline_source.timestamp,
-                "total_findings": diff.baseline_source.total_findings,
-            },
-            "current": {
-                "source_type": diff.current_source.source_type,
-                "path": diff.current_source.path,
-                "timestamp": diff.current_source.timestamp,
-                "total_findings": diff.current_source.total_findings,
-            },
-        },
-        "statistics": diff.statistics,
-        "new_findings": diff.new,
-        "resolved_findings": diff.resolved,
-        "modified_findings": [
-            {
-                "fingerprint": m.fingerprint,
-                "changes": m.changes,
-                "risk_delta": m.risk_delta,
-                "baseline": m.baseline,
-                "current": m.current,
-            }
-            for m in diff.modified
-        ],
-    }
 
 
 def _write_document_to_stdout(text: str) -> None:
@@ -593,7 +566,8 @@ def _write_document_to_stdout(text: str) -> None:
 def _tools_present(diff: DiffResult) -> set[str]:
     """Every tool name appearing anywhere in a diff result."""
     names: set[str] = set()
-    for finding in (*diff.new, *diff.resolved, *diff.unchanged):
+    unchecked = (u.finding for u in diff.unchecked)
+    for finding in (*diff.new, *diff.resolved, *diff.unchanged, *unchecked):
         name = (finding.get("tool") or {}).get("name")
         if name:
             names.add(name)
@@ -610,6 +584,7 @@ def _recalculate_statistics(
     resolved: list[dict[str, Any]],
     unchanged: list[dict[str, Any]],
     modified: list[ModifiedFinding],
+    unchecked: Sequence[UncheckedFinding] = (),
 ) -> dict[str, Any]:
     """Recompute diff statistics after filtering.
 
@@ -621,9 +596,11 @@ def _recalculate_statistics(
     """
     new_by_sev = Counter(f.get("severity", "INFO") for f in new)
     resolved_by_sev = Counter(f.get("severity", "INFO") for f in resolved)
+    unchecked_by_sev = Counter(u.finding.get("severity", "INFO") for u in unchecked)
     for sev in VALID_SEVERITIES:
         new_by_sev.setdefault(sev, 0)
         resolved_by_sev.setdefault(sev, 0)
+        unchecked_by_sev.setdefault(sev, 0)
 
     net_change = len(new) - len(resolved)
     trend = (
@@ -644,6 +621,8 @@ def _recalculate_statistics(
         "new_by_severity": dict(new_by_sev),
         "resolved_by_severity": dict(resolved_by_sev),
         "modifications_by_type": dict(Counter(mod_types)),
+        "total_unchecked": len(unchecked),
+        "unchecked_by_severity": dict(unchecked_by_sev),
     }
 
 
@@ -658,8 +637,9 @@ def _filter_by_severity(diff: DiffResult, severities: set[str]) -> DiffResult:
         if m.current.get("severity") in severities
         or m.baseline.get("severity") in severities
     ]
+    unchecked = [u for u in diff.unchecked if u.finding.get("severity") in severities]
 
-    statistics = _recalculate_statistics(new, resolved, unchanged, modified)
+    statistics = _recalculate_statistics(new, resolved, unchanged, modified, unchecked)
 
     return DiffResult(
         new=new,
@@ -669,6 +649,7 @@ def _filter_by_severity(diff: DiffResult, severities: set[str]) -> DiffResult:
         baseline_source=diff.baseline_source,
         current_source=diff.current_source,
         statistics=statistics,
+        unchecked=unchecked,
     )
 
 
@@ -683,8 +664,11 @@ def _filter_by_tool(diff: DiffResult, tools: set[str]) -> DiffResult:
         if m.current.get("tool", {}).get("name") in tools
         or m.baseline.get("tool", {}).get("name") in tools
     ]
+    unchecked = [
+        u for u in diff.unchecked if u.finding.get("tool", {}).get("name") in tools
+    ]
 
-    statistics = _recalculate_statistics(new, resolved, unchanged, modified)
+    statistics = _recalculate_statistics(new, resolved, unchanged, modified, unchecked)
 
     return DiffResult(
         new=new,
@@ -694,11 +678,16 @@ def _filter_by_tool(diff: DiffResult, tools: set[str]) -> DiffResult:
         baseline_source=diff.baseline_source,
         current_source=diff.current_source,
         statistics=statistics,
+        unchecked=unchecked,
     )
 
 
 def _filter_by_category(diff: DiffResult, category: str) -> DiffResult:
-    """Filter to show only specific category (new, resolved, or modified)."""
+    """Filter to show only specific category (new, resolved, or modified).
+
+    The findings the current scan did not check are none of the three, so each
+    choice drops them, as it drops the other two.
+    """
     # Initialize with proper types to satisfy mypy across all branches
     new: list[dict[str, Any]] = []
     resolved: list[dict[str, Any]] = []

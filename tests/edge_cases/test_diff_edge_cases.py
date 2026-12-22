@@ -6,6 +6,8 @@ import sys
 
 import pytest
 
+from tests.scan_records import as_scanned
+
 
 @pytest.fixture
 def temp_workspace(tmp_path):
@@ -110,6 +112,8 @@ def test_empty_current(temp_workspace, sample_finding):
     # Empty current
     current_json = temp_workspace["current"] / "summaries" / "findings.json"
     current_json.write_text(json.dumps([], indent=2), encoding="utf-8")
+
+    as_scanned(temp_workspace["baseline"], temp_workspace["current"])
 
     # Run diff
     output_path = temp_workspace["workspace"] / "diff.json"
@@ -223,6 +227,8 @@ def test_large_diff_10k_findings(temp_workspace, sample_finding):
     baseline_json.write_text(json.dumps(baseline_findings, indent=2), encoding="utf-8")
     current_json.write_text(json.dumps(current_findings, indent=2), encoding="utf-8")
 
+    as_scanned(temp_workspace["baseline"], temp_workspace["current"])
+
     # Run diff with timing
     output_path = temp_workspace["workspace"] / "diff.json"
     start = time.time()
@@ -292,6 +298,8 @@ def test_unicode_in_messages(temp_workspace, sample_finding):
     current_json.write_text(
         json.dumps(current_findings, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+
+    as_scanned(temp_workspace["baseline"], temp_workspace["current"])
 
     # Run diff
     output_path = temp_workspace["workspace"] / "diff.json"
@@ -389,6 +397,8 @@ def test_mixed_schema_versions(temp_workspace, sample_finding):
 
     baseline_json.write_text(json.dumps(baseline_findings, indent=2), encoding="utf-8")
     current_json.write_text(json.dumps(current_findings, indent=2), encoding="utf-8")
+
+    as_scanned(temp_workspace["baseline"], temp_workspace["current"])
 
     # Run diff
     output_path = temp_workspace["workspace"] / "diff.json"
@@ -641,6 +651,8 @@ def test_only_resolved_filter(temp_workspace, sample_finding):
 
     baseline_json.write_text(json.dumps(baseline_findings, indent=2), encoding="utf-8")
     current_json.write_text(json.dumps(current_findings, indent=2), encoding="utf-8")
+
+    as_scanned(temp_workspace["baseline"], temp_workspace["current"])
 
     # Run diff with --only resolved
     output_path = temp_workspace["workspace"] / "diff.json"

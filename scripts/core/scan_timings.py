@@ -22,8 +22,9 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping
-from dataclasses import dataclass
+import os
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -31,6 +32,25 @@ from typing import Any, NamedTuple
 logger = logging.getLogger(__name__)
 
 SCAN_TIMINGS_FILENAME = "scan-timings.json"
+
+#: The scan's checkpoint (`scripts/cli/scan_session.py`), inside the results
+#: directory it describes, beside `.scan_metadata.json`. It was `<results dir's
+#: parent>/.jmo/scan-session.json`: with the default `--results-dir results` that
+#: is the working directory, and since only the file is removed when a scan ends,
+#: every scan left an empty `.jmo/` there, whatever `--history-db` said. Two
+#: results directories with one parent also shared one checkpoint.
+SESSION_FILE = ".scan_session.json"
+
+# The six kinds of target a scan can have, as `scan_orchestrator` names them,
+# and the results folder each one's output lands in.
+TARGET_FOLDERS: dict[str, str] = {
+    "repo": "individual-repos",
+    "image": "individual-images",
+    "iac": "individual-iac",
+    "url": "individual-web",
+    "gitlab": "individual-gitlab",
+    "k8s": "individual-k8s",
+}
 
 # Bumped when the document's shape changes, so a consumer can refuse a shape it
 # does not understand instead of misreading it. Version 3 (v2.0.0 Phase 3): a
@@ -234,11 +254,14 @@ class ToolRun:
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ToolRun:
         """Read a row back; raises ValueError/KeyError on anything else."""
+        tool = data["tool"]
+        if not isinstance(tool, str) or not tool:
+            raise ValueError("a tool row that names no tool")
         reason = data.get("reason")
         kept = data.get("kept_findings")
         own = data.get("own_config")
         return cls(
-            tool=str(data["tool"]),
+            tool=tool,
             state=State(data["state"]),
             reason=None if reason is None else Reason(reason),
             seconds=float(data.get("seconds") or 0.0),
@@ -326,6 +349,176 @@ def write_scan_timings(
         )
         return None
     return path
+
+
+@dataclass(frozen=True)
+class ScanTimings:
+    """What one target's `scan-timings.json` says (`read_scan_timings`).
+
+    `rows` is None when the document names no row to go by: JMo v1.x wrote it,
+    or it has no list of rows. `unreadable` holds the tools whose row does not
+    parse, with None for a row that does not even name its tool. A scan writes
+    one row per tool; a file with two keeps both here. `version` is the
+    document's `schema_version` when that is a whole number: `jmo diff` goes by
+    a document of 3 or more only, while a report has its own rule for v1.x.
+    """
+
+    target: str | None
+    target_type: str | None
+    rows: tuple[ToolRun, ...] | None
+    unreadable: frozenset[str | None] = frozenset()
+    version: int | None = None
+
+
+def no_such_file(error: Exception) -> bool:
+    """Whether an error of `os.lstat` or `os.stat` says that a file is not there.
+
+    Never ask this of an error of opening or reading a file. On Windows, Python
+    reports eight errors as `FileNotFoundError`, and only two of them say so: 2
+    (no such file) and 3 (no such folder on the way to it). The others are about
+    a drive, a network path or a name (53: the network path was not found) and
+    say nothing about the file. A question to the filesystem keeps the number in
+    `winerror`; opening a file loses it, and all eight then look alike.
+
+    The numbers that count are listed, not those that do not: one that nobody
+    thought of falls on the safe side. Outside Windows there is no `winerror`.
+    """
+    winerror = getattr(error, "winerror", None)
+    return isinstance(error, FileNotFoundError) and winerror in (None, 2, 3)
+
+
+def is_there(path: Path) -> bool:
+    """Whether anything has this name: a file, a folder, a link, also one that
+    leads nowhere or back to itself. Raises whatever the question raises when
+    that does not say (`no_such_file`).
+
+    `stat_probe` is no use where a wrong "not there" would let a finding
+    resolve: for it, a link that leads nowhere and the errors EBADF, ELOOP and
+    ENOTDIR are "not there" too.
+    """
+    try:
+        os.lstat(path)
+    except FileNotFoundError as exc:
+        if no_such_file(exc):
+            return False
+        raise
+    return True
+
+
+def scan_unfinished(results_dir: Path) -> bool:
+    """Whether the last scan into a results directory did not finish.
+
+    A scan saves its checkpoint there before its first target and removes it
+    when it has ended and written `.scan_metadata.json`. Until then the metadata
+    there, if any, is an earlier scan's, and says `ran` of scanners that this
+    scan never got to.
+
+    Only "no such file" means that the checkpoint is not there. Whatever has its
+    name is the sign, and when the question fails in any other way, whatever it
+    raises, the scan counts as unfinished.
+    """
+    try:
+        return is_there(results_dir / SESSION_FILE)
+    except Exception:
+        return True
+
+
+def read_tool_rows(
+    entries: Iterable[Any], unread: Callable[[Exception], None]
+) -> tuple[tuple[ToolRun, ...], frozenset[str | None]]:
+    """The rows of a record that can be read, and the tools of those that cannot
+    (None for one that does not name its tool).
+
+    Each row is read on its own, and whatever reading one raises is that row's
+    alone and handed to `unread`: `1e900` is a number to JSON and an
+    `OverflowError` to `int()`, and it must not cost the rows beside it.
+    """
+    rows: list[ToolRun] = []
+    unreadable: set[str | None] = set()
+    for entry in entries:
+        try:
+            rows.append(ToolRun.from_dict(entry))
+        except Exception as e:
+            unread(e)
+            tool = entry.get("tool") if isinstance(entry, dict) else None
+            unreadable.add(tool if isinstance(tool, str) and tool else None)
+    return tuple(rows), frozenset(unreadable)
+
+
+def read_scan_timings(target: Path, warn: Callable[..., None]) -> ScanTimings | None:
+    """The record `jmo scan` left in one target's results folder.
+
+    None when there is none to read: the folder has no `scan-timings.json`
+    (output `jmo scan` did not write), or it has one that cannot be read, which
+    is said, since reading everything on its account is a guess. A row that
+    does not parse is left out and said: its tool then has no row. A document
+    JMo v1.x wrote (`schema_version` below 3, rows without a `state`) has
+    `rows` None, and that is said once, when it lists any tool.
+
+    `warn` is given the report's words, which say what a report does then.
+    `jmo diff` (`scan_record`) passes one of its own.
+    """
+    timings = target / SCAN_TIMINGS_FILENAME
+    try:
+        document = json.loads(timings.read_bytes())
+    except FileNotFoundError:
+        return None
+    # `UnicodeDecodeError` is a `ValueError`, not a `JSONDecodeError`.
+    except (OSError, ValueError) as e:
+        warn(
+            "%s/%s cannot be read, so every tool output is reported: %s",
+            target.name,
+            timings.name,
+            e,
+        )
+        return None
+    if not isinstance(document, dict):
+        document = {}
+    label, kind = document.get("target"), document.get("target_type")
+    stated = document.get("schema_version")
+    # A bool is an int to Python (`True < 3`), and no JMo wrote one.
+    is_number = isinstance(stated, int) and not isinstance(stated, bool)
+    found = ScanTimings(
+        target=label if isinstance(label, str) else None,
+        target_type=kind if isinstance(kind, str) else None,
+        rows=None,
+        version=stated if is_number else None,
+    )
+    entries = document.get("tools")
+    if not isinstance(entries, list):
+        warn(
+            "%s/%s has no list of tool rows, so every tool output is reported",
+            target.name,
+            timings.name,
+        )
+        return found
+    # v1.1.x wrote `schema_version` 2 (dev builds before v1.1.0 wrote 1; v1.0.x
+    # wrote no such file), with rows that name a `status` and no `state`. None
+    # of them parses, which would withhold every output as "a tool this scan
+    # did not run". Its scan had no accounting of this kind, so it is read
+    # whole, as for a folder with no document. No release left the version
+    # out; a document without one is read the same way. With no row at all
+    # (`failed-before-tools`) there is nothing to read by: that stays withheld.
+    is_v1 = found.version is not None and found.version < 3
+    if entries and (stated is None or is_v1):
+        warn(
+            "%s/%s was written by JMo v1.x (%s); its rows name no state, so "
+            "every tool output is reported",
+            target.name,
+            timings.name,
+            "no schema_version" if stated is None else f"schema_version {stated}",
+        )
+        return found
+    rows, unreadable = read_tool_rows(
+        entries,
+        lambda e: warn(
+            "%s/%s: a tool row cannot be read and is ignored: %s",
+            target.name,
+            timings.name,
+            e,
+        ),
+    )
+    return replace(found, rows=rows, unreadable=unreadable)
 
 
 def read_scan_root(timings: Path) -> str | None:

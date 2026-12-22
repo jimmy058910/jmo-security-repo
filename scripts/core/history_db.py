@@ -36,7 +36,7 @@ from scripts.core.adapters.opengrep_adapter import (
     remediation_without_fix,
 )
 from scripts.core.jmo_version import get_jmo_version
-from scripts.core.scan_timings import ToolRun
+from scripts.core.scan_timings import ToolRun, scan_unfinished
 
 # Configure logging
 logger = logging.getLogger(__name__)
@@ -1129,7 +1129,19 @@ def _scan_tool_runs(results_dir: Path) -> list[tuple[Any, ...]]:
     and so wrote no `scan-timings.json`. Empty for a results directory from
     before the key existed. A row that does not parse is skipped and said:
     losing one row must not lose the scan.
+
+    Empty too, and said, when the scan did not finish: the file is then an
+    earlier scan's, and its `ran` rows would be stored with this scan's
+    findings (#1979).
     """
+    if scan_unfinished(results_dir):
+        logger.warning(
+            "%s: the scan in this directory did not finish, so which scanners ran "
+            "is not stored, and a comparison lists its unmatched findings as not "
+            "checked",
+            results_dir,
+        )
+        return []
     try:
         meta = json.loads((results_dir / ".scan_metadata.json").read_text("utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -1138,13 +1150,18 @@ def _scan_tool_runs(results_dir: Path) -> list[tuple[Any, ...]]:
     if not isinstance(raw, list):
         return []
     values: list[tuple[Any, ...]] = []
-    for entry in raw:
+    for place, entry in enumerate(raw, start=1):
         try:
             row = ToolRun.from_dict(entry)
             target = str(entry["target"])
             target_type = str(entry["target_type"])
         except (KeyError, TypeError, ValueError) as exc:
-            logger.warning("Skipping an unreadable tool_runs row %r: %s", entry, exc)
+            # Its place and the error's type, never a value of the row: a target
+            # can be a URL with a query string, and the error quotes what it
+            # could not read.
+            logger.warning(
+                "Skipping unreadable tool_runs row %d (%s)", place, type(exc).__name__
+            )
             continue
         values.append(
             (

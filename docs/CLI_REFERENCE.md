@@ -282,7 +282,7 @@ Verify tool installation and optionally auto-install missing tools.
 
 ### jmo diff
 
-Compare two scans to identify new, resolved, and modified findings.
+Compare two scans to identify new, resolved, and modified findings. A finding whose scanner did not check its target in the second scan is listed as not checked, not as resolved ([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)).
 
 **Modes:**
 

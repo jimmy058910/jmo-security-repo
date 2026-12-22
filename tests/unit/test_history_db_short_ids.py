@@ -22,6 +22,7 @@ from scripts.core.history_db import (
     get_scan_by_id,
     store_scan,
 )
+from tests.scan_records import ran, write_metadata
 
 # The first two share their first eight characters, which is all that
 # `jmo history list` shows of them.
@@ -55,6 +56,7 @@ def _store(tmp_path, db_path, scan_id, findings):
         json.dumps({"meta": {"scan_id": scan_id}, "findings": findings}),
         encoding="utf-8",
     )
+    write_metadata(results_dir, {"app": [ran("trivy")]})
     stored = store_scan(
         results_dir=results_dir,
         tools=["trivy"],

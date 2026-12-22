@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from scripts.core.diff_engine import DiffEngine, DiffSource
+from tests.scan_records import EVERY_SCANNER_CHECKED, as_scanned, record_tool_runs
 
 # ============================================================================
 # Fixtures
@@ -191,7 +192,11 @@ def test_compare_directories_basic(temp_baseline_dir, temp_current_dir):
     )
 
     diff = engine._compare_findings(
-        baseline_findings, current_findings, baseline_source, current_source
+        baseline_findings,
+        current_findings,
+        baseline_source,
+        current_source,
+        EVERY_SCANNER_CHECKED,
     )
 
     # Assertions
@@ -216,7 +221,9 @@ def test_empty_directories():
         total_findings=0,
     )
 
-    diff = engine._compare_findings([], [], empty_source, empty_source)
+    diff = engine._compare_findings(
+        [], [], empty_source, empty_source, EVERY_SCANNER_CHECKED
+    )
 
     assert len(diff.new) == 0
     assert len(diff.resolved) == 0
@@ -247,7 +254,9 @@ def test_identical_scans():
         total_findings=1,
     )
 
-    diff = engine._compare_findings(findings, findings, source, source)
+    diff = engine._compare_findings(
+        findings, findings, source, source, EVERY_SCANNER_CHECKED
+    )
 
     assert len(diff.new) == 0
     assert len(diff.resolved) == 0
@@ -289,7 +298,9 @@ def test_modification_detection_severity():
 
     source = DiffSource("directory", "/test", "", 1)
 
-    diff = engine._compare_findings(baseline, current, source, source)
+    diff = engine._compare_findings(
+        baseline, current, source, source, EVERY_SCANNER_CHECKED
+    )
 
     assert len(diff.modified) == 1
     assert diff.modified[0].changes["severity"] == ["MEDIUM", "HIGH"]
@@ -326,7 +337,9 @@ def test_modification_detection_priority():
 
     source = DiffSource("directory", "/test", "", 1)
 
-    diff = engine._compare_findings(baseline, current, source, source)
+    diff = engine._compare_findings(
+        baseline, current, source, source, EVERY_SCANNER_CHECKED
+    )
 
     assert len(diff.modified) == 1
     assert "priority" in diff.modified[0].changes
@@ -364,7 +377,9 @@ def test_modification_detection_compliance():
 
     source = DiffSource("directory", "/test", "", 1)
 
-    diff = engine._compare_findings(baseline, current, source, source)
+    diff = engine._compare_findings(
+        baseline, current, source, source, EVERY_SCANNER_CHECKED
+    )
 
     assert len(diff.modified) == 1
     assert "compliance_added" in diff.modified[0].changes
@@ -399,7 +414,9 @@ def test_modification_detection_disabled():
 
     source = DiffSource("directory", "/test", "", 1)
 
-    diff = engine._compare_findings(baseline, current, source, source)
+    diff = engine._compare_findings(
+        baseline, current, source, source, EVERY_SCANNER_CHECKED
+    )
 
     assert len(diff.modified) == 0
     assert len(diff.unchanged) == 1
@@ -686,7 +703,9 @@ def test_large_diff_performance():
     import time
 
     start = time.time()
-    diff = engine._compare_findings(baseline, current, source, source)
+    diff = engine._compare_findings(
+        baseline, current, source, source, EVERY_SCANNER_CHECKED
+    )
     elapsed = time.time() - start
 
     # Assertions
@@ -745,7 +764,9 @@ def test_complete_workflow():
 
     source = DiffSource("directory", "/test", "", 2)
 
-    diff = engine._compare_findings(baseline, current, source, source)
+    diff = engine._compare_findings(
+        baseline, current, source, source, EVERY_SCANNER_CHECKED
+    )
 
     # Verify all aspects
     assert len(diff.new) == 1
@@ -1079,6 +1100,7 @@ class TestSQLiteLoading:
              'XSS vulnerability', '{}')
             """)
         conn.commit()
+        record_tool_runs(conn, ["baseline", "current"])
         conn.close()
 
         engine = DiffEngine()
@@ -1171,7 +1193,9 @@ class TestDiffEngineEdgeCases:
         source = DiffSource("directory", "/test", "", 0)
         current_source = DiffSource("directory", "/test", "", 100)
 
-        diff = engine._compare_findings(baseline, current, source, current_source)
+        diff = engine._compare_findings(
+            baseline, current, source, current_source, EVERY_SCANNER_CHECKED
+        )
 
         # All findings should be new
         assert len(diff.new) == 100
@@ -1202,7 +1226,9 @@ class TestDiffEngineEdgeCases:
         source = DiffSource("directory", "/test", "", 100)
         current_source = DiffSource("directory", "/test", "", 0)
 
-        diff = engine._compare_findings(baseline, current, source, current_source)
+        diff = engine._compare_findings(
+            baseline, current, source, current_source, EVERY_SCANNER_CHECKED
+        )
 
         # All findings should be resolved
         assert len(diff.new) == 0
@@ -1289,7 +1315,9 @@ class TestDiffEngineEdgeCases:
 
         source = DiffSource("directory", "/test", "", 4)
 
-        diff = engine._compare_findings(baseline, current, source, source)
+        diff = engine._compare_findings(
+            baseline, current, source, source, EVERY_SCANNER_CHECKED
+        )
 
         # All findings should be classified as modified
         assert len(diff.modified) == 4
@@ -1341,7 +1369,9 @@ class TestDiffEngineEdgeCases:
         import time
 
         start = time.time()
-        diff = engine._compare_findings(baseline, current, source, source)
+        diff = engine._compare_findings(
+            baseline, current, source, source, EVERY_SCANNER_CHECKED
+        )
         elapsed = time.time() - start
 
         # Assertions
@@ -1376,8 +1406,12 @@ class TestDiffEngineEdgeCases:
         source = DiffSource("directory", "/test", "", 1)
 
         # Run diff twice with identical data
-        diff1 = engine._compare_findings([finding_run1], [finding_run2], source, source)
-        diff2 = engine._compare_findings([finding_run1], [finding_run2], source, source)
+        diff1 = engine._compare_findings(
+            [finding_run1], [finding_run2], source, source, EVERY_SCANNER_CHECKED
+        )
+        diff2 = engine._compare_findings(
+            [finding_run1], [finding_run2], source, source, EVERY_SCANNER_CHECKED
+        )
 
         # Fingerprints should be identical across runs
         assert len(diff1.unchanged) == 1
@@ -1425,7 +1459,9 @@ class TestDiffEngineEdgeCases:
 
         source = DiffSource("directory", "/test", "", 1)
 
-        diff = engine._compare_findings(baseline, current, source, source)
+        diff = engine._compare_findings(
+            baseline, current, source, source, EVERY_SCANNER_CHECKED
+        )
 
         # Should be classified as modified due to compliance additions
         assert len(diff.modified) == 1
@@ -1500,6 +1536,8 @@ class TestCompareDirectories:
 
         current_json = current_summaries / "findings.json"
         current_json.write_text(json.dumps(current_findings))
+
+        as_scanned(baseline_dir, current_dir)
 
         # Run comparison
         engine = DiffEngine()

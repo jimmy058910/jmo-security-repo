@@ -58,6 +58,7 @@ graph LR
 |--------|-------|--------|
 | **New Findings** | 3 | 🔴 +3 |
 | **Resolved Findings** | 1 | ✅ -1 |
+| **Not Checked Findings** | 0 | ❔ 0 |
 | **Modified Findings** | 0 | ➖ 0 |
 | **Net Change** | +2 | 🔴 Worsening |
 
