@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -37,9 +38,14 @@ import pytest
 import yaml
 
 from scripts.cli import jmo
-from scripts.core.tool_runner import ToolResult
+from scripts.cli.scan_session import SESSION_FILE
+from scripts.core.diff_engine import DiffEngine
+from scripts.core.scan_record import ResultsRecord
+from scripts.core.scan_timings import ToolRun
+from scripts.core.tool_runner import ToolResult, clear_stop, request_stop
 from scripts.dev.reconcile_scan_accounting import reconcile
 from tests.conftest import unix_only
+from tests.scan_records import write_findings, write_metadata
 
 JOB_MODULES = (
     "repository_scanner",
@@ -309,6 +315,136 @@ class TestOneTargetOneName:
         ]
         assert _tool_runs(env.results) == expected
         assert _history(env.db) == expected
+
+
+class TestTheDiffReadsWhatAScanWrites:
+    """`jmo diff` finds a target of the second scan by the name recorded here."""
+
+    URLS = ("https://example.org/admin", "https://example.org/shop")
+
+    def _scan(self, env, name: str, urls) -> Path:
+        flags = [part for url in urls for part in ("--url", url)]
+        assert env.run(*flags, "--image", "nginx:1.27", "--tools", "zap", "trivy") == 0
+        return env.results.rename(env.results.with_name(name))
+
+    def test_its_tests_write_the_metadata_a_scan_writes(self, env, tmp_path):
+        """`cmd_scan` builds the document inline, so nothing shares the shape."""
+        done = self._scan(env, "first", self.URLS)
+        scanned = json.loads((done / ".scan_metadata.json").read_bytes())
+        rows: dict[tuple[str, str], list[ToolRun]] = {}
+        for run in scanned["tool_runs"]:
+            key = (run["target_type"], run["target"])
+            rows.setdefault(key, []).append(ToolRun.from_dict(run))
+        assert len(rows) == 3
+        write_metadata(tmp_path, rows)
+        ours = json.loads((tmp_path / ".scan_metadata.json").read_bytes())
+        assert set(ours) == set(scanned)
+        assert ours["tool_runs"] == scanned["tool_runs"]
+        assert ours["target_count"] == scanned["target_count"]
+        assert ours["tools"] == sorted(scanned["tools"])
+
+    def test_a_url_that_changed_folders_is_found_again(self, env):
+        first = self._scan(env, "first", self.URLS)
+        second = self._scan(env, "second", self.URLS[::-1])
+        alone = self._scan(env, "alone", self.URLS[1:])
+        admin = {
+            "tool": {"name": "zap"},
+            "target": {"type": "url", "name": "example.org"},
+        }
+        assert _timings(first)["individual-web/example.org"][1] == self.URLS[0]
+        assert _timings(second)["individual-web/example.org"][1] == self.URLS[1]
+        assert ResultsRecord(first, second).not_checked(admin) == []
+        (absent,) = ResultsRecord(first, alone).not_checked(admin)
+        assert absent.reason == "target not in the second scan"
+
+
+class _StoppingRunner(_WritingRunner):
+    """Ctrl-C arrives while the tools run: each is killed and writes nothing."""
+
+    def run_all_parallel(self) -> list[ToolResult]:
+        request_stop()
+        return [
+            ToolResult(tool=d.name, status="error", failure="interrupted")
+            for d in self._definitions
+        ]
+
+
+class TestTheCheckpointSaysWhetherAScanFinished:
+    """`jmo diff` and the history believe `.scan_metadata.json` only without it
+    (#1979): the file of the scan before says `ran` of every scanner."""
+
+    ARGV = ("--url", "https://example.org/a", "--tools", "zap")
+
+    def _finding(self) -> dict:
+        return {
+            "id": "f1",
+            "ruleId": "R1",
+            "severity": "HIGH",
+            "message": "m",
+            "tool": {"name": "zap"},
+            "location": {"path": "a", "startLine": 1},
+            "target": {"type": "url", "name": "example.org"},
+        }
+
+    def _compared(self, env, first: Path):
+        """The first scan found it, and the report there now does not."""
+        write_findings(first, [self._finding()])
+        write_findings(env.results, [])
+        return DiffEngine().compare_directories(first, env.results)
+
+    def test_a_scan_that_completes_removes_it(self, env, tmp_path):
+        assert env.run(*self.ARGV) == 0
+        first = Path(shutil.copytree(env.results, tmp_path / "first"))
+        assert env.run(*self.ARGV) == 0
+        assert (env.results / ".scan_metadata.json").is_file()
+        assert not (env.results / SESSION_FILE).exists()
+        diff = self._compared(env, first)
+        assert (len(diff.resolved), len(diff.unchecked)) == (1, 0)
+
+    def test_a_stopped_scan_leaves_it_beside_the_scan_befores_metadata(
+        self, env, tmp_path, monkeypatch
+    ):
+        assert env.run(*self.ARGV) == 0
+        first = Path(shutil.copytree(env.results, tmp_path / "first"))
+        before = (env.results / ".scan_metadata.json").read_bytes()
+        for module in JOB_MODULES:
+            monkeypatch.setattr(
+                f"scripts.cli.scan_jobs.{module}.ToolRunner", _StoppingRunner
+            )
+        try:
+            assert env.run(*self.ARGV) == 130
+        finally:
+            clear_stop()
+        assert (env.results / SESSION_FILE).is_file()
+        assert (env.results / ".scan_metadata.json").read_bytes() == before
+        diff = self._compared(env, first)
+        assert (len(diff.resolved), len(diff.unchecked)) == (0, 1)
+        assert diff.unchecked[0].not_checked == [
+            ("zap", None, "the second scan did not finish")
+        ]
+
+    def test_a_scan_that_cannot_write_its_metadata_leaves_it(
+        self, env, tmp_path, monkeypatch
+    ):
+        """It was removed first, and the scan before's metadata then stood as
+        this scan's, with nothing to see it by."""
+        assert env.run(*self.ARGV) == 0
+        first = Path(shutil.copytree(env.results, tmp_path / "first"))
+        before = (env.results / ".scan_metadata.json").read_bytes()
+        write_text = Path.write_text
+
+        def refuse(self, *args, **kwargs):
+            if self.name == ".scan_metadata.json":
+                raise PermissionError(13, "Permission denied", str(self))
+            return write_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "write_text", refuse)
+        with pytest.raises(PermissionError):
+            env.run(*self.ARGV)
+        assert (env.results / SESSION_FILE).is_file()
+        assert (env.results / ".scan_metadata.json").read_bytes() == before
+        diff = self._compared(env, first)
+        assert (len(diff.resolved), len(diff.unchecked)) == (0, 1)
 
 
 class TestHistoryListsEveryTarget:

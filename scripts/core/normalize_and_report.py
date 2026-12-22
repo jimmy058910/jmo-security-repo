@@ -46,9 +46,11 @@ from scripts.core.priority_calculator import PriorityCalculator
 from scripts.core.reporters.basic_reporter import write_json, write_markdown
 from scripts.core.scan_timings import (
     SCAN_TIMINGS_FILENAME,
+    TARGET_FOLDERS,
     State,
-    ToolRun,
+    TargetRows,
     read_scan_root,
+    read_scan_timings,
 )
 from scripts.core.secret_output_redaction import (
     has_unfinished_pass,
@@ -508,16 +510,6 @@ def pair_history_with_tree(
     return [f for f in findings if id(f) not in dropped]
 
 
-# The six kinds of target a scan can have, as `scan_orchestrator` names them,
-# and the results folder each one's output lands in.
-TARGET_FOLDERS: dict[str, str] = {
-    "repo": "individual-repos",
-    "image": "individual-images",
-    "iac": "individual-iac",
-    "url": "individual-web",
-    "gitlab": "individual-gitlab",
-    "k8s": "individual-k8s",
-}
 _TARGET_TYPES = {folder: kind for kind, folder in TARGET_FOLDERS.items()}
 
 
@@ -529,73 +521,6 @@ def _target_dirs(results_dir: Path) -> list[Path]:
     would go unreported in exactly the silent way #837 is about.
     """
     return [results_dir / folder for folder in TARGET_FOLDERS.values()]
-
-
-def _scan_rows(target: Path, warn: Callable[..., None]) -> dict[str, ToolRun] | None:
-    """The rows `jmo scan` recorded for one target, by tool.
-
-    None when there are none to go by: the folder has no `scan-timings.json`
-    (output `jmo scan` did not write), or it has one that cannot be read, which
-    is said, since reading everything on its account is a guess. A row that
-    does not parse is left out and said: its tool then has no row. A document
-    JMo v1.x wrote (`schema_version` below 3, rows without a `state`) is also
-    None, and said once, when it lists any tool.
-    """
-    timings = target / SCAN_TIMINGS_FILENAME
-    try:
-        document = json.loads(timings.read_bytes())
-    except FileNotFoundError:
-        return None
-    # `UnicodeDecodeError` is a `ValueError`, not a `JSONDecodeError`.
-    except (OSError, ValueError) as e:
-        warn(
-            "%s/%s cannot be read, so every tool output is reported: %s",
-            target.name,
-            timings.name,
-            e,
-        )
-        return None
-    entries = document.get("tools") if isinstance(document, dict) else None
-    if not isinstance(entries, list):
-        warn(
-            "%s/%s has no list of tool rows, so every tool output is reported",
-            target.name,
-            timings.name,
-        )
-        return None
-    # v1.1.x wrote `schema_version` 2 (dev builds before v1.1.0 wrote 1; v1.0.x
-    # wrote no such file), with rows that name a `status` and no `state`. None
-    # of them parses, which would withhold every output as "a tool this scan
-    # did not run". Its scan had no accounting of this kind, so it is read
-    # whole, as for a folder with no document. No release left the version
-    # out; a document without one is read the same way. With no row at all
-    # (`failed-before-tools`) there is nothing to read by: that stays withheld.
-    # A bool is an int to Python (`True < 3`), and no JMo wrote one.
-    version = document.get("schema_version")
-    is_v1 = isinstance(version, int) and not isinstance(version, bool) and version < 3
-    if entries and (version is None or is_v1):
-        warn(
-            "%s/%s was written by JMo v1.x (%s); its rows name no state, so "
-            "every tool output is reported",
-            target.name,
-            timings.name,
-            "no schema_version" if version is None else f"schema_version {version}",
-        )
-        return None
-    rows: dict[str, ToolRun] = {}
-    for entry in entries:
-        try:
-            row = ToolRun.from_dict(entry)
-        except (AttributeError, KeyError, TypeError, ValueError) as e:
-            warn(
-                "%s/%s: a tool row cannot be read and is ignored: %s",
-                target.name,
-                timings.name,
-                e,
-            )
-            continue
-        rows[row.tool] = row
-    return rows
 
 
 def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]:
@@ -615,7 +540,10 @@ def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]
     row's file is a stub the scan itself wrote, which would warn on every
     report (#784).
     """
-    rows = _scan_rows(target, warn)
+    timings = read_scan_timings(target, warn)
+    rows: TargetRows | None = None
+    if timings is not None and timings.rows is not None:
+        rows = {row.tool: row for row in timings.rows}
     outputs: list[Path] = []
     for path in target.glob("*.json"):
         # JMo's own scan-phase instrumentation, written by write_scan_timings

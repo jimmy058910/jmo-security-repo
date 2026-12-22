@@ -3,7 +3,7 @@ Diff engine for comparing security scan results.
 
 This module provides the core diff algorithm for JMo Security v1.0.0,
 enabling comparison of security scans to identify new, resolved, modified,
-and unchanged findings.
+and unchanged findings, and the ones the second scan did not check.
 
 Key Features:
 - Fingerprint-based matching (100% accuracy)
@@ -19,18 +19,20 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger(__name__)
+from scripts.core.scan_record import (
+    CLUSTER_ID_PREFIX,
+    HistoryRecord,
+    NotChecked,
+    ResultsRecord,
+    ScanRecord,
+)
 
-# Cross-tool clustering rewrites a consensus finding's `id` to
-# `cluster-<representative fingerprint>` (`dedup_enhanced.py`). Diff keys on
-# identity, so without stripping this prefix a finding that merely gained a
-# second tool's corroboration between two scans is reported as one resolved
-# plus one new finding -- i.e. as fixed (#847).
-CLUSTER_ID_PREFIX = "cluster-"
+logger = logging.getLogger(__name__)
 
 # Minimum absolute change in the 0-100 priority score that counts as a real
 # move. Used both to decide whether a priority change is worth reporting and,
@@ -89,6 +91,28 @@ class ModifiedFinding:
 
 
 @dataclass(frozen=True)
+class UncheckedFinding:
+    """
+    A finding of the baseline with no match in the current scan, where a
+    scanner that reported it did not check its target (#1979).
+
+    It is neither resolved nor known to be there still.
+
+    Attributes:
+        finding: Full baseline finding dict
+        not_checked: Each scanner that did not check, with its row's state and
+            the reason
+    """
+
+    finding: dict[str, Any]
+    not_checked: list[NotChecked]
+
+    def to_dict(self) -> dict[str, Any]:
+        """The finding as the other categories give it, plus `not_checked`."""
+        return self.finding | {"not_checked": [n._asdict() for n in self.not_checked]}
+
+
+@dataclass(frozen=True)
 class DiffResult:
     """
     Results of comparing two scans.
@@ -97,12 +121,15 @@ class DiffResult:
 
     Attributes:
         new: Findings in current but not baseline
-        resolved: Findings in baseline but not current
+        resolved: Findings in baseline but not current, whose target every
+            scanner that reported them checked again
         unchanged: Findings in both (same fingerprint, same metadata)
         modified: Findings in both but with changed metadata
         baseline_source: Metadata about baseline scan
         current_source: Metadata about current scan
         statistics: Summary statistics dict
+        unchecked: Findings in baseline but not current, which a scanner that
+            reported them did not look for in the current scan
     """
 
     new: list[dict[str, Any]] = field(default_factory=list)
@@ -112,6 +139,7 @@ class DiffResult:
     baseline_source: DiffSource = None  # type: ignore[assignment]  # Dataclass default for optional field
     current_source: DiffSource = None  # type: ignore[assignment]  # Dataclass default for optional field
     statistics: dict[str, Any] = field(default_factory=dict)
+    unchecked: list[UncheckedFinding] = field(default_factory=list)
 
 
 # ============================================================================
@@ -205,6 +233,7 @@ class DiffEngine:
             current_findings,
             baseline_source,
             current_source,
+            ResultsRecord(baseline_dir, current_dir),
         )
 
     def compare_scans(
@@ -239,6 +268,7 @@ class DiffEngine:
             DEFAULT_DB_PATH,
             get_connection,
             get_scan_by_id,
+            get_scan_tool_runs,
         )
 
         db_path = db_path or DEFAULT_DB_PATH
@@ -291,6 +321,10 @@ class DiffEngine:
                 current_findings,
                 baseline_source,
                 current_source,
+                HistoryRecord(
+                    get_scan_tool_runs(conn, baseline_scan["id"]),
+                    get_scan_tool_runs(conn, current_scan["id"]),
+                ),
             )
 
         finally:
@@ -357,8 +391,8 @@ class DiffEngine:
         findings = []
 
         for row in findings_rows:
-            # Reconstruct CommonFinding dict from SQLite row
-            # raw_finding contains the full JSON
+            # Reconstruct CommonFinding dict from SQLite row. raw_finding is
+            # the lead tool's own payload (`finding["raw"]`), not the finding.
             try:
                 raw = (
                     json.loads(row["raw_finding"])
@@ -367,9 +401,21 @@ class DiffEngine:
                 )
             except (json.JSONDecodeError, KeyError):
                 raw = {}
+            if not isinstance(raw, dict):
+                raw = {}
+            # A payload's key can have a finding's name and another meaning:
+            # zap's `risk` is a word ("High"), and reading it as a finding's
+            # ended the whole comparison.
+            for key in ("risk", "cvss", "compliance", "context"):
+                if not isinstance(raw.get(key), dict):
+                    raw.pop(key, None)
 
-            # Build CommonFinding format
+            # Build CommonFinding format. The stored columns come last, so they
+            # win: syft's own `id` replaced the fingerprint findings are matched
+            # by, checkov's `severity` is null, and the `message` of a tool that
+            # writes SARIF is a mapping (#1979).
             finding = {
+                **raw,
                 "id": row["fingerprint"],
                 "severity": row["severity"],
                 "ruleId": row["rule_id"],
@@ -379,8 +425,11 @@ class DiffEngine:
                     "startLine": row.get("start_line", 0),
                 },
                 "message": row["message"],
-                **raw,  # Merge full finding data
             }
+            if row.get("tool_version") is not None:
+                finding["tool"]["version"] = row["tool_version"]
+            if row.get("end_line") is not None:
+                finding["location"]["endLine"] = row["end_line"]
             findings.append(finding)
 
         logger.debug(f"Loaded {len(findings)} findings for scan {scan_id}")
@@ -490,9 +539,14 @@ class DiffEngine:
         current_findings: list[dict[str, Any]],
         baseline_source: DiffSource,
         current_source: DiffSource,
+        record: ScanRecord,
     ) -> DiffResult:
         """
         Core diff algorithm using fingerprint matching.
+
+        `record` is the current scan's account of its scanners. It decides
+        whether a baseline finding with no match is resolved or not checked,
+        and has no default: without one, nothing can be called resolved.
 
         Steps:
         1. Build fingerprint indexes for O(1) lookup
@@ -538,17 +592,23 @@ class DiffEngine:
         new = [
             f for f in current_findings if self._identities(f) and id(f) not in pairs
         ]
-        resolved = [
-            f
-            for f in baseline_findings
-            if self._identities(f) and id(f) not in matched_baseline
-        ]
+        resolved = []
+        unchecked = []
+        for f in baseline_findings:
+            if not self._identities(f) or id(f) in matched_baseline:
+                continue
+            not_checked = record.not_checked(f)
+            if not_checked:
+                unchecked.append(UncheckedFinding(f, not_checked))
+            else:
+                resolved.append(f)
         unchanged = [f for f in current_findings if id(f) in pairs]
         modified = []
 
         logger.info(
             f"Classification: {len(new)} new, "
             f"{len(resolved)} resolved, "
+            f"{len(unchecked)} not checked, "
             f"{len(unchanged)} unchanged"
         )
 
@@ -556,7 +616,7 @@ class DiffEngine:
             logger.warning(
                 f"Diff ignored {baseline_skipped} baseline and {current_skipped} "
                 "current finding(s) carrying no usable id. They appear in "
-                "neither the new, resolved nor unchanged totals."
+                "neither the new, resolved, not-checked nor unchanged totals."
             )
 
         # Step 3: Detect modifications (optional)
@@ -571,7 +631,9 @@ class DiffEngine:
             logger.info(f"Found {len(modified)} modified findings")
 
         # Step 5: Calculate statistics
-        stats = self._calculate_statistics(new, resolved, unchanged, modified)
+        stats = self._calculate_statistics(
+            new, resolved, unchanged, modified, unchecked
+        )
 
         return DiffResult(
             new=new,
@@ -581,6 +643,7 @@ class DiffEngine:
             baseline_source=baseline_source,
             current_source=current_source,
             statistics=stats,
+            unchecked=unchecked,
         )
 
     # ========================================================================
@@ -797,6 +860,7 @@ class DiffEngine:
         resolved: list[dict],
         unchanged: list[dict],
         modified: list[ModifiedFinding],
+        unchecked: Sequence[UncheckedFinding] = (),
     ) -> dict[str, Any]:
         """
         Calculate summary statistics for diff.
@@ -806,6 +870,8 @@ class DiffEngine:
             resolved: Resolved findings
             unchanged: Unchanged findings
             modified: Modified findings
+            unchecked: Findings the current scan did not check. Counted on
+                their own: they move neither the net change nor the trend.
 
         Returns:
             Statistics dict with counts and trends
@@ -841,6 +907,8 @@ class DiffEngine:
             "new_by_severity": new_by_sev,
             "resolved_by_severity": resolved_by_sev,
             "modifications_by_type": self._count_modification_types(modified),
+            "total_unchecked": len(unchecked),
+            "unchecked_by_severity": severity_counts([u.finding for u in unchecked]),
         }
 
     def _count_modification_types(

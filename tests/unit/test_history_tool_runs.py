@@ -121,6 +121,36 @@ def test_an_unreadable_row_is_skipped_and_said_not_fatal(tmp_path, caplog):
     assert "unreadable tool_runs row" in caplog.text
 
 
+BAD = {"target": "https://example.com/shop?customer=PRIVATE", "target_type": "url"}
+
+
+@pytest.mark.parametrize(
+    ("bad", "error"),
+    [
+        (BAD | {"tool": "zap", "state": "PRIVATE", "detail": "PRIVATE"}, "ValueError"),
+        (BAD | {"tool": {"extra": "PRIVATE"}, "state": "ran"}, "ValueError"),
+        (BAD | {"tool": "", "state": "ran", "detail": "PRIVATE"}, "ValueError"),
+        (BAD | {"tool": "zap", "state": "ran", "seconds": "PRIVATE"}, "ValueError"),
+        ({"PRIVATE": "PRIVATE"}, "KeyError"),
+        (["PRIVATE"], "TypeError"),
+    ],
+    ids=["state", "tool", "empty-tool", "seconds", "no-tool", "not-an-object"],
+)
+def test_the_warning_for_an_unreadable_row_holds_no_value_of_it(
+    tmp_path, caplog, bad, error
+):
+    """A URL can carry a query string, and an error quotes what it could not
+    read. A log is shared, so the row is named by its place in the list."""
+    db = tmp_path / "h.db"
+    entries = _entries()
+    entries.insert(1, bad)
+    with caplog.at_level(logging.WARNING, logger="scripts.core.history_db"):
+        store_scan(_results_dir(tmp_path, entries), tools=["trivy"], db_path=db)
+    assert _stored(db) == EXPECTED
+    (said,) = [r.getMessage() for r in caplog.records if "tool_runs" in r.getMessage()]
+    assert said == f"Skipping unreadable tool_runs row 2 ({error})"
+
+
 def test_a_repo_and_an_image_of_one_name_keep_a_row_each(tmp_path):
     """The key carries target_type: `app` the repo and `app` the IaC file are
     two targets, and one must not replace the other's row."""

@@ -140,6 +140,9 @@ security-diff:
         echo "✅ PASSED: No new CRITICAL/HIGH findings"
       fi
 
+  # summaries/ only: the full results directories hold the tools' raw output.
+  # A later `jmo diff` on two downloaded artifacts has no record of which
+  # scanners ran, and lists every finding without a match as "not checked".
   artifacts:
     when: always
     expire_in: 30 days

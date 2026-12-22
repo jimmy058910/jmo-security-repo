@@ -11,6 +11,9 @@ SARIF Diff Representation:
     - **New findings**: baselineState = "new"
     - **Resolved findings**: baselineState = "absent" + suppressions
     - **Modified findings**: baselineState = "updated" + change details
+    - **Not-checked findings**: baselineState = "unchanged", the reason in the
+      message. Never "absent": a consumer closes an absent alert, and nothing
+      looked for this one. These are the only "unchanged" results written.
 
 v1.0.0 Metadata:
     Run properties include diff context:
@@ -89,6 +92,8 @@ from typing import Any
 from scripts.core.diff_engine import DiffResult
 from scripts.core.jmo_version import get_jmo_version
 from scripts.core.reporters.atomic_write import atomic_write_text
+from scripts.core.reporters.sarif_reporter import _as_sarif_line
+from scripts.core.scan_record import reasons_text
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +113,7 @@ def write_sarif_diff(diff: DiffResult, out_path: Path) -> None:
     - New findings: baselineState = "new"
     - Resolved findings: baselineState = "absent" + suppressions
     - Modified findings: baselineState = "updated" + change details
+    - Not-checked findings: baselineState = "unchanged", no suppression
     """
     sarif = {
         "$schema": SARIF_SCHEMA,
@@ -149,7 +155,7 @@ def write_sarif_diff(diff: DiffResult, out_path: Path) -> None:
     for finding in diff.new:
         sarif["runs"][0]["results"].append(  # type: ignore[index]  # SARIF schema structure is guaranteed
             {
-                "ruleId": finding.get("ruleId", "unknown"),
+                "ruleId": _or_unknown(finding.get("ruleId")),
                 "level": _map_severity_to_sarif(finding.get("severity")),  # type: ignore[arg-type]  # Dict.get returns Optional but _map handles None
                 "message": {
                     "text": f"{finding.get('message', '')} (NEW in current scan)"
@@ -169,7 +175,7 @@ def write_sarif_diff(diff: DiffResult, out_path: Path) -> None:
     for finding in diff.resolved:
         sarif["runs"][0]["results"].append(  # type: ignore[index]  # SARIF schema structure is guaranteed
             {
-                "ruleId": finding.get("ruleId", "unknown"),
+                "ruleId": _or_unknown(finding.get("ruleId")),
                 "level": _map_severity_to_sarif(finding.get("severity")),  # type: ignore[arg-type]  # Dict.get returns Optional but _map handles None
                 "message": {
                     "text": f"{finding.get('message', '')} (RESOLVED since baseline)"
@@ -190,6 +196,27 @@ def write_sarif_diff(diff: DiffResult, out_path: Path) -> None:
             }
         )
 
+    # Add not-checked findings (baselineState: "unchanged", not suppressed): the
+    # alert stays open, and the text says why it is here.
+    for unchecked in diff.unchecked:
+        finding = unchecked.finding
+        reasons = reasons_text(unchecked.not_checked)
+        sarif["runs"][0]["results"].append(  # type: ignore[index]  # SARIF schema structure is guaranteed
+            {
+                "ruleId": _or_unknown(finding.get("ruleId")),
+                "level": _map_severity_to_sarif(finding.get("severity")),  # type: ignore[arg-type]  # Dict.get returns Optional but _map handles None
+                "message": {
+                    "text": f"{finding.get('message', '')} (NOT CHECKED in current scan: {reasons})"
+                },
+                "locations": [_convert_location_to_sarif(finding.get("location"))],  # type: ignore[arg-type]  # Dict.get returns Optional but _convert handles None
+                "baselineState": "unchanged",
+                "properties": {
+                    "diff_category": "unchecked",
+                    "tool": finding.get("tool", {}),
+                },
+            }
+        )
+
     # Add modified findings (baselineState: "updated")
     for mod in diff.modified:
         # Build change description
@@ -204,7 +231,7 @@ def write_sarif_diff(diff: DiffResult, out_path: Path) -> None:
 
         sarif["runs"][0]["results"].append(  # type: ignore[index]  # SARIF schema structure is guaranteed
             {
-                "ruleId": mod.current.get("ruleId", "unknown"),
+                "ruleId": _or_unknown(mod.current.get("ruleId")),
                 "level": _map_severity_to_sarif(mod.current.get("severity")),  # type: ignore[arg-type]  # Dict.get returns Optional but _map handles None
                 "message": {
                     "text": f"{mod.current.get('message', '')} (MODIFIED: {change_desc})"
@@ -245,36 +272,38 @@ def _map_severity_to_sarif(severity: str) -> str:
     return "note"
 
 
+def _or_unknown(value: Any) -> Any:
+    """A rule id or a path, which SARIF requires, or `unknown` for null."""
+    return "unknown" if value is None else value
+
+
 def _convert_location_to_sarif(location: dict[str, Any]) -> dict[str, Any]:
     """
-    Convert CommonFinding location to SARIF physicalLocation.
+    Convert CommonFinding location to a SARIF location.
+
+    SARIF lines and columns start at 1, and one that does not makes the whole
+    document invalid. Many findings have no line (a package, an image, a URL):
+    the adapters say 0, the history database null. They get no `region`.
 
     Args:
         location: CommonFinding location dict
 
     Returns:
-        SARIF physicalLocation object
+        SARIF location object
     """
-    if not location:
-        location = {}
-
-    result = {
-        "physicalLocation": {
-            "artifactLocation": {"uri": location.get("path", "unknown")},
-            "region": {"startLine": location.get("startLine", 1)},
-        }
+    location = location or {}
+    physical: dict[str, Any] = {
+        "artifactLocation": {"uri": _or_unknown(location.get("path"))}
     }
-
-    # Add endLine if available
-    if location.get("endLine"):
-        result["physicalLocation"]["region"]["endLine"] = location["endLine"]
-
-    # Add startColumn if available
-    if location.get("startColumn"):
-        result["physicalLocation"]["region"]["startColumn"] = location["startColumn"]
-
-    # Add endColumn if available
-    if location.get("endColumn"):
-        result["physicalLocation"]["region"]["endColumn"] = location["endColumn"]
-
-    return result
+    start_line = _as_sarif_line(location.get("startLine"))
+    if start_line is not None:
+        region = {"startLine": start_line}
+        end_line = _as_sarif_line(location.get("endLine"))
+        if end_line is not None and end_line >= start_line:
+            region["endLine"] = end_line
+        for key in ("startColumn", "endColumn"):
+            column = _as_sarif_line(location.get(key))
+            if column is not None:
+                region[key] = column
+        physical["region"] = region
+    return {"physicalLocation": physical}

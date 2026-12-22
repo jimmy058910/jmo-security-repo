@@ -7,6 +7,7 @@ from pathlib import Path
 from scripts.core.diff_engine import DiffResult
 from scripts.core.jmo_version import get_jmo_version
 from scripts.core.reporters.atomic_write import atomic_write_text
+from scripts.core.scan_record import reasons_text
 
 # Emoji mapping for severities
 SEVERITY_EMOJIS = {
@@ -33,6 +34,7 @@ def write_markdown_diff(diff: DiffResult, out_path: Path) -> None:
         # 🔍 Security Diff Report
         ## 📊 Summary
         ## ⚠️ New Findings
+        ## ❔ Not Checked Findings
         ## ✅ Resolved Findings
         ## 🔄 Modified Findings
     """
@@ -47,6 +49,10 @@ def write_markdown_diff(diff: DiffResult, out_path: Path) -> None:
     # New findings (detailed, grouped by severity)
     if diff.new:
         _write_new_findings(md, diff)
+
+    # Not-checked findings (summary, grouped by reason)
+    if diff.unchecked:
+        _write_unchecked_findings(md, diff)
 
     # Resolved findings (summary)
     if diff.resolved:
@@ -95,6 +101,8 @@ def _write_summary(md: StringIO, diff: DiffResult) -> None:
     md.write(
         f"| **Resolved Findings** | {stats['total_resolved']} | ✅ -{stats['total_resolved']} |\n"
     )
+    unchecked = stats.get("total_unchecked", 0)
+    md.write(f"| **Not Checked Findings** | {unchecked} | ❔ {unchecked} |\n")
     md.write(
         f"| **Modified Findings** | {stats['total_modified']} | ⚠️ {stats['total_modified']} |\n"
     )
@@ -135,6 +143,47 @@ def _write_new_findings(md: StringIO, diff: DiffResult) -> None:
 
         for finding in findings:
             _write_finding_details(md, finding)
+
+        md.write("\n")
+
+    md.write("---\n\n")
+
+
+def _write_unchecked_findings(md: StringIO, diff: DiffResult) -> None:
+    """Write the findings the current scan did not check, grouped by reason."""
+    md.write(f"## ❔ Not Checked Findings ({len(diff.unchecked)})\n\n")
+    md.write(
+        "The baseline has these findings and the current scan does not, but a "
+        "scanner that reported them did not check their target again, so they "
+        "are not counted as resolved.\n\n"
+    )
+
+    by_reason: dict[str, list[dict]] = defaultdict(list)
+    for unchecked in diff.unchecked:
+        reason = reasons_text(unchecked.not_checked)
+        by_reason[reason].append(unchecked.finding)
+
+    def rank(finding: dict) -> int:
+        # A severity this reporter does not know goes last, and stays listed.
+        severity = str(finding.get("severity"))
+        known = severity in SEVERITY_ORDER
+        return SEVERITY_ORDER.index(severity) if known else len(SEVERITY_ORDER)
+
+    for reason, findings in by_reason.items():
+        md.write(f"### {reason} ({len(findings)})\n\n")
+        for finding in sorted(findings, key=rank):
+            location = finding.get("location") or {}
+            path = location.get("path", "unknown")
+            line = location.get("startLine", "?")
+            rule_id = finding.get("ruleId", "unknown")
+            tool_name = (finding.get("tool") or {}).get("name", "unknown")
+            message = str(finding.get("message") or "")[:80]
+            severity = finding.get("severity") or "unknown severity"
+            emoji = SEVERITY_EMOJIS.get(severity, "❓")
+
+            md.write(
+                f"- {emoji} {severity} **{message}** in `{path}:{line}` ({tool_name}, {rule_id})\n"
+            )
 
         md.write("\n")
 

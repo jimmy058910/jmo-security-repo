@@ -2192,7 +2192,7 @@ The `jmo diff` command enables intelligent comparison of scan results using fing
 **Key Features:**
 
 - **Fingerprint Matching**: O(n) performance with stable finding IDs
-- **Four Classifications**: NEW, RESOLVED, UNCHANGED, MODIFIED
+- **Five Classifications**: NEW, RESOLVED, NOT CHECKED (a scanner that reported it did not check its target again), UNCHANGED, MODIFIED
 - **Modification Detection**: Tracks severity upgrades, compliance changes, priority shifts
 - **Four Output Formats**: JSON, Markdown (PR comments), HTML (interactive), SARIF 2.1.0
 

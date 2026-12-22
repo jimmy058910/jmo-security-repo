@@ -29,20 +29,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from scripts.core.scan_timings import SESSION_FILE as SESSION_FILE
 from scripts.core.scan_timings import State, ToolRun
 
 logger = logging.getLogger(__name__)
 
 # Session file format version for forward compatibility
 SESSION_VERSION = 1
-
-#: The checkpoint's name inside the results directory it describes, beside
-#: `.scan_metadata.json`. It was `<results dir's parent>/.jmo/scan-session.json`:
-#: with the default `--results-dir results` that is the working directory, and
-#: since only the file is removed when a scan ends, every scan left an empty
-#: `.jmo/` there, whatever `--history-db` said. Two results directories with one
-#: parent also shared one checkpoint.
-SESSION_FILE = ".scan_session.json"
 
 
 def found_image_id(reference: str) -> str:

@@ -5,7 +5,7 @@ with support for React-based dashboard or self-contained vanilla JS fallback.
 
 Output Format:
     - **DIFF.html**: Interactive HTML dashboard with:
-      - Summary cards (new/resolved/modified counts)
+      - Summary cards (new/resolved/not checked/modified counts)
       - Severity distribution badges
       - Searchable/filterable findings tables
       - Side-by-side comparison for modified findings
@@ -104,14 +104,16 @@ def _write_html_diff_vanilla(diff: DiffResult, out_path: Path) -> None:
 
     Features:
     - Before/after comparison table
-    - New/resolved/modified findings sections
+    - New/not checked/resolved/modified findings sections
     - Severity distribution badges
     - Search and filter
     - Dark mode
     - Self-contained HTML (no CDN dependencies)
     """
     # Calculate totals for mode selection
-    total_findings = len(diff.new) + len(diff.resolved) + len(diff.modified)
+    total_findings = (
+        len(diff.new) + len(diff.resolved) + len(diff.modified) + len(diff.unchecked)
+    )
     use_inline = total_findings <= INLINE_THRESHOLD
 
     # Prepare diff data
@@ -144,6 +146,7 @@ def _write_html_diff_vanilla(diff: DiffResult, out_path: Path) -> None:
             }
             for m in diff.modified
         ],
+        "unchecked": [u.to_dict() for u in diff.unchecked],
     }
 
     if use_inline:
@@ -278,6 +281,7 @@ h3 {{ font-size: 18px; margin-top: 16px; }}
 
 .summary-card.new {{ border-left-color: #c62828; }}
 .summary-card.resolved {{ border-left-color: #2e7d32; }}
+.summary-card.unchecked {{ border-left-color: #6a1b9a; }}
 .summary-card.modified {{ border-left-color: #ef6c00; }}
 
 .summary-card h3 {{
@@ -459,6 +463,7 @@ body.dark-mode .filters select {{
     <div id="summary"></div>
     <div id="filters"></div>
     <div id="new-findings" class="findings-section"></div>
+    <div id="unchecked-findings" class="findings-section"></div>
     <div id="resolved-findings" class="findings-section"></div>
     <div id="modified-findings" class="findings-section"></div>
   </div>
@@ -505,6 +510,7 @@ body.dark-mode .filters select {{
 
       // Render findings sections
       renderNewFindings(data.new);
+      renderUncheckedFindings(data.unchecked);
       renderResolvedFindings(data.resolved);
       renderModifiedFindings(data.modified);
     }}
@@ -524,6 +530,11 @@ body.dark-mode .filters select {{
             <h3>✅ Resolved Findings</h3>
             <div class="count">${{stats.total_resolved}}</div>
             <div>${{renderSeverityBreakdown(stats.resolved_by_severity)}}</div>
+          </div>
+          <div class="summary-card unchecked">
+            <h3>❔ Not Checked Findings</h3>
+            <div class="count">${{stats.total_unchecked || 0}}</div>
+            <div>${{renderSeverityBreakdown(stats.unchecked_by_severity)}}</div>
           </div>
           <div class="summary-card modified">
             <h3>🔄 Modified Findings</h3>
@@ -601,6 +612,28 @@ body.dark-mode .filters select {{
       `;
     }}
 
+    function renderUncheckedFindings(findings) {{
+      if (!findings || findings.length === 0) {{
+        document.getElementById('unchecked-findings').innerHTML = '';
+        return;
+      }}
+
+      const html = findings.map(f => renderFindingCard(f, 'unchecked')).join('');
+      document.getElementById('unchecked-findings').innerHTML = `
+        <h2>❔ Not Checked Findings (${{findings.length}})</h2>
+        <p>The baseline has these findings and the current scan does not, but a scanner that reported them did not check their target again, so they are not counted as resolved.</p>
+        ${{html}}
+      `;
+    }}
+
+    // The reasons name scanners as findings.json spells them: text, not markup.
+    function renderNotChecked(entries) {{
+      if (!entries) return '';
+      const holder = document.createElement('div');
+      holder.textContent = 'Not checked: ' + entries.map(n => `${{n.tool}}: ${{n.reason}}`).join('; ');
+      return `<div class="finding-meta">${{holder.innerHTML}}</div>`;
+    }}
+
     function renderResolvedFindings(findings) {{
       if (!findings || findings.length === 0) {{
         document.getElementById('resolved-findings').innerHTML = '';
@@ -645,6 +678,7 @@ body.dark-mode .filters select {{
             </div>
           </div>
           <div>${{finding.message || 'No message'}}</div>
+          ${{renderNotChecked(finding.not_checked)}}
         </div>
       `;
     }}

@@ -713,6 +713,47 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo diff` no longer calls a finding resolved when its scanner did not run (part 1 of
+  #1979).** When a scanner failed, was not installed or was not asked for in the second of
+  two scans, everything it had found in the first was listed as resolved and the change was
+  called "Improving", though the files had not changed. In SARIF those findings were
+  `absent`, which closes the alert. A finding with no match in the second scan is now
+  resolved only when every scanner that reported it checked its target again. Otherwise it
+  is **not checked**: listed apart with the reason for each scanner that did not check, and
+  counted neither as resolved nor in the net change and the trend.
+  - The summary and Markdown name the count, and Markdown and HTML have a section with the
+    reasons. JSON gains `unchecked_findings`, `statistics.total_unchecked` and
+    `statistics.unchecked_by_severity`; no other key changed. In SARIF a not-checked finding
+    is `unchanged` with no suppression, so its alert stays open.
+  - Deleting the only Dockerfile still resolves hadolint's findings: a scanner that was
+    skipped because the target holds none of the files it reads has nothing left to find.
+  - Whether a scanner checked is decided target by target, by the name the scan recorded
+    and not by the results folder, which can hold another target in the next scan (two URLs
+    on one host). Whether two findings are the same one still depends on that folder: when a
+    target gets another one, its findings are listed as resolved and as new.
+    What the second scan recorded is read from `.scan_metadata.json` and each target's
+    `scan-timings.json`, and a scanner checked only when neither says otherwise.
+  - A second scan with no record of its scanners resolves nothing. That is so for results
+    of JMo v1.x and for a directory that holds only `summaries/`, such as a CI artifact.
+    See [Resolved and Not Checked](docs/DIFF_GUIDE.md#resolved-and-not-checked).
+  - Nor does a scan that did not finish, on either side. Stopped in a results directory
+    that was used before, it left the earlier scan's record there, which said that every
+    scanner ran. `jmo diff` goes by the `.scan_session.json` that a scan keeps until its
+    end, and `jmo history store` stores such a scan without its scanner rows, the
+    record of what ran, and says so. A scan now removes that file after it has written
+    `.scan_metadata.json`, not before.
+  - `jmo history diff` and `jmo trends` still count the old way: there, a finding whose
+    scanner did not run reads as resolved until part 2.
+- **`jmo diff --scan` reads a stored finding as it was stored (part 1 of #1979).** The
+  tool's own payload replaced the id, severity and message of the finding: a syft finding
+  was compared by syft's id, a checkov finding had no severity, and a gitleaks, zizmor,
+  osv-scanner or jmo-native finding could end a Markdown report with an error, as a finding
+  of zap's that is in both scans ended the comparison. The tool's version and the finding's
+  last line, which were stored and not read back, are there too.
+- **`jmo diff --format sarif` is valid SARIF for findings without a line.** A package, an
+  image or a URL has none, and the document gave such a finding line 0 or null, which SARIF
+  2.1.0 does not allow: a consumer that checks could refuse the whole file. The finding now
+  has no `region`.
 - **The four example policies in `docs/examples/custom-policy-examples.md` now do what
   the guide says. If you copied one, copy it again:** a file you already have does not
   change, and the corrected ones say `"version": "1.1.0"`. **The container gate allowed
