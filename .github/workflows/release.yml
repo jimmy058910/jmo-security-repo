@@ -27,7 +27,8 @@ on:
         # them to a DRAFT pre-release named dryrun-<run_id>, then deletes it.
         # prepare-release, PyPI, Docker Hub, ECR, the scan/benchmark jobs and
         # the Discussions post are all skipped. Pass any value for the two
-        # inputs above; they are unread when dry_run is true.
+        # inputs above; they are unread when dry_run is true. Start it from a
+        # branch: started from a tag, it stops in pypi-publish's first step.
         description: 'Dry run: prove the release path publishes nothing (see the comment in release.yml)'
         required: false
         type: boolean
@@ -450,6 +451,17 @@ jobs:
       group: release-pypi-${{ github.ref }}
       cancel-in-progress: false
     steps:
+      - name: Refuse a dry run started from a tag
+        # The first step of the job that every other job that builds or
+        # publishes needs, directly or through another, to have succeeded. A
+        # dry run from a v* tag pushed the release's image tags, then deleted
+        # them (#1871).
+        if: inputs.dry_run == true && startsWith(github.ref, 'refs/tags/')
+        run: |
+          echo "::error::A dry run must be started from a branch, and this one was started from the tag $GITHUB_REF_NAME." \
+            "Nothing was built or published. Start it again with a branch as its ref."
+          exit 1
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -692,12 +704,12 @@ jobs:
           # suffix; the v1.x per-variant tags (:deep, :1.0.2-fast, ...) are no
           # longer built, and the ones already published are left in place.
           tags: |
-            # :1.0.2, :1.0, :1 — pin-friendly tags for CI.
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            # :latest, on a tag push only.
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            # :1.0.2, :1.0, :1 — pin-friendly tags for CI. Never in a dry run.
+            type=semver,pattern={{version}},enable=${{ !inputs.dry_run }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ !inputs.dry_run }}
+            type=semver,pattern={{major}},enable=${{ !inputs.dry_run }}
+            # :latest, on a v* tag only, and never in a dry run.
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !inputs.dry_run }}
             # Dry run: the only tag, deleted at the end of this job.
             type=raw,value=dryrun-${{ github.run_id }},enable=${{ inputs.dry_run == true }}
           flavor: |
@@ -816,21 +828,28 @@ jobs:
       - name: Delete the dry-run tag from GHCR
         # Last, after the image test above has pulled the tag (measured: the
         # first placement deleted it first and the test pulled nothing).
+        # Deleting a version deletes every tag on it, so one that holds any
+        # other tag is left alone (#1871).
         if: inputs.dry_run == true
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRY_TAG: dryrun-${{ github.run_id }}
         run: |
-          IDS=$(gh api --paginate "user/packages/container/jmo-security/versions" \
-            --jq ".[] | select((.metadata.container.tags // []) | index(\"$DRY_TAG\")) | .id")
-          for ID in $IDS; do
-            if gh api -X DELETE "user/packages/container/jmo-security/versions/$ID"; then
+          # One line a version: its id, then its tags, separated by spaces.
+          VERSIONS=$(gh api --paginate "user/packages/container/jmo-security/versions" \
+            --jq ".[] | select((.metadata.container.tags // []) | index(\"$DRY_TAG\")) | [.id, .metadata.container.tags[]] | join(\" \")")
+          while read -r ID TAGS; do
+            if [ -z "$ID" ]; then
+              continue
+            elif [ "$TAGS" != "$DRY_TAG" ]; then
+              echo "::warning::left GHCR version $ID alone, since it holds other tags than $DRY_TAG: $TAGS"
+            elif gh api -X DELETE "user/packages/container/jmo-security/versions/$ID"; then
               echo "deleted GHCR version $ID ($DRY_TAG)"
             else
               echo "::warning::could not delete GHCR version $ID; remove tag $DRY_TAG by hand"
             fi
-          done
+          done <<< "$VERSIONS"
 
   # Benchmark image sizes (v0.6.1+ optimization tracking)
   docker-size-benchmark:
