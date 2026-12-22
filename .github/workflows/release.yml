@@ -336,19 +336,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Require acceptance-release to have passed on this commit
-        # The release rule of the acceptance gate (acceptance.yml). Only a
-        # finished, green run of exactly this check passes; the -j03, -j13 and
-        # -j14 checks are not required yet. It does not wait for a run still
-        # going. The answer goes to a file, not through a pipe: without pipefail
-        # a failed fetch would reach the script as an empty answer. The runner's
-        # own gh and python3, before anything is installed.
+      - name: Require all four acceptance checks to have passed on this commit
+        # The release rule of the acceptance gate (acceptance.yml):
+        # acceptance-release and its -j03, -j13 and -j14, which the script
+        # names. Each one's newest run must be finished and green. It does not
+        # wait for a run still going. The fetch asks for every check run of the
+        # commit, and the script judges all four, so there is no loop here. The
+        # answer goes to a file, not through a pipe: without pipefail a failed
+        # fetch would reach the script as an empty answer. The runner's own gh
+        # and python3, before anything is installed.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAGGED_COMMIT: ${{ github.sha }}  # the commit, not an annotated tag's object
         run: |
           gh api --paginate --slurp \
-            "repos/${GITHUB_REPOSITORY}/commits/${TAGGED_COMMIT}/check-runs?filter=all&check_name=acceptance-release&per_page=100" \
+            "repos/${GITHUB_REPOSITORY}/commits/${TAGGED_COMMIT}/check-runs?filter=all&per_page=100" \
             > "$RUNNER_TEMP/acceptance-check-runs.json"
           python3 scripts/dev/require_acceptance.py "$RUNNER_TEMP/acceptance-check-runs.json" \
             "$TAGGED_COMMIT" --release-run "$GITHUB_RUN_ID"
