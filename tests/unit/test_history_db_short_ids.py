@@ -185,6 +185,7 @@ class TestDiffsReadTheResolvedScans:
             "new": ["fp-three"],
             "resolved": ["fp-one"],
             "unchanged": ["fp-two"],
+            "unchecked": [],
         }
         assert fingerprints(short) == fingerprints(whole)
 

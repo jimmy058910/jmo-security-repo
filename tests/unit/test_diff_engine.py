@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from scripts.core.diff_engine import DiffEngine, DiffSource
+from scripts.core.history_db import get_findings_for_scan
 from tests.scan_records import EVERY_SCANNER_CHECKED, as_scanned, record_tool_runs
 
 # ============================================================================
@@ -986,7 +987,7 @@ class TestSQLiteLoading:
         conn.commit()
 
         engine = DiffEngine()
-        findings = engine._load_sqlite_findings(conn, "scan1")
+        findings = engine._findings_from_rows(get_findings_for_scan(conn, "scan1"))
 
         assert len(findings) == 2
 
@@ -1031,7 +1032,7 @@ class TestSQLiteLoading:
         conn.commit()
 
         engine = DiffEngine()
-        findings = engine._load_sqlite_findings(conn, "scan1")
+        findings = engine._findings_from_rows(get_findings_for_scan(conn, "scan1"))
 
         # Should still load with basic fields
         assert len(findings) == 1

@@ -17,7 +17,9 @@ Commands:
 
 from __future__ import annotations
 
+import logging
 import sys
+from contextlib import closing
 from pathlib import Path
 
 from scripts.cli.trend_formatters import (
@@ -33,6 +35,7 @@ from scripts.core.history_db import (
     get_connection,
     get_scan_by_id,
 )
+from scripts.core.scan_record import NotChecked, reasons_text
 from scripts.core.trend_analyzer import (
     TrendAnalyzer,
     validate_trend_significance,
@@ -44,6 +47,8 @@ from scripts.core.trend_exporters import (
     export_to_prometheus,
 )
 from scripts.core.unicode_utils import safe_write
+
+logger = logging.getLogger(__name__)
 
 # ============================================================================
 # Command 1: jmo trends analyze
@@ -568,28 +573,23 @@ def cmd_trends_compare(args) -> int:
         return 1
 
     try:
-        conn = get_connection(db_path, read_only=True)
+        with closing(get_connection(db_path, read_only=True)) as conn:
+            # Get both scans
+            scan1 = get_scan_by_id(conn, scan_id_1)
+            scan2 = get_scan_by_id(conn, scan_id_2)
 
-        # Get both scans
-        scan1 = get_scan_by_id(conn, scan_id_1)
-        scan2 = get_scan_by_id(conn, scan_id_2)
+            if not scan1:
+                sys.stderr.write(f"Error: Scan 1 not found: {scan_id_1}\n")
+                return 1
+            if not scan2:
+                sys.stderr.write(f"Error: Scan 2 not found: {scan_id_2}\n")
+                return 1
 
-        if not scan1:
-            sys.stderr.write(f"Error: Scan 1 not found: {scan_id_1}\n")
-            conn.close()
-            return 1
-        if not scan2:
-            sys.stderr.write(f"Error: Scan 2 not found: {scan_id_2}\n")
-            conn.close()
-            return 1
+            scan1 = dict(scan1)
+            scan2 = dict(scan2)
 
-        scan1 = dict(scan1)
-        scan2 = dict(scan2)
-
-        # Compute diff, with the whole ids the short ones resolved to
-        diff = compute_diff(conn, scan1["id"], scan2["id"])
-
-        conn.close()
+            # Compute diff, with the whole ids the short ones resolved to
+            diff = compute_diff(conn, scan1["id"], scan2["id"])
 
         verbose = getattr(args, "verbose", False)
 
@@ -597,6 +597,7 @@ def cmd_trends_compare(args) -> int:
         diff_dict = {
             "new_count": len(diff["new"]),
             "resolved_count": len(diff["resolved"]),
+            "unchecked_count": len(diff["unchecked"]),
             "unchanged_count": len(diff["unchanged"]),
         }
 
@@ -624,16 +625,28 @@ def cmd_trends_compare(args) -> int:
                     )
                 sys.stdout.write("\n")
 
+            if diff["unchecked"]:
+                safe_write("📋 Not Checked Findings (top 10):\n")
+                sys.stdout.write("-" * 80 + "\n")
+                for f in diff["unchecked"][:10]:
+                    reasons = reasons_text(NotChecked(**n) for n in f["not_checked"])
+                    sys.stdout.write(
+                        f"  ? {f['severity']:8s} {f['rule_id']:30s} {f['path']}\n"
+                        f"      {reasons}\n"
+                    )
+                sys.stdout.write("\n")
+
         return 0
 
-    except AmbiguousScanIdError as e:
+    except ValueError as e:
+        # A short id of several scans, or a scan whose rows on its scanners
+        # cannot be read.
         sys.stderr.write(f"Error: {e}\n")
         return 1
     except Exception as e:
-        sys.stderr.write(f"Error comparing scans: {e}\n")
-        import traceback
-
-        traceback.print_exc()
+        # No raw traceback, as in `jmo history diff`: the detail is at DEBUG.
+        sys.stderr.write(f"Error comparing scans: {type(e).__name__}: {e}\n")
+        logger.debug("trends compare failed", exc_info=True)
         return 1
 
 
@@ -804,17 +817,23 @@ def cmd_trends_explain(args) -> int:
 **How trends are determined:**
   1. Calculate weighted change:
      weighted_change = (CRITICAL × 10) + (HIGH × 3) + total
+     Each is the last scan's count minus the first's. A finding that
+     the last scan did not check again counts as still open.
 
   2. Classify:
      - weighted_change < -5: **IMPROVING**
      - weighted_change > +5: **DEGRADING**
      - otherwise: **STABLE**
+     - **INSUFFICIENT DATA**, and every change is 0: <2 scans, or a first
+       and a last scan that cannot be compared. One has no record of which
+       scanners ran, or a finding that the comparison could not account
+       for, or one with a severity that JMo does not know, or they could
+       not be read.
 
 **Confidence Levels:**
   - High: ≥10 scans
   - Medium: 5-9 scans
-  - Low: 2-4 scans
-  - Insufficient: <2 scans
+  - Low: 2-4 scans, and always when the trend is INSUFFICIENT DATA
 
 **Statistical Validation:**
   Use --validate-statistics flag to run Mann-Kendall test

@@ -521,15 +521,29 @@ jmo history diff 5f0c2a9e-3b71-4d8a-9c2e-7a1b6d4e8f03 b8e41d73-6c2f-4a95-8e07-2d
 #
 #  New findings:       12
 #  Resolved findings:  5
+#  Not checked:        3
 #  Unchanged findings: 210
 #
 #    New Findings (top 10):
 #   - HIGH     CKV_AWS_18                     terraform/aws/s3.tf
 #   ...
+#
+#    Not Checked (top 10):
+#   - HIGH     DL3006                         Dockerfile
+#       hadolint: unaccepted exit code
+#   ...
 ```
 
-The console view lists at most the first 10 new findings. For the complete set,
-or to filter by severity or change type, take the JSON and process it:
+A finding of the first scan that is not in the second counts as **resolved** only when
+its scanner checked again. When the scanner failed, was not installed or was not asked
+for in the second scan, the finding is **not checked**: listed apart, with the reason for
+each scanner that did not check. The rule and the reasons are in the
+[Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked), and `jmo diff --scan` names the
+same findings. A scan stored by JMo v1.x has no record of its scanners, so a comparison
+with it resolves nothing.
+
+The console view lists at most the first 10 new, resolved and not-checked findings. For
+the complete set, or to filter by severity or change type, take the JSON and process it:
 
 ```bash
 # Every new CRITICAL/HIGH finding
@@ -539,8 +553,9 @@ jmo history diff 5f0c2a9e-3b71-4d8a-9c2e-7a1b6d4e8f03 b8e41d73-6c2f-4a95-8e07-2d
       for f in d['new'] if f['severity'] in ('CRITICAL','HIGH')))"
 ```
 
-The JSON has three keys — `new`, `resolved`, `unchanged` — each a list of
-findings.
+The JSON has four keys — `new`, `resolved`, `unchanged`, `unchecked` — each a list of
+findings. A finding in `unchecked` also has `not_checked`, a list with the `tool`, the
+`state` of its row in the second scan (`null` when it has none) and the `reason`.
 
 **See Also:**
 
@@ -1160,6 +1175,7 @@ diff = get_scan_diff_for_ai(conn, "scan1", "scan2")
 {
     "new_findings": [...],  # With priority scoring (1-10)
     "resolved_findings": [...],  # With "likely_fix" heuristics
+    "unchecked_findings": [...],  # Gone, but not looked for again: with "not_checked"
     "unchanged_findings_count": 42,
     "priority_sorted": True  # Sorted by priority DESC
 }

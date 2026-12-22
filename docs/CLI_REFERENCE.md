@@ -600,7 +600,7 @@ Show database statistics.
 
 **jmo history diff**
 
-Compare two scans.
+Compare two scans. A finding whose scanner did not check again in the second scan is listed as not checked, with the reason, and not as resolved ([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)). The JSON has the keys `new`, `resolved`, `unchanged` and `unchecked`.
 
 | Flag | Description |
 |------|-------------|
@@ -611,7 +611,7 @@ Compare two scans.
 
 **jmo history trends**
 
-Show security trends over time for a branch.
+Show security trends over time for a branch. The trend and the changes compare the first scan of the window with the last, and count a finding that the last scan did not check as still open; "Not checked" says how many there are. When one of the two scans has no record of which scanners ran (JMo v1.x stored it, or it did not finish), when the comparison could not account for each of their findings, or when they cannot be read, the trend is "INSUFFICIENT DATA" with the reason, and every change is 0.
 
 | Flag | Description |
 |------|-------------|
@@ -718,7 +718,7 @@ Show security posture score history.
 
 **jmo trends compare**
 
-Compare two specific scans side-by-side.
+Compare two specific scans side-by-side. "Not checked" counts the findings of the first scan whose scanner did not check again in the second; they are not counted as resolved. The severity table shows each scan's own counts, so its Change column does count them as gone, and a line under the table says so.
 
 | Flag | Description |
 |------|-------------|

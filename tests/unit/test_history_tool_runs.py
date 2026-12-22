@@ -17,17 +17,33 @@ cascade from `scans`, and so does this table.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import logging
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
 from scripts.cli.history_commands import cmd_history_show
 from scripts.core import history_db
-from scripts.core.history_db import get_connection, get_scan_tool_runs, store_scan
-from scripts.core.scan_timings import OwnConfig, Reason, State, ToolRun
+from scripts.core.history_db import (
+    get_connection,
+    get_findings_for_scan,
+    get_scan_tool_runs,
+    store_scan,
+)
+from scripts.core.scan_timings import (
+    FAIL_REASONS,
+    SKIP_REASONS,
+    OwnConfig,
+    Reason,
+    State,
+    ToolRun,
+)
+from tests.conftest import median_seconds_with_setup
+from tests.scan_records import leave_unfinished
 from tests.unit.test_history_legacy_scans_columns import (
     LEGACY_SHAPES,
     _build_pre_v2_database,
@@ -106,8 +122,10 @@ def test_a_results_dir_from_before_the_rows_stores_none(tmp_path):
     assert _stored(db) == []
 
 
-def test_an_unreadable_row_is_skipped_and_said_not_fatal(tmp_path, caplog):
-    """Losing one row must not lose the scan (the #901 lesson)."""
+def test_an_unreadable_row_leaves_the_scan_without_a_record(tmp_path, caplog):
+    """Losing one row must not lose the scan (the #901 lesson). Nor may the
+    other rows be stored: a comparison would take them for the whole record,
+    and the findings of the lost one's target for resolved (#1979)."""
     db = tmp_path / "h.db"
     entries = _entries()
     entries.append(
@@ -115,26 +133,124 @@ def test_an_unreadable_row_is_skipped_and_said_not_fatal(tmp_path, caplog):
     )
 
     with caplog.at_level(logging.WARNING, logger="scripts.core.history_db"):
-        store_scan(_results_dir(tmp_path, entries), tools=["trivy"], db_path=db)
+        scan_id = store_scan(
+            _results_dir(tmp_path, entries), tools=["trivy"], db_path=db
+        )
 
-    assert _stored(db) == EXPECTED
-    assert "unreadable tool_runs row" in caplog.text
+    assert _stored(db) == []
+    assert _scan_targets(db, scan_id) == ["proj"], "the other rows name it"
+    with closing(get_connection(db)) as conn:
+        assert [f["fingerprint"] for f in get_findings_for_scan(conn, scan_id)] == [
+            "f1"
+        ]
+    assert "Unreadable tool_runs row" in caplog.text
 
 
 BAD = {"target": "https://example.com/shop?customer=PRIVATE", "target_type": "url"}
+RAN = BAD | ToolRun("zap", State.RAN, seconds=1.5, attempts=1, invocations=1).to_dict()
+NO_NAME = {
+    "null": None,
+    "number": 7,
+    "true": True,
+    "empty": "",
+    "list": ["PRIVATE"],
+    "object": {"PRIVATE": 1},
+    "blank": " ",
+    "tab": "\t",
+    "blanks": "   ",
+}
+# What the reader makes another valid value of, or has a default for: each was
+# stored as a different whole row.
+CONVERTED = {
+    "seconds-text": {"seconds": "12.5"},
+    "seconds-null": {"seconds": None},
+    "seconds-not-a-number": {"seconds": float("nan")},
+    "seconds-true": {"seconds": True},
+    "attempts-text": {"attempts": "3"},
+    "attempts-fraction": {"attempts": 2.7},
+    "attempts-null": {"attempts": None},
+    "attempts-true": {"attempts": True},
+    "attempts-list": {"attempts": []},
+    "invocations-text": {"invocations": "1"},
+    "invocations-true": {"invocations": True},
+    "exit-code-fraction": {"exit_code": 2.5},
+    "exit-code-true": {"exit_code": True},
+    "own-config-file-null": {"own_config": [{"file": None, "detail": "PRIVATE"}]},
+    "own-config-detail-number": {"own_config": [{"file": "PRIVATE", "detail": 7}]},
+    "own-config-object": {"own_config": {}},
+    "own-config-empty-text": {"own_config": ""},
+}
+OUT_OF_RANGE = {
+    "seconds-negative": {"seconds": -0.001},
+    "seconds-endless": {"seconds": float("inf")},
+    "attempts-negative": {"attempts": -1},
+    "invocations-negative": {"invocations": -1},
+}
+# Only a failed row has them.
+KEPT = RAN | ToolRun("zap", State.FAILED, Reason.EXIT_CODE, kept_findings=1).to_dict()
+BAD_KEPT = {"text": "1", "true": True, "fraction": 1.5, "negative": -1}
 
 
 @pytest.mark.parametrize(
     ("bad", "error"),
     [
-        (BAD | {"tool": "zap", "state": "PRIVATE", "detail": "PRIVATE"}, "ValueError"),
-        (BAD | {"tool": {"extra": "PRIVATE"}, "state": "ran"}, "ValueError"),
-        (BAD | {"tool": "", "state": "ran", "detail": "PRIVATE"}, "ValueError"),
-        (BAD | {"tool": "zap", "state": "ran", "seconds": "PRIVATE"}, "ValueError"),
-        ({"PRIVATE": "PRIVATE"}, "KeyError"),
-        (["PRIVATE"], "TypeError"),
+        *[
+            pytest.param(RAN | {key: value}, "ValueError", id=f"{key}-{name}")
+            for key in ("target", "target_type", "tool")
+            for name, value in NO_NAME.items()
+        ],
+        *[
+            pytest.param(RAN | change, "ValueError", id=name)
+            for name, change in (CONVERTED | OUT_OF_RANGE).items()
+        ],
+        *[
+            pytest.param(
+                KEPT | {"kept_findings": value}, "ValueError", id=f"kept-{name}"
+            )
+            for name, value in BAD_KEPT.items()
+        ],
+        *[
+            pytest.param(RAN | {"detail": value}, "TypeError", id=f"detail-{name}")
+            for name, value in NO_NAME.items()
+            if name in ("number", "list", "object")
+        ],
+        *[
+            pytest.param(
+                {k: v for k, v in RAN.items() if k != key}, error, id=f"no-{key}"
+            )
+            for key, error in (
+                ("target", "KeyError"),
+                ("target_type", "KeyError"),
+                ("seconds", "ValueError"),
+                ("attempts", "ValueError"),
+            )
+        ],
+        pytest.param(RAN | {"exit_code": "0"}, "TypeError", id="exit-code-text"),
+        # The first row says that trivy ran there.
+        pytest.param(
+            _entries([ToolRun("trivy", State.FAILED, Reason.TIMED_OUT)])[0],
+            "ValueError",
+            id="another-row-for-a-scanner",
+        ),
+        pytest.param(RAN | {"state": "PRIVATE"}, "ValueError", id="state"),
+        pytest.param(RAN | {"seconds": "PRIVATE"}, "ValueError", id="seconds"),
+        pytest.param({"PRIVATE": "PRIVATE"}, "KeyError", id="no-tool"),
+        pytest.param(["PRIVATE"], "TypeError", id="not-an-object"),
+        # Each of these ended the store of the whole scan: the reader raised
+        # what nothing caught, or SQLite refused the value.
+        pytest.param(
+            RAN | {"attempts": float("inf")}, "OverflowError", id="endless-attempts"
+        ),
+        pytest.param(RAN | {"seconds": 10**400}, "OverflowError", id="huge-seconds"),
+        pytest.param(RAN | {"exit_code": {"PRIVATE": 1}}, "TypeError", id="exit-code"),
+        pytest.param(RAN | {"exit_code": 2**70}, "OverflowError", id="huge-exit-code"),
+        pytest.param(RAN | {"attempts": 2**70}, "OverflowError", id="huge-attempts"),
+        pytest.param(
+            RAN | {"target": "PRIVATE\udcff"},
+            "UnicodeEncodeError",
+            id="target-not-utf8",
+        ),
     ],
-    ids=["state", "tool", "empty-tool", "seconds", "no-tool", "not-an-object"],
 )
 def test_the_warning_for_an_unreadable_row_holds_no_value_of_it(
     tmp_path, caplog, bad, error
@@ -144,11 +260,254 @@ def test_the_warning_for_an_unreadable_row_holds_no_value_of_it(
     db = tmp_path / "h.db"
     entries = _entries()
     entries.insert(1, bad)
-    with caplog.at_level(logging.WARNING, logger="scripts.core.history_db"):
-        store_scan(_results_dir(tmp_path, entries), tools=["trivy"], db_path=db)
-    assert _stored(db) == EXPECTED
-    (said,) = [r.getMessage() for r in caplog.records if "tool_runs" in r.getMessage()]
-    assert said == f"Skipping unreadable tool_runs row 2 ({error})"
+    entries.append([])
+    with caplog.at_level(logging.DEBUG):
+        scan_id = store_scan(
+            _results_dir(tmp_path, entries), tools=["trivy"], db_path=db
+        )
+    assert _stored(db) == []
+    assert _scan_targets(db, scan_id) == ["proj"]
+    (said,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert said == (
+        f"Unreadable tool_runs row 2 ({error}), 5 (TypeError): which scanners ran is "
+        "not stored for this scan, and a comparison lists its unmatched findings as "
+        "not checked"
+    )
+    assert "PRIVATE" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "change", [{"invocations": 2}, {"kept_findings": 2}, {"detail": "PRIVATE"}], ids=str
+)
+def test_two_rows_that_differ_where_the_table_has_no_column(tmp_path, caplog, change):
+    db = tmp_path / "h.db"
+    kept = ToolRun("zap", State.FAILED, Reason.EXIT_CODE, detail="a", kept_findings=1)
+    entry = _entries([kept])[0]
+    results = _results_dir(tmp_path, [entry, entry, entry | change])
+    with caplog.at_level(logging.DEBUG):
+        scan_id = store_scan(results, tools=["zap"], db_path=db)
+    assert (_stored(db), _scan_targets(db, scan_id)) == ([], ["proj"])
+    assert "Unreadable tool_runs row 3 (ValueError): which" in caplog.text
+    assert "PRIVATE" not in caplog.text
+
+
+def test_a_key_twice_is_named_beside_a_row_and_never_quoted(tmp_path, caplog):
+    db = tmp_path / "h.db"
+    results = _results_dir(tmp_path, [*_entries(), {}])
+    path = results / ".scan_metadata.json"
+    text = path.read_text(encoding="utf-8")
+    twice = text.replace("{", '{"PRIVATE": {"a": "PRIVATE"}, "PRIVATE": 1, ', 1)
+    path.write_text(twice, encoding="utf-8")
+    with caplog.at_level(logging.DEBUG):
+        scan_id = store_scan(results, tools=["trivy"], db_path=db)
+    assert (_stored(db), _scan_targets(db, scan_id)) == ([], ["proj"])
+    (said,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert said.startswith(
+        "Unreadable tool_runs row 4 (KeyError); A key written twice in "
+        ".scan_metadata.json: which scanners ran is not stored for this scan"
+    )
+    assert "PRIVATE" not in caplog.text
+
+
+TWICE = '{"PRIVATE": "a", "PRIVATE": "b"}'
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        # No list, so it holds no row that would be named.
+        ("tool_runs", TWICE),
+        ("tool_runs", f'{{"tool": {TWICE}}}'),
+        # An ordinary key, and one in a list.
+        ("target_count", TWICE),
+        ("target_count", f'{{"a": [1, {TWICE}]}}'),
+    ],
+)
+def test_a_key_twice_inside_another_value_is_said(tmp_path, caplog, key, value):
+    db = tmp_path / "h.db"
+    results = _results_dir(tmp_path, _entries())
+    path = results / ".scan_metadata.json"
+    meta = json.loads(path.read_text(encoding="utf-8")) | {key: "<value>"}
+    text = json.dumps(meta).replace('"<value>"', value)
+    path.write_text(text, encoding="utf-8")
+    with caplog.at_level(logging.DEBUG):
+        store_scan(results, tools=["trivy"], db_path=db)
+    assert _stored(db) == []
+    (said,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert said.startswith(
+        "A key written twice in .scan_metadata.json: which scanners ran is not stored"
+    )
+    assert "PRIVATE" not in caplog.text
+
+
+@pytest.mark.parametrize("value", [None, 7, "text", {"tool": "trivy"}], ids=str)
+def test_a_value_that_is_no_list_of_rows_is_not_said(tmp_path, caplog, value):
+    """The control: it holds no row, and nothing in it stands twice."""
+    db = tmp_path / "h.db"
+    store_scan(_results_dir(tmp_path, value), tools=["trivy"], db_path=db)
+    assert _stored(db) == [] and not caplog.records
+
+
+def test_every_row_that_a_scan_writes_is_stored(tmp_path, caplog):
+    """One row refused by mistake would take the whole record with it: each
+    outcome a scanner can have, as `.scan_metadata.json` holds it."""
+    db = tmp_path / "h.db"
+    config = (OwnConfig(".gitleaks.toml", "allows 2 paths"),)
+    rows = [
+        ToolRun("ran", State.RAN, None, 1.23456, 0, 1, 2, "said", None, config),
+        ToolRun("ran-alone", State.RAN),
+        *[ToolRun(f"skipped-{r}", State.SKIPPED, r) for r in SKIP_REASONS],
+        *[ToolRun(f"failed-{r}", State.FAILED, r, 900, -9, 3) for r in FAIL_REASONS],
+        ToolRun("kept", State.FAILED, Reason.EXIT_CODE, 0.1, 1, kept_findings=0),
+        ToolRun("no-config", State.RAN, own_config=()),
+    ]
+    entries = _entries(rows) + [RAN]
+    # A scan writes three decimals. More are no damage: the reader keeps them.
+    entries.append(RAN | {"tool": "exact", "seconds": 1.23456})
+    # A row of a results directory from before these keys.
+    old = _entries([ToolRun("old", State.RAN)])[0]
+    for key in ("own_config", "kept_findings", "detail"):
+        del old[key]
+    with caplog.at_level(logging.WARNING):
+        store_scan(_results_dir(tmp_path, [*entries, old]), tools=["t"], db_path=db)
+    assert not [r for r in caplog.records if "tool_runs" in r.getMessage()]
+    stored = {row[2]: row[5] for row in _stored(db)}
+    assert len(stored) == len(rows) + 3
+    assert (stored["ran"], stored["exact"]) == (1.235, 1.23456)
+
+
+@pytest.mark.parametrize("exit_code", [None, 0, -9, 2**63 - 1, 0.0, 2.0, -9.0])
+def test_an_exit_code_that_a_process_can_have_is_stored(tmp_path, exit_code):
+    db = tmp_path / "h.db"
+    entries = _entries()
+    entries[0]["exit_code"] = exit_code
+    store_scan(_results_dir(tmp_path, entries), tools=["trivy"], db_path=db)
+    stored = [row[6] for row in _stored(db)]
+    assert stored == [None, None, exit_code] and not isinstance(stored[2], float)
+
+
+def _written(tmp_path, key: str, *values: str) -> Path:
+    """A results directory with one row on zap for each text of a number."""
+    rows = [KEPT | {key: f"<{i}>"} for i in range(len(values))]
+    results = _results_dir(tmp_path, rows)
+    path = results / ".scan_metadata.json"
+    text = path.read_text(encoding="utf-8")
+    for i, value in enumerate(values):
+        text = text.replace(f'"<{i}>"', value)
+    path.write_text(text, encoding="utf-8")
+    return results
+
+
+WHOLE = ("exit_code", "attempts", "invocations", "kept_findings")
+NOT_WHOLE = [
+    "1.0000000000000001",
+    "1e-400",
+    "9223372036854775808.0",
+    "1e1000000",
+    "1e99999999999999999999",
+    "Infinity",
+]
+
+
+@pytest.mark.parametrize("key", WHOLE)
+@pytest.mark.parametrize("text", NOT_WHOLE)
+def test_a_count_that_is_no_whole_number_as_written(tmp_path, caplog, key, text):
+    db = tmp_path / "h.db"
+    results = _written(tmp_path, key, text)
+    with caplog.at_level(logging.WARNING):
+        store_scan(results, tools=["zap"], db_path=db)
+    assert _stored(db) == [] and "Unreadable tool_runs row 1 (" in caplog.text
+
+
+def test_a_short_text_of_a_long_number_does_not_hold_the_store_up(tmp_path):
+    """`int()` of this one takes many seconds; the store takes a few hundredths."""
+    results = _written(tmp_path, "attempts", "1e1000000")
+    databases = (tmp_path / f"{i}.db" for i in itertools.count())
+    seconds = median_seconds_with_setup(
+        lambda: next(databases),
+        lambda db: store_scan(results, tools=["zap"], db_path=db),
+        samples=3,
+    )
+    assert seconds < 5
+
+
+@pytest.mark.parametrize("text", ["-1e-400", "1e999", "NaN", "-0.001"])
+def test_seconds_are_a_number_that_is_not_below_zero_as_written(tmp_path, caplog, text):
+    db = tmp_path / "h.db"
+    store_scan(_written(tmp_path, "seconds", text), tools=["zap"], db_path=db)
+    assert _stored(db) == [] and "row 1 (ValueError): " in caplog.text
+
+
+@pytest.mark.parametrize("key", [*WHOLE, "seconds"])
+def test_two_rows_are_compared_as_they_are_written(tmp_path, caplog, key):
+    """A float holds neither of the last two apart from the other."""
+    db = tmp_path / "h.db"
+    store_scan(_written(tmp_path, key, "2", "2.0", "2e0"), tools=["zap"], db_path=db)
+    assert len(_stored(db)) == 1 and not caplog.records
+    (tmp_path / "again").mkdir()
+    apart = _written(tmp_path / "again", key, f"{2**53}", f"{2**53 + 1}.0")
+    store_scan(apart, tools=["zap"], db_path=db)
+    assert len(_stored(db)) == 1 and "row 2 (ValueError): " in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [
+        ("12.5", 12.5),
+        ("3", 3.0),
+        ("9" * 401, None),
+        ("1e999", None),
+        ("-1e-400", None),
+        ("Infinity", None),
+        ("1e99999999999999999999", None),
+        ('1, "duration_seconds": ' + "9" * 401, None),
+    ],
+    ids=lambda value: str(value)[:24],
+)
+@pytest.mark.parametrize("unfinished", [False, True])
+def test_a_duration_that_is_no_number_of_seconds_keeps_the_scan(
+    tmp_path, text, seconds, unfinished
+):
+    db = tmp_path / "h.db"
+    results = _results_dir(tmp_path, _entries())
+    path = results / ".scan_metadata.json"
+    was = path.read_text(encoding="utf-8")
+    path.write_text(was.replace('seconds": 1.0', f'seconds": {text}', 1), "utf-8")
+    if unfinished:
+        leave_unfinished(results)
+    scan_id = store_scan(results, tools=["trivy"], db_path=db)
+    with closing(get_connection(db)) as conn:
+        (stored,) = conn.execute("SELECT duration_seconds FROM scans").fetchone()
+        assert len(get_findings_for_scan(conn, scan_id)) == 1
+    assert stored == seconds
+    assert len(_stored(db)) == (0 if unfinished or "duration" in text else 3)
+
+
+def test_no_warning_of_a_finding_left_behind_quotes_one(tmp_path, caplog):
+    """The tool's name is told as before; no id is, nor anything else."""
+    db = tmp_path / "h.db"
+    results = _results_dir(tmp_path, _entries())
+    bad = [
+        {"id": ["PRIVATE"], "tool": "zap", "message": "PRIVATE"},
+        {"id": "PRIVATE\udcff", "tool": {"name": ["PRIVATE"]}},
+        {"id": "kept", "tool": {"name": "trivy"}},
+        {"id": "cluster-kept", "tool": None},
+        "PRIVATE",
+    ]
+    path = results / "summaries" / "findings.json"
+    path.write_text(json.dumps({"findings": bad}), encoding="utf-8")
+    with caplog.at_level(logging.DEBUG):
+        scan_id = store_scan(results, tools=["trivy"], db_path=db)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    no_id, repeat, record = warnings
+    assert "2 finding(s) had no id" in no_id and "unknown=1, zap=1" in no_id
+    assert "1 finding(s) repeated an id" in repeat and "unknown=1" in repeat
+    assert record == (
+        f"Scan {scan_id}: 4 of its findings were not stored, so it is stored without a "
+        "record of which scanners ran, and no comparison calls a finding resolved by it"
+    )
+    assert (_stored(db), _scan_targets(db, scan_id)) == ([], ["proj"])
+    assert "PRIVATE" not in caplog.text
 
 
 def test_a_repo_and_an_image_of_one_name_keep_a_row_each(tmp_path):
@@ -208,6 +567,8 @@ def test_a_repeated_row_keeps_the_scan(tmp_path):
     but a hand-edited or merged metadata file must not fail the whole store."""
     db = tmp_path / "h.db"
     entries = _entries() + _entries([ROWS[0]])
+    # What the reader does not know is no difference between two rows.
+    entries.append(entries[0] | {"of a later version": 1})
 
     scan_id = store_scan(_results_dir(tmp_path, entries), tools=["trivy"], db_path=db)
 

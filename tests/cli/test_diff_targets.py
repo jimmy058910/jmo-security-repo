@@ -646,6 +646,9 @@ NOT_OF_V2 = {
     "version-true": _holds(True),
     "version-text": _holds("5"),
     "version-text-rows": _holds("5", [ran("checkov").to_dict()]),
+    # A fraction is no version either, below 3 or above it.
+    "version-2.5": _holds(2.5, [ran("checkov").to_dict()]),
+    "version-3.5": _holds(3.5, [ran("checkov").to_dict()]),
 }
 
 

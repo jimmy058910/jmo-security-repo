@@ -324,10 +324,10 @@ def test_grafana_dashboard_structure(sample_analysis, tmp_path):
     # second dashboard instead of updating this one.
     assert dashboard["dashboard"]["uid"] == "jmo-security-trends"
 
-    # export_to_grafana documents exactly five panels; pin the count so the
+    # export_to_grafana documents exactly six panels; pin the count so the
     # per-panel loop below cannot go vacuous on an empty list.
     panels = dashboard["dashboard"]["panels"]
-    assert len(panels) == 5, [p.get("title") for p in panels]
+    assert len(panels) == 6, [p.get("title") for p in panels]
 
     # Every panel must be independently renderable: a unique id (Grafana
     # discards duplicates on import), a title, a layout box and a query.
@@ -632,6 +632,8 @@ def test_prometheus_scraping_compatible(sample_analysis, tmp_path):
         "jmo_remediation_rate",
         "jmo_introduction_rate",
         "jmo_net_remediation",
+        "jmo_findings_unchecked",
+        "jmo_trend_comparable",
         "jmo_scan_count",
         "jmo_rule_findings",
     }

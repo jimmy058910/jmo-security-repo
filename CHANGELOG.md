@@ -527,8 +527,8 @@ All notable changes to JMo Security will be documented in this file.
   under `--allow-missing-tools`, on every target it reads. With every tool stripped from
   `PATH`, a scan writes 12 rows per target, where it used to exit 1 before scanning.
   `--allow-missing-tools` with nothing installed still scans nothing (#811), and exits 2
-  (#1703). A scan in which no tool ran on any target is not stored in history, where its
-  0 findings would read as every earlier finding resolved.
+  (#1703). A scan in which no tool ran on any target is not stored in history, where
+  `jmo trends` would count it as a scan that found nothing.
 - **checkov runs only when there is IaC**: Terraform, CloudFormation, a Helm chart or a
   GitHub Actions workflow. It used to run on every repository. **zap and nuclei are
   URL-only**, and on any other target their row is `skipped:needs --url`. A tool you did
@@ -765,8 +765,86 @@ All notable changes to JMo Security will be documented in this file.
     end, and `jmo history store` stores such a scan without its scanner rows, the
     record of what ran, and says so. A scan now removes that file after it has written
     `.scan_metadata.json`, not before.
-  - `jmo history diff` and `jmo trends` still count the old way: there, a finding whose
-    scanner did not run reads as resolved until part 2.
+- **`jmo history diff` and `jmo trends` no longer count an unchecked finding as resolved
+  (part 2 of #1979).** They took every finding that was gone from the later scan for a
+  resolved one, also when its scanner had failed, was not installed or was not asked for
+  there, and `jmo trends analyze` and `jmo history trends` called that an improvement. All
+  of them now take their answer from the comparison `jmo diff --scan` makes, so they name
+  the same findings as resolved, as not checked and as new.
+  - `jmo history diff` and `jmo trends compare` count the findings not checked and list
+    them with the reason for each scanner (`jmo trends compare` with `--verbose`). The JSON
+    of `jmo history diff` gains the key `unchecked`; each entry is the stored finding plus
+    `not_checked`. The severity table of `jmo trends compare` is still each scan's own
+    counts, and a line under it says when its Change column counts such findings as gone.
+  - `jmo trends analyze` and `jmo history trends` count such a finding as still open: in
+    the net change, the change of each severity, the percentage and the trend. The report
+    names the count, the reasons and the scanners. In the JSON, `improvement_metrics` gains
+    `unchecked`, `unchecked_by_severity` and `unchecked_reasons` (`unchecked` alone in `jmo
+    history trends`).
+  - When the first or the last scan of the window has no record of its scanners (JMo v1.x
+    stored it, or it did not finish), when the comparison could not account for each of
+    their findings, when one of them has a severity that JMo does not know, or when the two
+    cannot be read, the trend is `insufficient_data`,
+    every change is 0, and `message` says why. Every finding id changed with the upgrade
+    from v1.x, so a window that spans it cannot say what was fixed. The terminal report
+    printed "STABLE" for `insufficient_data`; it now prints the message.
+  - `improvement_metrics` has the key `counted`, which is `false`, when the findings
+    `resolved` and `introduced` were not counted, and both are then 0: when nothing was
+    compared, and when the comparison could not account for a finding, whose counterpart in
+    the other scan would read as resolved or introduced. The terminal report says "not
+    counted". In every other window the key is absent.
+  - A finding that cannot be read from the database no longer ends the two commands with a
+    traceback: the report has no trend, and no top rules if those cannot be read either.
+    One scan named twice with `--scan-ids`, whole and short, is one scan and has no trend.
+  - A scan is stored without its scanner rows, with a warning, when a value of one of them
+    cannot be read as what it is, when a key is written twice in `.scan_metadata.json`, or
+    when two different rows stand for one scanner and target. (Two that differ only in a
+    field that JMo does not know are one row.) No comparison of stored scans
+    then calls a finding resolved by it. The other rows were stored, and the scanner was
+    then judged without the target of the lost one. Some such rows, and a scan duration of
+    400 digits, ended `jmo history store` with a traceback, and the scan was not stored.
+    A record that was changed and still reads as one is believed
+    ([Known limitations](docs/KNOWN_LIMITATIONS.md#a-record-of-the-scanners-that-was-changed-is-believed-when-it-still-reads-as-one)).
+  - A scan is stored in the same way when a finding of it could not be stored, because it
+    has no usable id or another one has the same, and when `findings.json` holds no list of
+    findings, neither as `findings` nor as the whole file. The scanner rows were stored
+    beside the findings that were left, and the missing ones read as resolved. `null` and
+    `{"findings": {}}` were stored as a scan that found nothing, without a warning, and
+    other such documents ended `jmo history store` with a traceback. An empty list is still
+    a scan that found nothing.
+  - When the stored rows on a scan's scanners cannot be read, `jmo history diff`, `jmo
+    trends compare` and `jmo diff --scan` end with one line that names the scan and the kind
+    of error, never what is stored there. `jmo trends compare` no longer prints a traceback.
+    They end the same way when a finding of either scan has no usable id in the database,
+    when two have the same, when two rows stand for one scanner and target, when a row
+    of the scan has its id as bytes, which no query for it finds, and when the stored
+    scanner output of a finding is not text or the table has no column for it: such an
+    output counted as empty, however deep it was nested. `jmo diff --scan` left a
+    finding without an id out with a warning, and the same finding of the other scan then
+    read as resolved or as new. A stored output that is text and nested deeper than Python's
+    JSON reader goes ends all three as well, whether or not the rest of it is JSON, with
+    Python's own message; only `jmo diff --scan` read that output before.
+  - The first insight says what the numbers say. The trend weighs CRITICAL and HIGH
+    findings, and one CRITICAL fixed beside three LOW new read "IMPROVING: 2 fewer
+    findings". It now reads "IMPROVING by severity", with the change of the total as it is.
+  - The Prometheus export gains `jmo_findings_unchecked`, and `jmo_trend_comparable`, which
+    is 0 when there is no trend: the rates and the not-checked count mean nothing then. The
+    Grafana dashboard gains a panel for the not-checked count; it and the two panels on
+    remediation show "cannot compare" when there is no trend. The panel "Net Remediation"
+    now shows a fall in findings above 0, which is what its green stands for; the exported
+    `jmo_net_remediation` is still below 0 then. The dashboard file gains
+    `unchecked`, `unchecked_reasons`, `trend` and `message`. The CSV column
+    `Remediation Rate` is now computed from the resolved findings, as the Prometheus rate
+    is, and is empty when there is no trend. It was the size of the net change, so new
+    findings read as remediation. The two rates are per step from one scan to the next, and
+    their help lines and the dashboard no longer say "per day".
+  - The severity trends, the security score, the regressions and the Mann-Kendall test
+    still count what each scan found. See
+    [Known limitations](docs/KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found).
+- **`jmo diff --tool` and `jmo diff --format md` work when a finding names no scanner
+  (#1979).** A `tool` that is null in `findings.json` ended either with `'NoneType' object
+  has no attribute 'get'`. Such a finding matches no `--tool`, and the Markdown report
+  names its scanner "unknown".
 - **`jmo diff --scan` reads a stored finding as it was stored (part 1 of #1979).** The
   tool's own payload replaced the id, severity and message of the finding: a syft finding
   was compared by syft's id, a checkov finding had no severity, and a gitleaks, zizmor,

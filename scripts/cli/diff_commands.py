@@ -563,17 +563,22 @@ def _write_document_to_stdout(text: str) -> None:
     buffer.flush()
 
 
+def _tool_name(finding: dict[str, Any]) -> str | None:
+    """The name of a finding's scanner. Its `tool` can be null."""
+    return (finding.get("tool") or {}).get("name")
+
+
 def _tools_present(diff: DiffResult) -> set[str]:
     """Every tool name appearing anywhere in a diff result."""
     names: set[str] = set()
     unchecked = (u.finding for u in diff.unchecked)
     for finding in (*diff.new, *diff.resolved, *diff.unchanged, *unchecked):
-        name = (finding.get("tool") or {}).get("name")
+        name = _tool_name(finding)
         if name:
             names.add(name)
     for mod in diff.modified:
         for finding in (mod.baseline, mod.current):
-            name = (finding.get("tool") or {}).get("name")
+            name = _tool_name(finding)
             if name:
                 names.add(name)
     return names
@@ -655,18 +660,15 @@ def _filter_by_severity(diff: DiffResult, severities: set[str]) -> DiffResult:
 
 def _filter_by_tool(diff: DiffResult, tools: set[str]) -> DiffResult:
     """Filter diff result by tool names."""
-    new = [f for f in diff.new if f.get("tool", {}).get("name") in tools]
-    resolved = [f for f in diff.resolved if f.get("tool", {}).get("name") in tools]
-    unchanged = [f for f in diff.unchanged if f.get("tool", {}).get("name") in tools]
+    new = [f for f in diff.new if _tool_name(f) in tools]
+    resolved = [f for f in diff.resolved if _tool_name(f) in tools]
+    unchanged = [f for f in diff.unchanged if _tool_name(f) in tools]
     modified = [
         m
         for m in diff.modified
-        if m.current.get("tool", {}).get("name") in tools
-        or m.baseline.get("tool", {}).get("name") in tools
+        if _tool_name(m.current) in tools or _tool_name(m.baseline) in tools
     ]
-    unchecked = [
-        u for u in diff.unchecked if u.finding.get("tool", {}).get("name") in tools
-    ]
+    unchecked = [u for u in diff.unchecked if _tool_name(u.finding) in tools]
 
     statistics = _recalculate_statistics(new, resolved, unchanged, modified, unchecked)
 

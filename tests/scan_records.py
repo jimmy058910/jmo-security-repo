@@ -1,22 +1,27 @@
-"""What a scan leaves for `jmo diff` to read, for the tests that build one by hand.
+"""What a scan leaves for a comparison to read, for the tests that build one by hand.
 
 `jmo diff` calls a finding resolved only when the second scan's own record says
 that every scanner that reported it checked its target again (#1979). So two
 bare `findings.json` files resolve nothing. A real scan's findings name their
 target, and its results directory records what each scanner did there. This
 module writes both, through the product's own writers, so the shape cannot
-drift from what a scan writes.
+drift from what a scan writes. The issue's own scans are here too, for the tests
+of every command that compares two.
 """
 
 from __future__ import annotations
 
 import json
 import sqlite3
+import sys
+import time
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from scripts.core.history_db import CREATE_SCAN_TOOL_RUNS_TABLE
+from scripts.core.history_db import CREATE_SCAN_TOOL_RUNS_TABLE, store_scan
 from scripts.core.normalize_and_report import TARGET_FOLDERS
 from scripts.core.scan_timings import Reason, State, ToolRun, write_scan_timings
 
@@ -148,14 +153,165 @@ def _tools_of(findings: Iterable[Mapping[str, Any]]) -> list[str]:
     return sorted({finding["tool"]["name"] for finding in findings})
 
 
-def record_tool_runs(conn: sqlite3.Connection, scan_ids: Iterable[str]) -> None:
-    """Give scans inserted by hand the rows `store_scan` writes: every tool that
-    has a finding in any of them ran on one repository in each."""
+def record_tool_runs(
+    conn: sqlite3.Connection,
+    scan_ids: Iterable[str] | None = None,
+    *,
+    tools: Iterable[str] = (),
+) -> None:
+    """Give scans that a test inserted by hand, or stored from a bare
+    `findings.json`, the rows a real scan has: every tool that has a finding in
+    any of them, and each of `tools`, ran on one repository in each. Every scan
+    of the database without `scan_ids`."""
     conn.execute(CREATE_SCAN_TOOL_RUNS_TABLE)
-    tools = [row[0] for row in conn.execute("SELECT DISTINCT tool FROM findings")]
+    if scan_ids is None:
+        scan_ids = [row[0] for row in conn.execute("SELECT id FROM scans")]
+    found = {row[0] for row in conn.execute("SELECT DISTINCT tool FROM findings")}
     conn.executemany(
         "INSERT INTO scan_tool_runs (scan_id, target, target_type, tool, state) "
         "VALUES (?, 'app', 'repo', ?, 'ran')",
-        [(scan_id, tool) for scan_id in scan_ids for tool in tools],
+        [(scan_id, tool) for scan_id in scan_ids for tool in sorted({*found, *tools})],
     )
     conn.commit()
+
+
+# --- the scans of #1979 ----------------------------------------------------------
+
+# What a row says of a failure beyond its reason: it can hold a path or a tool's
+# own error text, and stays in the results directory.
+DETAIL = "/home/someone/private: hadolint said something of its own"
+
+
+def finding(fid, tool, severity="MEDIUM", target="app", **extra):
+    return {
+        "schemaVersion": "1.2.0",
+        "id": fid,
+        "ruleId": f"RULE-{fid}",
+        "severity": severity,
+        "message": f"message of {fid}",
+        "tool": {"name": tool, "version": "1.0"},
+        "location": {"path": "Dockerfile", "startLine": 1},
+        "target": {"type": "repo", "name": target},
+        "raw": {"code": fid},
+        **extra,
+    }
+
+
+HADOLINT = [
+    finding("h1", "hadolint", "HIGH"),
+    finding("h2", "hadolint"),
+    finding("h3", "hadolint", "LOW"),
+]
+SHELLCHECK = [finding("s1", "shellcheck", "LOW")]
+BOTH_RAN = [ran("hadolint"), ran("shellcheck")]
+FAILED = failed("hadolint", Reason.EXIT_CODE, detail=DETAIL)
+
+# The issue's scans 2, 3 and 4: the second scan's rows, and what the first's
+# three hadolint findings are then.
+SECOND_SCANS = {
+    "failed": (
+        [FAILED, ran("shellcheck")],
+        {"tool": "hadolint", "state": "failed", "reason": "unaccepted exit code"},
+    ),
+    "not-installed": (
+        [
+            skipped("hadolint", Reason.NOT_INSTALLED, detail=DETAIL),
+            ran("shellcheck"),
+        ],
+        {"tool": "hadolint", "state": "skipped", "reason": "not installed"},
+    ),
+    "not-requested": (
+        [ran("shellcheck")],
+        {"tool": "hadolint", "state": None, "reason": "not requested"},
+    ),
+}
+
+
+class Scans:
+    """Two scans, compared from their folders or from the history database."""
+
+    def __init__(self, tmp_path: Path, mode: str) -> None:
+        self.tmp_path = tmp_path
+        self.mode = mode
+        self.sources: list[str] = []
+
+    def add(self, findings, targets, *, stopped=None) -> None:
+        """`stopped` holds the rows of a later scan into the same directory that
+        did not finish: it wrote its timing files, and left its checkpoint
+        beside the metadata of the scan before it."""
+        folder = self.tmp_path / f"scan{len(self.sources) + 1}"
+        write_scan(folder, findings, targets)
+        if stopped is not None:
+            for name, rows in stopped.items():
+                write_target(folder, rows, name=name)
+            leave_unfinished(folder)
+        if self.mode == "folders":
+            self.sources.append(str(folder))
+            return
+        tools = sorted({row.tool for rows in targets.values() for row in rows})
+        self.sources.append(store_scan(folder, tools, db_path=self.database))
+        self._set_time(len(self.sources))
+
+    @property
+    def database(self) -> Path:
+        return self.tmp_path / "history.db"
+
+    def _set_time(self, number: int) -> None:
+        """An hour between scans. A stored time is whole seconds, and two scans
+        of one second have no order in a window."""
+        at = int(time.time()) - 86400 + number * 3600
+        iso = datetime.fromtimestamp(at, tz=UTC).isoformat()
+        with closing(sqlite3.connect(self.database)) as conn, conn:
+            conn.execute(
+                "UPDATE scans SET timestamp = ?, timestamp_iso = ? WHERE id = ?",
+                (at, iso, self.sources[-1]),
+            )
+
+    def diff(self, *flags: str) -> int:
+        if self.mode == "folders":
+            chosen = self.sources
+        else:
+            first, second = self.sources
+            chosen = ["--scan", first, "--scan", second]
+            chosen += ["--history-db", str(self.database)]
+        from scripts.cli.diff_commands import cmd_diff
+        from scripts.cli.jmo import parse_args
+
+        saved, sys.argv = sys.argv, ["jmo", "diff", *chosen, *flags]
+        try:
+            args = parse_args()
+        finally:
+            sys.argv = saved
+        return cmd_diff(args)
+
+    @staticmethod
+    def jmo(*argv: str) -> int:
+        """A command as a user types it."""
+        from scripts.cli.jmo import main
+
+        saved, sys.argv = sys.argv, ["jmo", *argv]
+        try:
+            return main()
+        finally:
+            sys.argv = saved
+
+    def json(self, capsys, *flags: str) -> dict:
+        capsys.readouterr()
+        assert self.diff("--format", "json", *flags) == 0
+        return json.loads(capsys.readouterr().out)
+
+
+def the_issues_scans(scans: Scans, second="failed") -> Scans:
+    scans.add(HADOLINT + SHELLCHECK, {"app": BOTH_RAN})
+    scans.add(SHELLCHECK, {"app": SECOND_SCANS[second][0]})
+    return scans
+
+
+def forget_tool_runs(scans: Scans, which: int) -> None:
+    """A scan stored before the database had the rows."""
+    conn = sqlite3.connect(scans.database)
+    with conn:
+        conn.execute(
+            "DELETE FROM scan_tool_runs WHERE scan_id = ?", (scans.sources[which],)
+        )
+    conn.close()

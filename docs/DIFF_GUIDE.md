@@ -235,7 +235,7 @@ Schema with metadata wrapper:
 }
 ```
 
-Each entry of `unchecked_findings` is the finding as the first scan reported it, plus `not_checked`: every scanner that did not check, the state of its row (`ran`, `skipped`, `failed`, or `null` when it has none) and the reason.
+Each entry of `unchecked_findings` is the finding as the first scan reported it, plus `not_checked`: every scanner that did not check, the state of its row (`ran`, `skipped`, `failed`, or `null` when it has none) and the reason. With `--scan` it is the finding as the history database stores it. JMo's own `target`, `schemaVersion` and `raw` are not stored. The keys of the scanner's own output for the finding stand beside the stored ones, so a key of one of these names, if there is one, is the scanner's.
 
 **Use Case:** CI/CD automation, programmatic analysis
 
@@ -557,7 +557,7 @@ COUNT=$(jq '[.new_findings[] | select(.compliance.owaspTop10_2021 != null)] | le
 ### "Findings are listed as not checked"
 
 - The reason beside them says what the second scan recorded. `jmo tools check` names a scanner that is `not installed`; `jmo history show <scan-id> --json` prints every row.
-- `the second scan has no record of which scanners ran`: compare full results directories, not `summaries/` alone, and scans made by v2.0.0 or later. A scan stored from a directory whose scan [did not finish](#when-a-scan-did-not-finish) has no record either.
+- `the second scan has no record of which scanners ran`: compare full results directories, not `summaries/` alone, and scans made by v2.0.0 or later. A scan stored from a directory whose scan [did not finish](#when-a-scan-did-not-finish) has no record either, nor has one whose record could not be read in full when it was stored.
 - `the second scan did not finish` or `the first scan did not finish`: finish it with `jmo scan --resume`, or scan again. If the scan itself logged `Wrote reports to`, it did finish. Then look whether `.scan_session.json` is in its results directory. If it is, the scan could not remove it: remove it yourself. If it is not, `jmo diff` could not ask for it: check that you may read the directory and, on a network drive, that it can be reached.
 - `not requested`, though the scanner ran: the results directory was used before. Scan into an empty one.
 

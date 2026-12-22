@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -41,6 +43,7 @@ from scripts.cli.wizard_flows.trend_flow import (
     offer_trend_analysis_after_scan,
 )
 from scripts.core.history_db import store_scan
+from tests.scan_records import record_tool_runs
 
 SAMPLE_FINDINGS = (
     Path(__file__).resolve().parents[1]
@@ -85,6 +88,8 @@ def history(tmp_path, monkeypatch):
     db = work / ".jmo" / "history.db"
     no_branch = _store(tmp_path / "scan1", findings, db, branch=None)
     on_main = _store(tmp_path / "scan2", findings[1:4], db, branch="main")
+    with closing(sqlite3.connect(db)) as conn:
+        record_tool_runs(conn)
     return SimpleNamespace(db=db, work=work, no_branch=no_branch, on_main=on_main)
 
 

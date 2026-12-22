@@ -118,6 +118,15 @@ def analyze_trends(
         "total": [...],                       # per-scan totals
         "timestamps": [...]                   # ISO timestamps, same order
     },
+    "improvement_metrics": {                  # the first scan against the last
+        "trend": "insufficient_data",         # or "improving" | "degrading" | "stable"
+        "resolved": 0,
+        "introduced": 0,
+        "counted": False,                     # only when the two above were not
+                                              # counted; both are then 0
+        "message": "...",                     # only with "insufficient_data": why
+        ...                                   # the changes, and what was not checked
+    },
     "top_rules": [
         {
             "rule_id": "CVE-2024-1234",
@@ -359,15 +368,19 @@ jmo_security_findings{severity="high"} 28
 # TYPE jmo_security_score gauge
 jmo_security_score 0
 
-# HELP jmo_remediation_rate Findings remediated per day
+# HELP jmo_remediation_rate Findings resolved per step from one scan to the next, from the first scan to the last
 # TYPE jmo_remediation_rate gauge
 jmo_remediation_rate 4.95
 ```
 
-Seven metrics are emitted: `jmo_security_findings` (labelled by `severity`),
+Nine metrics are emitted: `jmo_security_findings` (labelled by `severity`),
 `jmo_security_score`, `jmo_remediation_rate`, `jmo_introduction_rate`,
-`jmo_net_remediation`, `jmo_scan_count`, and `jmo_rule_findings` (labelled by
-`rule_id` and `severity`). There are no `branch` or `profile` labels.
+`jmo_net_remediation`, `jmo_findings_unchecked` (the findings of the first scan
+that the last did not check), `jmo_trend_comparable` (1 when the first and the last
+scan were compared, otherwise 0), `jmo_scan_count`, and `jmo_rule_findings` (labelled by
+`rule_id` and `severity`). There are no `branch` or `profile` labels. The rates, the net
+remediation and the not-checked count mean nothing while `jmo_trend_comparable` is 0.
+Both rates are 0 when `improvement_metrics["counted"]` is false.
 
 **Example:**
 

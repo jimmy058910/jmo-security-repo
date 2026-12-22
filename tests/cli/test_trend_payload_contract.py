@@ -56,6 +56,7 @@ from typing import Any
 import pytest
 
 from scripts.core.trend_analyzer import TrendAnalyzer
+from tests.scan_records import record_tool_runs
 
 CONSUMERS = {
     "trend_exporters": Path("scripts/core/trend_exporters.py"),
@@ -171,7 +172,7 @@ def _make_db(path: Path, count: int = 6) -> None:
             " start_line, end_line, message, raw_finding) VALUES (?,?,?,?,?,?,?,?,?,?)",
             rows,
         )
-    conn.commit()
+    record_tool_runs(conn)
     conn.close()
 
 

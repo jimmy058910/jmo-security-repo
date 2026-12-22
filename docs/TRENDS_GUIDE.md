@@ -149,7 +149,43 @@ jmo trends analyze --export-grafana dashboard.json
 
 #### Terminal Output
 
-The terminal report shows the number of scans and the period analyzed, the security score with its grade and trend, each severity's latest count, change and trend, the findings resolved and introduced, the number of regressions found, if any, and the severity of up to 10 of them, and the insights; the Mann-Kendall test is printed only with `--validate-statistics`.
+The terminal report shows the number of scans and the period analyzed, the security score with its grade and trend, each severity's latest count, change and trend, the findings resolved, introduced and not checked, the number of regressions found, if any, and the severity of up to 10 of them, and the insights; the Mann-Kendall test is printed only with `--validate-statistics`.
+
+#### Findings that were not checked
+
+The improvement metrics compare the first scan of the window with the last. A finding that is gone from the last scan counts as resolved only when its scanner checked again there. When the scanner failed, was not installed or was not asked for, the finding is **not checked**, and it **counts as still open**: the net change, the change of each severity, the percentage and the trend are computed as if it were still there. The report says how many there are and why, and names their scanners in an insight. The rule and the reasons are in the [Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked).
+
+In the JSON report, `improvement_metrics` has these keys for them:
+
+| Key | Holds |
+|-----|-------|
+| `unchecked` | How many findings of the first scan the last did not check |
+| `unchecked_by_severity` | The same for each of the five severities |
+| `unchecked_reasons` | A list of `tool`, `reason` and `findings`, most findings first |
+
+A finding that two scanners did not check is in two entries of `unchecked_reasons`, so the entries can add up to more than `unchecked`.
+
+**When the two scans cannot be compared**, `trend` is `insufficient_data`, every change is 0, and `message` says why. That is so in these cases:
+
+- The window has one scan. (A window without any scan has no `improvement_metrics` at all: `metadata.status` is `no_data`.)
+- The first or the last scan has no record of which scanners ran, because JMo v1.x stored it, because it was stored from a scan that did not finish, or because a part of that record could not be read, or a finding of the scan could not be stored, when it was stored. After an upgrade from v1.x, choose a window that begins with the first scan of the new version, for example with `--last N`.
+- The comparison could not account for each finding of the two scans. A finding whose id is only the prefix `cluster-` cannot be compared, and one whose own scanner output names other findings under `context.duplicates` is taken for all of them. `message` says how many findings of which scan it was.
+- A finding of the first or the last scan has a severity that JMo does not know, which only a change to the database can give it. `message` says how many findings of which scan have one.
+- The two scans cannot be read from the database, or what it holds of one of them is damaged: for example two rows for one scanner and target, two findings with one id, or a finding whose stored scanner output is not text.
+
+**`counted` is `false` when `resolved` and `introduced` were not counted.** Both are then 0, the terminal report prints "not counted" for them, and `improvement_metrics` has the key only then. That is so when nothing was compared (the first and the last case above), and whenever the comparison could not account for a finding: the same finding in the other scan would count as resolved or as introduced. When a scan has no record of its scanners, or a severity is one that JMo does not know, and every finding has its place, the two counts are what the comparison found. `unchecked` is told whenever the two scans were compared.
+
+`jmo history diff`, `jmo trends compare` and `jmo diff --scan` compare two scans that you name. When a finding of either has no usable id in the database, or what it holds of one of them is damaged, they print one line that says so and exit with 1. For a row on a finding that SQLite cannot decode it is SQLite's own message, which can have more than one line.
+
+A record of the scanners that someone changed, and that still reads as one, is believed. What makes JMo decline is listed there too ([Known limitations](KNOWN_LIMITATIONS.md#a-record-of-the-scanners-that-was-changed-is-believed-when-it-still-reads-as-one)).
+
+**The trend and the total can go opposite ways.** The trend gives CRITICAL and HIGH findings more weight than the others (`jmo trends explain trend` shows the formula). One CRITICAL fixed and two LOW new is `improving` with a net change of +1, and the first insight then says "IMPROVING by severity" with the change of the total beside it. When the first scan has no findings, the percentage is 0.0 whatever was added, so the insight can read "3 more findings (0.0% increase)".
+
+**Choose a window whose first scan is complete as well as its last.** When a scanner failed in the first scan and ran in the last, the findings that the first scan missed appear as new: they count as introduced, and the trend can read `degrading` although nothing changed. Nothing in the metrics tells such findings from new ones. `jmo history show SCAN_ID` lists what a scan ran.
+
+**Keep the environment variable `JMO_DEDUP_THRESHOLD` the same, or unset, across the scans of a window.** It sets how alike two findings must be to be merged. Two scans made with different values store the same findings under different ids, so the comparison shows resolved and new findings although every scanner ran both times.
+
+**Everything else in the report is a count of what each scan found:** the security score, the severity trends, the regressions and the Mann-Kendall test, and so are `jmo trends show`, `score` and `regressions`. A scan in which a scanner did not run has fewer findings there, and can read as an improvement ([Known limitations](KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found)).
 
 ---
 
@@ -312,6 +348,8 @@ jmo trends compare abc123 def456
 jmo trends compare latest previous
 ```
 
+The change summary counts the findings that are new, resolved, not checked and unchanged. A finding is **not checked** when its scanner did not check again in the second scan, and it is not counted as resolved ([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)). The severity table above it shows each scan's own counts, so its Change column counts such a finding as gone; a line under the table says how many there are. With `--verbose`, the command also lists up to 10 each of the new, the resolved and the not-checked findings, the last with their reasons.
+
 ---
 
 ### jmo trends insights
@@ -395,6 +433,8 @@ jmo trends analyze --export-csv trends.csv
 Timestamp,Scan ID,CRITICAL,HIGH,MEDIUM,LOW,INFO,Total,Security Score,Score Trend,Remediation Rate
 ```
 
+`Remediation Rate`, in the last row, is the number of resolved findings divided by the number of scans after the first, as `jmo_remediation_rate` is in the Prometheus file. It is empty when the first and the last scan [could not be compared](#findings-that-were-not-checked).
+
 ---
 
 ### Prometheus Export
@@ -405,7 +445,11 @@ Timestamp,Scan ID,CRITICAL,HIGH,MEDIUM,LOW,INFO,Total,Security Score,Score Trend
 jmo trends analyze --export-prometheus metrics.prom
 ```
 
-**Metrics the file holds:** `jmo_security_findings` (label `severity`), `jmo_security_score`, `jmo_remediation_rate`, `jmo_introduction_rate`, `jmo_net_remediation`, `jmo_scan_count`, and `jmo_rule_findings` (label `rule`) when the analyzed scans have findings.
+**Metrics the file holds:** `jmo_security_findings` (label `severity`), `jmo_security_score`, `jmo_remediation_rate`, `jmo_introduction_rate`, `jmo_net_remediation`, `jmo_findings_unchecked`, `jmo_trend_comparable`, `jmo_scan_count`, and `jmo_rule_findings` (label `rule`) when the analyzed scans have findings. `jmo_net_remediation` is the change in the number of findings from the first scan to the last, with those not checked counted as still open: it is below 0 when findings fell. The Grafana panel "Net Remediation" shows it with the opposite sign, so a fall is above 0 there.
+
+`jmo_trend_comparable` is 1 when the first and the last scan were compared, and 0 when they [could not be](#findings-that-were-not-checked). While it is 0, `jmo_remediation_rate`, `jmo_introduction_rate`, `jmo_net_remediation` and `jmo_findings_unchecked` mean nothing: a 0 there does not say that nothing changed or that everything was checked. Alert on them only together with it, for example `jmo_findings_unchecked > 0 and jmo_trend_comparable == 1`, and alert on `jmo_trend_comparable == 0` by itself.
+
+A selection that matches no scan writes no file, and the command exits 0. A file from an earlier run then stays as it was, `jmo_trend_comparable` included. Remove the file before each run, or alert on its age.
 
 ---
 
@@ -417,7 +461,7 @@ jmo trends analyze --export-prometheus metrics.prom
 jmo trends analyze --export-grafana dashboard.json
 ```
 
-**What the file holds:** a JSON object with the keys `dashboard` and `overwrite`. The dashboard has five panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation" and "Tool Effectiveness".
+**What the file holds:** a JSON object with the keys `dashboard` and `overwrite`. The dashboard has six panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation", "Not Checked" and "Tool Effectiveness". "Remediation Rate", "Net Remediation" and "Not Checked" show a number only while `jmo_trend_comparable` is 1, and "cannot compare" otherwise.
 
 ---
 
@@ -427,7 +471,7 @@ jmo trends analyze --export-grafana dashboard.json
 jmo trends analyze --export-dashboard dashboard.json
 ```
 
-**Top-level keys of the file:** `version`, `generated_at`, `security_score`, `score_trend`, `score_grade`, `metadata`, `severity_trends`, `insights`, `regressions`, `improvement_metrics`, `top_rules`.
+**Top-level keys of the file:** `version`, `generated_at`, `security_score`, `score_trend`, `score_grade`, `metadata`, `severity_trends`, `insights`, `regressions`, `improvement_metrics`, `top_rules`. `improvement_metrics` has the `trend`, a `message` when that is `insufficient_data`, and `counted`, which is `false`, when `resolved` and `introduced` [were not counted](#findings-that-were-not-checked).
 
 ---
 
