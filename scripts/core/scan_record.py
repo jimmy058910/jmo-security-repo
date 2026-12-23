@@ -76,9 +76,13 @@ SKIP_MEANS_CHECKED: dict[Reason, bool] = {
     Reason.NO_LOCKFILE: True,
     # jmo-native's skip is decided by the functions its own walk reads with.
     Reason.NO_WEB_APP_FILES: True,
-    # checkov is handed the directory, and reads more than the skip looks for:
-    # `.hcl` files, and a CloudFormation template whose first `AWS::` comes
-    # after 8 KB. Such a file can still be there, unread.
+    # checkov is handed the directory, and the skip can apply while a file it
+    # reported on is still there, unread. A `--framework` of the user's own is
+    # added to JMo's, and can make it read files the skip never looks for. A
+    # YAML, JSON or `.template` file that JMo could not open or read does not
+    # count as CloudFormation, and checkov may read it under other rights. And
+    # a row that a development build stored before #2002 has this text from a
+    # narrower test.
     Reason.NO_IAC: False,
     # opengrep's bundle has rules that read any file, and this skip means they
     # did not run either.

@@ -202,6 +202,18 @@ def test_deleting_the_only_dockerfile_does_resolve_its_findings(scans, capsys):
     assert document["statistics"]["trend"] == "improving"
 
 
+def test_no_iac_files_does_not_resolve_what_checkov_found(scans, capsys):
+    """Unlike `no Dockerfiles`: the file can still be there, unread (#2002)."""
+    scans.add([finding("c1", "checkov")], {"app": [ran("checkov"), ran("trivy")]})
+    scans.add([], {"app": [skipped("checkov", Reason.NO_IAC), ran("trivy")]})
+    document = scans.json(capsys)
+    assert counts(document) == (0, 0, 1, 0)
+    (listed,) = document["unchecked_findings"]
+    assert listed["not_checked"] == [
+        {"tool": "checkov", "state": "skipped", "reason": "no IaC files"}
+    ]
+
+
 def test_two_scanners_that_both_ran_do_resolve(scans, capsys):
     scans.add(HADOLINT + SHELLCHECK, {"app": BOTH_RAN})
     scans.add(SHELLCHECK, {"app": BOTH_RAN})

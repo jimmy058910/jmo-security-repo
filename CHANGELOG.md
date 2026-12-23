@@ -632,7 +632,14 @@ All notable changes to JMo Security will be documented in this file.
   found nothing. zizmor now covers GitHub Actions (above); Gitleaks and TruffleHog
   already cover secrets, and Trivy and Hadolint cover Dockerfiles. An IaC file target
   (`--terraform-state`, `--cloudformation`, `--k8s-manifest`) still keeps every
-  framework. The skip reason changed from `no IaC or workflow files` to `no IaC files`.
+  framework. The trigger looks for a name that ends in `.tf`, `.tf.json` or `.hcl`, or a
+  YAML, JSON or `.template` file that holds the text `AWSTemplateFormatVersion` or `AWS::`
+  anywhere in it, however long the file, and in UTF-16 and UTF-32 as in UTF-8 (#2002).
+  The skip reason changed from `no IaC or workflow files` to `no IaC files`. After such a
+  skip `jmo diff` still lists earlier checkov findings that the new scan does not report
+  as not checked, because a `--framework` of your own can make checkov read files the skip
+  does not look for, and a YAML, JSON or `.template` file that JMo could not open or read
+  is not counted as CloudFormation.
   Measured: an 805-file repository whose only checkov trigger was five workflows went
   from checkov's 293 s to a 4.25 s skip.
 - `scan-timings.json` records the `root` a repository target's tools scanned.
