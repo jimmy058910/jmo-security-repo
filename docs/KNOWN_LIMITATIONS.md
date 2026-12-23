@@ -763,13 +763,14 @@ finding of its own. A tool that names an advisory only by an id the other
 tools' reports do not carry (a GHSA with no CVE beside one that has only the
 CVE) stays a finding of its own.
 
-**What to do:** set the environment variable `JMO_DEDUP_THRESHOLD` below the
+**What to do:** set `deduplication.similarity_threshold` in `jmo.yml`, or the
+environment variable `JMO_DEDUP_THRESHOLD`, which overrides it. Set it below the
 default of `0.65`, toward `0.5`, if you would rather over-cluster than
-under-cluster, or above it, toward `1.0`, for the opposite. A value outside
-`0.5`–`1.0` is ignored, and the default is used. How much
-clustering you see depends heavily on how much the tools that ran overlap: a
-scan whose tools examine different things (SBOM, secrets, SAST) will cluster
-very little, because there is nothing for them to agree on.
+under-cluster, or above it, toward `1.0`, for the opposite. A threshold set to
+anything but a number from `0.5` to `1.0` is ignored with a warning and counts
+as not set. How much clustering you see depends heavily on how much the tools
+that ran overlap: a scan whose tools examine different things (SBOM, secrets,
+SAST) will cluster very little, because there is nothing for them to agree on.
 
 > This section previously said clustering was "conservative", that similarity
 > was "weighted toward message text", and that the Trivy/Hadolint pair scored
@@ -935,11 +936,24 @@ last scan, the findings that the first scan missed appear as new: for a scanner 
 returned nothing, three findings beside one that was there before read as three
 introduced, +300%, "DEGRADED".
 
-Two scans made with different values of the environment variable `JMO_DEDUP_THRESHOLD`,
-which sets how alike two findings must be to be merged, store the same findings under
-different ids: what is one merged finding in one of them is two findings in the other. A
-comparison of the stored scans then shows resolved or new findings, although every scanner
-ran both times.
+Two scans made with different similarity thresholds can store the same findings under
+different ids. The threshold says how alike two findings of different tools must be to
+match by similarity, and it is set by `deduplication.similarity_threshold` in `jmo.yml` or
+by the environment variable `JMO_DEDUP_THRESHOLD`, which overrides the file. One merged
+finding in one of the two scans can be two findings in the other. A comparison of the stored
+scans can then show resolved or new findings, although every scanner ran both times.
+
+An upgrade can do the same once. A `jmo.yml` written for an earlier version may hold a
+threshold that did nothing then and takes effect now. With a threshold other than 0.65
+there, the first report after the upgrade can merge other findings than the last one before:
+
+- The id of a merged finding is `cluster-` and the id of the finding that leads it. When
+  another finding joins and the lead stays, the id stays. A suppression by that id then
+  covers the finding that joined too, and `--fail-on` can pass where it failed.
+- When its lead is left alone, or another finding leads it, the id changes. A suppression
+  by the old id can then stop matching, and `--fail-on` can fail where it passed.
+
+Without the setting, or with 0.65, the threshold is what it was before the upgrade.
 
 When the first and the last scan cannot be compared, there is no trend (`insufficient_data`)
 and every change is 0. That is so when one of them has no record of which scanners ran, when
@@ -953,8 +967,8 @@ says "not counted", and in the JSON both are 0 and `counted` is `false`.
 **What to do about it.** Look at "Not checked" under the improvement metrics of `jmo
 trends analyze` before you trust a score or a severity trend that improved, or compare
 the two scans with `jmo history diff`. Choose a window whose first scan is complete as well
-as its last. Scan with the same tools each time and `JMO_DEDUP_THRESHOLD` the same, or unset,
-and scan again when a scanner failed.
+as its last. Scan with the same tools and the same similarity threshold each time, in
+`jmo.yml` and in `JMO_DEDUP_THRESHOLD`, and scan again when a scanner failed.
 
 ### A record of the scanners that was changed is believed when it still reads as one
 

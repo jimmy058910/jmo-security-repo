@@ -1082,6 +1082,12 @@ jmo report results/
 
 **Precedence:** Environment variable > jmo.yml > Default (0.65)
 
+A threshold set to anything but a number from 0.5 to 1.0 is ignored with a warning and counts as not set.
+
+**Clustering cannot be turned off.** `1.0` is the strictest value: two findings of different tools then match only when the comparison rates each part it looks at (location, message and metadata) as fully alike. They can match without holding the same text, because paths and messages are normalised before they are compared. Dependency findings, those that name a package and its version, are merged by identity, whatever the threshold is ([Known limitations](KNOWN_LIMITATIONS.md#deduplication)).
+
+A `jmo.yml` written for an earlier version may hold a threshold that did nothing then and takes effect now, which can change the ids of merged findings, what a suppression covers and whether `--fail-on` passes ([Known limitations](KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found)).
+
 ### Best Practices
 
 1. **Trust HIGH confidence findings first** - Multiple tools agreeing is strong signal
@@ -1097,7 +1103,7 @@ Cross-tool deduplication uses a multi-dimensional similarity algorithm combining
 - **Message (25%):** Fuzzy + token matching (e.g., "SQL injection" vs "SQL Injection vulnerability")
 - **Metadata (25%):** CWE/CVE/Rule ID matching + rule equivalence mapping
 
-Findings with similarity above the configured threshold (default: 65%) are clustered together into one consensus finding that merges every member: their CWEs, references, tags and compliance mappings are combined, the CVSS is the best any member reports (v3.x over v4.0 over v2.0, whatever the numbers, then the higher score within a version), and a KEV listing or a higher EPSS on any member carries over. The highest-severity member leads (a tie goes to the tool name, then the finding id, never to the order the tools' outputs loaded in): the consensus takes its id (`cluster-<id>`), location and message, and the others are attached as duplicates in `context.duplicates`, each with its own `raw`.
+Findings of different tools whose similarity reaches the configured threshold (0.65 unless set) can be merged into one consensus finding, which holds at most one finding of each tool. It merges every member: their CWEs, references, tags and compliance mappings are combined, the CVSS is the best any member reports (v3.x over v4.0 over v2.0, whatever the numbers, then the higher score within a version), and a KEV listing or a higher EPSS on any member carries over. The highest-severity member leads (a tie goes to the tool name, then the finding id, never to the order the tools' outputs loaded in): the consensus takes its id (`cluster-<id>`), location and message, and the others are attached as duplicates in `context.duplicates`, each with its own `raw`.
 
 **Algorithm Selection:**
 
@@ -1131,18 +1137,6 @@ Findings with similarity above the configured threshold (default: 65%) are clust
   }
 }
 ```
-
-### Disabling Clustering
-
-If you prefer to see all findings from all tools separately:
-
-```yaml
-# jmo.yml
-deduplication:
-  cross_tool_clustering: false
-```
-
-This reverts to Phase 1 deduplication only (same tool, same location).
 
 ### Performance Impact
 

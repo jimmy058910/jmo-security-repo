@@ -7,7 +7,7 @@ import os
 import stat
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeGuard
 from typing import Any as AnyType
 
 from scripts.core.tool_descriptors import REMOVED_TOOLS, REPLACED_BY
@@ -26,6 +26,18 @@ else:
 yaml: AnyType | None = YamlModule
 
 
+def _is_similarity_threshold(value: object) -> TypeGuard[float]:
+    """Whether ``value`` is a similarity threshold: a number from 0.5 to 1.0,
+    both ends included. A bool is an int to Python and no threshold here. The
+    one judge of it, for ``jmo.yml``, ``JMO_DEDUP_THRESHOLD`` and
+    ``DeduplicationConfig`` (#2003)."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and 0.5 <= value <= 1.0
+    )
+
+
 @dataclass
 class DeduplicationConfig:
     """Deduplication configuration for cross-tool finding clustering.
@@ -38,10 +50,12 @@ class DeduplicationConfig:
 
     def __post_init__(self) -> None:
         """Validate deduplication configuration."""
-        if not isinstance(self.similarity_threshold, (int, float)):
+        value = self.similarity_threshold
+        if _is_similarity_threshold(value):
+            return
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError("similarity_threshold must be a number")
-        if not 0.5 <= self.similarity_threshold <= 1.0:
-            raise ValueError("similarity_threshold must be between 0.5 and 1.0")
+        raise ValueError("similarity_threshold must be between 0.5 and 1.0")
 
 
 @dataclass
@@ -561,6 +575,85 @@ def _policy_from_yaml(section: object, path: Path) -> PolicyConfig:
     return policy
 
 
+def _deduplication_from_yaml(section: object, path: Path) -> DeduplicationConfig:
+    """The ``deduplication:`` section of ``path``.
+
+    What it cannot use gets a warning, never a refusal, and counts as not set.
+    ``JMO_DEDUP_THRESHOLD`` is applied after this, so no message here may say
+    which threshold the run uses.
+    """
+    config = DeduplicationConfig()
+    if section is None:  # `deduplication:` with nothing under it
+        return config
+    instead = (
+        f"{config.similarity_threshold} stands in its place unless "
+        "JMO_DEDUP_THRESHOLD sets another"
+    )
+    if not isinstance(section, dict):
+        if _first_warning("deduplication-section", path):
+            logger.warning(
+                f"deduplication in {path} is {_shown(section)}, which is not a set "
+                "of `setting: value` lines. The one setting there is "
+                "similarity_threshold, a number from 0.5 to 1.0. The section is "
+                f"ignored, and the default threshold {instead}"
+            )
+        return config
+
+    unread = sorted(set(section) - {"similarity_threshold"}, key=str)
+    if unread and _first_warning("deduplication-keys", path):
+        # Two guides offered this switch until #2003, and no version had it.
+        no_switch = (
+            ". Clustering cannot be turned off"
+            if "cross_tool_clustering" in unread
+            else ""
+        )
+        logger.warning(
+            f"{path} has unrecognised key(s) {', '.join(repr(k) for k in unread)} "
+            "under deduplication; they are no settings and are ignored. The one "
+            f"setting there is similarity_threshold{no_switch}"
+        )
+
+    threshold = section.get("similarity_threshold")
+    if _is_similarity_threshold(threshold):
+        config.similarity_threshold = float(threshold)
+    elif threshold is not None and _first_warning("deduplication-threshold", path):
+        logger.warning(
+            f"deduplication.similarity_threshold in {path} is {_shown(threshold)}, "
+            "but a threshold is a number from 0.5 to 1.0. The value is ignored, and "
+            f"the default {instead}"
+        )
+    return config
+
+
+def dedup_threshold_from_env(
+    otherwise: float = DeduplicationConfig.similarity_threshold,
+) -> float:
+    """``JMO_DEDUP_THRESHOLD``, or ``otherwise`` when it is blank or no threshold.
+
+    The configuration and ``gather_results`` both read it here. `jmo scan` does
+    twice, and a bad value is named once in a process: ``_first_warning`` is
+    given the variable's name for a path. The line names no threshold in its
+    place, since a caller may load the configuration for something else: the
+    wizard does for its policy menu, also when a container made the report.
+    """
+    name = "JMO_DEDUP_THRESHOLD"
+    text = os.getenv(name, "")
+    if not text.strip():
+        return otherwise
+    try:
+        threshold: object = float(text)
+    except ValueError:
+        threshold = text
+    if _is_similarity_threshold(threshold):
+        return threshold
+    if _first_warning("deduplication-threshold", Path(name)):
+        logger.warning(
+            f"{name} is {_shown(text)}, but a threshold is a number from 0.5 to 1.0. "
+            "The value is ignored"
+        )
+    return otherwise
+
+
 #: The most repeated keys that get a message each. The rest are counted: a
 #: command loads this file again for every message it logs.
 _NAMED_REPEATS = 10
@@ -949,17 +1042,7 @@ def load_config(path: str | None) -> Config:
             cfg.profiling_default_threads = prof["default_threads"]
 
     # Deduplication configuration
-    dedup_section = data.get("deduplication", {})
-    if isinstance(dedup_section, dict):
-        try:
-            threshold = dedup_section.get("similarity_threshold", 0.65)
-            if isinstance(threshold, (int, float)) and 0.5 <= threshold <= 1.0:
-                cfg.deduplication = DeduplicationConfig(
-                    similarity_threshold=float(threshold)
-                )
-        except (ValueError, TypeError):
-            # If dedup config is invalid, use defaults
-            cfg.deduplication = DeduplicationConfig()
+    cfg.deduplication = _deduplication_from_yaml(data.get("deduplication"), p)
 
     # Policy configuration (Feature #5, v1.0.0)
     cfg.policy = _policy_from_yaml(data.get("policy"), p)
@@ -1060,12 +1143,7 @@ def load_config_with_env_overrides(path: str | None) -> Config:
             pass  # Keep existing timeout if invalid
 
     # Override deduplication settings from environment
-    if os.getenv("JMO_DEDUP_THRESHOLD"):
-        try:
-            threshold = float(os.getenv("JMO_DEDUP_THRESHOLD", "0.65"))
-            if 0.5 <= threshold <= 1.0:
-                config.deduplication.similarity_threshold = threshold
-        except ValueError:
-            pass  # Keep existing threshold if invalid
+    dedup = config.deduplication
+    dedup.similarity_threshold = dedup_threshold_from_env(dedup.similarity_threshold)
 
     return config
