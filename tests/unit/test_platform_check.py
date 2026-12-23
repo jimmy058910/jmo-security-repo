@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import types
 from pathlib import Path
 
@@ -142,6 +143,49 @@ def test_no_changed_test_file_is_a_pass(
 
     assert pc.main(["--base", base]) == 0
     assert "no changed test files" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("options", [[], ["--workdir", "checks"]])
+def test_a_refused_home_folder_is_said_before_a_temp_directory_is_looked_for(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    options: list[str],
+) -> None:
+    def gettempdir() -> str:
+        raise FileNotFoundError("No usable temporary directory found")
+
+    monkeypatch.setattr(pc, "tempfile", types.SimpleNamespace(gettempdir=gettempdir))
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: Path("rel")))
+
+    assert pc.main(["tests/test_x.py", *options]) == 2
+    out, err = capsys.readouterr()
+    assert err.startswith("jmo: the home folder is not an absolute path: ")
+    assert out == ""
+
+
+@pytest.mark.parametrize("given", [None, "checks"])
+def test_the_temp_directory_is_asked_for_only_without_a_workdir(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: str | None
+) -> None:
+    asked, used = [], []
+
+    def gettempdir() -> str:
+        asked.append(1)
+        return str(tmp_path / "temp")
+
+    def check(repo: Path, rev: str, targets: list[str], workdir: Path) -> None:
+        used.append(workdir.parent)
+        raise pc.CheckError("not run here")
+
+    fake = types.SimpleNamespace(gettempdir=gettempdir, mkdtemp=tempfile.mkdtemp)
+    monkeypatch.setattr(pc, "tempfile", fake)
+    monkeypatch.setattr(pc, "check", check)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    options = ["--workdir", str(tmp_path / given)] if given else []
+
+    assert pc.main(["tests/test_x.py", *options]) == 2
+    assert used == [tmp_path / (given or "temp/jmo-platform-check")]
+    assert asked == ([] if given else [1])
 
 
 def test_the_selection_is_the_test_files_the_branch_adds_changes_or_renames(

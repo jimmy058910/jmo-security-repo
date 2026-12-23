@@ -19,7 +19,8 @@ missing tools are skipped):
 
 Every process under jmo is recorded while the scan runs, from
 Win32_Process's ParentProcessId, so a scanner's own children count too.
-Prints one line per check and exits 0 when both pass.
+Prints one line per check and exits 0 when both pass, 2 when the home folder is
+refused.
 """
 
 from __future__ import annotations
@@ -35,6 +36,11 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
+
+if __package__ in (None, ""):  # pragma: no cover - only on direct execution
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.core.home_folder import home_folder_refusal
 
 STILL_ACTIVE = 259
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -176,6 +182,11 @@ def kill_outright(proc: subprocess.Popen) -> None:
 
 
 def main() -> int:
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+
     if sys.platform != "win32":
         print("windows_stop_check.py checks Windows behaviour; run it there")
         return 2

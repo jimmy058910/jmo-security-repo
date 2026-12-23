@@ -388,6 +388,36 @@ def test_a_refused_target_leaves_the_acknowledgement_and_the_end(
     assert record == {"started": True, "ended": True}
 
 
+@pytest.mark.parametrize("earlier", [False, True], ids=["named", "kept from before"])
+@pytest.mark.parametrize("command", ["scan", "ci"])
+def test_a_run_whose_home_folder_is_refused_writes_nothing(
+    handle, monkeypatch, capsys, command, earlier
+):
+    """The refusal comes before the record, and `ended` is not noted after it. The
+    variable still leaves the environment and an earlier call's handle is forgotten."""
+    fd = handle.fileno()
+    monkeypatch.setenv(VARIABLE, str(fd))
+    if earlier:
+        wizard_outcome.begin()
+        os.ftruncate(fd, 0)
+    written = []
+
+    def write(*args: object) -> int:
+        written.append(args)
+        return 0
+
+    monkeypatch.setattr(wizard_outcome, "os", _os_with(pwrite=write, ftruncate=write))
+    monkeypatch.setattr(jmo, f"cmd_{command}", lambda args: 0)  # never a real scan
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: Path("rel")))
+    with patch.object(sys, "argv", ["jmo", command, "--repo", "."]):
+        assert jmo.main() == 2
+    err = capsys.readouterr().err
+    assert err.startswith("jmo: the home folder is not an absolute path: ")
+    assert written == []
+    assert _content(fd) == b""
+    assert VARIABLE not in os.environ
+
+
 def _exits(args) -> int:
     sys.exit(3)
 

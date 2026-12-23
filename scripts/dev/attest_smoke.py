@@ -28,7 +28,7 @@ Run it locally exactly as CI does:
 
     python scripts/dev/attest_smoke.py
 
-Exit codes: 0 every step behaved, 1 a step did not.
+Exit codes: 0 every step behaved, 1 a step did not, 2 the home folder is refused.
 """
 
 from __future__ import annotations
@@ -39,6 +39,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+if __package__ in (None, ""):  # pragma: no cover - only on direct execution
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.core.home_folder import home_folder_refusal
 
 # `python -m scripts.cli.jmo` rather than the `jmo` console script, matching
 # release.yml's `jmo validate` invocation: it does not depend on the venv's
@@ -81,6 +86,11 @@ def _run(args: list[str], cwd: Path) -> tuple[int, str]:
 
 
 def main() -> int:
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+
     tmp = Path(tempfile.mkdtemp(prefix="jmo-attest-smoke-"))
     failures: list[str] = []
     try:

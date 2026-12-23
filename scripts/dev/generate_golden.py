@@ -67,6 +67,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ""):  # pragma: no cover - only on direct execution
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from scripts.core.home_folder import home_folder_refusal  # noqa: E402
 from scripts.core.plugin_loader import get_plugin_loader, get_plugin_registry  # noqa: E402
 from scripts.core.tool_registry import TOOL_MATRIX  # noqa: E402
 
@@ -659,15 +660,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = ap.parse_args(argv)
 
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+
     tools = (
         list(TOOL_MATRIX) if args.all or (args.check and not args.tool) else args.tool
     )
     if not tools:
         ap.error("name --tool, --all or --check")
 
-    work = args.work or Path(tempfile.mkdtemp(prefix="jmo-golden-"))
+    # Absolute: `home` becomes the HOME of the `jmo` that a capture starts in `work`.
+    work = (args.work or Path(tempfile.mkdtemp(prefix="jmo-golden-"))).absolute()
     try:
-        home = args.home or isolated_home(work / "home")
+        home = (args.home or isolated_home(work / "home")).absolute()
         if args.check:
             return check(tools, home=home, scratch=work / "check")
         failed = 0

@@ -48,6 +48,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ""):  # pragma: no cover - only on direct execution
     sys.path.insert(0, str(ROOT))
 
+from scripts.core.home_folder import home_folder_refusal  # noqa: E402
 from scripts.dev.fetch_rule_fixture import fetch_bytes  # noqa: E402
 
 ENV_VAR = "JMO_ANSWER_KEYS_DIR"
@@ -1325,6 +1326,11 @@ def main(argv: list[str] | None = None) -> int:
         help=f"which keys (default all): {', '.join(KEYS)}",
     )
     args = parser.parse_args(argv)
+
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
 
     names = args.keys or list(KEYS)
     unknown = [name for name in names if name not in KEYS]

@@ -13,6 +13,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from scripts.core.home_folder import home_folder_refusal
 from scripts.core.install_config import ISOLATED_TOOLS
 
 logger = logging.getLogger(__name__)
@@ -212,4 +213,5 @@ __all__ = [
     "get_isolated_tool_path",
     "get_isolated_venv_bin",
     "get_isolated_venv_path",
+    "home_folder_refusal",
 ]

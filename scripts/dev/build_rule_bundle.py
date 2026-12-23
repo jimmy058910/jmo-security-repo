@@ -98,13 +98,19 @@ from typing import Any
 
 import yaml
 
+# Run directly, sys.path[0] is scripts/dev: the project root makes `scripts`
+# importable, as in scripts/dev/fetch_answer_keys.py.
+if __package__ in (None, ""):  # pragma: no cover - only on direct execution
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.core.home_folder import home_folder_refusal
+
 MANIFEST = "SOURCES.json"
 MANIFEST_VERSION = 1
 # The date the bundle's rules were last changed from the sources, written into
 # every file's header (LGPL-2.1 section 2(b)). Bump it with the pins.
 BUNDLE_DATE = "2026-10-29"
 FETCH_TIMEOUT_S = 120
-DEFAULT_CACHE = Path.home() / ".cache" / "jmo-rule-sources"
 
 _JOIN_REASON = (
     'opengrep scan --validate rejects mode: join rules ("Rule parse error ... missing '
@@ -709,8 +715,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--cache",
         type=Path,
-        default=DEFAULT_CACHE,
-        help="where the source tarballs are kept (default %(default)s)",
+        help="where the source tarballs are kept (default ~/.cache/jmo-rule-sources)",
     )
     parser.add_argument(
         "--check",
@@ -719,10 +724,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+
+    # Not a constant: the home folder is read only once it has been checked.
+    cache = args.cache or Path.home() / ".cache" / "jmo-rule-sources"
+
     try:
-        args.cache.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=args.cache, prefix="work-") as work:
-            trees = fetch_trees(args.cache, Path(work) / "trees")
+        cache.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cache, prefix="work-") as work:
+            trees = fetch_trees(cache, Path(work) / "trees")
             if args.check:
                 manifest = build(trees, Path(work) / "built")
                 problems = diff_bundle(Path(work) / "built", args.out)

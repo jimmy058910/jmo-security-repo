@@ -21,7 +21,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
-from croniter import croniter
 
 from scripts.cli.terminal import ask
 from scripts.core.cron_installer import (
@@ -42,6 +41,7 @@ from scripts.core.schedule_manager import (
     ScheduleSpec,
     ScheduleStatus,
     WorkflowExpressionError,
+    read_cron,
     reject_unusable_gitlab_target,
     reject_workflow_expressions,
 )
@@ -152,7 +152,7 @@ def _cmd_schedule_create(args, manager: ScheduleManager) -> int:
 
     # Validate cron expression
     try:
-        croniter(args.cron)
+        read_cron(args.cron)
     except Exception as e:
         _error(f"Invalid cron expression '{args.cron}': {e}")
         return 1
@@ -343,7 +343,7 @@ def _cmd_schedule_update(args, manager: ScheduleManager) -> int:
     if args.cron:
         # Validate new cron expression
         try:
-            croniter(args.cron)
+            read_cron(args.cron)
         except Exception as e:
             _error(f"Invalid cron expression '{args.cron}': {e}")
             return 1
@@ -526,7 +526,7 @@ def _cmd_schedule_validate(args, manager: ScheduleManager) -> int:
 
     # Validate cron expression
     try:
-        croniter(schedule.spec.schedule)
+        read_cron(schedule.spec.schedule)
         _success("Cron expression valid")
     except Exception as e:
         _error(f"Invalid cron expression: {e}")

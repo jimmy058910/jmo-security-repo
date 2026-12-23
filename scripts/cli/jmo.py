@@ -42,6 +42,7 @@ from scripts.core.exceptions import (
     ConfigurationException,
 )
 from scripts.core.history_db import CRYPTOGRAPHY_INSTALL_HINT
+from scripts.core.home_folder import home_folder_refusal
 from scripts.core.scan_timings import OFF_TARGET_REASONS, Reason, State, ToolRun
 from scripts.core.unicode_utils import (
     harden_console_streams,
@@ -4544,15 +4545,23 @@ def main():
     harden_console_streams()
 
     args = parse_args()
+    # Asked before anything is written, the record below included. --help and
+    # --version have already ended, in parse_args().
+    refusal = home_folder_refusal()
     # Once the arguments are parsed, before any command runs: forget an earlier
     # call's handle, so that only a scan or ci command writes to the wizard's,
     # and take its variable away, so that no tool the scan starts inherits it.
-    wizard_outcome.begin(getattr(args, "cmd", None) in ("scan", "ci"))
+    # A refused run keeps no record.
+    wizard_outcome.begin(not refusal and getattr(args, "cmd", None) in ("scan", "ci"))
 
     try:
         # Handle empty namespace (--help called during pytest)
         if not hasattr(args, "cmd"):
             return 0
+
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 2
 
         # Route the scan path's stdlib loggers through the same stream and format
         # as _log(). Until this existed they fell to logging.lastResort, which is

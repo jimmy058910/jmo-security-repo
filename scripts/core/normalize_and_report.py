@@ -21,6 +21,7 @@ import argparse
 import json
 import logging
 import os
+import sys
 import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
@@ -37,6 +38,7 @@ from scripts.core.common_finding import fingerprint, package_of, target_id
 from scripts.core.compliance_mapper import enrich_findings_with_compliance
 from scripts.core.cwe_extraction import backfill_risk_cwe
 from scripts.core.exceptions import AdapterParseException
+from scripts.core.home_folder import home_folder_refusal
 
 # Plugin system (v0.9.0)
 from scripts.core.plugin_loader import get_plugin_loader, get_plugin_registry
@@ -1232,6 +1234,11 @@ def main() -> int:
         help="Output directory (default: <results_dir>/summaries)",
     )
     args = ap.parse_args()
+
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
 
     results_dir = Path(args.results_dir).resolve()
     out_dir = Path(args.out) if args.out else results_dir / "summaries"

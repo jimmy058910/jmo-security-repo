@@ -714,6 +714,12 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo` stops with a message and exit code 2 when the home folder is not an absolute
+  path, or cannot be determined; `--help` and `--version` still work.** Importing the MCP
+  server's module (`scripts.jmo_mcp.jmo_server`) then ends the importing process the same
+  way. Before, JMo's own folders under `~/.jmo` were built from a path that is not
+  absolute as it was, and a home folder that cannot be determined ended every command in a
+  traceback.
 - **A failed version lookup no longer passes for "up to date".** `update_versions.py
   --check-latest` and `--update-all` now exit 3 and name the tools when a latest version
   could not be looked up, where they exited 0 before. The release preparation stops on it;
