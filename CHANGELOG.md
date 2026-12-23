@@ -312,9 +312,9 @@ All notable changes to JMo Security will be documented in this file.
   OSV-Scanner's offline databases (about 280 MB) and YARA-X's rules, which takes some
   minutes. Opengrep and zizmor are downloaded with no checksum, as
   `jmo tools install` downloads them, and the scan prints the installer's warning. A
-  tool whose install fails is named with its reason, and the scan goes on: a release
-  binary whose install failed is not there, but ZAP can be left unpacked by an install
-  that fails late, and the scan then runs it. Ctrl-C during the install exits 130. The new `--no-install` installs nothing and asks
+  tool whose install fails is named with its reason, and the scan goes on without it, or
+  with a copy of it that it finds all the same, and says which. Ctrl-C during the install
+  exits 130. The new `--no-install` installs nothing and asks
   nothing, and a missing tool stays `failed:not installed`; `--allow-missing-tools`
   installs nothing either. Scans inside the Docker image and scans the wizard starts
   install nothing.
@@ -916,6 +916,21 @@ All notable changes to JMo Security will be documented in this file.
   an install warns when JMo will run another copy than the new one, or could not tell. A
   program that reports no version is still installed. The wizard now prints the whole
   message of a failed install (point 1 of #1863).
+- **A ZAP install that fails leaves the ZAP that was there.** The install removed
+  `~/.jmo/bin/zap` and then unpacked the new ZAP, so an archive that did not unpack left
+  none. An error after that was reported as a failed install with the new ZAP in place, and
+  a scan then said that it went on without ZAP, and ran it. Now the new ZAP is unpacked
+  beside the old one, JMo looks for the launcher and the version in the unpacked folder,
+  and only then does that folder take the old one's place. When an install fails, the old
+  ZAP stays or is put back, and the message says which ZAP is there now; an error once the
+  new one is in place is a warning. A ZAP of another version than the pinned one is refused; it
+  was installed with a warning. A link, a file or a folder with no ZAP in it at
+  `~/.jmo/bin/zap` is refused before the download and left as it is; such a folder was
+  removed with what it held. (An install that is killed at the wrong moment, or cannot put
+  the old ZAP back, leaves it whole in `~/.jmo/bin/.jmo_earlier_zap` for the next one to
+  put back: see `docs/KNOWN_LIMITATIONS.md`.) After a failed install of any tool, the scan
+  now says whether it goes on without the tool or which copy it uses. It said "goes on
+  without it" also when it then ran a ZAP that was on `PATH` as `zap` (#2004).
 - **A ShellCheck download is checked before it is unpacked.** ShellCheck publishes no
   checksums, so whatever arrived was installed and run. JMo now carries the sha256 of
   each ShellCheck release file it can download. When a download differs, the install

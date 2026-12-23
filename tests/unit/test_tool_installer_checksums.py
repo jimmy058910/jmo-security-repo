@@ -200,19 +200,16 @@ def test_zap_installs_and_says_it_was_not_verified(
     import io
     import zipfile
 
+    zap = ToolRegistry().get_tool("zap")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("ZAP_2.17.0/zap.sh", "#!/bin/sh\n")
-        zf.writestr("ZAP_2.17.0/zap.bat", "@echo off\n")
-    asset = "ZAP_2.17.0_Crossplatform.zip"
+        zf.writestr(f"ZAP_{zap.version}/zap.sh", "#!/bin/sh\n")
+        zf.writestr(f"ZAP_{zap.version}/zap.bat", "@echo off\n")
+        zf.writestr(f"ZAP_{zap.version}/zap-{zap.version}.jar", "")
+    asset = f"ZAP_{zap.version}_Crossplatform.zip"
     fetched = _serve(installer, {asset: buf.getvalue()})
-    installer.manager.check_tool.return_value = MagicMock(
-        installed=True,
-        installed_version="2.17.0",
-        binary_path=str(tmp_path / "bin" / "zap" / "zap.sh"),
-    )
 
-    result = installer._install_extract_app("zap", ToolRegistry().get_tool("zap"), 0.0)
+    result = installer._install_extract_app("zap", zap, 0.0)
 
     assert result.success, result.message
     assert result.warning and "not verified" in result.warning

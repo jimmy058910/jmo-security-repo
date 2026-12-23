@@ -2214,9 +2214,9 @@ def _check_scan_tools(
         chose [3] Cancel scan, and None only when they pressed Ctrl-C at the
         prompt or during the install (both logged here): `cmd_scan` exits 2 and
         130. The missing names are the requested tools that are not installed,
-        after an install those whose install failed. YARA-X with its engine is
-        never one of them, even when its rules could not be fetched: it runs,
-        and fails without them.
+        after an install those whose install failed and of which the scan finds
+        no other copy. YARA-X with its engine is never one of them, even when its
+        rules could not be fetched: it runs, and fails without them.
 
         A missing tool is no longer removed from the scan (v2.0.0 Phase 3). It
         was, and on this host it then had no row anywhere: the scan jobs, which
@@ -2368,6 +2368,20 @@ def _check_scan_tools(
         return requested_tools, []
 
 
+def _copy_a_scan_runs(tool: str) -> str | None:
+    """The program that a scan runs for a tool, asked for as the scan asks for it
+    on each target, or None. An answer that cannot be had is None as well: a
+    lookup can raise, and a name can have no descriptor."""
+    try:
+        from scripts.cli.scan_jobs import tool_loop
+
+        descriptor = tool_loop._descriptor(tool)
+        return tool_loop._resolve(descriptor, tool_loop.find_tool)
+    except Exception as e:  # Acceptable: the scan goes on, and asks again
+        logger.debug(f"Could not tell which copy of {tool} the scan runs: {e}")
+        return None
+
+
 def _install_missing_tools(
     args, manager, missing: list[str], rules_only: list[str]
 ) -> list[str] | None:
@@ -2378,12 +2392,15 @@ def _install_missing_tools(
     Each tool gets a line before and after its install, with how long it took,
     the installer's message for a failure in full, and every warning the
     installer returns (a download that was not verified, OSV databases that
-    could not be fetched). A tool whose install fails stays missing, and the
-    scan goes on.
+    could not be fetched). A tool whose install fails stays missing, unless the
+    scan finds a copy of it all the same: ZAP on PATH as `zap`, which the check
+    before the install does not ask for, or one that the failed install put back.
+    The line says which of the two it is, and the scan goes on.
 
     Returns:
-        The names in `missing` whose install did not succeed, or None when
-        Ctrl-C stopped the install (logged here: `cmd_scan` exits 130).
+        The names in `missing` that were not installed and that the scan finds no
+        copy of, also when the installer did not start, or None when Ctrl-C stopped
+        the install (logged here: `cmd_scan` exits 130).
     """
     import time
 
@@ -2404,7 +2421,7 @@ def _install_missing_tools(
                 "ERROR",
                 f"The tool installer did not start, nothing was installed: {e}",
             )
-            return list(missing)
+            return [name for name in missing if _copy_a_scan_runs(name) is None]
 
         for number, name in enumerate(names, 1):
             what = f"{name}'s rules" if name in rules_only else name
@@ -2430,12 +2447,17 @@ def _install_missing_tools(
                     "is installed, so it runs, and fails without them.",
                 )
             else:
-                still_missing.append(name)
+                copy = _copy_a_scan_runs(name)
+                if copy is None:
+                    still_missing.append(name)
+                    then = "The scan goes on without it."
+                else:
+                    then = f"The scan uses the copy at {copy}."
                 _log(
                     args,
                     "ERROR",
                     f"{name} could not be installed ({took}): "
-                    f"{message.rstrip('.')}. The scan goes on without it.",
+                    f"{message.rstrip('.')}. {then}",
                 )
             if warning:
                 _log(args, "WARN", f"{name}: {warning}", always=True)

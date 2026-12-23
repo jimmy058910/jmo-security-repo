@@ -372,6 +372,7 @@ def installer(jmo_bin: Path, monkeypatch: Patch) -> ToolInstaller:
     )
     with zipfile.ZipFile(zap := io.BytesIO(), "w") as app:
         app.writestr("ZAP/zap.sh", NEW)
+        app.writestr(f"ZAP/zap-{_pin('zap')}.jar", b"")
     served = {name: archive, "opengrep_linux_x86": NEW}
     served[f"ZAP_{_pin('zap')}_Crossplatform.zip"] = zap.getvalue()
     monkeypatch.setattr("platform.machine", lambda: "x86_64")
