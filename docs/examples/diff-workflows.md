@@ -120,16 +120,7 @@ fi
 
 ### Configuration Options
 
-**Strict mode:** Block on CRITICAL only
-
-```bash
-NEW_CRITICAL=$(jq '.statistics.new_by_severity.CRITICAL // 0' diff.json)
-if [ "$NEW_CRITICAL" -gt 0 ]; then
-  exit 1
-fi
-```
-
-**Moderate mode:** Block on CRITICAL/HIGH
+**Strict mode:** Block on CRITICAL/HIGH
 
 ```bash
 NEW_COUNT=$(jq '(.statistics.new_by_severity.CRITICAL // 0) + (.statistics.new_by_severity.HIGH // 0)' diff.json)
@@ -138,11 +129,20 @@ if [ "$NEW_COUNT" -gt 0 ]; then
 fi
 ```
 
-**Relaxed mode:** Block only if net change is negative
+**Moderate mode:** Block on CRITICAL only
+
+```bash
+NEW_CRITICAL=$(jq '.statistics.new_by_severity.CRITICAL // 0' diff.json)
+if [ "$NEW_CRITICAL" -gt 0 ]; then
+  exit 1
+fi
+```
+
+**Relaxed mode:** Block only if new findings outnumber resolved ones by more than five
 
 ```bash
 NET_CHANGE=$(jq '.statistics.net_change' diff.json)
-if [ "$NET_CHANGE" -gt 5 ]; then  # More than 5 new findings overall
+if [ "$NET_CHANGE" -gt 5 ]; then  # Over 5 more new findings than resolved ones
   exit 1
 fi
 ```
@@ -198,7 +198,7 @@ TREND=$(jq -r '.statistics.trend' sprint-metrics.json)
 echo "📊 Sprint Security Metrics:"
 echo "  - Issues resolved: $RESOLVED"
 echo "  - New issues: $NEW"
-echo "  - Net improvement: $NET"
+echo "  - Net change: $NET"
 echo "  - Trend: $TREND"
 ```
 
@@ -230,6 +230,11 @@ jmo scan --repo . --results-dir v1.1.0-results/
 jmo diff v1.0.0-results/ v1.1.0-results/ \
   --format md \
   --output release-diff.md
+
+# Generate JSON for the gate
+jmo diff v1.0.0-results/ v1.1.0-results/ \
+  --format json \
+  --output release-diff.json
 
 # Gate: Ensure no new CRITICAL/HIGH
 NEW_HIGH=$(jq '(.statistics.new_by_severity.CRITICAL // 0) + (.statistics.new_by_severity.HIGH // 0)' release-diff.json)
@@ -281,15 +286,7 @@ jmo trends analyze --last 10 --export-html trends.html
 
 ```bash
 # Query historical data
-sqlite3 ~/.jmo/scans.db <<EOF
-SELECT
-  timestamp_iso,
-  total_findings,
-  severity_counts
-FROM scans
-ORDER BY timestamp DESC
-LIMIT 10;
-EOF
+jmo history query "SELECT timestamp_iso, total_findings, critical_count, high_count, medium_count, low_count, info_count FROM scans ORDER BY timestamp DESC LIMIT 10"
 ```
 
 ### Benefits
@@ -361,7 +358,7 @@ def security_baseline():
     subprocess.run([
         "jmo", "scan",
         "--repo", ".",
-        "--tools", "trufflehog", "semgrep", "trivy",
+        "--tools", "trufflehog", "opengrep", "trivy",
         "--results-dir", "test-baseline/"
     ], check=True)
 
@@ -371,7 +368,7 @@ def test_no_new_critical_findings(security_baseline):
     subprocess.run([
         "jmo", "scan",
         "--repo", ".",
-        "--tools", "trufflehog", "semgrep", "trivy",
+        "--tools", "trufflehog", "opengrep", "trivy",
         "--results-dir", "test-current/"
     ], check=True)
 
@@ -408,8 +405,8 @@ jmo scan --repo . --tools trivy opengrep --results-dir baseline/
 jmo scan --repo . --tools trivy opengrep --results-dir current/
 
 # Verify fingerprint stability
-jq '.id' baseline/summaries/findings.json | head -5
-jq '.id' current/summaries/findings.json | head -5
+jq '.findings[].id' baseline/summaries/findings.json | head -5
+jq '.findings[].id' current/summaries/findings.json | head -5
 ```
 
 ### Issue: PR comment too large (>65k characters)

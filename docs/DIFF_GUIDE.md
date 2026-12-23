@@ -173,23 +173,17 @@ jmo diff [OPTIONS] [BASELINE] [CURRENT]
 
 | Option | Description |
 |--------|-------------|
-| `--output PATH` | Output file path (extension added by format) |
-| `--format FORMAT` | `json`, `md`, `html`, `sarif` (can specify multiple) |
+| `--output PATH` | Output file, used as given: no extension is added. Without it, `json` and `md` go to stdout, `html` to `diff-report.html` and `sarif` to `diff.sarif`; with `--auto`, every format goes to `diff-report.<format>` |
+| `--format FORMAT` | `json`, `md`, `html`, `sarif` (one for each run) |
 
 ### Filtering Options
 
 | Option | Description |
 |--------|-------------|
-| `--severity SEV [SEV...]` | CRITICAL, HIGH, MEDIUM, LOW, INFO |
-| `--tool TOOL [TOOL...]` | Filter by tool names. A finding several tools reported is matched by its lead, the one in `tool.name` |
+| `--severity SEV[,SEV...]` | CRITICAL, HIGH, MEDIUM, LOW, INFO |
+| `--tool TOOL[,TOOL...]` | Filter by tool names. A finding several tools reported is matched by its lead, the one in `tool.name` |
 | `--only CATEGORY` | `new`, `resolved`, `modified`. Each leaves the not-checked findings out |
 | `--no-modifications` | Skip modification detection (faster) |
-
-### Behavior Options
-
-| Option | Description |
-|--------|-------------|
-| `--quiet` | Suppress summary output |
 
 ---
 
@@ -500,8 +494,15 @@ jmo diff \
   --format html \
   --output release-validation.html
 
+# Generate JSON for the gate
+jmo diff \
+  --scan v0.9.0-scan-id \
+  --scan v1.0.0-scan-id \
+  --format json \
+  --output release-validation.json
+
 # Fail if regression (more new than resolved)
-NET=$(jq '.statistics.net_change' diff.json)
+NET=$(jq '.statistics.net_change' release-validation.json)
 [ "$NET" -le 0 ] || exit 1
 ```
 
