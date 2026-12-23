@@ -313,6 +313,26 @@ def _checked_tool_runs(
     return runs
 
 
+def read_stored_scan(
+    conn: sqlite3.Connection, scan_id: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """What a comparison goes by for one stored scan: its rows on its scanners, its
+    findings as they are built from their rows, and for every identity the finding
+    that holds it, which is the first of those that claim it.
+
+    It raises whatever the checks of `DiffEngine.compare_stored_scans` on a single
+    scan raise, by taking the same steps. An error in a pair of findings that match
+    is not among them. `jmo history repair` asks it before and after.
+    """
+    from scripts.core.history_db import get_findings_for_scan
+
+    rows = get_findings_for_scan(conn, scan_id)
+    findings = DiffEngine._findings_from_rows(rows)
+    runs = _checked_tool_runs(conn, scan_id, rows, findings, False)
+    holders, _ = DiffEngine()._build_identity_lookup(findings, "stored")
+    return runs, findings, holders
+
+
 # ============================================================================
 # Core Diff Engine
 # ============================================================================

@@ -1060,6 +1060,32 @@ takes the last value, and can then call a finding resolved that nobody looked fo
 `findings.json` or the database. Let only those write to them whom you trust with the
 findings: someone who can change the record can change `findings.json` beside it.
 
+### A repaired history database can lack the record of a scan's scanners
+
+`jmo history repair` copies the scans, their findings, the schema versions, the record of
+which scanners ran and the metadata of the scans into a new database. What it cannot copy of
+that record and of the metadata is left out. A repair that succeeds reports those rows, and
+the tables that it does not copy except SQLite's own, with the reason, under "Left out" or in
+`left_out` with `--json`. The exit code does not change for it.
+
+- **The record of a scan's scanners is carried over whole or not at all.** A scan has none
+  after the repair when one of the checks that a comparison makes of a single scan declined
+  it before (the entry above lists them), when its id was not stored as text, when its
+  record cannot be carried over whole, or when the scan does not read back the same: the new
+  database gives back its record or one of its findings in another form or not at all, or
+  another of its findings now stands for an id that two of them claim. That counts also
+  where it decides nothing. No comparison calls a finding resolved by such a scan. A part of
+  the record is not kept, because a missing row can make a finding of its target read as
+  resolved. When the table of the record cannot be read to its end, or cannot be copied, no
+  scan has one.
+- **Metadata is left out row by row**, or all of it when its table cannot be read to its end
+  or cannot be copied. No comparison reads it.
+- **Other tables are not carried over.** The report has their names where these can be read.
+  Look for them in the backup, `history.db.backup` beside `history.db`. `attestations` is
+  such a table.
+- **The next repair replaces that backup.** Copy it to another place first when the repair
+  left something out.
+
 ### A finding whose message text changes is reported as resolved plus new
 
 `jmo diff` matches findings by their id, and that id is a hash of

@@ -1117,9 +1117,14 @@ def cmd_history_repair(args) -> int:
         progress.write("=" * 70 + "\n\n")
         progress.write("This will:\n")
         progress.write(f"  1. Create a backup: {db_path}.backup\n")
-        progress.write("  2. Dump all data from the current database\n")
+        progress.write("     An earlier backup at that path is replaced\n")
+        progress.write("  2. Read the scans, their findings, the record of the\n")
+        progress.write("     scanners, the metadata and the schema versions\n")
         progress.write("  3. Create a fresh database with the latest schema\n")
-        progress.write("  4. Reimport all dumped data\n\n")
+        progress.write("  4. Insert what was read. What cannot be carried over of\n")
+        progress.write("     the record and the metadata, and any other table but\n")
+        progress.write("     SQLite's own, is left out and reported. The record of\n")
+        progress.write("     a scan's scanners is carried over whole or not at all\n\n")
         progress.write("Continue? [y/N]: ")
         progress.flush()
 
@@ -1144,6 +1149,12 @@ def cmd_history_repair(args) -> int:
                 sys.stdout.write("Data recovered:\n")
                 for table, count in result["rows_recovered"].items():
                     sys.stdout.write(f"  {table:20s}: {count}\n")
+                if left_out := result.get("left_out"):
+                    sys.stdout.write("\nLeft out:\n")
+                    for entry in left_out:
+                        rows = entry["rows"]
+                        count = "" if rows is None else f" ({rows} row(s))"
+                        sys.stdout.write(f"  - {entry['reason']}{count}\n")
             else:
                 safe_write("\n❌ Database repair FAILED\n\n")
                 sys.stdout.write("Errors:\n")
