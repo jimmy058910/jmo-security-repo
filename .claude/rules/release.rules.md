@@ -24,7 +24,8 @@ references:
 
 ## Release Process
 
-**CRITICAL:** All tools MUST be updated before release (CI enforces this).
+**CRITICAL:** Update all tools before a release. CI does not check it: `pre-release-check` does not compare them with their latest releases.
+The preparation in `release.yml` updates them, and stops if it cannot look up a tool's latest version.
 
 1. **Automated (recommended):** GitHub Actions → Release workflow (tag push triggers `release.yml`).
 2. **Manual:** Update tools → bump version → tag → push.

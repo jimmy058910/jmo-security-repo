@@ -266,8 +266,16 @@ could not read the pins, and prints no list. Until the new values are there,
 The weekly update pull request does not move ShellCheck while its version is `0.x`: it
 runs `--update-all --level=minor`, and the script counts every change of a `0.x` version
 as major. ShellCheck moves when someone updates it by hand, as above, or runs
-`--update-all` at its default level, as the release preparation does
-([RELEASE.md](RELEASE.md)). Whoever does that adds the new values in the same change.
+`--update-all` at its default level. Whoever does that adds the new values in the same
+change.
+
+The release preparation ([RELEASE.md](RELEASE.md)) runs `--update-all` at that level, so
+its pull request moves ShellCheck when there is a newer release. It changes the version in
+`versions.yaml` and the `Dockerfile` and leaves `PINNED_SHA256` as it was; the log of its
+step "Update ALL tools to latest versions" lists the files to hash. Add the new values to
+that pull request before you merge it: until then the test above fails on it. If the
+latest version of any tool cannot be looked up, the preparation stops and opens no pull
+request.
 
 ### Validate Consistency
 
@@ -373,6 +381,8 @@ version_history:
 
 # Check all tools for updates
 python3 scripts/dev/update_versions.py --check-latest
+# Exit 0 = every lookup that was tried succeeded; a warning names a tool with no source
+# Exit 3 = a lookup failed; the last line names the tools
 
 # Check outdated + create GitHub issues (CI uses this)
 python3 scripts/dev/update_versions.py --check-outdated --create-issues

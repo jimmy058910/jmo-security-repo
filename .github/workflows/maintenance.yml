@@ -95,8 +95,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "Checking for available tool updates..."
-          python3 scripts/dev/update_versions.py --check-latest > check_output.txt || true
+          # Exit 3 is a failed lookup. The job goes on without those tools: they
+          # keep their versions, and next week's run asks again. Any other
+          # failure ends the step.
+          rc=0
+          python3 scripts/dev/update_versions.py --check-latest > check_output.txt || rc=$?
           cat check_output.txt
+          if [ "$rc" -eq 3 ]; then
+            echo "::warning::Some tools were not checked for an update; the line above names them."
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
 
           # Check if any updates are available
           if grep -q "UPDATE AVAILABLE" check_output.txt; then
@@ -104,7 +113,7 @@ jobs:
             echo "Updates available"
           else
             echo "updates_available=false" >> "$GITHUB_OUTPUT"
-            echo "All tools already up-to-date"
+            echo "No tool update found"
           fi
 
       - name: Verify Actions can create PRs
@@ -182,7 +191,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "Updating tools at bump level: $BUMP_LEVEL"
-          python3 scripts/dev/update_versions.py --update-all --level="$BUMP_LEVEL"
+          # Exit 3: go on, as in "Check for tool updates". The others are updated.
+          rc=0
+          python3 scripts/dev/update_versions.py --update-all --level="$BUMP_LEVEL" || rc=$?
+          if [ "$rc" -eq 3 ]; then
+            echo "::warning::Some tools were not checked for an update; the line above names them."
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
 
           echo ""
           echo "Syncing changes to the Dockerfile..."
@@ -428,13 +444,13 @@ jobs:
               if [ "$UPDATES_AVAILABLE" = "true" ]; then
                 echo "- Security tools: updated at level \`${BUMP_LEVEL:-minor}\`"
               else
-                echo "- Security tools: already up-to-date"
+                echo "- Security tools: no update found"
               fi
               echo "- Pre-commit hooks: checked for updates"
             else
               echo "**Nothing to merge**"
               echo ""
-              echo "Either all tools are already up-to-date, or all outstanding bumps"
+              echo "Either no tool update was found, or all outstanding bumps"
               echo "fall outside the \`${BUMP_LEVEL:-minor}\` level filter"
               echo "(major/unknown bumps live in the tracking issue)."
             fi
@@ -486,12 +502,17 @@ jobs:
         id: check
         run: |
           set -euo pipefail
-          if ! python3 scripts/dev/update_versions.py --check-latest > version_check_output.txt 2>&1; then
-            cat version_check_output.txt
+          # Exit 3 is a failed lookup. The job goes on: the steps below still file
+          # the other tools' issues and compare the Dockerfile with versions.yaml.
+          rc=0
+          python3 scripts/dev/update_versions.py --check-latest > version_check_output.txt 2>&1 || rc=$?
+          cat version_check_output.txt
+          if [ "$rc" -eq 3 ]; then
+            echo "::warning::Some tools were not checked for an update; the line above names them."
+          elif [ "$rc" -ne 0 ]; then
             echo "::error::update_versions.py --check-latest failed"
             exit 1
           fi
-          cat version_check_output.txt
           if grep -q "UPDATE AVAILABLE" version_check_output.txt; then
             echo "outdated=true" >> "$GITHUB_OUTPUT"
           fi
