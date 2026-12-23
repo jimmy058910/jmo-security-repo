@@ -25,10 +25,13 @@ on:
         # with provenance + SBOM attestations on, verifies they landed on the
         # merged manifest, builds the wheel/sdist/SBOM/checksums and uploads
         # them to a DRAFT pre-release named dryrun-<run_id>, then deletes it.
-        # prepare-release, PyPI, Docker Hub, ECR, the scan/benchmark jobs and
-        # the Discussions post are all skipped. Pass any value for the two
-        # inputs above; they are unread when dry_run is true. Start it from a
-        # branch: started from a tag, it stops in pypi-publish's first step.
+        # released-package-smoke tests what the run built: the wheel, and the
+        # amd64 image by its digest. prepare-release, PyPI, Docker Hub, ECR, the
+        # scan/benchmark jobs and the Discussions post are all skipped. Pass any
+        # value for the two inputs above; they are unread when dry_run is true.
+        # Start it from a branch, and one with no / in its name, since an artifact
+        # is named after it. Started from a tag, it stops in pypi-publish's first
+        # step.
         description: 'Dry run: prove the release path publishes nothing (see the comment in release.yml)'
         required: false
         type: boolean
@@ -1180,6 +1183,142 @@ jobs:
             >/dev/null && \
             echo "Announcement posted to Discussions." || \
             echo "::warning::Discussion post failed — continuing."
+
+  # Test what a user gets: install the published version from PyPI, pull its
+  # image, read its guides, and run tests/smoke on them (#1731). In a dry run
+  # nothing is published, so the wheel and the amd64 image it built are tested.
+  # On a release the package is already public, so this job only reports: it
+  # publishes and undoes nothing, and no other job may need it. docs/RELEASE.md
+  # says what to do when it is red.
+  released-package-smoke:
+    name: Smoke-test the released package
+    runs-on: ubuntu-latest
+    needs: [pypi-publish, docker-merge]
+    # Also after a failed docker-merge: the package is tested all the same, and
+    # the Docker tests name the image that is missing.
+    if: always() && needs.pypi-publish.result == 'success' && (startsWith(github.ref, 'refs/tags/v') || inputs.dry_run == true)
+    # The tests' commands at their limits take 5100 s, 85 minutes: the install with
+    # its wait 1560 (60 + 900 + 600), what runs in its environment 420 (7 x 60),
+    # Docker 2040 (1800 + 4 x 60), the guides 120 (2 x 60), PyPI's answer 960
+    # (900 + 60). The rest is for the checkout, the setup and the housekeeping
+    # commands of tests/conftest.py, which have limits of their own.
+    timeout-minutes: 120
+    # No login to a registry either: the image is pulled as a user pulls it.
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
+          python-version: '3.12'  # preserves the pin actions/setup-python held
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        run: uv sync --locked --group dev
+
+      - name: Put the project venv on PATH
+        # The same step as in pre-release-check. This puts the checkout's own `jmo`
+        # on PATH too, and the tests never look for one there: they run the one in
+        # the environment they install the package into.
+        shell: bash
+        run: |
+          if [ -d .venv/Scripts ]; then
+            cygpath -w "$PWD/.venv/Scripts" >> "$GITHUB_PATH"
+          else
+            echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Read the version to test
+        id: project
+        run: |
+          VERSION=$(python3 -c 'import tomllib;print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION"
+
+      - name: Download the wheel this dry run built
+        if: inputs.dry_run == true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: dist-${{ github.ref_name }}
+          path: dist
+
+      - name: Download the digest of the amd64 image this dry run built
+        # A failed image has none, and a missing artifact would end the job here,
+        # before the wheel is tested.
+        if: inputs.dry_run == true && needs.docker-merge.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: digests-amd64
+          path: digests-amd64
+
+      # Two test steps, so that neither sets a variable of the other's: the tests
+      # fail on one that is set but empty. `-m smoke` replaces the `not smoke` of
+      # pyproject.toml's addopts.
+      - name: Smoke-test the release
+        id: smoke-release
+        if: ${{ !inputs.dry_run }}
+        env:
+          JMO_SMOKE_VERSION: ${{ steps.project.outputs.version }}
+          JMO_SMOKE_WAIT: '900'  # PyPI can serve its old list for some minutes
+        run: python -m pytest tests/smoke -m smoke -v --junitxml=smoke-junit.xml
+
+      - name: Smoke-test what the dry run built
+        # Without the two PyPI metadata tests: PyPI has nothing of this run. The
+        # image is the amd64 one, by its digest, and not the merged one, by its tag:
+        # the dry run's clean-up removes the merged image when it can.
+        id: smoke-dry-run
+        if: inputs.dry_run == true
+        env:
+          JMO_SMOKE_VERSION: ${{ steps.project.outputs.version }}
+          JMO_SMOKE_REF: ${{ github.sha }}
+          GHCR_IMAGE: ${{ env.REGISTRY_GHCR }}/${{ env.IMAGE_NAME_GHCR }}
+        run: |
+          # Not exactly one wheel: the tests say that this is not a file.
+          wheels=(dist/*.whl)
+          digest=none-since-docker-merge-did-not-succeed
+          for file in digests-amd64/*; do
+            [ ! -f "$file" ] || digest=$(basename "$file")
+          done
+          export JMO_SMOKE_WHEEL="${wheels[*]}"
+          export JMO_SMOKE_IMAGE="$GHCR_IMAGE@sha256:$digest"
+          python -m pytest tests/smoke -m smoke -v --junitxml=smoke-junit.xml -k "not TestPyPIMetadata"
+
+      - name: Fail if a smoke test skipped
+        # A skipped test checked nothing, and pytest exits 0 for a run of skips.
+        env:
+          MIN_PASSED: ${{ inputs.dry_run && '9' || '11' }}
+        run: python3 scripts/dev/require_passed.py smoke-junit.xml --min "$MIN_PASSED" --max-skipped 0
+
+      - name: Say what a failure means
+        if: failure()
+        # TESTS is the outcome of this run's test step. `skipped`: an earlier step
+        # failed, and it never ran. `failure`: a test failed, or pytest did, while it
+        # collected or wrote its report. `success`: only the step after it failed,
+        # since a test skipped, too few passed or the report is missing.
+        env:
+          DRY_RUN: ${{ inputs.dry_run == true }}
+          TESTS: ${{ inputs.dry_run && steps.smoke-dry-run.outcome || steps.smoke-release.outcome }}
+        run: |
+          case "$TESTS" in
+            success | failure)
+              what="The smoke test step ran, and the run has no complete passing result."
+              what="$what The failed step above says what failed."
+              ;;
+            *)
+              what="The job failed before the smoke tests ran, so they say nothing about the package."
+              what="$what The failed step above says why."
+              ;;
+          esac
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "::error::$what This was a dry run: nothing was published."
+          else
+            echo "::error::$what The package is already public: docs/RELEASE.md says what to do."
+          fi
 
   # Verify PyPI badges auto-update correctly after release
   # NOTE: This job is non-blocking (continue-on-error: true) to prevent badge

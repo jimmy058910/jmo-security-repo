@@ -21,7 +21,7 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 2. **Bump + CHANGELOG.** **Pick the level before you bump, from the CHANGELOG's section headings rather than the commit subjects** — a `### Removed`, or an entry marked "a behaviour change a script may notice", is a *minor* under semver even when every commit beneath it says `fix:`. See [release.rules.md → Choosing the bump level](../.claude/rules/release.rules.md#choosing-the-bump-level) for why v1.1.1 shipped a `### Removed` as a patch deliberately, and the condition that ends that exemption. Method 1 does this. Manual: bump the version in **all three** files — `pyproject.toml`, `scripts/cli/jmo.py` (`__version__`), `scripts/jmo_mcp/__init__.py` (`__version__`) — and move CHANGELOG `[Unreleased]` → `[X.Y.Z] - YYYY-MM-DD`. `tests/unit/test_version_consistency.py` fails if the three drift apart, so a partial bump is caught in CI rather than shipped.
    **Then run `make deps-lock` and commit `uv.lock` in the same PR — always, not only when a dependency changed.** `uv.lock` pins the project's *own* version (`name = "jmo-security"` / `version = "X.Y.Z"`), so the bump alone makes the lock stale: verified on the 1.0.8 bump, where `uv lock --check` failed on nothing but the three version edits. CI runs that check as a hard gate on every event, so a missed relock fails the release PR with an error that looks unrelated to the bump. A local `uv sync` refreshes the lock silently, which is why the drift stays invisible until CI.
 3. **Merge the release-prep PR to `main`.** No workflow creates the tag, in either method.
-4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`, once all four checks of the Acceptance run for the push to `main` have finished green (`acceptance-release` and its `-j03`, `-j13` and `-j14`); before that the release may stop and publish nothing. Do not move `dev` from that green run until everything is published (see "The publish." [below](#v200-what-blocks-the-tag)). The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge → GitHub release → badge verify.** (Tagging `origin/main` directly works even if your local tree is dirty.)
+4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`, once all four checks of the Acceptance run for the push to `main` have finished green (`acceptance-release` and its `-j03`, `-j13` and `-j14`); before that the release may stop and publish nothing. Do not move `dev` from that green run until everything is published (see "The publish." [below](#v200-what-blocks-the-tag)). The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge.** Three things follow the publishing, and none of them waits for another: **the GitHub release** (once the image's merge job has ended, also when that job failed or was skipped), **[the smoke tests of the published package](#v200-release-day-steps)** and **the badge check**. (Tagging `origin/main` directly works even if your local tree is dirty.)
 5. **Post-release:** confirm PyPI shows the new version; **rerun the pre-tag `main` CI run** so its badge check re-reads PyPI and goes green (gotcha #1); resync `dev` == `main`.
 
 > **One file, two triggers.** `release.yml` runs on **`workflow_dispatch`** (Method 1's `prepare-release`: bump + tools + PR) **and** on **tag push `v*`** (build + publish). **Never `workflow_dispatch` after a manual bump** — `prepare-release` bumps again, double-incrementing the version.
@@ -132,6 +132,26 @@ third reads a verdict on the product:
   From a branch that has the fix, a dry run pushes one image tag, `dryrun-<run id>`, never a
   release's own, and at the end deletes the package version that holds it. If that version
   also holds another tag, it is left alone and a warning names it.
+
+  Give that branch a name without a `/`, since an artifact is named after it. Dry run
+  50569197660, from `ci/pin-actions`, failed with "The artifact name is not valid:
+  dist-ci/pin-actions ... Forward slash /". The next one, from `dryrun-pin-actions`, passed.
+
+  A dry run also smoke-tests what it built, in the job `released-package-smoke`. That shows
+  that its wheel installs, says the right version and scans, that its amd64 image runs, and
+  that the two guides can be read at its commit. It cannot show what only a publish makes:
+  the install from PyPI, PyPI's page of the version, and the image's version tag. Those are
+  tested for the first time on the real release. If the arm64 build failed, the merged image
+  may be the amd64 image itself. The clean-up then deletes it when it can, and the three
+  Docker tests may fail for that reason alone.
+
+  The first dry run with this job will show two things that nobody has tried: that the amd64
+  image can still be pulled by its digest, without a login, after the clean-up, and that the
+  runner has room for it.
+
+  When only this job failed, `gh run rerun <run id> --failed` runs it again within a day. The
+  image's digest is an artifact that is kept for one day (`digests-amd64`). After that it is
+  gone, and a new dry run is needed.
 
 ---
 
@@ -957,27 +977,48 @@ docker run --rm --platform linux/amd64 jmogaming/jmo-security:latest --help
 ### v2.0.0 release-day steps
 
 These act on what the tag publishes or replaces, so they come after it, in this order. None
-of them blocks the tag. Each issue stays open until its step is done.
+of them blocks the tag. The issues of steps 3 and 4 stay open until their step is done.
 
 1. **Check what was published.** PyPI has 2.0.0. `:2.0.0`, `:2` and `:latest` can each be
    pulled from GHCR, Docker Hub and ECR Public.
 
-2. **Run the released package's smoke tests (#1731).** No workflow runs them yet. The issue
-   asks for a job in `release.yml` that runs after the publish. Until it exists, run them by
-   hand, on a host with Docker, from a checkout of the tag with its `.venv` set up:
+2. **Read the job `Smoke-test the released package` (#1731)** in the release's run. It
+   installs 2.0.0 from PyPI, pulls `ghcr.io/jimmy058910/jmo-security:2.0.0`, reads the two
+   guides at the tag, and runs the 11 tests of `tests/smoke` on them. Green means that all
+   11 passed, since a skipped test fails the job. The other tags and registries are step 1,
+   and nothing tests the arm64 image.
+
+   When it is red, nothing is undone and no other job stops: the package is public. The
+   job's last step says which of two cases it is:
+
+   - **"The job failed before the smoke tests ran",** in the checkout, the setup or a
+     download. That says nothing about the package. The failed step says why, and
+     `gh run rerun <run id> --failed` runs the job again.
+   - **"The smoke test step ran, and the run has no complete passing result".** If the test
+     step failed, its log names a failed test, or an error of pytest itself, in collecting
+     the tests or in writing its report. If the step after it failed, a test skipped, fewer
+     tests passed than the 11 it must have, or the report is missing.
+
+   In the second case:
+
+   - **Only pytest itself failed.** With every test passed, or none started, that says
+     nothing against the package. `gh run rerun <run id> --failed` runs the job again.
+   - **PyPI was only slow.** The install or the metadata tests say "Seconds waited: ... of
+     900", and the error under it says that 2.0.0 was not found. When PyPI shows it,
+     `gh run rerun <run id> --failed` runs the job again.
+   - **The image is missing.** The Docker tests say "Failed to pull". See the Docker jobs of
+     the same run.
+   - **The package is broken.** The maintainer decides between yanking 2.0.0 on PyPI and a
+     new version.
+
+   To run them by hand, on a host with Docker, from a checkout of the tag with its `.venv`
+   set up:
 
    ```bash
-   uv tool install --force --python 3.12 "jmo-security[yara]==2.0.0"
-   export PATH="$(uv tool dir --bin):$PATH"
-   command -v jmo && jmo --version    # not the checkout's .venv, and 2.0.0
-   jmo tools install trufflehog       # one test scans with it, and fails without it
-   .venv/bin/python -m pytest tests/smoke -m smoke --junitxml=smoke.xml
+   export JMO_SMOKE_VERSION=2.0.0
+   .venv/bin/python -m pytest tests/smoke -m smoke -v -rs --junitxml=smoke.xml
    python3 scripts/dev/require_passed.py smoke.xml --min 11 --max-skipped 0
    ```
-
-   Do not use `uv run` or an activated `.venv` here. Both put the checkout's `jmo` first on
-   `PATH`, so the tests would not run the released one. PyPI can serve the old version for
-   some minutes after the publish, so if 2.0.0 is not found, wait and try again.
 
 3. **Delete the moving v1 image tags (#1295).** On all three registries these still serve
    v1.1.1: `balanced`, `deep`, `slim` and `fast`, and their `1-*` and `1.1-*` forms. The
