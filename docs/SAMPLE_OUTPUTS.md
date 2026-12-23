@@ -66,10 +66,10 @@ Total findings: 68 | CRITICAL: 3 | HIGH: 38 | MEDIUM: 9 | LOW: 16
 
 | File | Findings | Severity | Top Issue |
 |------|----------|----------|-----------|
-| infra-demo/secrets.json | 32 | HIGH | generic-api-key (32x) |
-| infra-demo/Dockerfile | 4 | HIGH | missing-user |
-| infra-demo/main.tf | 6 | CRITICAL | aws-vpc-no-public-egress-sgr (2x) |
-| infra-demo/deployment.yaml | 3 | HIGH | run-as-non-root |
+| `infra-demo/secrets.json` | 32 | HIGH | `generic-api-key` (32x) |
+| `infra-demo/Dockerfile` | 4 | HIGH | `missing-user` |
+| `infra-demo/main.tf` | 6 | CRITICAL | `aws-vpc-no-public-egress-sgr` (2x) |
+| `infra-demo/deployment.yaml` | 3 | HIGH | `run-as-non-root` |
 
 ## By Severity
 
@@ -81,16 +81,16 @@ Total findings: 68 | CRITICAL: 3 | HIGH: 38 | MEDIUM: 9 | LOW: 16
 
 ## By Tool
 
-- **trufflehog**: 32 findings (32 HIGH)
-- **trivy**: 26 findings (3 CRITICAL, 16 HIGH, 4 MEDIUM, 3 LOW)
-- **checkov**: 7 findings (7 HIGH)
-- **hadolint**: 4 findings (4 LOW)
-- **semgrep**: 3 findings (2 HIGH, 1 LOW)
+- `trufflehog`: 32 findings (32 HIGH)
+- `trivy`: 26 findings (3 CRITICAL, 16 HIGH, 4 MEDIUM, 3 LOW)
+- `checkov`: 7 findings (7 HIGH)
+- `hadolint`: 4 findings (4 LOW)
+- `semgrep`: 3 findings (2 HIGH, 1 LOW)
 
 ## Remediation Priorities
 
 1. **Rotate 32 exposed secrets** (HIGH) - See findings for rotation guide
-2. **Fix aws-vpc-no-public-egress-sgr** (2 findings) - Review security group rules
+2. **Fix `aws-vpc-no-public-egress-sgr`** (2 findings) - Review security group rules
 3. **Harden IaC configurations** (13 findings) - Apply security templates
 ```
 

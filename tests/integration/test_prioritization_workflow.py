@@ -218,7 +218,7 @@ class TestPrioritizationWorkflow:
         assert "Actively Exploited" in markdown
         assert "CVE-2024-9999" in markdown
         assert "Priority: 95/100" in markdown or "Priority: 95.0/100" in markdown
-        assert "Due: 2024-10-01" in markdown
+        assert "Due: `2024-10-01`" in markdown
 
         # Verify priority distribution
         assert "Priority Distribution" in markdown

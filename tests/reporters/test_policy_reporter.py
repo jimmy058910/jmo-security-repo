@@ -252,7 +252,7 @@ def test_write_policy_report_with_violations_details(tmp_path):
     content = output_path.read_text(encoding="utf-8")
 
     # Verify violations section
-    assert "## test_policy" in content
+    assert "## `test_policy`" in content
     assert "### Violations (2)" in content
     assert "#### Violation 1" in content
     assert "#### Violation 2" in content
@@ -260,8 +260,8 @@ def test_write_policy_report_with_violations_details(tmp_path):
 
     # Verify warnings section
     assert "### Warnings (2)" in content
-    assert "- Warning 1" in content
-    assert "- Warning 2" in content
+    assert "- `Warning 1`" in content
+    assert "- `Warning 2`" in content
 
 
 def test_write_policy_report_empty_results(tmp_path, caplog):
@@ -419,8 +419,8 @@ def test_write_policy_report_json_formatting(tmp_path):
 
     content = output_path.read_text(encoding="utf-8")
 
-    # Verify JSON formatting in code block
-    assert "```json" in content
+    # Verify JSON formatting in an indented code block
+    assert '\n\n    {\n      "id": "finding-1",\n' in content
     assert '"id": "finding-1"' in content
     assert '"severity": "HIGH"' in content
     assert '"location":' in content

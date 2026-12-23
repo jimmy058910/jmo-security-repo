@@ -496,7 +496,7 @@ def test_zero_secrets_says_what_it_does_not_block(tmp_path, monkeypatch, capsys)
     report = (tmp_path / "results" / "summaries" / "POLICY_REPORT.md").read_text(
         encoding="utf-8"
     )
-    assert "zero-secrets | ✅ PASSED" in report, report
+    assert "`zero-secrets` | ✅ PASSED" in report, report
     # In the summary's message, and as the policy's one warning.
     assert "; 1 secret(s) are not verified, so not blocked" in report, report
     assert "### Warnings (1)" in report, report

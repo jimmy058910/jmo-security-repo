@@ -229,7 +229,7 @@ def test_a_pipe_in_a_reason_cannot_break_the_markdown_table(tmp_path: Path):
     row = [
         ln
         for ln in out.read_text(encoding="utf-8").splitlines()
-        if ln.startswith("| t |")
+        if ln.startswith("| `t` |")
     ]
     assert len(row) == 1
     # Count *delimiters*, so drop the escaped pipes first - `\|` still contains

@@ -220,8 +220,8 @@ Total findings: 8058 | 🔴 3 CRITICAL | 🔴 91 HIGH | 🟡 280 MEDIUM | ⚪ 73
 ```markdown
 | File | Findings | Severity | Top Issue |
 |------|----------|----------|-----------|
-| tests/e2e/fixtures/iac/aws-s3-public.tf | 19 | 🔴 CRITICAL | RDS Cluster backup retention <1 day |
-| Dockerfile.alpine | 6 | 🔴 CRITICAL | ':latest' tag used |
+| `tests/e2e/fixtures/iac/aws-s3-public.tf` | 19 | 🔴 CRITICAL | `RDS Cluster backup retention <1 day` |
+| `Dockerfile.alpine` | 6 | 🔴 CRITICAL | `':latest' tag used` |
 ```
 **What to do:**
 
@@ -233,9 +233,9 @@ Total findings: 8058 | 🔴 3 CRITICAL | 🔴 91 HIGH | 🟡 280 MEDIUM | ⚪ 73
 
 ```markdown
 
-- **trivy**: 81 findings (🔴 3 CRITICAL, 🔴 28 HIGH)
-- **semgrep**: 32 findings (🔴 6 HIGH, 🟡 24 MEDIUM)
-- **trufflehog**: 7 findings (🔴 7 HIGH)
+- `trivy`: 81 findings (🔴 3 CRITICAL, 🔴 28 HIGH)
+- `semgrep`: 32 findings (🔴 6 HIGH, 🟡 24 MEDIUM)
+- `trufflehog`: 7 findings (🔴 7 HIGH)
 ```
 **What this tells you:**
 
@@ -253,7 +253,7 @@ Total findings: 8058 | 🔴 3 CRITICAL | 🔴 91 HIGH | 🟡 280 MEDIUM | ⚪ 73
 
 ```markdown
 
-1. **Fix DS-0002** (5 findings) → Review container security best practices
+1. **Fix `DS-0002`** (5 findings) → Review container security best practices
 2. **Address 63 code security issues** → Review SAST findings
 ```
 **How to use this:**
@@ -1276,18 +1276,18 @@ priority = (severity_score * epss_multiplier * kev_multiplier * reachability_mul
 
 ### CISA KEV: Actively Exploited (Immediate Action Required)
 
-1. **CVE-2024-1234** (lodash@4.17.19)
+1. `CVE-2024-1234` (`lodash@4.17.19`)
    - Priority: 100/100 (CRITICAL + KEV)
    - EPSS: 0.95 (95% exploit probability, 99.9th percentile)
-   - KEV Due Date: 2024-10-15
-   - Location: package.json:12
+   - KEV Due Date: `2024-10-15`
+   - Location: `package.json:12`
 
 ### High EPSS (>50% Exploit Probability in Next 30 Days)
 
-1. **CVE-2024-5678** (express@4.17.1)
+1. `CVE-2024-5678` (`express@4.17.1`)
    - Priority: 68/100 (HIGH)
    - EPSS: 0.76 (76% exploit probability, 92nd percentile)
-   - Location: package.json:15
+   - Location: `package.json:15`
 ```
 
 ### Caching for Performance

@@ -139,8 +139,8 @@ def test_markdown_summary_tool_breakdown():
     ]
     md = to_markdown_summary(sample)
     assert "## By Tool" in md
-    assert "**gitleaks**" in md
-    assert "**opengrep**" in md
+    assert "- `gitleaks`: " in md
+    assert "- `opengrep`: " in md
     # Should show severity breakdown per tool
     assert "2 findings" in md or "2 finding" in md
 

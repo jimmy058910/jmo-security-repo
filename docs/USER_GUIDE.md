@@ -886,7 +886,7 @@ Per‑repo raw tool output is under `results/individual-repos/<repo>/`.
 
 - 📊 **Visual Indicators**: Emoji badges (🔴 CRITICAL/HIGH, 🟡 MEDIUM, ⚪ LOW, 🔵 INFO) for quick severity scanning
 - 📁 **Top Risks by File**: Table showing top 10 files by risk with severity and most common issue
-- 🔧 **By Tool**: Per-tool severity breakdown (e.g., `**trufflehog**: 32 findings (🔴 32 HIGH)`)
+- 🔧 **By Tool**: Per-tool severity breakdown (e.g., `` `trufflehog`: 32 findings (🔴 32 HIGH) ``)
 - ✅ **Remediation Priorities**: Top 3-5 actionable next steps prioritized by impact
 - 🏷️ **By Category**: Findings grouped by type (Secrets, Vulnerabilities, IaC/Container, Code Quality) with percentages
 - 📝 **Enhanced Top Rules**: Long rule IDs simplified with full name reference
@@ -902,14 +902,14 @@ Total findings: 57 | 🔴 36 HIGH | 🟡 20 MEDIUM | ⚪ 1 LOW
 
 | File | Findings | Severity | Top Issue |
 |------|----------|----------|-----------|
-| secrets-demo.json | 32 | 🔴 HIGH | generic-api-key (32×) |
-| docker-compose.yml | 12 | 🟡 MEDIUM | no-new-privileges (6×) |
-| Dockerfile | 2 | 🔴 HIGH | missing-user-entrypoint |
+| `secrets-demo.json` | 32 | 🔴 HIGH | `generic-api-key` (32×) |
+| `docker-compose.yml` | 12 | 🟡 MEDIUM | `no-new-privileges` (6×) |
+| `Dockerfile` | 2 | 🔴 HIGH | `missing-user-entrypoint` |
 
 ## Remediation Priorities
 
 1. **Rotate 32 exposed secrets** (HIGH) → See findings for rotation guide
-2. **Fix missing-user** (2 findings) → Review container security best practices
+2. **Fix `missing-user`** (2 findings) → Review container security best practices
 3. **Address 4 code security issues** → Review SAST findings
 
 ## By Category
@@ -991,18 +991,18 @@ priority = (severity_score × epss_multiplier × kev_multiplier × reachability_
 
 ### ⚠️ CISA KEV: Actively Exploited (Immediate Action Required)
 
-1. **CVE-2024-1234** (lodash@4.17.19)
+1. `CVE-2024-1234` (`lodash@4.17.19`)
    - Priority: 100/100 (CRITICAL + KEV)
    - EPSS: 0.95 (95% exploit probability, 99.9th percentile)
-   - KEV Due Date: 2024-10-15
-   - Location: package.json:12
+   - KEV Due Date: `2024-10-15`
+   - Location: `package.json:12`
 
 ### 🔥 High EPSS (>50% Exploit Probability in Next 30 Days)
 
-1. **CVE-2024-5678** (express@4.17.1)
+1. `CVE-2024-5678` (`express@4.17.1`)
    - Priority: 68/100 (HIGH)
    - EPSS: 0.76 (76% exploit probability, 92nd percentile)
-   - Location: package.json:15
+   - Location: `package.json:15`
 
 ### Priority Distribution
 

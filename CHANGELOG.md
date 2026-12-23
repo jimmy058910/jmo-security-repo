@@ -775,6 +775,27 @@ All notable changes to JMo Security will be documented in this file.
     stands for a missing one in the list of findings not checked. Any other severity is
     written as code.
   - A new finding whose message is empty or missing has the title `(no message)`.
+- **`SUMMARY.md` and `POLICY_REPORT.md` write outside values as text.** The two reports wrote
+  most values of a finding, of a file that could not be analysed and of a policy as markup.
+  They now write each of them as code. In `SUMMARY.md` a path, a rule, a tool, the due date
+  of a priority and the reason why a file could not be analysed stand in a code span. So do a
+  policy's name, message and warnings in `POLICY_REPORT.md`, and each violation stands in an
+  indented code block with the same JSON as before. Rules and tools in the lists are no
+  longer bold, except the rule after "Fix" under "Remediation Priorities", which is code
+  inside the bold. The full name of a shortened rule is no longer italic.
+  - In a code span, control characters, line breaks and long runs of backticks are written as
+    in the report of `jmo diff --format md`.
+  - In a table, a `|` of a value is written with a backslash before it, which is not shown.
+    Where the value has an odd number of backslashes directly before a `|`, the cell shows
+    one more than the value has.
+  - The five severities are written plain, and so is `(run-level)`, which stands for the
+    path of an item that has none and was in code before.
+  - A policy's message and the reason of an item that was not analysed are written in their
+    text form when they are no text, such as `null` or a number. Before, such a value ended
+    the report with an error. Items that were not analysed and cannot be put in order still
+    end `SUMMARY.md` with an error, such as two of the same tool and path with a text and
+    `null` as their reasons. Other values that are no text, such as a tool's name, can still
+    end a report with an error.
 - **`jmo diff --format html` writes a finding's values as text.** The page wrote a
   finding's message, path, rule and scanner name, the names of the two sources and the
   summary's values as markup. It now writes `&`, `<`, `>`, `"` and `'` in each of them as
