@@ -181,15 +181,19 @@ def test_the_stop_leaves_a_release_and_a_dry_run_from_a_branch_alone() -> None:
         "docker-build-arm64",
         "docker-merge",
         "github-release",
+        "released-package-smoke",
     }
 
 
-def _bash(script: str, folder: Path, **env: str) -> subprocess.CompletedProcess[str]:
+def _bash(
+    script: str, folder: Path, cwd: Path | None = None, **env: str
+) -> subprocess.CompletedProcess[str]:
     """The step's script as GitHub runs it on Linux: `bash -e <file>`."""
     path = folder / "step.sh"
     path.write_text(script, encoding="utf-8")
     return subprocess.run(
         ["bash", "--noprofile", "--norc", "-e", str(path)],
+        cwd=cwd,
         env={**os.environ, **env},
         capture_output=True,
         encoding="utf-8",
