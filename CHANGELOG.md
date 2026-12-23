@@ -784,6 +784,27 @@ All notable changes to JMo Security will be documented in this file.
   image or a URL has none, and the document gave such a finding line 0 or null, which SARIF
   2.1.0 does not allow: a consumer that checks could refuse the whole file. The finding now
   has no `region`.
+- **The Jenkins example's gate counts new findings. If you copied
+  `docs/examples/Jenkinsfile`, copy it again:** its gate never reported a new finding. It
+  read the counts from `statistics.new`, which `jmo diff` does not write, so it counted 0
+  new CRITICAL and 0 new HIGH findings whatever the comparison held, and never marked a
+  build unstable. It now reads `statistics.new_by_severity` (#1995).
+  - Two faults that stopped a pull request's build before that gate are gone. Its scan
+    named `semgrep`, which v2.0.0 removed, and exited 2; it now names `opengrep`. Its report
+    failed the build on any HIGH or CRITICAL finding, also one that the target branch has;
+    only the builds of branches and tags still use `--fail-on`.
+  - The GitLab example stopped before its gate as well: JMo needs Python 3.12 or newer, and
+    it ran in `python:3.11-slim`. If you copied `docs/examples/gitlab-ci-diff.yml`, change its image to
+    `python:3.12-slim`.
+  - The release gates in `docs/DIFF_GUIDE.md` and `docs/examples/diff-workflows.md` read a
+    JSON file that their commands did not write. Both examples now write it beside the
+    report. If you copied one, copy it again: with no such file the gate in the guide
+    stopped every release and the other one stopped none, and with a file left by another
+    comparison they judged that one.
+  - The commands in `docs/examples/diff-workflows.md` that compare the ids of two scans
+    printed `null` for each. They now print the ids. The query for long-term metrics there
+    opened a database and named a column that JMo does not make; it is now a
+    `jmo history query`. The pytest example named `semgrep` too.
 - **The four example policies in `docs/examples/custom-policy-examples.md` now do what
   the guide says. If you copied one, copy it again:** a file you already have does not
   change, and the corrected ones say `"version": "1.1.0"`. **The container gate allowed

@@ -25,7 +25,7 @@ pipeline {
             steps {
                 script {
                     // main scans with every scanner; other branches narrow the list
-                    def toolsArg = env.BRANCH_NAME == 'main' ? '' : '--tools trufflehog semgrep trivy'
+                    def toolsArg = env.BRANCH_NAME == 'main' ? '' : '--tools trufflehog opengrep trivy'
                     sh """
                         jmo scan \
                             --repo . \
@@ -45,12 +45,16 @@ pipeline {
                 }
             }
             steps {
-                sh """
-                    jmo report ${RESULTS_DIR} \
-                        --fail-on ${JMO_FAIL_ON} \
-                        --profile \
-                        --human-logs
-                """
+                script {
+                    // No --fail-on for a pull request: the comparison below is its gate
+                    def failOnArg = env.CHANGE_ID ? '' : "--fail-on ${JMO_FAIL_ON}"
+                    sh """
+                        jmo report ${RESULTS_DIR} \
+                            ${failOnArg} \
+                            --profile \
+                            --human-logs
+                    """
+                }
             }
         }
 
@@ -132,14 +136,14 @@ pipeline {
                     // Check for new HIGH/CRITICAL findings
                     def newCritical = sh(
                         script: """
-                            jq -r '.statistics.new.CRITICAL // 0' security-diff.json
+                            jq -r '.statistics.new_by_severity.CRITICAL // 0' security-diff.json
                         """,
                         returnStdout: true
                     ).trim().toInteger()
 
                     def newHigh = sh(
                         script: """
-                            jq -r '.statistics.new.HIGH // 0' security-diff.json
+                            jq -r '.statistics.new_by_severity.HIGH // 0' security-diff.json
                         """,
                         returnStdout: true
                     ).trim().toInteger()
@@ -161,7 +165,7 @@ pipeline {
                         unstable(message: "⚠️  PR introduces ${newHigh} new HIGH findings (threshold: 5)")
                     }
 
-                    // Optional: Fail build on critical findings (strict mode)
+                    // Optional: Fail build on new HIGH or CRITICAL findings (strict mode)
                     // if (totalNew > 0) {
                     //     error("❌ PR introduces ${totalNew} new HIGH/CRITICAL findings")
                     // }

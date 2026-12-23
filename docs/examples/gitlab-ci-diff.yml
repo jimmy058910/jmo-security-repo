@@ -13,7 +13,7 @@
 
 security-diff:
   stage: test
-  image: python:3.11-slim
+  image: python:3.12-slim
   timeout: 30m
 
   # Only run on merge requests
@@ -156,7 +156,7 @@ security-diff:
       # Optional: Generate test report from findings
       junit: diff.json
 
-  # Allow failure for informational runs (optional)
+  # A failed gate fails the pipeline. For informational runs, set this to true (optional)
   # allow_failure: false
 
 # ============================================================================
