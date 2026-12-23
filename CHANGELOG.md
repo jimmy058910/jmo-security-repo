@@ -529,8 +529,8 @@ All notable changes to JMo Security will be documented in this file.
   `--allow-missing-tools` with nothing installed still scans nothing (#811), and exits 2
   (#1703). A scan in which no tool ran on any target is not stored in history, where
   `jmo trends` would count it as a scan that found nothing.
-- **checkov runs only when there is IaC**: Terraform, CloudFormation, a Helm chart or a
-  GitHub Actions workflow. It used to run on every repository. **zap and nuclei are
+- **checkov runs on a repository only when there is IaC in it**: Terraform or
+  CloudFormation. It used to run on every repository. **zap and nuclei are
   URL-only**, and on any other target their row is `skipped:needs --url`. A tool you did
   not name never produces the "applicable to no target type" warning.
 - **Every target gets its own results folder.** Two `app` repositories scanned together
@@ -621,27 +621,27 @@ All notable changes to JMo Security will be documented in this file.
   TruffleHog findings its violations went from 7 to 71. A merged finding is a copy of its
   most severe member, so when trivy (CRITICAL) or gitleaks led one, the secret had left
   the count even where TruffleHog also found it (#1328).
-- **Breaking. checkov's repository scan covers only Terraform and CloudFormation.** Its
-  content trigger no longer counts `.github/workflows` or a Helm `Chart.yaml`: a
-  repository scan passes `--framework terraform terraform_json cloudformation`, so
-  checkov's other frameworks (secrets, Kubernetes, Dockerfiles, Helm, GitHub Actions,
-  GitLab CI, CircleCI, Azure/Bitbucket pipelines, ARM, Bicep, Ansible and serverless) no
-  longer run there, even beside a Terraform file that does trigger it. Helm was dropped
-  rather than narrowed to: no helm binary exists in either environment, so checkov
-  silently disabled the framework, and a chart-only repository's trigger read `ran` and
-  found nothing. zizmor now covers GitHub Actions (above); Gitleaks and TruffleHog
-  already cover secrets, and Trivy and Hadolint cover Dockerfiles. An IaC file target
-  (`--terraform-state`, `--cloudformation`, `--k8s-manifest`) still keeps every
-  framework. The trigger looks for a name that ends in `.tf`, `.tf.json` or `.hcl`, or a
-  YAML, JSON or `.template` file that holds the text `AWSTemplateFormatVersion` or `AWS::`
-  anywhere in it, however long the file, and in UTF-16 and UTF-32 as in UTF-8 (#2002).
-  The skip reason changed from `no IaC or workflow files` to `no IaC files`. After such a
-  skip `jmo diff` still lists earlier checkov findings that the new scan does not report
-  as not checked, because a `--framework` of your own can make checkov read files the skip
-  does not look for, and a YAML, JSON or `.template` file that JMo could not open or read
-  is not counted as CloudFormation.
-  Measured: an 805-file repository whose only checkov trigger was five workflows went
-  from checkov's 293 s to a 4.25 s skip.
+- **Breaking. checkov's repository scan covers only Terraform and CloudFormation.**
+  v1.1.1 ran checkov on every repository, with every framework it ships. Now neither
+  `.github/workflows` nor a Helm `Chart.yaml` makes it run, and a repository scan
+  passes `--framework terraform terraform_json cloudformation`, so checkov's other
+  frameworks (secrets, Kubernetes, Dockerfiles, Helm, GitHub Actions, GitLab CI,
+  CircleCI, Azure/Bitbucket pipelines, ARM, Bicep, Ansible and serverless) no longer run
+  there, even beside a Terraform file that does trigger it. Helm is left out because no
+  helm binary exists in either environment, and without one checkov silently disables
+  that framework, so it would find nothing. zizmor now covers GitHub Actions (above);
+  Gitleaks and TruffleHog already cover secrets, and Trivy and Hadolint cover
+  Dockerfiles. An IaC file target (`--terraform-state`, `--cloudformation`,
+  `--k8s-manifest`) still keeps every framework. The trigger looks for a name that ends in
+  `.tf`, `.tf.json` or `.hcl`, or a YAML, JSON or `.template` file that holds the text
+  `AWSTemplateFormatVersion` or `AWS::` anywhere in it, however long the file, and in
+  UTF-16 and UTF-32 as in UTF-8 (#2002). A repository with neither is skipped, and its row
+  reads `skipped:no IaC files`. After such a skip `jmo diff` still lists earlier checkov
+  findings that the new scan does not report as not checked, because a `--framework` of
+  your own can make checkov read files the skip does not look for, and a YAML, JSON or
+  `.template` file that JMo could not open or read is not counted as CloudFormation.
+  Measured: an 805-file repository with five workflows and no Terraform or
+  CloudFormation went from checkov's 293 s to a 4.25 s skip.
 - `scan-timings.json` records the `root` a repository target's tools scanned.
 - `jmo report` logs each policy's verdict with its message.
 - **Breaking. trivy's repository scan reads dev dependencies and drops its own secret
@@ -746,6 +746,14 @@ All notable changes to JMo Security will be documented in this file.
     changes: the suppression can stop matching, `--fail-on` can fail where it passed, and
     findings stored before can read as new or resolved
     ([Known limitations](docs/KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found)).
+- **The wizard's Docker scan uses `JMO_DEDUP_THRESHOLD` (#2044).** The guides offer this
+  variable to merge more or fewer findings, but the wizard's `docker run` did not pass it
+  into the container. A threshold set for a Docker scan did nothing, nothing said so, and the
+  report could have another number of findings than the same scan without Docker. The command
+  that the wizard runs, and the script and Makefile that `--emit-script` and
+  `--emit-make-target` write, now pass `-e JMO_DEDUP_THRESHOLD`, by name and without a value,
+  also with `--skip-policies`. Docker hands it on when it is set where the command runs. A
+  script or a Makefile that an earlier version wrote does not pass it until you write it again.
 - **`jmo` stops with a message and exit code 2 when the home folder is not an absolute
   path, or cannot be determined; `--help` and `--version` still work.** Importing the MCP
   server's module (`scripts.jmo_mcp.jmo_server`) then ends the importing process the same
@@ -1334,6 +1342,14 @@ All notable changes to JMo Security will be documented in this file.
   in `docs/TROUBLESHOOTING.md`, and `jmo wizard --log-level DEBUG` in the user guide,
   with the line that described the wizard's debug output. The mount check in
   `docs/integrations/CLAUDE_CODE.md` runs `ls` in the image with `--entrypoint ls`.
+- **The scan optimization guide no longer adds Checkov frameworks to make a scan
+  faster, and the wizard names `.hcl` (#2043).** The example in
+  `docs/SCAN_OPTIMIZATION.md` passed `--framework terraform,kubernetes,dockerfile`. A
+  repository scan now has a `--framework` of its own and adds yours to it, so that
+  advice would make Checkov read more, not less. It is out of the guide, which says
+  what the option does. If you copied it into `per_tool.checkov.flags`, take it out
+  unless you want those frameworks read. The wizard's list of IaC file types now names
+  `.hcl` as a Terraform file, with `.tf` and `.tf.json`.
 - **The attestation guides attest with `jmo attest` after the scan, and thirteen
   shell commands and one Compose command write `--results-dir` in full.**
   `docs/SLSA_GUIDE.md` and
