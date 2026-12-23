@@ -628,40 +628,73 @@ class ToolDescriptor:
 # --- content triggers ---------------------------------------------------------
 
 
+_TERRAFORM_SUFFIXES = (".tf", ".tf.json", ".hcl")
 _CFN_SUFFIXES = frozenset({".yaml", ".yml", ".json", ".template"})
-_CFN_MARKERS = (b"AWSTemplateFormatVersion", b"AWS::")
-_CFN_HEAD_BYTES = 8192
+# In each Unicode form: checkov detects the encoding of a file that is not
+# UTF-8, and Windows PowerShell 5.1 writes UTF-16 with `>`.
+_CFN_MARKERS = tuple(
+    marker.encode(form)
+    for marker in ("AWSTemplateFormatVersion", "AWS::")
+    for form in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
+)
+_CFN_PIECE_BYTES = 1024 * 1024
 
 
-def _is_iac(path: Path) -> bool:
-    """Terraform or CloudFormation.
+def _is_terraform(path: Path) -> bool:
+    """A name that checkov's Terraform frameworks read. The name alone decides
+    and nothing is opened, so a link or a special file counts too. So does
+    every `.hcl` file, a lock file, Terragrunt's and Packer's included: checkov
+    may find nothing there, which costs time, but an exception could leave a
+    file unread without a word."""
+    return path.name.endswith(_TERRAFORM_SUFFIXES)
 
-    checkov's trigger (Phase 4, Task Z2): the Phase 3 cut folded checkov-cicd
-    into checkov, so `.github/workflows` was checkov's until this task handed
-    it to zizmor. **Not Helm either**: `Chart.yaml` used to count, but no helm
-    binary exists on the host or in the image and checkov disables the
-    framework silently, so a chart-only repository reading checkov `ran`
-    reported nothing. The trigger now fires only on what checkov's narrowed
-    `--framework terraform terraform_json cloudformation` (the repository
-    invocation) actually reads. CloudFormation has no file name of its own, so
-    a YAML or JSON file counts when its first 8 KB name an `AWS::` type or the
-    template version.
+
+def _is_cloudformation(path: Path, piece_bytes: int = _CFN_PIECE_BYTES) -> bool:
+    """A YAML, JSON or `.template` file with a CloudFormation marker anywhere
+    in it, since CloudFormation has no file name of its own. The bytes are
+    searched as they are, for each marker in each Unicode form.
+
+    The file is searched until a marker is found or it ends, with no limit on
+    its size: a template past a limit would be missed without a word. It is
+    read in pieces, so memory stays flat, and the end of each is kept in front
+    of the next, so a marker across the border is found. Only a regular file,
+    or a link to one, is opened: opening or reading a FIFO can block without
+    end. A file that cannot be asked about or opened, or that fails to be read
+    before a marker is found, does not count (`scan_record.SKIP_MEANS_CHECKED`
+    allows for that).
     """
-    name = path.name
-    if name.endswith((".tf", ".tf.json")):
-        return True
-    if path.suffix in _CFN_SUFFIXES:
-        try:
-            with path.open("rb") as fh:
-                head = fh.read(_CFN_HEAD_BYTES)
-        except OSError:
+    if path.suffix not in _CFN_SUFFIXES:
+        return False
+    overlap = max(map(len, _CFN_MARKERS)) - 1
+    kept = b""
+    try:
+        if not path.is_file():
             return False
-        return any(marker in head for marker in _CFN_MARKERS)
+        with path.open("rb") as fh:
+            while piece := fh.read(piece_bytes):
+                window = kept + piece
+                if any(marker in window for marker in _CFN_MARKERS):
+                    return True
+                kept = window[-overlap:]
+    except OSError:
+        return False
     return False
 
 
 def _iac_trigger(ctx: ScanContext) -> Reason | None:
-    return None if ctx.any_file(_is_iac) else Reason.NO_IAC
+    """Terraform or CloudFormation: what checkov's narrowed `--framework
+    terraform terraform_json cloudformation` (the repository invocation) reads.
+
+    Names are asked of the whole tree first, so a repository with one `.tf`
+    file never has its JSON read. Not `.github/workflows`, which is zizmor's
+    since Phase 4 (Task Z2). **Not Helm either**: `Chart.yaml` used to count,
+    but no helm binary exists on the host or in the image and checkov disables
+    the framework silently, so a chart-only repository reading checkov `ran`
+    reported nothing.
+    """
+    if ctx.any_file(_is_terraform) or ctx.any_file(_is_cloudformation):
+        return None
+    return Reason.NO_IAC
 
 
 def _native_trigger(ctx: ScanContext) -> Reason | None:
@@ -1226,7 +1259,7 @@ def _trivy_k8s(ctx: ScanContext) -> list[Invocation]:
 # checkov's default (no `--framework`) evaluates every framework it ships,
 # including `secrets` (195.8 s alone on one measured repository) and
 # `github_actions` -- ground zizmor now owns. Narrowed to exactly what
-# `_is_iac` triggers on.
+# `_iac_trigger` looks for.
 # This narrowing is for the REPOSITORY invocation (`-d`) only. The
 # single-file `iac` invocation (`-f`, for --terraform-state/--cloudformation/
 # --k8s-manifest) keeps every framework -- the user named the file, and

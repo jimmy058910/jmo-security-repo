@@ -137,24 +137,17 @@ def test_opengrep_skipped_for_want_of_a_language_did_not_check(tmp_path):
     ]
 
 
-@pytest.mark.parametrize("name", ["main.hcl", "template.json"])
-def test_checkov_reads_files_its_skip_does_not_look_for(tmp_path, name):
-    """Why `no IaC files` is not "checked", where the other five are. Measured
-    on checkov 3.4.11, as JMo runs it: 7 failed checks in a lone `.hcl` file and
-    6 in a CloudFormation file whose first `AWS::` comes after 8 KB. The skip's
-    own test counts neither, so such a file can remain when it applies."""
-    from scripts.core.tool_descriptors import _is_iac
-
-    pad = {f"P{i}": {"Type": "String", "Description": "x" * 200} for i in range(60)}
-    bucket = {"B": {"Type": "AWS::S3::Bucket"}}
-    text = {
-        "main.hcl": 'resource "aws_s3_bucket" "b" {}\n',
-        "template.json": json.dumps({"Parameters": pad, "Resources": bucket}),
-    }[name]
-    path = tmp_path / name
-    path.write_text(text, encoding="utf-8")
-    assert not _is_iac(path)
+def test_checkov_skipped_for_want_of_iac_did_not_check(tmp_path):
+    """The skip looks for what JMo asks checkov to read (#2002), and still is not
+    "checked". A `--framework` of the user's own can make checkov read more than
+    that, and a YAML, JSON or `.template` file that JMo could not open or read is
+    not counted as CloudFormation. The finding's file can still be there either
+    way."""
     assert SKIP_MEANS_CHECKED[Reason.NO_IAC] is False
+    write_target(tmp_path, [skipped("checkov", Reason.NO_IAC)])
+    assert answer(tmp_path, finding("checkov")) == [
+        ("checkov", "skipped", "no IaC files")
+    ]
 
 
 # --- the order a finding is judged in, a results directory --------------------

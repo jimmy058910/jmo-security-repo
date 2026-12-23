@@ -441,6 +441,10 @@ class TestContentDecidesWhoRuns:
             {"stack.yaml": "AWSTemplateFormatVersion: 2010-09-09\n"},
             {"infra/net.json": '{"Resources": {"V": {"Type": "AWS::EC2::VPC"}}}'},
             {"main.tf.json": "{}"},
+            {"main.hcl": 'resource "aws_s3_bucket" "b" {}\n'},
+            {"README.md": "# x\n", "live/prod/terragrunt.hcl": "inputs = {}\n"},
+            {".terraform.lock.hcl": "# no resource in it, and no exception\n"},
+            {"app.template": "Resources: {Q: {Type: AWS::SQS::Queue}}\n"},
         ],
     )
     def test_checkov_reads_every_kind_of_iac_it_is_triggered_by(self, tmp_path, files):
@@ -452,6 +456,48 @@ class TestContentDecidesWhoRuns:
         _, rows, _ = _scan(_repo(tmp_path, files=files), tmp_path / "out", ["checkov"])
 
         assert rows["checkov"].state is State.RAN
+
+    @pytest.mark.parametrize(
+        "name", ["stack.yaml", "stack.yml", "s.json", "s.template"]
+    )
+    @pytest.mark.parametrize(
+        ("before", "marked"),
+        [
+            (9_000, "Type: AWS::S3::Bucket\n"),
+            (1_100_000, "Type: AWS::S3::Bucket\n"),
+            (1_100_000, "Type: AWS::"),  # the file's last bytes
+            (9_000, "AWSTemplateFormatVersion: 2010-09-09\n"),
+        ],
+    )
+    def test_checkov_reads_a_template_however_late_it_is_marked(
+        self, tmp_path, name, before, marked
+    ):
+        """#2002: only the first 8 KB were looked at, so a repository with only a
+        template marked later than that was skipped as `no IaC files`."""
+        files = {name: "# a comment\n" * (before // 12 + 1) + marked}
+
+        _, rows, _ = _scan(_repo(tmp_path, files=files), tmp_path / "out", ["checkov"])
+
+        assert rows["checkov"].state is State.RAN
+
+    @pytest.mark.parametrize(
+        "files",
+        [
+            {"AWS.yaml": "a: 1\n"},  # the marker is looked for in the contents
+            {"empty.yaml": ""},
+            {"empty.template": ""},
+            {"page.template": "Hello, {{ name }}\n"},  # nor does this suffix decide
+            {"notes.md": "Type: AWS::S3::Bucket\n"},
+            {"README.md": "# x\n", "node_modules/m/main.hcl": "x\n"},
+            {"README.md": "# x\n", "vendor/m/main.hcl": "x\n"},
+            {"MAIN.TF": "x\n"},
+            {"x.HCL": "x\n"},
+        ],
+    )
+    def test_checkov_is_not_triggered_by_what_it_would_not_read(self, tmp_path, files):
+        _, rows, _ = _scan(_repo(tmp_path, files=files), tmp_path / "out", ["checkov"])
+
+        assert rows["checkov"].label == "skipped:no IaC files"
 
     @pytest.mark.parametrize(
         "files",
@@ -750,7 +796,7 @@ class TestExclusions:
 
     def test_checkov_narrows_frameworks_on_the_repo_invocation(self, tmp_path):
         """The repository invocation (`-d`) is narrowed to exactly
-        what `_is_iac` triggers on -- terraform, terraform_json,
+        what `_iac_trigger` looks for -- terraform, terraform_json,
         cloudformation. Not helm (dead in both environments) and not
         github_actions (zizmor's now)."""
         _, _, defs = _scan(
