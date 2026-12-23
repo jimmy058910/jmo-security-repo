@@ -1,6 +1,6 @@
 row = "J16.1795"
 problem = "keep-scans-effect"
-breaks = "An option added only so that a command is accepted: `jmo history prune` takes --keep-scans, which is in its --help, and does not keep the scans it names"
+breaks = "An option added only so that a documented command is accepted: docs/HISTORY_GUIDE.md shows `jmo history prune --keep-scans 100`, as before the fix for #1795, and `jmo history prune` takes --keep-scans, which is in its --help, and does not keep the scans it names"
 
 [[change]]
 file = "scripts/cli/jmo.py"
@@ -13,3 +13,11 @@ replace = '''    prune_parser.add_argument(
     prune_parser.add_argument(
         "--older-than",
         default="36500d",'''
+
+[[change]]
+file = "docs/HISTORY_GUIDE.md"
+find = '''# Preview what would be deleted'''
+replace = '''# Keep only last 100 scans
+jmo history prune --keep-scans 100
+
+# Preview what would be deleted'''

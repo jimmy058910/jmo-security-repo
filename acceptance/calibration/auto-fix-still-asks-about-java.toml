@@ -1,14 +1,8 @@
 row = "J15.1697"
 problem = "url-asked"
-leaves = [
-  "url-asked",
-  "url-not-installed",
-]
-breaks = "A partial fix for #1697: the wizard asks about Java, and about nothing else"
+breaks = "`jmo wizard --yes --auto-fix` still asks whether to install Java when a tool needs it, and about nothing else. Nobody can answer, so for a URL no tool is installed"
 
 [[change]]
 file = "scripts/cli/wizard_flows/tool_checker.py"
-find = '''    missing_deps = _collect_missing_dependencies(fix_info)'''
-replace = '''    missing_deps = _collect_missing_dependencies(fix_info)
-    if "java" not in missing_deps:
-        missing_deps = {}'''
+find = '''                    interactive=False,'''
+replace = '''                    interactive=True,'''

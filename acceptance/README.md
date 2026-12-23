@@ -341,7 +341,7 @@ Use it only for commands that start no scanner.
 ./gate-calibrate --repo <clone> --commit <commit> --out <folder> [--runner linux]
 ```
 
-`calibration/` holds 149 deliberately broken versions, with at least one for each
+`calibration/` holds 152 deliberately broken versions, with at least one for each
 row. Each names the text to change in JMo's source, the row that must go
 red, and the problem that row must report. The command commits each one to a
 scratch repository and runs the real `./gate` on it. Some source files have CRLF
@@ -372,9 +372,10 @@ Nothing here shows that the whole row can go green, so try a full fix.
   calibration says it was not caught. Rewrite it as a wrong version of the real
   fix that fixes only the same cases, and take out `leaves`. Its row must then be
   `fail` with its problem. Remove it only if the real fix leaves no such version
-  to write. J01.1147's, J09.1730's, J10.notice's, J11.1792's, J12.1772's,
-  J12.1773's, J12.1774's, J12.1776's, J12.1779's, J12.1791's, J15.1698's,
-  J15.1760's, J15.1775's and J16.d's are written this way.
+  to write. J01.1147's, J03.1696's, J09.1730's, J10.notice's, J11.1792's,
+  J12.1772's, J12.1773's, J12.1774's, J12.1776's, J12.1779's, J12.1791's,
+  J13.1341's, J15.1697's, J15.1698's, J15.1760's, J15.1775's, J16.1050's, J16.c's,
+  J16.d's and J17's are written this way.
 - **A version whose text the fix changed.** Calibration stops with exit 2 and
   names it, as it does whenever the source moves (see below). Rewrite it against
   the new text, so that it breaks the same thing. This can be a version of
@@ -383,20 +384,23 @@ Nothing here shows that the whole row can go green, so try a full fix.
   problem.** Its text still applies, but the row no longer goes through the code
   it changes, or the fix now stops the row before it reaches its problem.
   Calibration says it was not caught. Rewrite it so that it breaks the same thing
-  in the new code, or name the problem that its row has now. J09.1730's
+  in the new code, or name the problem that its row has now. J02's
+  `tool-pin-ignored`, J03's `full-install-wrong-version`, J09.1730's
   `results-folder-scanned`, J12.1791's `opa-settings-refused-but-shipped` and
-  `opa-timeout-refused-but-shipped`, and J16.d's `encrypting-stores-plain-text`
+  `opa-timeout-refused-but-shipped`, J16.1050's `scan-hides-attest`, J16.1795's
+  `history-prune-takes-keep-scans`, and J16.d's `encrypting-stores-plain-text`
   are written this way.
 
 A wrong fix that makes part of the real fix, as J10's SARIF versions did, is
 still caught when the real fix lands. Take that part out of it, so that it changes
 only what it breaks.
 
-The rows of the issues that are still open have partial fixes too. Each of those
-goes stale when its issue is fixed.
+No row is red because of an open issue now, so no version has `leaves`. A row that
+turns red because of one needs a partial fix again, and that goes stale when the
+issue is fixed.
 
 **The versions for rows that need a runner are judged only with `--runner`**, as in
-the gate: 8 for `linux`, 6 for `docker` and 2 for `windows`. Without it they are
+the gate: 9 for `linux`, 6 for `docker` and 2 for `windows`. Without it they are
 listed as not judged, and never as caught. Their changes are still checked against
 the source. Those for `linux` were caught. No Docker host has judged those for
 J13 and J13.1341. No Windows host has judged J14's, but they were caught when J14's
@@ -587,15 +591,20 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
 - **Every J12 row is `blocked` without OPA.** J12.1803 is too, though it does not
   use OPA.
 - **Some checks are named by no broken version.** One is that J09's output names
-  the missing tool when no tool ran. In a row whose issue is still open, the
-  issue checks that no partial fix leaves have none: they already fail.
+  the missing tool when no tool ran. A row that is red because of an open issue
+  has more of them, the checks that already fail and that no partial fix leaves.
+  No row is now.
 
-  The rows of #1147, #1632, #1698, #1730, #1743, #1760, #1772, #1773, #1774,
-  #1775, #1776, #1778, #1779, #1790, #1791, #1792, #1799, #1803, #1804, #1811,
-  #1813 and #1814 pass now. Their versions were written either while they were
-  red, or after they went green, as wrong versions of the real fix. These are
-  the only checks those versions name:
+  The rows of #1050, #1147, #1341, #1632, #1638, #1696, #1697, #1698, #1705,
+  #1712, #1730, #1743, #1760, #1772, #1773, #1774, #1775, #1776, #1778, #1779,
+  #1790, #1791, #1792, #1795, #1799, #1800, #1803, #1804, #1810, #1811, #1813,
+  #1814, #1920, #1921 and #1922 pass now. Their versions were written either
+  while they were red, or after they went green, as wrong versions of the real
+  fix. These are the only checks those versions name:
   - J01.1147: `attest-exit`, `history.db-version` and `jmo-diff-version`
+  - J03: `install-exit`, `no-pin`, `not-installed`, `wrong-version` and
+    `yara-engine`
+  - J03.1696: `no-yara-rules`
   - J08: `bad-repo`, `bad-repo-control`, `bad-repo-wrote-results`, `bad-tool`,
     `bad-tool-unnamed`, `bad-tool-wrote-results` and `dry-run-unknown-tool-unnamed`
   - J09.1730: `backslash-lost`, `plain-control-read-results` and `star-lost`
@@ -621,15 +630,27 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
     `own-key-control` for 6.0.4
   - J12.1803: `low-control` and `critical-control`
   - J12.1804: `boolean-report-exit` and `boolean-report-unnamed`
+  - J13.1341: `plain-build-label` and `version-exit`
+  - J14: `no-SUMMARY.md` and `scan-exit`
+  - J15.1697: `repo-not-installed`, `url-asked` and `url-not-installed`
   - J15.1698: `repo-unpinned`
   - J15.1760: `first-uncounted` and `nothing-unsaid`
   - J15.1775: `refused-but-taught` and `unknown-unnamed`
+  - J16.1050: `hidden-option` and `rejected`
+  - J16.1638, J16.1920, J16.1921 and J16.1922: `summaries-added`
   - J16.1790: `fail-on-policy-violation-effect`
+  - J16.1795: `keep-scans-effect`
+  - J16.1810: `cannot-ask`, which makes it `blocked`
   - J16.b: `script-without`
+  - J16.c: `export-wrong-key`, `not-encrypted`, `query-not-decrypted` and
+    `show-not-decrypted`
   - J16.d: `both-control`, `both-control-plain`, `ci-no-key-exit`,
     `no-key-exit`, `no-key-started` and `no-key-unnamed`
+  - J17: `all-exit`, `all-misconfigurations`, `all-secrets`,
+    `one-misconfigurations` and `one-secrets`
 
-  So each of these rows can still be turned red. Their other checks have no
+  So each of these rows can still be turned red, though no Docker host has judged
+  J13.1341's versions, and no Windows host J14's. Their other checks have no
   version yet. A wrong version of each fix could now name them.
 
   A version may also make its row report checks it does not name, and those are
