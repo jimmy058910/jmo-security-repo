@@ -714,6 +714,24 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo diff --format html` writes a finding's values as text.** The page wrote a
+  finding's message, path, rule and scanner name, the names of the two sources and the
+  summary's values as markup. It now writes `&`, `<`, `>`, `"` and `'` in each of them as
+  HTML entities, and no value adds a class of its own to an element.
+  - A value of an unexpected type, such as a timestamp that is `null`, no longer leaves the
+    sections after it empty. A finding or a section that cannot be drawn says so in its
+    place, and the others are drawn. As before, a report whose data is inside the page
+    (1,000 findings or fewer) shows nothing when one value is nested thousands of levels
+    deep, because the browser cannot read the page's data at all.
+  - A changed finding whose severity is missing or blank on one side reads `unknown` there,
+    as a missing trend does, and a count that is missing from the summary reads `?`.
+  - A report of more than 1,000 findings keeps them in `diff-data.json` beside the page.
+    When the browser cannot read that file, or a server answers with an error, the page
+    says so and no longer shows "Loading" for ever.
+  - The page is drawn when the browser refuses storage, which holds the dark-mode
+    preference; before, a report with its data inside the page then showed nothing.
+  - The simple HTML report writes a finding's line number as text, as it does the finding's
+    other values.
 - **`jmo diff` no longer calls a finding resolved when its scanner did not run (part 1 of
   #1979).** When a scanner failed, was not installed or was not asked for in the second of
   two scans, everything it had found in the first was listed as resolved and the change was
