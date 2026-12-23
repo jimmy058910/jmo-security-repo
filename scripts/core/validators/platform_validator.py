@@ -337,10 +337,11 @@ def _check_tool_exists_consistency() -> CheckResult | None:
     `tool_exists()` is for tools in the registry: it also searches
     `~/.jmo/bin` and the isolated venvs, and its miss path emits a
     `jmo tools install` hint. Neither is meaningful for a host dependency, so
-    `shutil.which("uv")` in `pip_installer.py` - locating the *package
-    manager* used to build those venvs - was reported as an inconsistency it
-    is not. Pointing `tool_exists` at `uv` would search JMo's own bin
-    directory for it and offer to install it as a scanner.
+    `shutil.which("uv")` - locating the *package manager* used to build those
+    venvs, which `pip_installer.py` now does through `find_program()` - was
+    reported as an inconsistency it is not. Pointing `tool_exists` at `uv`
+    would search JMo's own bin directory for it and offer to install it as a
+    scanner.
 
     A literal argument is therefore a violation only when the registry knows
     it. A non-literal argument still counts, since nothing here can prove what

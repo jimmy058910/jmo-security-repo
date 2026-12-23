@@ -79,7 +79,9 @@ from scripts.core.paths import (
     get_isolated_venv_path,
     get_yara_rules_dir,
     get_yara_rules_install_dir,
+    isolated_venv_python,
 )
+from scripts.core.search_path import child_path, ordinary_path
 from scripts.core.secure_temp import remove_tree, secure_temp_dir
 from scripts.core.tool_registry import (
     BUILTIN_TOOLS,
@@ -268,7 +270,8 @@ PINNED_INSTALL_METHODS: frozenset[str] = frozenset(
 
 def _venv_reusable(venv_dir: Path) -> bool:
     """Whether an existing isolated venv can take another install: it has pip,
-    and its pyvenv.cfg records the major.minor Python JMo runs on.
+    the path of its Python does not lead through /proc, and its pyvenv.cfg records
+    the major.minor Python JMo runs on.
 
     CPython's venv writes `version = 3.13.5` to pyvenv.cfg and uv's writes
     `version_info = 3.15`. A venv with neither, no readable pyvenv.cfg, or no
@@ -276,7 +279,7 @@ def _venv_reusable(venv_dir: Path) -> bool:
     reusable.
     """
     pip = venv_dir / ("Scripts/pip.exe" if sys.platform == "win32" else "bin/pip")
-    if not pip.exists():
+    if not pip.exists() or not ordinary_path(isolated_venv_python(venv_dir)):
         return False
     try:
         text = (venv_dir / "pyvenv.cfg").read_text(encoding="utf-8")
@@ -1288,6 +1291,15 @@ class ToolInstaller:
                     duration_seconds=time.time() - start_time,
                 )
 
+            if not ordinary_path(python_path):
+                return InstallResult(
+                    tool_name=tool_name,
+                    success=False,
+                    method="isolated_venv",
+                    message=f"Python not found in venv at {python_path}",
+                    duration_seconds=time.time() - start_time,
+                )
+
             # Step 3: Upgrade pip in venv (helps with dependency resolution)
             # Use explicit Python to ensure we're using venv's Python
             subprocess.run(
@@ -1340,9 +1352,7 @@ class ToolInstaller:
                 try:
                     # Create clean env with venv's bin dir first in PATH
                     clean_env = os.environ.copy()
-                    clean_env["PATH"] = (
-                        str(bin_dir) + os.pathsep + clean_env.get("PATH", "")
-                    )
+                    clean_env["PATH"] = child_path([bin_dir], clean_env.get("PATH"))
                     clean_env.pop("PYTHONPATH", None)
                     clean_env.pop("PYTHONHOME", None)
 

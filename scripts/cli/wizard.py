@@ -129,6 +129,7 @@ from scripts.cli.wizard_generators import (
 )
 from scripts.core.exceptions import ToolExecutionException
 from scripts.core.home_folder import home_folder_refusal
+from scripts.core.search_path import settle_search_paths
 from scripts.core.tool_registry import TOOL_MATRIX, TOOL_SCAN_TYPES
 from scripts.core.wizard_outcome import VARIABLE as OUTCOME_VARIABLE
 
@@ -1567,6 +1568,7 @@ def main() -> int:
     if refusal:
         print(refusal, file=sys.stderr)
         return 2
+    settle_search_paths()
 
     if args.mode == "diff":
         return run_diff_wizard(

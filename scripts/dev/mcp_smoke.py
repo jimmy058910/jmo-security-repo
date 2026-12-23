@@ -43,6 +43,7 @@ if __package__ in (None, ""):  # pragma: no cover - only on direct execution
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts.core.home_folder import home_folder_refusal  # noqa: E402
+from scripts.core.search_path import settle_search_paths  # noqa: E402
 
 # Derived from the module, not restated. A hand-written list is a mirror, and
 # chunk 11 found what mirrors do: `jmo ci` parsed nine flags its hand-written
@@ -182,6 +183,7 @@ def main() -> int:
     if refusal:
         print(refusal, file=sys.stderr)
         return 2
+    settle_search_paths()
 
     tmp = Path(tempfile.mkdtemp(prefix="jmo-mcp-smoke-"))
     try:

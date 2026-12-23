@@ -1,8 +1,9 @@
 """Which home folder JMo accepts.
 
 Every file under `scripts/` that starts on its own and uses the home folder asks
-this first. So this module, and the packages it is in, import only the standard
-library: the question can be asked where nothing else is installed.
+this first. So this module, `search_path.py` that it imports, and the packages they are
+in need only the standard library: the question can be asked where nothing else is
+installed.
 """
 
 from __future__ import annotations
@@ -11,12 +12,15 @@ import os
 import sys
 from pathlib import Path
 
+from scripts.core.search_path import UNDER_PROC, folder_problem
+
 
 def home_folder_refusal() -> str | None:
     """Why JMo does not run with this home folder, or None when it does.
 
     The home folder must be an absolute path. A relative one is refused, not
-    resolved against the working folder. So is one that Python cannot determine.
+    resolved against the working folder. So is one that Python cannot determine, and
+    one whose path leads through /proc, itself or by a symbolic link.
 
     The message names what `Path.home()` reads: HOME, or on Windows USERPROFILE,
     and HOMEDRIVE with HOMEPATH when that is not set.
@@ -24,10 +28,11 @@ def home_folder_refusal() -> str | None:
     Returns:
         One line for the user, or None
     """
+    problem: str | None
     try:
-        if Path.home().is_absolute():
+        problem = folder_problem(Path.home())
+        if problem is None:
             return None
-        problem = "is not an absolute path"
     except RuntimeError:
         problem = "cannot be determined"
 
@@ -42,4 +47,7 @@ def home_folder_refusal() -> str | None:
         else f"{name} is not set"
         for name in names
     )
-    return f"jmo: the home folder {problem}: {values}. It must be an absolute path."
+    needed = (
+        "an ordinary absolute path" if problem == UNDER_PROC else "an absolute path"
+    )
+    return f"jmo: the home folder {problem}: {values}. It must be {needed}."

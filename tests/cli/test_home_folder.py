@@ -1,10 +1,10 @@
-"""The home folder must be an absolute path.
+"""The home folder must be an ordinary absolute path.
 
 `jmo` keeps folders of its own under `~/.jmo`, and Python takes the home folder
-from the environment as it is. With a home folder that is not absolute, or that
-Python cannot determine, a command prints one message and exits 2. Before that it
-starts no program, and opens, lists and makes nothing under the home folder.
-`--help` and `--version` need no home folder and still work.
+from the environment as it is. With a home folder that is not absolute, that is
+under /proc, or that Python cannot determine, a command prints one message and
+exits 2. Before that it starts no program, and opens, lists and makes nothing under
+the home folder. `--help` and `--version` need no home folder and still work.
 
 The rule is for every Python file under `scripts/` that starts on its own. Those in
 `REFUSES` are started here, and do the same as `jmo`. The others are listed by what
@@ -22,6 +22,7 @@ import os
 import posixpath
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -37,7 +38,13 @@ from scripts.core.tool_descriptors import DESCRIPTORS
 from scripts.core.tool_registry import TOOL_MATRIX
 from scripts.core.tool_utils import own_copy_places
 from scripts.dev import attest_smoke, mcp_smoke, windows_stop_check
-from tests.conftest import IS_WINDOWS, scanner_states
+from tests.conftest import (
+    IS_WINDOWS,
+    needs_permissions,
+    path_mode,
+    scanner_states,
+    unix_only,
+)
 
 # Where the MCP SDK is missing, this raises in CI and gives the reason elsewhere.
 from tests.jmo_mcp.conftest import _MCP_AVAILABLE, _MCP_SKIP_REASON
@@ -203,11 +210,12 @@ def work(tmp_path: Path) -> Path:
     return work
 
 
-def _plant(work: Path, home: str) -> None:
+def _plant(work: Path, home: str, named: str = "") -> None:
     """What JMo keeps under a home folder: a settings file, and stand-ins that add a
     line to the file `used`: an adapter when it is imported, and every tool when it is
     started, where JMo's own copy of it or its environment is. The one program on PATH
-    is a stand-in too. And the hook."""
+    is a stand-in too. And the hook, which looks for the home folder by the path that
+    `named` gives it, when that is another one."""
     used = work.parent / "used"
     own = work / home / ".jmo"
     (own / "adapters").mkdir(parents=True)
@@ -233,7 +241,7 @@ def _plant(work: Path, home: str) -> None:
         program.chmod(0o755)
     hook = work.parents[1] / "hook"
     hook.mkdir()
-    planted = os.path.normcase(os.path.normpath(work / home))
+    planted = os.path.normcase(os.path.normpath(named or work / home))
     names = f"HOME = {planted!r}\nLOG = {str(_looked(work))!r}\n"
     (hook / "sitecustomize.py").write_text(names + HOOK, encoding="utf-8")
 
@@ -288,8 +296,8 @@ def _assert_refused(work: Path, home: str, *command: str) -> None:
     - A look that is not an audited event: a bare `os.stat`, `Path.exists()`,
       `shutil.which()`.
     - A path that is written as an SQLite address (`file:...`).
-    - A library that is asked for by its name alone, which the system finds in its own
-      folders.
+    - A library that is asked for by its name alone: where the system finds it, the
+      recorder cannot tell.
     - What code that is not Python does. A program is seen as it is started, also by a
       line for a shell and also a Python with `-I`, and not in what it then does.
     """
@@ -312,6 +320,115 @@ def test_a_command_stops_when_the_home_folder_is_not_absolute(
     work: Path, home: str
 ) -> None:
     _assert_refused(work, home, "-m", "scripts.cli.jmo", *SCAN)
+
+
+needs_proc = pytest.mark.skipif(
+    not Path("/proc/self/cwd").exists(), reason="this system has no /proc"
+)
+
+
+@needs_proc
+@pytest.mark.parametrize(
+    "home",
+    [
+        "/proc/self/cwd/x",
+        "/proc/thread-self/cwd/x",
+        "/proc/{pid}/cwd/x",
+        "/proc/self/root{work}/x",
+        "/proc/self/fd/9/x",
+        "//proc//self/cwd/x",
+        "/proc/../proc/self/cwd/x",
+        "/proc/..{work}/x",
+        "{work}/link/x",
+        "{work}/link-to-link/x",
+        "{work}/below/../link/x",
+        "/dev/fd/9/x",
+        "/dev/stdin",
+    ],
+)
+def test_a_command_stops_when_the_home_folder_is_under_proc(
+    work: Path, home: str
+) -> None:
+    """By its own path or by a link. What JMo would keep there is in `x`, both where
+    the command starts and in the repository."""
+    home = home.format(work=work, pid=os.getpid())
+    (work / "link").symlink_to("/proc/self/cwd")
+    (work / "link-to-link").symlink_to("below/../link")
+    (work / "below").mkdir()
+    _plant(work, "x", named=home)
+    shutil.copytree(work / "x", work / "repo" / "x")
+    before = _tree(work)
+
+    done = _jmo(work, home, *SCAN)
+
+    assert _lines(_looked(work)) == []
+    assert _lines(work.parent / "used") == []
+    message = f"jmo: the home folder is under /proc: HOME is {home!r}. "
+    message += "It must be an ordinary absolute path.\n"
+    assert (done.returncode, done.stderr, done.stdout) == (2, message, "")
+    assert _tree(work) == before
+
+
+@unix_only
+@pytest.mark.parametrize(
+    "home",
+    [
+        "{work}/home/me",
+        "{work}/chain/me",
+        "{work}/me",
+        "{work}/home/../home/me",
+        "{work}/var/home/not-made-yet/x",
+        "{work}/nowhere/x",
+        "{work}/loop/x",
+        "{work}/proc/self/cwd/x",
+        "/dev/shm/x",
+        "/procs/x",
+        # Where this is a folder of its own, as on macOS, and no link to another.
+        pytest.param(
+            "/dev/fd/9/x",
+            marks=pytest.mark.skipif(os.path.islink("/dev/fd"), reason="it is a link"),
+        ),
+    ],
+)
+def test_an_ordinary_home_folder_is_accepted_also_behind_a_link(
+    work: Path, monkeypatch: pytest.MonkeyPatch, home: str
+) -> None:
+    (work / "var" / "home" / "me").mkdir(parents=True)
+    (work / "home").symlink_to("var/home")
+    (work / "chain").symlink_to(work / "home")
+    (work / "me").symlink_to("chain/me")
+    (work / "nowhere").symlink_to(work / "gone")
+    (work / "loop").symlink_to("loop-back")
+    (work / "loop-back").symlink_to("loop")
+    monkeypatch.setenv("HOME", home.format(work=work))
+
+    assert home_folder.home_folder_refusal() is None
+
+
+@needs_permissions
+def test_a_link_that_cannot_be_read_is_not_a_reason_to_refuse(
+    work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (work / "locked").mkdir()
+    (work / "locked" / "link").symlink_to("/proc/self/cwd")
+    monkeypatch.setenv("HOME", str(work / "locked" / "link" / "x"))
+
+    with path_mode(work / "locked", 0o000):
+        assert home_folder.home_folder_refusal() is None
+
+
+@unix_only
+def test_a_command_uses_a_home_folder_behind_a_link(work: Path) -> None:
+    (work.parent / "real").mkdir()
+    (work.parent / "home").symlink_to("real")
+    home = str(work.parent / "home" / "me")
+    _plant(work, home)
+
+    done = _jmo(work, home, *SCAN)
+
+    assert done.returncode == 0, done.stderr
+    assert scanner_states(work / "scan") == {"shellcheck": "ran"}
+    assert any("shellcheck" in line for line in _lines(work.parent / "used"))
 
 
 @pytest.mark.parametrize("home", ["rel", "~"])
@@ -467,13 +584,14 @@ def test_a_library_is_recorded_by_its_path_and_not_by_its_name_alone(
     there. The child raises the event itself and loads nothing."""
     _plant(work, ".")
     there, elsewhere = str(work / "own.lib"), str(work.parent / "other.lib")
-    names = ["kernel32", "libc.so.6", there, elsewhere]
+    names = ["kernel32", "libc.so.6", there, elsewhere, "sub/own.lib"]
     code = f"import sys\nfor name in {names}: sys.audit('ctypes.dlopen', name)"
 
     done = _run(work, ".", "-c", code)
 
     assert (done.returncode, done.stderr) == (0, "")
-    assert _lines(_looked(work)) == [f"ctypes.dlopen {there}"]
+    below = work / "sub" / "own.lib"
+    assert _lines(_looked(work)) == [f"ctypes.dlopen {p}" for p in (there, below)]
 
 
 def test_the_rule_needs_only_the_standard_library() -> None:

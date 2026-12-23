@@ -155,7 +155,7 @@ def test_scan_per_tool_flags_injected(tmp_path: Path, monkeypatch):
     import shutil
 
     def fake_which(tool: str):
-        return "/usr/bin/opengrep" if tool == "opengrep" else None
+        return str(tmp_path / "opengrep") if tool == "opengrep" else None
 
     monkeypatch.setattr(shutil, "which", fake_which)
 
@@ -235,7 +235,9 @@ def test_scan_retries_on_failure_then_success(tmp_path: Path, monkeypatch):
     import shutil
 
     monkeypatch.setattr(
-        shutil, "which", lambda tool: "/usr/bin/syft" if tool == "syft" else None
+        shutil,
+        "which",
+        lambda tool: str(tmp_path / "syft") if tool == "syft" else None,
     )
 
     attempt = {"n": 0}

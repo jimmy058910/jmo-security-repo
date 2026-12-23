@@ -760,6 +760,32 @@ All notable changes to JMo Security will be documented in this file.
   way. Before, JMo's own folders under `~/.jmo` were built from a path that is not
   absolute as it was, and a home folder that cannot be determined ended every command in a
   traceback.
+- **Entries of `PATH` that are not ordinary absolute folders are not searched.** An empty
+  entry, `.`, any other relative path and a path under `/proc` are left out, for `jmo` and
+  for what it starts, and one line on standard error names them: `jmo: PATH entries that are
+  not ordinary absolute folders are not searched: 'tools', ''`. On Windows an empty entry is
+  left out without being named. If a scanner of yours was found through an entry that is not
+  searched, put its absolute folder on `PATH`.
+  - On Linux and macOS, when `PATH` is not set, is empty or has no entry left, `jmo` and what
+    it starts search the system's default folders, `/bin` and `/usr/bin`. On Windows an
+    absolute folder has a drive or a network share, and a root (`C:\tools`, not `C:tools`),
+    and a `PATH` with no entry left is empty.
+  - The path that JMo finds for a program is absolute, also as `binary_path` in `jmo tools
+    check --json`. On Windows JMo also finds a program in a folder that `PATH` holds in double
+    quotes.
+  - A program whose path leads through `/proc`, itself or by a symbolic link, counts as not
+    there wherever JMo looks for one, and the next place is searched: on `PATH`, in `~/.jmo`,
+    beside JMo's own Python, in `~/.local/bin` and `/usr/local/bin`, and in ZAP's usual
+    folders.
+  - When JMo's own Python was started by a path that leads through `/proc`, JMo uses the
+    ordinary path of that Python for what it starts. If it has none, one line on standard
+    error says so, and jmo-native and yara-x do not run.
+  - A relative entry of `PYTHONPATH` counts from the folder `jmo` was started in, for
+    everything that `jmo` starts. An entry that is that folder itself (`.`), one under
+    `/proc`, and one whose absolute path holds the separator of `PYTHONPATH` are not handed
+    on, and one line on standard error names them.
+  - A home folder under `/proc`, or behind a symbolic link into it, is refused with exit
+    code 2, as one that is not absolute is.
 - **A failed version lookup no longer passes for "up to date".** `update_versions.py
   --check-latest` and `--update-all` now exit 3 and name the tools when a latest version
   could not be looked up, where they exited 0 before. The release preparation stops on it;

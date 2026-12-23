@@ -888,7 +888,7 @@ class TestToolExistsConsistencyHasTeeth:
             return _check_tool_exists_consistency()
 
     def test_a_host_dependency_is_not_a_violation(self, tmp_path):
-        """The false positive, verbatim from `pip_installer.py`."""
+        """The false positive, as `pip_installer.py` had it."""
         source = (
             'import shutil\n\ndef cmd():\n    uv = shutil.which("uv")\n    return uv\n'
         )

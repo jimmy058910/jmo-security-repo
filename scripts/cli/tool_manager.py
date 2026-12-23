@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from scripts.core.search_path import child_path, ordinary_path, own_interpreter
 from scripts.core.tool_descriptors import (
     DESCRIPTORS,
     VersionProbe,
@@ -815,13 +816,15 @@ class ToolManager:
         The order is find_tool's (scripts/core/tool_utils.py), which scans use:
         with an order of its own here, `jmo tools check` could name one copy of
         a tool while the scan ran another. After it come folders that need not
-        be on PATH: ~/.local/bin, /usr/local/bin and ZAP's usual ones.
+        be on PATH: ~/.local/bin, /usr/local/bin and ZAP's usual ones. As in
+        find_tool, a file whose path leads through /proc counts as not there.
 
         Args:
             binary_name: Name of the binary to find
 
         Returns:
-            Full path to binary or None if not found
+            Absolute path to binary or None if not found. For yara-x it is the
+            file of the module that Python imports.
         """
         home = Path.home()
 
@@ -849,8 +852,8 @@ class ToolManager:
             Path("/usr/local/bin") / binary_name,
         ]
         for p in common_paths:
-            if p.exists() and p.is_file():
-                return str(p)
+            if p.exists() and p.is_file() and (found := ordinary_path(p)):
+                return found
 
         # Handle special cases for other ZAP locations
         if binary_name in ("zap.sh", "zap.bat"):
@@ -863,8 +866,8 @@ class ToolManager:
                 Path("/usr/share/zaproxy/zap.sh"),
             ]
             for p in zap_paths:
-                if p.exists():
-                    return str(p)
+                if p.exists() and (found := ordinary_path(p)):
+                    return found
 
         return None
 
@@ -908,9 +911,7 @@ class ToolManager:
                         bin_dir = venv_dir / "Scripts"
                     else:
                         bin_dir = venv_dir / "bin"
-                    clean_env["PATH"] = (
-                        str(bin_dir) + os.pathsep + clean_env.get("PATH", "")
-                    )
+                    clean_env["PATH"] = child_path([bin_dir], clean_env.get("PATH"))
                     # Clear any Python path overrides to ensure venv isolation
                     clean_env.pop("PYTHONPATH", None)
                     clean_env.pop("PYTHONHOME", None)
@@ -938,13 +939,14 @@ class ToolManager:
                 cmd = list(version_cmd_config)  # Copy to avoid mutation
 
             # Replace first element (the binary) with full path
-            # EXCEPT for Python module tools (yara-x, etc.) where cmd[0] is sys.executable
+            # EXCEPT for Python module tools (yara-x, etc.) where cmd[0] is the
+            # Python that runs JMo.
             # These tools use 'python -c "import X"' patterns, not binaries
-            if cmd[0] != sys.executable and binary_path:
+            if cmd[0] != own_interpreter() and binary_path:
                 cmd[0] = binary_path
         else:
             cmd = [binary_path, "--version"]
-        if cmd[0] == sys.executable:
+        if cmd[0] == own_interpreter():
             # JMo's own code on this interpreter (jmo-native, yara-x), started
             # in the working folder: it must not import from there.
             clean_env.update(own_interpreter_env())
@@ -1224,17 +1226,11 @@ class ToolManager:
         Paths are built with ``Path`` rather than f-string slashes for the same
         reason - a mix of separators in one entry is not a valid path anywhere.
         """
-        import os
-
         env = os.environ.copy()
         # Add common tool paths
         home = Path.home()
-        extra_paths = [
-            str(home / ".jmo" / "bin"),
-            str(home / ".local" / "bin"),
-        ]
-        current_path = env.get("PATH", "")
-        env["PATH"] = os.pathsep.join([*extra_paths, current_path])
+        extra_paths = [home / ".jmo" / "bin", home / ".local" / "bin"]
+        env["PATH"] = child_path(extra_paths, env.get("PATH"))
         return env
 
     def _missing_commands(self, tool_name: str) -> list[str]:
