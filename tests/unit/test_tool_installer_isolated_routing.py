@@ -170,7 +170,7 @@ class TestPinnedInstallVerdict:
         assert "[FAIL] semgrep" in out
         assert "[OK]" not in out
 
-    @pytest.mark.parametrize("method", ["extract_app"])
+    @pytest.mark.parametrize("method", ["existing"])
     def test_a_method_outside_the_pinned_set_still_only_warns(self, method):
         """Only PINNED_INSTALL_METHODS turn a mismatch into a failure (apt and
         the install scripts, which installed whatever they carried, left in

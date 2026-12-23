@@ -19,6 +19,7 @@ import os
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -26,8 +27,9 @@ import time
 import zipfile
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, replace
+from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
@@ -47,6 +49,7 @@ from scripts.cli.installers.pip_installer import pip_install_command, python_com
 from scripts.cli.tool_commands import _is_link
 from scripts.cli.tool_manager import ToolManager, needs_install
 from scripts.cli.ui.progress import ParallelInstallProgress
+from scripts.core import tool_utils
 from scripts.core.archive_security import (
     safe_tar_extract,
     safe_zip_extract,
@@ -88,6 +91,7 @@ from scripts.core.tool_registry import (
 )
 from scripts.core.tool_utils import find_tool, own_copy_places, tool_exists
 from scripts.core.validation import (
+    VERSION_PATTERN,
     sanitize_subprocess_output,
     validate_tool_name,
     validate_version,
@@ -253,9 +257,13 @@ def get_manual_dependency_command(dep_name: str, platform: str) -> str:
 # Install methods that pin an exact version from versions.yaml. When one of
 # these "succeeds" and the binary JMo then resolves still reports another
 # version, the install did not change what the scanner runs, and saying [OK]
-# beside the old number is the lie #1093 was filed on. Any other method (the
-# ZAP archive, an existing install) keeps a mismatch as a warning.
-PINNED_INSTALL_METHODS: frozenset[str] = frozenset({"pip", "isolated_venv", "binary"})
+# beside the old number is the lie #1093 was filed on. A release binary and the
+# ZAP archive are compared before they are put in place, so another version is
+# not installed at all. Any other method (an existing install) keeps a mismatch
+# as a warning.
+PINNED_INSTALL_METHODS: frozenset[str] = frozenset(
+    {"pip", "isolated_venv", "binary", "extract_app"}
+)
 
 
 def _venv_reusable(venv_dir: Path) -> bool:
@@ -364,6 +372,126 @@ def _dlls_beside(program: Path, unpacked: Path, archive: Path) -> list[Path]:
             "Nothing was installed"
         )
     return dlls
+
+
+# What `_standing_at` can say of a path, beside a file or another folder. It knows a
+# ZAP by a launcher, or by the jar that each launcher starts.
+_NOTHING, _A_ZAP, _A_LINK = "nothing", "a ZAP", "a link"
+_ZAP_JAR = "zap-*.jar"
+_ZAP_NAMES = ("zap.sh", "zap.bat", _ZAP_JAR)
+
+
+class _PlaceIsNamed(OSError):
+    """An error of a ZAP install whose message already says what is at its place."""
+
+
+def _text(error: BaseException) -> str:
+    return str(error) or type(error).__name__
+
+
+def _names_in(folder: Path, *patterns: str, files: bool = False) -> list[str]:
+    """The names at the top of a folder that match a pattern, or only those of its
+    files. A folder that cannot be listed raises: `glob` gives nothing for one, on
+    Python 3.13 and later."""
+    with os.scandir(folder) as entries:
+        return sorted(
+            entry.name
+            for entry in entries
+            if any(fnmatch(entry.name, pattern) for pattern in patterns)
+            and (not files or entry.is_file())
+        )
+
+
+def _zap_version(jar: str) -> str | None:
+    """The version in the name of a `zap-<version>.jar`, or None when what is there
+    is no version. A leading `v` is none: ZAP's jars have no such name."""
+    version = jar[len("zap-") : -len(".jar")]
+    if version.startswith("v") or not VERSION_PATTERN.fullmatch(version):
+        return None
+    return version
+
+
+def _standing_at(path: Path) -> str:
+    """What is at `path`: `_NOTHING`, `_A_ZAP`, or in words what else it is.
+
+    A ZAP is a real folder that has one of `_ZAP_NAMES`, for JMo runs the launcher
+    in such a folder as its own copy. A damaged one is a ZAP too, so that
+    `--force` can repair it. A link is never followed. What cannot be read raises:
+    `lstat` is asked first, as `_is_link` says "no link" for an error.
+    """
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return _NOTHING
+    if stat.S_ISLNK(mode) or _is_link(path):
+        return _A_LINK
+    if not stat.S_ISDIR(mode):
+        return "a file"
+    return _A_ZAP if _names_in(path, *_ZAP_NAMES) else "a folder with no ZAP in it"
+
+
+def _look(path: Path) -> str | Exception:
+    """`_standing_at`, which raises no error but gives it: an error is an answer
+    too, and equals neither `_NOTHING` nor `_A_ZAP`."""
+    try:
+        return _standing_at(path)
+    except Exception as e:
+        return e
+
+
+def _seen(*looks: tuple[Path, str | Exception]) -> str:
+    """What was seen at some paths, for a message that can say no more than that."""
+    told = "JMo then looked, and found this."
+    for path, what in looks:
+        if isinstance(what, Exception):
+            told += f" {path} could not be looked at: {_text(what)}."
+        else:
+            told += f" At {path}: {what}."
+    return told
+
+
+def _not_moved(
+    path: Path, error: Exception, saw: str | Exception, step: str, advice: str
+) -> str:
+    """What to say of a path after `_move` gave an error: what was seen there, and no
+    more. An install does not know what put it there, or whose it is."""
+    if isinstance(saw, Exception):
+        return (
+            f"{path} could not be looked at: {_text(saw)}, after an error while it was "
+            f"moved away: {_text(error)}. If it is there, delete it{advice}"
+        )
+    return (
+        f"JMo saw {saw} at {path} and could not {step}: {_text(error)}. "
+        f"Delete it{advice}"
+    )
+
+
+def _zap_there_now(place: Path) -> str:
+    """How the message of a failed ZAP install ends: which ZAP is there now."""
+    there, version = _look(place), None
+    if there == _A_ZAP:
+        try:
+            jars = _names_in(place, _ZAP_JAR, files=True)
+            version = _zap_version(jars[0]) if len(jars) == 1 else None
+        except Exception as e:
+            there = e
+    if isinstance(there, Exception):
+        return f"{place} could not be looked at: {_text(there)}."
+    if there == _A_LINK:  # to a ZAP, it may be, which JMo then runs
+        return f"{place} is a link, and an install replaces no ZAP through a link."
+    if there != _A_ZAP:
+        return f"There is no ZAP at {place}."
+    if version:
+        return f"The ZAP at {place} is version {version}."
+    return (
+        f"There is a ZAP at {place}; its version cannot be read from the name of "
+        "its jar."
+    )
+
+
+def _set_aside(place: Path) -> Path:
+    """Where the ZAP at `place` waits while a new one takes its place."""
+    return place.with_name(f".jmo_earlier_{place.name}")
 
 
 class ToolInstaller:
@@ -487,9 +615,12 @@ class ToolInstaller:
 
             if installed != expected:
                 result.version_mismatch = True
+                # ZAP is not started for its version.
+                from_jar = result.method == "extract_app"
+                says = "the name of its jar says" if from_jar else "it reports"
                 logger.warning(
                     f"Version mismatch for {result.tool_name}: "
-                    f"it reports {result.version_installed}, "
+                    f"{says} {result.version_installed}, "
                     f"expected {expected_version}"
                 )
                 if result.method in PINNED_INSTALL_METHODS:
@@ -506,6 +637,13 @@ class ToolInstaller:
                             f"version mismatch: the downloaded {result.tool_name} "
                             f"reports {result.version_installed}, versions.yaml "
                             f"pins {expected_version}. Nothing was installed."
+                        )
+                    elif from_jar:
+                        result.message = (
+                            f"version mismatch: the downloaded {result.tool_name} is "
+                            f"{result.version_installed} by the name of its jar, "
+                            f"versions.yaml pins {expected_version}. Nothing was "
+                            "installed."
                         )
                     else:
                         result.message = (
@@ -1737,7 +1875,7 @@ class ToolInstaller:
                     self._put_in_place(program, staged, dest)
 
                 # In place: nothing from here on makes it a failed install.
-                return self._ask_which_runs(installed, dest)
+                return self._ask_which_runs(installed, dest, tool_name)
 
         except subprocess.TimeoutExpired:
             return InstallResult(
@@ -1864,13 +2002,16 @@ class ToolInstaller:
                 raise
             raise OSError(problem) from e
 
-    def _ask_which_runs(self, installed: InstallResult, dest: Path) -> InstallResult:
+    def _ask_which_runs(
+        self, installed: InstallResult, dest: Path, program: str
+    ) -> InstallResult:
         """Say when JMo will run another copy than the one now at `dest`, or that
-        it could not tell: `find_tool` can raise, for a folder it may not read."""
+        it could not tell: `find_tool` can raise, for a folder it may not read.
+        `program` is the name that a scan asks for first."""
         try:
             # The manager memoised "not installed" before this.
             self.manager.invalidate_status_cache(installed.tool_name)
-            return _say_if_unused(installed, dest, find_tool(installed.tool_name))
+            return _say_if_unused(installed, dest, find_tool(program))
         except Exception as e:
             unknown = f"JMo could not tell which copy of {dest.stem} it will run: "
             unknown += str(e) or type(e).__name__
@@ -2090,33 +2231,43 @@ class ToolInstaller:
     def _install_extract_app(
         self, tool_name: str, tool_info: ToolInfo, start_time: float
     ) -> InstallResult:
-        """Install app that extracts to a directory (e.g., ZAP).
+        """Install ZAP, which is a folder: {install_dir}/{tool_name}/, by default
+        ~/.jmo/bin/zap/, where find_tool looks.
 
-        Downloads archive, extracts to {install_dir}/{tool_name}/ (by default
-        ~/.jmo/bin/{tool_name}/, where find_tool looks), and verifies.
+        The download is unpacked beside that folder and looked at there, which starts
+        no program of ZAP. Only a ZAP that passes takes the place, in `_swap_in`. The
+        message of a failed install says which ZAP is there after it.
         Supports platform-specific URLs (a dict keyed by platform).
         Security: Uses safe_tar_extract/safe_zip_extract to prevent path traversal.
         """
         import time
 
-        # Security: Validate version string before URL construction
-        if not validate_version(tool_info.version, tool_name):
+        place = self.install_dir / tool_name
+        warning: str | None = None
+
+        def failed(message: str, named: bool = False) -> InstallResult:
+            """Every failure of this install. It says which ZAP is there after it."""
+            if not named:
+                message = f"{message.rstrip('.')}. {_zap_there_now(place)}"
+            try:  # what stands at the place can have changed before the failure
+                self.manager.invalidate_status_cache(tool_name)
+            except Exception as e:
+                logger.debug(f"The status of {tool_name} was not forgotten: {e}")
             return InstallResult(
                 tool_name=tool_name,
                 success=False,
                 method="extract_app",
-                message=f"Invalid version format: '{tool_info.version}'",
+                message=message,
                 duration_seconds=time.time() - start_time,
+                warning=warning,
             )
 
+        # Security: Validate version string before URL construction
+        if not validate_version(tool_info.version, tool_name):
+            return failed(f"Invalid version format: '{tool_info.version}'")
+
         if tool_name not in EXTRACT_APP_URLS:
-            return InstallResult(
-                tool_name=tool_name,
-                success=False,
-                method="extract_app",
-                message=f"No extract app URL defined for {tool_name}",
-                duration_seconds=time.time() - start_time,
-            )
+            return failed(f"No extract app URL defined for {tool_name}")
 
         url_config = EXTRACT_APP_URLS[tool_name]
 
@@ -2128,23 +2279,18 @@ class ToolInstaller:
                 # Try "default" fallback
                 url_template = url_config.get("default")
             if not url_template:
-                return InstallResult(
-                    tool_name=tool_name,
-                    success=False,
-                    method="extract_app",
-                    message=f"No {self.platform} URL defined for {tool_name}",
-                    duration_seconds=time.time() - start_time,
-                )
+                return failed(f"No {self.platform} URL defined for {tool_name}")
         else:
             url_template = url_config
 
         url = url_template.format(version=tool_info.version)
-        app_dir = self.install_dir / tool_name
-
         logger.debug(f"Downloading {tool_name} from: {url}")
 
-        warning: str | None = None
         try:
+            program = tool_info.get_binary_name()
+            self.install_dir.mkdir(parents=True, exist_ok=True)
+            self._look_at_the_place(place)
+
             # Use Windows-safe temp directory handler to avoid WinError 32
             with self._windows_safe_tempdir() as tmppath:
                 url_filename = url.split("/")[-1]
@@ -2153,118 +2299,293 @@ class ToolInstaller:
                 # Download, with a larger timeout for a bigger app
                 result = self._download(url, download_file, timeout=600)
                 if result is None:
-                    return InstallResult(
-                        tool_name=tool_name,
-                        success=False,
-                        method="extract_app",
-                        message="No download tool available (curl/wget)",
-                        duration_seconds=time.time() - start_time,
-                    )
-
+                    return failed("No download tool available (curl/wget)")
                 if result.returncode != 0:
-                    return InstallResult(
-                        tool_name=tool_name,
-                        success=False,
-                        method="extract_app",
-                        message=f"Download failed: {sanitize_subprocess_output(result.stderr, max_length=200)}",
-                        duration_seconds=time.time() - start_time,
-                    )
+                    stderr = sanitize_subprocess_output(result.stderr, max_length=200)
+                    return failed(f"Download failed: {stderr}")
 
                 failure, warning = self._verify_release_asset(
                     tool_name, tool_info.version, download_file
                 )
                 if failure:
-                    return InstallResult(
-                        tool_name=tool_name,
-                        success=False,
-                        method="extract_app",
-                        message=f"{failure}. Nothing was installed.",
-                        duration_seconds=time.time() - start_time,
+                    return failed(f"{failure}. Nothing was installed.")
+
+                with self._staging(place) as folder:
+                    app = folder / tool_name
+                    self._unpack_app(download_file, app)
+                    self._ready_the_launcher(app)
+                    installed = self._validate_installed_version(
+                        InstallResult(
+                            tool_name=tool_name,
+                            success=True,
+                            method="extract_app",
+                            message=f"Installed to {place}",
+                            version_installed=self._version_of_unpacked_zap(app),
+                            duration_seconds=time.time() - start_time,
+                            warning=warning,
+                        ),
+                        tool_info.version,
                     )
+                    if not installed.success:
+                        installed.message = failed(installed.message).message
+                        return installed
+                    left = self._swap_in(app, place)
 
-                # Remove old installation if exists
-                if app_dir.exists():
-                    shutil.rmtree(app_dir)
+                # In place: nothing from here on makes it a failed install.
+                installed.warning = _join_warnings(warning, left)
+                return self._ask_which_runs(installed, place, program)
 
-                # Extract
-                extract_dir = tmppath / "extracted"
-                extract_dir.mkdir()
-
-                if str(download_file).endswith(".tar.gz"):
-                    with tarfile.open(download_file, "r:gz") as tar:
-                        safe_tar_extract(tar, extract_dir)
-                elif str(download_file).endswith(".zip"):
-                    with zipfile.ZipFile(download_file, "r") as zip_ref:
-                        safe_zip_extract(zip_ref, extract_dir)
-                else:
-                    return InstallResult(
-                        tool_name=tool_name,
-                        success=False,
-                        method="extract_app",
-                        message=f"Unknown archive format: {download_file}",
-                        duration_seconds=time.time() - start_time,
-                    )
-
-                # Find the extracted directory (usually ZAP_X.Y.Z/)
-                extracted_dirs = list(extract_dir.iterdir())
-                if len(extracted_dirs) == 1 and extracted_dirs[0].is_dir():
-                    # Single directory extracted - move its contents
-                    src_dir = extracted_dirs[0]
-                else:
-                    src_dir = extract_dir
-
-                # Move to install location
-                shutil.move(str(src_dir), str(app_dir))
-
-                # Make shell scripts and binaries executable
-                # (ZIP extraction doesn't preserve Unix permissions)
-                for script in app_dir.rglob("*.sh"):
-                    script.chmod(0o755)
-                for script in app_dir.rglob("*.py"):
-                    if script.is_file():
-                        script.chmod(0o755)
-                # Also make bin/ directory contents executable
-                bin_dir = app_dir / "bin"
-                if bin_dir.exists():
-                    for exe in bin_dir.iterdir():
-                        if exe.is_file():
-                            exe.chmod(0o755)
-
-                # Verify installation. The manager memoised "not installed"
-                # when the install began; ask again now the files exist.
-                self.manager.invalidate_status_cache(tool_name)
-                status = self.manager.check_tool(tool_name)
-                if status.installed:
-                    installed = InstallResult(
-                        tool_name=tool_name,
-                        success=True,
-                        method="extract_app",
-                        message=f"Installed to {app_dir}",
-                        version_installed=status.installed_version,
-                        duration_seconds=time.time() - start_time,
-                        warning=warning,
-                    )
-                    return _say_if_unused(installed, app_dir, status.binary_path)
-                else:
-                    return InstallResult(
-                        tool_name=tool_name,
-                        success=False,
-                        method="extract_app",
-                        message="Extraction succeeded but tool not detected",
-                        duration_seconds=time.time() - start_time,
-                        warning=warning,
-                    )
-
+        except subprocess.TimeoutExpired:
+            return failed("Download timed out")
         except Exception as e:
             logger.debug(f"Extract app install failed: {e}")
-            return InstallResult(
-                tool_name=tool_name,
-                success=False,
-                method="extract_app",
-                message=str(e),
-                duration_seconds=time.time() - start_time,
-                warning=warning,
+            return failed(_text(e), isinstance(e, _PlaceIsNamed))
+
+    def _look_at_the_place(self, place: Path) -> None:
+        """Before the download: put back a ZAP that waits beside an empty place, as
+        an install that is killed leaves it, and refuse a place where anything but a
+        ZAP stands."""
+        earlier = _set_aside(place)
+        if _standing_at(place) == _NOTHING and _standing_at(earlier) == _A_ZAP:
+            try:
+                stuck = self._move(earlier, place)
+                now = _look(place) if stuck else _A_ZAP
+            except BaseException:  # Ctrl-C leaves no result to carry a message
+                with suppress(BaseException):
+                    if (_look(earlier), _look(place)) == (_A_ZAP, _NOTHING):
+                        logger.error(
+                            f"The install was stopped. There is a ZAP in {earlier}, "
+                            f"and nothing at {place}. `jmo tools install zap --force` "
+                            "puts it back."
+                        )
+                raise
+            if stuck:
+                error, aside = stuck
+                told = "could not put it back"
+                if now != _NOTHING:
+                    told = "an error came while it was put back"
+                told += f": {_text(error)}. {_seen((earlier, aside), (place, now))}"
+                if (aside, now) == (_A_ZAP, _NOTHING):
+                    told += (
+                        f" Move that ZAP to {place} yourself, or delete it, and "
+                        "install again."
+                    )
+                raise _PlaceIsNamed(
+                    f"JMo found a ZAP in {earlier} and nothing at {place}, and {told} "
+                    "Nothing was installed."
+                ) from error
+        there = _standing_at(place)
+        if there not in (_NOTHING, _A_ZAP):
+            raise _PlaceIsNamed(
+                f"{place} is {there}, and JMo puts the folder of ZAP there. Move it "
+                "away and install again. Nothing was installed."
             )
+
+    def _move(
+        self, source: Path, target: Path
+    ) -> tuple[Exception, str | Exception] | None:
+        """Rename a folder that is there. None when that was done: a rename that
+        returned is believed, and no look asks whether it was. An error can come after
+        a rename that was done too, so the disk is asked then. When something is still
+        at `source`, or it cannot be looked at: the error, and what the look gave."""
+        try:
+            self._patiently(os.rename, source, target)
+        except Exception as e:
+            saw = _look(source)
+            if saw != _NOTHING:
+                return e, saw
+        return None
+
+    def _unpack_app(self, archive: Path, app: Path) -> None:
+        """Unpack an app's archive as the folder `app`, with its scripts executable."""
+        unpacked = app.with_name("extracted")
+        unpacked.mkdir()
+        if archive.name.endswith(".tar.gz"):
+            with tarfile.open(archive, "r:gz") as tar:
+                safe_tar_extract(tar, unpacked)
+        elif archive.name.endswith(".zip"):
+            # `zipfile` takes `link/..` out of a path as text, and would unpack into
+            # another folder (see `_jmo_bin`). So does `resolve` that is not strict,
+            # when it cannot read the link.
+            with zipfile.ZipFile(archive, "r") as zip_ref:
+                safe_zip_extract(zip_ref, unpacked.resolve(strict=True))
+        else:
+            raise OSError(f"Unknown archive format: {archive}")
+
+        # One folder (usually ZAP_X.Y.Z/) is the app, and else what was unpacked.
+        top = list(unpacked.iterdir())
+        source = top[0] if len(top) == 1 and top[0].is_dir() else unpacked
+        self._patiently(os.rename, source, app)
+
+        # Make shell scripts and binaries executable
+        # (ZIP extraction doesn't preserve Unix permissions)
+        for script in app.rglob("*.sh"):
+            script.chmod(0o755)
+        for script in app.rglob("*.py"):
+            if script.is_file():
+                script.chmod(0o755)
+        # Also make bin/ directory contents executable
+        bin_dir = app / "bin"
+        if bin_dir.exists():
+            for exe in bin_dir.iterdir():
+                if exe.is_file():
+                    exe.chmod(0o755)
+
+    def _ready_the_launcher(self, app: Path) -> None:
+        """Make each launcher of an unpacked ZAP executable, by its name: `rglob`
+        gives no name for a folder that it cannot list, and `zap` is a launcher too.
+        Raises when this platform has none.
+
+        Whether one may be run is not asked: on a filesystem mounted `noexec` nothing
+        may, and the install then succeeds with a warning."""
+        places = own_copy_places(app.name, app.parent)
+        found = set(_names_in(app, *(place.name for place in places), files=True))
+        if not found:
+            names = " or ".join(place.name for place in places)
+            raise OSError(
+                f"The unpacked ZAP has no launcher for this platform (no {names})"
+            )
+        if not tool_utils._is_windows():
+            for launcher in (place for place in places if place.name in found):
+                launcher.chmod(0o755)
+
+    def _version_of_unpacked_zap(self, app: Path) -> str:
+        """The version in the name of the jar of an unpacked ZAP. Raises when there is
+        not the one jar, a file whose name has a version."""
+        jars = _names_in(app, _ZAP_JAR)
+        files = _names_in(app, _ZAP_JAR, files=True)
+        version = _zap_version(files[0]) if len(jars) == 1 and files else None
+        if version is None:
+            found = [
+                jar if jar in files else f"{jar}, which is no file" for jar in jars
+            ]
+            raise OSError(
+                "The unpacked ZAP must have exactly one jar, a file named "
+                f"zap-<version>.jar (found: {', '.join(found) or 'none'})"
+            )
+        return version
+
+    def _swap_in(self, app: Path, place: Path) -> str | None:
+        """Give an unpacked ZAP the place of the one that is there, if there is one.
+        Returns the warnings of an install that worked.
+
+        A folder that holds files cannot be replaced in one step. So the ZAP at
+        `place` is renamed to `.jmo_earlier_zap` beside it, the new one is renamed to
+        `place`, and the earlier one is moved into the staging folder and removed
+        there. Under the name `.jmo_earlier_zap` it is always whole, so it can be put
+        back: here when a step fails or Ctrl-C arrives, and by the next install when
+        this one is killed (`_look_at_the_place`).
+
+        When both renames return, the new ZAP is installed. When an error or Ctrl-C
+        ends them, the disk decides what became of them (`_after_a_broken_swap`), and
+        not which of them raised: either can raise when it was done. The disk is
+        asked through `_look` alone, so that no error of a look is lost or decides.
+        """
+        staging, earlier = app.parent, _set_aside(place)
+        there, left = _look(place), _look(earlier)
+        unread = [
+            f"{path} could not be looked at: {_text(what)}"
+            for path, what in ((place, there), (earlier, left))
+            if isinstance(what, Exception)
+        ]
+        if unread:
+            raise OSError(". ".join(unread))
+        if there == _A_ZAP and left != _NOTHING:
+            stuck = self._move(earlier, staging / "left")
+            if stuck:
+                again = " and install again"
+                raise OSError(_not_moved(earlier, *stuck, "move it away", again))
+
+        step, advice = f"the ZAP at {place} was moved aside", ""
+        if self.platform == "windows":  # where a folder in use cannot be renamed
+            advice = ". Close ZAP, if it is running, and install again"
+        late: str | None = None
+        try:
+            if there == _A_ZAP:
+                self._patiently(os.rename, place, earlier)
+            step, advice = f"the new ZAP was moved to {place}", ""
+            self._patiently(os.rename, app, place)
+        except BaseException as e:
+            stopped = None if isinstance(e, Exception) else e
+            why = "The install was stopped"
+            if not stopped:
+                why = f"An error came while {step}: {_text(e)}{advice}"
+            failure: OSError | None = None
+            # Once more when Ctrl-C arrives in it, and then a look alone, for the log.
+            for put_back in (True, True, False):
+                try:
+                    failure = self._after_a_broken_swap(app, place, why, put_back)
+                    break
+                except BaseException as again:
+                    stopped = stopped or again
+            if there == _A_ZAP and isinstance(failure, _PlaceIsNamed):
+                # Logged too: Ctrl-C leaves no result to carry the message.
+                logger.error(str(failure))
+            if stopped:
+                raise stopped
+            if failure:
+                raise failure from e
+            late = f"the new ZAP is at {place}, and then came an error: {_text(e)}"
+
+        # In place: nothing from here on makes it a failed install.
+        advice = ", or run `jmo tools install zap --force`, which removes it"
+        left = _look(earlier)
+        if isinstance(left, Exception):
+            told = f"{earlier} could not be looked at: {_text(left)}. If it is there, "
+            return _join_warnings(late, f"{told}delete it{advice}")
+        stuck = None if left == _NOTHING else self._move(earlier, staging / "earlier")
+        if stuck:
+            told = _not_moved(earlier, *stuck, "remove it", advice)
+            return _join_warnings(late, told)
+        try:
+            remove_tree(staging, raise_on_error=True)
+        except Exception as e:  # `_staging` tries once more, and that can work
+            told = f"an error came while {staging} was removed: {_text(e)}. If it is "
+            return _join_warnings(late, f"{told}still there, it can be deleted")
+        return late
+
+    def _after_a_broken_swap(
+        self, app: Path, place: Path, why: str, put_back: bool
+    ) -> OSError | None:
+        """What an error or Ctrl-C between or after the two renames has left, by what
+        is at three paths: the unpacked ZAP, the place, and the ZAP set aside.
+
+        | unpacked | place   | set aside |                                            |
+        |----------|---------|-----------|--------------------------------------------|
+        | nothing  | a ZAP   | anything  | None: the new ZAP is installed             |
+        | a ZAP    | a ZAP   | anything  | failed: the old one is there               |
+        | a ZAP    | nothing | a ZAP     | it is put back, and then failed as above;  |
+        |          |         |           | or that fails, and the message names it    |
+        | a ZAP    | nothing | nothing   | failed: there was none                     |
+        | any other state, or one not seen | failed: the message says what was seen   |
+
+        Otherwise the error that the install ends with, for `why`."""
+        paths = app, place, _set_aside(place)
+        seen = [_look(path) for path in paths]
+        aside = [_A_ZAP, _NOTHING, _A_ZAP]
+        if seen == aside:
+            reason = "the install was stopped"
+            if put_back:
+                try:
+                    self._patiently(os.rename, paths[2], place)
+                    return OSError(why)
+                except Exception as e:
+                    reason = _text(e)
+                seen = [_look(path) for path in paths]
+            if seen == aside:
+                return _PlaceIsNamed(
+                    f"{why}. The ZAP that was there could not be put back: {reason}. "
+                    f"It is whole in {paths[2]}, and there is no ZAP at {place}. `jmo "
+                    "tools install zap --force` puts it back."
+                )
+        if seen[:2] == [_NOTHING, _A_ZAP]:
+            return None
+        if seen[:2] == [_A_ZAP, _A_ZAP] or seen == [_A_ZAP, _NOTHING, _NOTHING]:
+            return OSError(why)
+        told = _seen(*zip(paths, seen, strict=True))
+        return _PlaceIsNamed(
+            f"{why}. {told} The first is the folder where the new ZAP was unpacked."
+        )
 
     def _get_os_name(self) -> str:
         """Get OS name for binary downloads."""

@@ -503,6 +503,21 @@ the same mix with no message. A killed one also leaves a folder `.jmo_install_*`
 **What to do:** close whatever runs Opengrep, then run `jmo tools install opengrep --force`.
 `jmo tools update` repairs it by itself only while the earlier program still starts.
 
+### A ZAP install that is killed can leave no ZAP until the next one
+
+A new ZAP takes its place in two renames. The one in `~/.jmo/bin/zap` is first renamed to
+`.jmo_earlier_zap` beside it, and then the new one gets the name `zap`. An install that is
+killed between the two leaves no ZAP at that place. So does one that fails there and
+cannot put the earlier ZAP back; its message says so. In both cases the earlier ZAP lies
+whole in `~/.jmo/bin/.jmo_earlier_zap`. The next install of ZAP puts it back before it
+downloads anything. When JMo finds another ZAP, on `PATH` for example, an install without
+`--force` says that ZAP is already installed and puts nothing back.
+
+A killed install can also leave a folder `.jmo_install_*` in `~/.jmo/bin`, which you can
+delete when no install is running.
+
+**What to do:** run `jmo tools install zap --force`.
+
 ### On Windows, JMo uses its own copy of a tool even when you may not run it
 
 On Linux and macOS, JMo passes over a file in `~/.jmo/bin` without permission to run when

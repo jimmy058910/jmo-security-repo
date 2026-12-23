@@ -108,6 +108,8 @@ def test_missing_tool_check_still_names_the_missing_tools(closed_stdin, caplog):
             return_value=(["semgrep"], [missing]),
         ),
         patch("scripts.cli.tool_installer.ToolInstaller", installer),
+        # Nor does the scan find a copy: this machine can have a real one on PATH.
+        patch("scripts.cli.scan_jobs.tool_loop.find_tool", return_value=None),
     ):
         got = jmo._check_scan_tools(args, ["semgrep", "trufflehog"])
 
