@@ -106,5 +106,5 @@ Want to help? Check out:
 
 ---
 
-**Last Updated:** September 2026 (v1.1.0 shipped)
+**Last Updated:** December 2026 (v2.0.0 in preparation)
 **Maintained By:** Jimmy ([@jimmy058910](https://github.com/jimmy058910))
