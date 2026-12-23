@@ -80,7 +80,8 @@ assert is_command_not_found_error(stderr)  # True if "not found" on Unix, "canno
 - `--timeout=60` per test (halved from 120s for faster failure detection).
 - `-m "not smoke and not requires_tools and not docker and not slow"`.
 - Post-test cleanup: `Stop-Process` kills orphan processes.
-- `timeout-minutes: 25` on the test step, inside the job's 30. The serial suite took
+- `timeout-minutes: 25` on the test step of the advisory Windows entry in `test-sharded`,
+  inside the job's 30. The native groups have only their job's 30. The serial suite took
   633-908 s of step time on 2026-11-16, and at 15 minutes slow runners cut it off under a
   green tick in 7 of the 111 most recent jobs (#1637). Size this limit from the slowest run
   plus the runner spread (about 240 s on one tree), not from the average.
@@ -230,10 +231,11 @@ Pytest invocations in CI workflows use these filter sets. Each filter is tuned t
 
 | Workflow:Job | Filter | Rationale |
 |---|---|---|
-| `ci.yml` test-sharded — Ubuntu ×4 (`:312`) | `-m "not smoke and not requires_tools and not docker"` | **The only job that produces coverage** (`--cov=scripts`). `coverage-aggregate` merges the four shard XMLs and enforces the 85% floor. `slow` included. |
-| `ci.yml` test-sharded — macOS (`:327`) | `-m "not smoke and not requires_tools and not docker"` | Same suite, **no coverage** — the step is literally named "Run tests (macOS, no coverage)". |
-| `ci.yml` test-sharded — Windows (`:352`) | `-m "not smoke and not requires_tools and not docker and not slow"` | Adds `not slow` for runtime; also `-p no:xdist -p no:rerunfailures`, `--timeout=60`. **No coverage.** |
-| `ci.yml` windows-native-encoding collection floor (`:448`) | `-m "not smoke and not requires_tools and not docker and not slow"` | `--collect-only` count guard, fails under 7800 collected. Not a test run; no coverage. |
+| `ci.yml` test-sharded — Ubuntu ×4 | `-m "not smoke and not requires_tools and not docker"` | **The only job that produces coverage** (`--cov=scripts`). `coverage-aggregate` merges the four shard XMLs and enforces the 85% floor. `slow` included. |
+| `ci.yml` test-sharded — macOS (not on a pull request) | `-m "not smoke and not requires_tools and not docker"` | Same suite, **no coverage** — the step is literally named "Run tests (macOS, no coverage)". |
+| `ci.yml` test-sharded — Windows (not on a pull request) | `-m "not smoke and not requires_tools and not docker and not slow"` | Adds `not slow` for runtime; also `-p no:xdist -p no:rerunfailures`, `--timeout=60`. **No coverage.** |
+| `ci.yml` windows-native-collect, steps "Assert the suite still collects" and "Assert the optional-dependency packages still collect" | `-m "not smoke and not requires_tools and not docker and not slow"` | `--collect-only` count guards. The first fails under 15300 collected: 99% of the count on Windows (15482 on 2026-12-22), rounded down to a full hundred. The second fails under 319 in `tests/jmo_mcp`: collected (323) minus one less than its smallest file (5). A count more than 5% above its floor prints a notice to raise it. Not a test run; no coverage. |
+| `ci.yml` windows-native-shard, step "Run this group of the suite on a native (non-UTF-8) console" | `-m "not smoke and not requires_tools and not docker and not slow"` | **The one Windows run of the suite on a pull request** (#1902), in two groups (`--splits`/`--group`, `least_duration`). The flags of the Windows row above, and no `PYTHONUTF8`. `windows-native-encoding`, the check `main` requires, runs no test: it is red unless the floors and every group succeeded. No coverage. |
 | `ci.yml` tool-contract-tests | `-m "requires_tools"` | Tools installed via the `Install tools` step earlier in the job. |
 | `ci.yml` windows-opengrep | `-m "requires_tools"` | The one Windows job that runs `requires_tools`: opengrep installed by `jmo tools install`, three test files, `-p no:xdist -p no:rerunfailures`, no `PYTHONUTF8`. The step fails on any skip (read from the junit file) and under a floor of 37 tests. |
 | `scheduled.yml` Nightly Extended | `-m "not requires_tools and not smoke"` | Includes slow tests intentionally (omit `not slow`) since nightly has the time budget. Excludes real-tool + smoke tests because runner doesn't install tools or install released package. |
@@ -250,7 +252,7 @@ Pytest invocations in CI workflows use these filter sets. Each filter is tuned t
 
 - **Always exclude `requires_tools` and `smoke`** unless the runner explicitly installs the prerequisite (real tool binaries or the released PyPI wheel).
 - **Always exclude `docker`** unless the runner has a Docker daemon (Linux runners do; macOS/Windows runners require setup).
-- **`slow` is NOT excluded from PR-time CI.** The **Ubuntu and macOS** shards (`:312`, `:327`) run `-m "not smoke and not requires_tools and not docker"` — slow tests included. The **Windows** shard (`:352`) and the `windows-native-encoding` collection floor (`:448`) add `and not slow`; so does `nightly-cross-platform`, which lives in **`scheduled.yml:241`**, not `ci.yml`. Exclude it when the job's budget is tight, not because it is PR-time.
+- **`slow` is NOT excluded from PR-time CI.** The **Ubuntu** shards, and macOS on a push, run `-m "not smoke and not requires_tools and not docker"` — slow tests included. The Windows jobs (`windows-native-shard`, the floors in `windows-native-collect`, and `test-sharded`'s Windows entry on a push) add `and not slow`; so do the steps "Run unit tests" and "Run CLI tests" of `nightly-cross-platform`, which lives in **`scheduled.yml`**, not `ci.yml`. Exclude it when the job's budget is tight, not because it is PR-time.
 - **There is no "Quick coverage check" job.** The table above used to list one, with a `≥70% threshold` it did not have, citing `:352` — which is the Windows shard, a step named "no coverage". `ci.yml` has exactly one coverage gate: the `Verify coverage threshold` step of `coverage-aggregate`. If you are hunting a coverage failure, that is the only place it can come from.
 - **Use `-m "<marker>"` to RUN only that marker**'s tests after installing prerequisites; use `-m "not <marker>"` to EXCLUDE.
 

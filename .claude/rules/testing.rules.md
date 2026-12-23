@@ -46,7 +46,8 @@ written.
 ## `.test_durations` — why it is committed, and how to regenerate it
 
 The Ubuntu shards split with `--splits 4 --group N --splitting-algorithm
-least_duration`. **Without a durations file that algorithm has nothing to
+least_duration`, and the two `windows-native-shard` groups with the same
+algorithm and the same file. **Without a durations file that algorithm has nothing to
 balance against and silently falls back to splitting evenly by count**, which
 clusters the slow tests. Measured before this file existed:
 
