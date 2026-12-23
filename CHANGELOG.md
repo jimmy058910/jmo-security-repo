@@ -728,6 +728,16 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo` stops with a message and exit code 2 when the home folder is not an absolute
+  path, or cannot be determined; `--help` and `--version` still work.** Importing the MCP
+  server's module (`scripts.jmo_mcp.jmo_server`) then ends the importing process the same
+  way. Before, JMo's own folders under `~/.jmo` were built from a path that is not
+  absolute as it was, and a home folder that cannot be determined ended every command in a
+  traceback.
+- **A failed version lookup no longer passes for "up to date".** `update_versions.py
+  --check-latest` and `--update-all` now exit 3 and name the tools when a latest version
+  could not be looked up, where they exited 0 before. The release preparation stops on it;
+  the weekly tool update goes on with a warning (#1999).
 - **`jmo diff --format md` writes a finding's values as text.** The report wrote a finding's
   message, remediation, scanner name and rule, and the reasons of a finding that was not
   checked, as markup. It now writes each value that it shows of a finding and of the two
@@ -747,16 +757,6 @@ All notable changes to JMo Security will be documented in this file.
     stands for a missing one in the list of findings not checked. Any other severity is
     written as code.
   - A new finding whose message is empty or missing has the title `(no message)`.
-- **`jmo` stops with a message and exit code 2 when the home folder is not an absolute
-  path, or cannot be determined; `--help` and `--version` still work.** Importing the MCP
-  server's module (`scripts.jmo_mcp.jmo_server`) then ends the importing process the same
-  way. Before, JMo's own folders under `~/.jmo` were built from a path that is not
-  absolute as it was, and a home folder that cannot be determined ended every command in a
-  traceback.
-- **A failed version lookup no longer passes for "up to date".** `update_versions.py
-  --check-latest` and `--update-all` now exit 3 and name the tools when a latest version
-  could not be looked up, where they exited 0 before. The release preparation stops on it;
-  the weekly tool update goes on with a warning (#1999).
 - **`jmo diff --format html` writes a finding's values as text.** The page wrote a
   finding's message, path, rule and scanner name, the names of the two sources and the
   summary's values as markup. It now writes `&`, `<`, `>`, `"` and `'` in each of them as
