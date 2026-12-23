@@ -256,7 +256,7 @@ class TestAnEarlierScansRecord:
         merged = finding("m", "trivy", detected_by=both)
         monkeypatch.setattr(
             "scripts.cli.report_orchestrator.gather_results",
-            lambda results_dir: [merged],
+            lambda results_dir, similarity_threshold=None: [merged],
         )
         (results / ".scan_metadata.json").unlink()
         if stopped:
