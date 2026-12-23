@@ -229,7 +229,7 @@ per_tool:
 
 ### 7. Checkov Optimizations
 
-Checkov scans IaC files. Skip irrelevant frameworks.
+Checkov scans IaC files. Skip the checks that are too noisy for you.
 
 **In `jmo.yml`:**
 
@@ -240,13 +240,14 @@ per_tool:
     flags:
       - --quiet
       - --compact
-      # Only scan frameworks you use
-      - --framework
-      - terraform,kubernetes,dockerfile
       # Skip specific checks if too noisy
       # - --skip-check
       # - CKV_DOCKER_2,CKV_DOCKER_3
 ```
+
+On a repository, Checkov already reads only Terraform and CloudFormation. A
+`--framework` of your own is added to these, so the scan reads more, not less.
+See [When each tool runs](TOOLS.md#when-each-tool-runs).
 
 ### 8. ZAP Optimizations
 
