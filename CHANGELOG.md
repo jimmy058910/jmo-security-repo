@@ -947,6 +947,16 @@ All notable changes to JMo Security will be documented in this file.
   image or a URL has none, and the document gave such a finding line 0 or null, which SARIF
   2.1.0 does not allow: a consumer that checks could refuse the whole file. The finding now
   has no `region`.
+- **The Jenkins example compares a pull request with its target branch. If you copied
+  `docs/examples/Jenkinsfile`, copy it again:** its stage `Security Diff` asked for the
+  target branch's results in a way that could not find them, logged "Skipping diff
+  analysis" and went on, so no pull request was compared (#2041). A pull request's build
+  now scans twice in that stage, first the target branch and then the pull request, and
+  takes longer for it. It needs no plugin to copy results and no earlier build. When the
+  target branch cannot be fetched or scanned, the build fails and the log says why.
+  - Both scans read fresh clones, so files that Git does not track and submodules are not
+    compared. A private repository needs its credentials for the clone of the target
+    branch; a comment in the example shows where they go.
 - **The Jenkins example's gate counts new findings. If you copied
   `docs/examples/Jenkinsfile`, copy it again:** its gate never reported a new finding. It
   read the counts from `statistics.new`, which `jmo diff` does not write, so it counted 0
