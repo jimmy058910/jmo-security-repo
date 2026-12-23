@@ -53,14 +53,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Install OPA
-        run: |
-          wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-          chmod +x opa_linux_amd64
-          sudo mv opa_linux_amd64 /usr/local/bin/opa
-
       - name: Install JMo Security
         run: pip install jmo-security
+
+      - name: Install OPA
+        run: jmo tools install opa --yes
 
       - name: Run Security Scan
         run: |
@@ -99,13 +96,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup OPA
-        uses: open-policy-agent/setup-opa@v2
-        with:
-          version: '1.10.0'
-
       - name: Install JMo Security
         run: pip install jmo-security
+
+      - name: Install OPA
+        run: jmo tools install opa --yes
 
       - name: Determine Policies (Main Branch)
         if: github.ref == 'refs/heads/main'
@@ -155,13 +150,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup OPA
-        uses: open-policy-agent/setup-opa@v2
-        with:
-          version: '1.10.0'
-
       - name: Install JMo Security
         run: pip install jmo-security
+
+      - name: Install OPA
+        run: jmo tools install opa --yes
 
       - name: Run Security Scan
         id: scan
@@ -205,13 +198,11 @@ jobs:
 ```yaml
 security-scan:
   stage: test
-  image: python:3.11
+  image: python:3.12
 
   before_script:
     - pip install jmo-security
-    - wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-    - chmod +x opa_linux_amd64
-    - mv opa_linux_amd64 /usr/local/bin/opa
+    - jmo tools install opa --yes
 
   script:
     - |
@@ -246,12 +237,10 @@ variables:
   POLICY_PRODUCTION: "zero-secrets owasp-top-10 production-hardening pci-dss"
 
 .scan_template: &scan_template
-  image: python:3.11
+  image: python:3.12
   before_script:
     - pip install jmo-security
-    - wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-    - chmod +x opa_linux_amd64
-    - mv opa_linux_amd64 /usr/local/bin/opa
+    - jmo tools install opa --yes
   artifacts:
     when: always
     paths:
@@ -291,13 +280,11 @@ Post policy results to merge request notes:
 ```yaml
 security-scan:
   stage: test
-  image: python:3.11
+  image: python:3.12
 
   before_script:
     - pip install jmo-security python-gitlab
-    - wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-    - chmod +x opa_linux_amd64
-    - mv opa_linux_amd64 /usr/local/bin/opa
+    - jmo tools install opa --yes
 
   script:
     - |
@@ -344,21 +331,15 @@ EOF
 pipeline {
     agent any
 
-    environment {
-        OPA_VERSION = '1.10.0'
-    }
-
     stages {
         stage('Setup') {
             steps {
                 sh '''
-                    # Install OPA
-                    wget https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_amd64
-                    chmod +x opa_linux_amd64
-                    sudo mv opa_linux_amd64 /usr/local/bin/opa
-
                     # Install JMo Security
                     pip install jmo-security
+
+                    # Install OPA
+                    jmo tools install opa --yes
                 '''
             }
         }
@@ -416,10 +397,8 @@ node {
 
     stage('Setup') {
         sh '''
-            wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-            chmod +x opa_linux_amd64
-            sudo mv opa_linux_amd64 /usr/local/bin/opa
             pip install jmo-security
+            jmo tools install opa --yes
         '''
     }
 
