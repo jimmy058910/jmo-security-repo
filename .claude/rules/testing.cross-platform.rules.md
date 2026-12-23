@@ -78,7 +78,7 @@ assert is_command_not_found_error(stderr)  # True if "not found" on Unix, "canno
 - `TEMP=D:\Temp` set via a CI step (30% I/O speedup).
 - `-p no:xdist -p no:rerunfailures` (disables plugins that cause socket deadlocks).
 - `--timeout=60` per test (halved from 120s for faster failure detection).
-- `-m "not smoke and not requires_tools and not docker and not slow"`.
+- `-m "not smoke and not requires_tools and not docker and not slow and not benchmark and not stress"`.
 - Post-test cleanup: `Stop-Process` kills orphan processes.
 - `timeout-minutes: 25` on the test step of the advisory Windows entry in `test-sharded`,
   inside the job's 30. The native groups have only their job's 30. The serial suite took
@@ -231,14 +231,14 @@ Pytest invocations in CI workflows use these filter sets. Each filter is tuned t
 
 | Workflow:Job | Filter | Rationale |
 |---|---|---|
-| `ci.yml` test-sharded — Ubuntu ×4 | `-m "not smoke and not requires_tools and not docker"` | **The only job that produces coverage** (`--cov=scripts`). `coverage-aggregate` merges the four shard XMLs and enforces the 85% floor. `slow` included. |
-| `ci.yml` test-sharded — macOS (not on a pull request) | `-m "not smoke and not requires_tools and not docker"` | Same suite, **no coverage** — the step is literally named "Run tests (macOS, no coverage)". |
-| `ci.yml` test-sharded — Windows (not on a pull request) | `-m "not smoke and not requires_tools and not docker and not slow"` | Adds `not slow` for runtime; also `-p no:xdist -p no:rerunfailures`, `--timeout=60`. **No coverage.** |
-| `ci.yml` windows-native-collect, steps "Assert the suite still collects" and "Assert the optional-dependency packages still collect" | `-m "not smoke and not requires_tools and not docker and not slow"` | `--collect-only` count guards. The first fails under 15300 collected: 99% of the count on Windows (15482 on 2026-12-22), rounded down to a full hundred. The second fails under 319 in `tests/jmo_mcp`: collected (323) minus one less than its smallest file (5). A count more than 5% above its floor prints a notice to raise it. Not a test run; no coverage. |
-| `ci.yml` windows-native-shard, step "Run this group of the suite on a native (non-UTF-8) console" | `-m "not smoke and not requires_tools and not docker and not slow"` | **The one Windows run of the suite on a pull request** (#1902), in two groups (`--splits`/`--group`, `least_duration`). The flags of the Windows row above, and no `PYTHONUTF8`. `windows-native-encoding`, the check `main` requires, runs no test: it is red unless the floors and every group succeeded. No coverage. |
+| `ci.yml` test-sharded — Ubuntu ×4 | `-m "not smoke and not requires_tools and not docker and not benchmark and not stress"` | **The only job that produces coverage** (`--cov=scripts`). `coverage-aggregate` merges the four shard XMLs and enforces the 85% floor. `slow` included. |
+| `ci.yml` test-sharded — macOS (not on a pull request) | `-m "not smoke and not requires_tools and not docker and not benchmark and not stress"` | Same suite, **no coverage** — the step is literally named "Run tests (macOS, no coverage)". |
+| `ci.yml` test-sharded — Windows (not on a pull request) | `-m "not smoke and not requires_tools and not docker and not slow and not benchmark and not stress"` | Adds `not slow` for runtime; also `-p no:xdist -p no:rerunfailures`, `--timeout=60`. **No coverage.** |
+| `ci.yml` windows-native-collect, steps "Assert the suite still collects" and "Assert the optional-dependency packages still collect" | `-m "not smoke and not requires_tools and not docker and not slow and not benchmark and not stress"` | `--collect-only` count guards. The first fails under 17700 collected: 99% of the count on Windows (17882: 17915 on 2026-12-23, less the 38 tests that #1901 took out, plus its 5 new ones), rounded down to a full hundred. The second fails under 319 in `tests/jmo_mcp`: collected (323) minus one less than its smallest file (5). A count more than 5% above its floor prints a notice to raise it. Not a test run; no coverage. |
+| `ci.yml` windows-native-shard, step "Run this group of the suite on a native (non-UTF-8) console" | `-m "not smoke and not requires_tools and not docker and not slow and not benchmark and not stress"` | **The one Windows run of the suite on a pull request** (#1902), in two groups (`--splits`/`--group`, `least_duration`). The flags of the Windows row above, and no `PYTHONUTF8`. `windows-native-encoding`, the check `main` requires, runs no test: it is red unless the floors and every group succeeded. No coverage. |
 | `ci.yml` tool-contract-tests | `-m "requires_tools"` | Tools installed via the `Install tools` step earlier in the job. |
 | `ci.yml` windows-opengrep | `-m "requires_tools"` | The one Windows job that runs `requires_tools`: opengrep installed by `jmo tools install`, three test files, `-p no:xdist -p no:rerunfailures`, no `PYTHONUTF8`. The step fails on any skip (read from the junit file) and under a floor of 37 tests. |
-| `scheduled.yml` Nightly Extended | `-m "not requires_tools and not smoke"` | Includes slow tests intentionally (omit `not slow`) since nightly has the time budget. Excludes real-tool tests because the runner installs only TruffleHog and Bandit, not the scanners that the tests marked `requires_tools` need, and smoke tests because they would only skip: the job names no release to test (`JMO_SMOKE_VERSION`). |
+| `scheduled.yml` Nightly Extended | `-m "not requires_tools and not smoke"` | Includes the slow tests and the timing tests (`benchmark`, `stress`) intentionally, since nightly has the time budget. Excludes real-tool tests because the runner installs only TruffleHog and Bandit, not the scanners that the tests marked `requires_tools` need, and smoke tests because they would only skip: the job names no release to test (`JMO_SMOKE_VERSION`). |
 | `scheduled.yml` Tool Output Contract Tests | `-m "requires_tools"`, then the answer-key files with no filter | The contract selection, then `generate_golden.py --check` (all 14 tools), then the six answer-key files after their keys and the OSV databases are fetched. `require_passed.py` fails the step on 0 passed, and the answer-key step on any skip. Replaced the juice-shop smoke job, which read green on 0 passed (#1349). |
 | `scheduled.yml` Integration matrix | `-m "integration and not slow"` | Per-component integration tests; `not slow` keeps matrix runtime bounded. |
 | `scheduled.yml` E2E (×2 jobs) | `-m "not docker"` | E2E tests that don't require local Docker daemon (Released Package + general E2E). Each job then fails unless the skipped node ids are exactly its list in `tests/e2e/expected-skips.yml` (`scripts/dev/check_skip_set.py`). |
@@ -249,11 +249,34 @@ Pytest invocations in CI workflows use these filter sets. Each filter is tuned t
 
 **Why the filter matters**: Nightly Extended Tests fixes from 2026-04-26 added `-m "not requires_tools and not smoke"` after `pytest tests/` was running EVERY test including ones that need real tools (the Nightly runner installs only TruffleHog and Bandit, not the scanners that the tests marked `requires_tools` need). Without the filter, `test_advanced_targets.test_deep_profile_scan` (now `test_full_matrix_scan`; requires real scanners) would fail by design. The smoke tests, such as `test_released_package.test_cli_help_works`, are in the filter for another reason: any `-m` replaces the `-m 'not smoke'` of `addopts`, so a bare `-m "not requires_tools"` would select them, and without `JMO_SMOKE_VERSION` they skip.
 
+**Pull requests do not run the timing tests (#1901).** A timing test is a test that is about
+speed or memory: what it is there to show is that something is fast enough or small enough, by
+a bound on elapsed time, on a rate or on memory. Mark it `benchmark`, on the test itself
+(`stress` where it carries that already). These are not timing tests and get no marker,
+although they hold a number of seconds or bytes: a test of behaviour with a generous bound as
+a safety net beside its real assertion; a lower bound; a bound that tells a linear algorithm
+from a runaway one, or a store that stays small from one that grows without end; a test of a
+timing helper itself; a test that is only long, which is `slow`.
+
+- **A pull request, and a push to `dev` or `main`:** every run of the general suite in `ci.yml`
+  deselects `smoke`, `requires_tools`, `docker`, `benchmark` and `stress`. The Windows jobs
+  deselect `slow` too. The Linux shards, and macOS on a push, run the slow tests.
+- **The nightly runs them all:** `nightly-extended-tests` runs the whole suite, slow and
+  timing tests included, with `-m "not requires_tools and not smoke"`, then the folder
+  `tests/performance/` with no filter.
+- **One exception:** `policy-gate` in `ci.yml` runs
+  `tests/performance/test_policy_performance.py` by its path on every pull request. Its four
+  timing tests need OPA, which the nightly job does not install, so there they skip.
+- **The wheel tests** (`tests/integration/test_wheel_install.py`) are slow tests of behaviour,
+  so they stay on pull requests.
+
+`tests/unit/test_timing_tests_run_nightly.py` pins this.
+
 **Convention rules-of-thumb**:
 
 - **Always exclude `requires_tools`** unless the runner explicitly installs the real tool binaries, **and `smoke`** unless the job sets `JMO_SMOKE_VERSION`. The smoke tests install that release themselves, and skip when none is named.
 - **Always exclude `docker`** unless the runner has a Docker daemon (Linux runners do; macOS/Windows runners require setup).
-- **`slow` is NOT excluded from PR-time CI.** The **Ubuntu** shards, and macOS on a push, run `-m "not smoke and not requires_tools and not docker"` — slow tests included. The Windows jobs (`windows-native-shard`, the floors in `windows-native-collect`, and `test-sharded`'s Windows entry on a push) add `and not slow`; so do the steps "Run unit tests" and "Run CLI tests" of `nightly-cross-platform`, which lives in **`scheduled.yml`**, not `ci.yml`. Exclude it when the job's budget is tight, not because it is PR-time.
+- **`slow` is NOT excluded from PR-time CI.** The **Ubuntu** shards, and macOS on a push, run `-m "not smoke and not requires_tools and not docker and not benchmark and not stress"` — slow tests included. The Windows jobs (`windows-native-shard`, the floors in `windows-native-collect`, and `test-sharded`'s Windows entry on a push) add `and not slow`; so do the steps "Run unit tests" and "Run CLI tests" of `nightly-cross-platform`, which lives in **`scheduled.yml`**, not `ci.yml`. Exclude it when the job's budget is tight, not because it is PR-time.
 - **There is no "Quick coverage check" job.** The table above used to list one, with a `≥70% threshold` it did not have, citing `:352` — which is the Windows shard, a step named "no coverage". `ci.yml` has exactly one coverage gate: the `Verify coverage threshold` step of `coverage-aggregate`. If you are hunting a coverage failure, that is the only place it can come from.
 - **Use `-m "<marker>"` to RUN only that marker**'s tests after installing prerequisites; use `-m "not <marker>"` to EXCLUDE.
 
@@ -264,7 +287,7 @@ and the coverage one is strictly smaller:
 
 ```bash
 # What the shards actually run -- this is the one to reproduce
-pytest tests/ -p no:xdist -m "not smoke and not requires_tools and not docker"
+pytest tests/ -p no:xdist -m "not smoke and not requires_tools and not docker and not benchmark and not stress"
 ```
 
 Verifying with `and not slow` appended is verifying against fewer tests than gate

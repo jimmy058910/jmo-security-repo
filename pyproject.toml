@@ -239,14 +239,14 @@ warn_unused_ignores = false
 [tool.pytest.ini_options]
 markers = [
     "slow: marks tests as slow (deselect with '-m \"not slow\"')",
-    "benchmark: marks tests as performance benchmarks (deselect with '-m \"not benchmark\"')",
+    "benchmark: marks tests as performance benchmarks; not in a pull request's general suite (deselect with '-m \"not benchmark\"')",
     "smoke: marks tests as smoke tests for released packages (deselect with '-m \"not smoke\"')",
     "requires_tools: marks tests that require external security tools installed",
     "integration: marks tests as integration tests requiring real tools and longer runtime",
     "docker: marks tests that require Docker to be running",
     "baseline: marks tests that validate against vulnerability baselines",
     "e2e: marks end-to-end tests that validate complete workflows",
-    "stress: marks tests as stress tests requiring significant resources",
+    "stress: marks tests as stress tests requiring significant resources; not run on pull requests",
     "native_encoding: marks tests that run the CLI under a non-UTF-8 console codec (cp1252/cp437/cp850). Guards the Windows console-encoding class that PYTHONUTF8=1 hides.",
 ]
 # Exclude smoke tests by default (post-release only); run with: pytest -m smoke

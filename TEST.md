@@ -35,7 +35,7 @@ pytest tests/ -m "slow"      # Only slow tests
 
 - **Parallel tests** use `pytest-xdist` (`-n auto`) to utilize all CPU cores
 - `make test-fast` is recommended for development (~5 min vs ~15-20 min sequential)
-- `make test` excludes `smoke` and `requires_tools` markers by default (matches CI behavior)
+- `make test` excludes `smoke` and `requires_tools` markers by default. The general suite on a pull request also excludes `docker` and the timing tests (`benchmark`, `stress`), which the nightly runs
 - Outputs show a coverage summary (threshold in CI is 85%)
 - Coverage config is defined in `pyproject.toml` under `[tool.coverage]`
 
@@ -242,7 +242,7 @@ To run tests locally with sharding (for debugging CI issues):
 
 ```bash
 # Run specific shard (1-4)
-pytest tests/ --splits 4 --group 1 -m "not smoke and not requires_tools"
+pytest tests/ --splits 4 --group 1 -m "not smoke and not requires_tools and not docker and not benchmark and not stress"
 
 # Generate test durations for optimal splitting
 pytest tests/ --store-durations --durations-path=.test_durations

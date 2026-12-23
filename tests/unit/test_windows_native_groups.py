@@ -38,7 +38,10 @@ GROUPS = "windows-native-shard"
 # The ruleset of `main` requires a check of exactly this name.
 REQUIRED_NAME = "Windows native console encoding"
 
-MARKERS = "not smoke and not requires_tools and not docker and not slow"
+MARKERS = (
+    "not smoke and not requires_tools and not docker and not slow"
+    " and not benchmark and not stress"
+)
 # The command of the one unsplit run this replaced.
 UNSPLIT = [
     *("python", "-m", "pytest", "-q", "--disable-warnings", "--timeout=60"),

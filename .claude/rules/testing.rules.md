@@ -65,10 +65,9 @@ Regenerate after adding or removing a lot of tests:
 
 ```bash
 # Merges into the existing file; run in chunks so no single run is killed.
-pytest tests/adapters -n 8 -q --store-durations -m "not smoke and not requires_tools and not docker"
-pytest tests/unit tests/core -n 8 -q --store-durations -m "not smoke and not requires_tools and not docker"
-# ...and so on for the remaining directories, then:
-pytest tests/performance -q -p no:randomly --store-durations   # serially: contention distorts perf timings
+pytest tests/adapters -n 8 -q --store-durations -m "not smoke and not requires_tools and not docker and not benchmark and not stress"
+pytest tests/unit tests/core -n 8 -q --store-durations -m "not smoke and not requires_tools and not docker and not benchmark and not stress"
+# ...and so on for the remaining directories.
 ```
 
 **The trap: a durations file generated on Windows records every
@@ -78,10 +77,12 @@ is *worse than no entry*, and it hits exactly the tests that matter —
 **305 s** (measured with the `skipif` bypassed), so its entry was hand-corrected
 to that value. Since its seeding stopped checkpointing on every connection close
 it takes **13 s** under coverage (measured on Linux, 2026-11-27), and the entry
-says so. Correct such an entry by hand whenever the test's cost changes. The
-three `tests/e2e/test_cross_platform.py` entries are Linux/macOS-only and still
-carry placeholder durations; regenerating on Linux is the durable fix if the
-shards drift again.
+says so. No shard has run that test since #1901, because it is a timing test; the
+trap holds for every other test that Windows skips. Correct such an entry by
+hand whenever the test's cost changes. The three
+`tests/e2e/test_cross_platform.py` entries are Linux/macOS-only and still carry
+placeholder durations; regenerating on Linux is the durable fix if the shards
+drift again.
 
 ## Running Tests Locally
 
@@ -146,9 +147,34 @@ Use pytest markers to categorize and filter tests:
 @pytest.mark.requires_tools # Needs external tools installed
 @pytest.mark.docker         # Requires Docker daemon
 @pytest.mark.smoke          # Basic functionality check
+@pytest.mark.benchmark      # Judges speed or memory (a timing test)
 ```
 
-**CI excludes these via:** `-m "not smoke and not requires_tools and not docker and not slow"`.
+**Pull requests do not run the timing tests (#1901).** A timing test is a test that is about
+speed or memory: what it is there to show is that something is fast enough or small enough, by
+a bound on elapsed time, on a rate or on memory. Mark it `benchmark`, on the test itself
+(`stress` where it carries that already). These are not timing tests and get no marker,
+although they hold a number of seconds or bytes: a test of behaviour with a generous bound as
+a safety net beside its real assertion; a lower bound; a bound that tells a linear algorithm
+from a runaway one, or a store that stays small from one that grows without end; a test of a
+timing helper itself; a test that is only long, which is `slow`.
+
+- **A pull request, and a push to `dev` or `main`:** every run of the general suite in `ci.yml`
+  deselects `smoke`, `requires_tools`, `docker`, `benchmark` and `stress`. The Windows jobs
+  deselect `slow` too. The Linux shards, and macOS on a push, run the slow tests.
+- **The nightly runs them all:** `nightly-extended-tests` runs the whole suite, slow and
+  timing tests included, with `-m "not requires_tools and not smoke"`, then the folder
+  `tests/performance/` with no filter.
+- **One exception:** `policy-gate` in `ci.yml` runs
+  `tests/performance/test_policy_performance.py` by its path on every pull request. Its four
+  timing tests need OPA, which the nightly job does not install, so there they skip.
+- **The wheel tests** (`tests/integration/test_wheel_install.py`) are slow tests of behaviour,
+  so they stay on pull requests.
+
+`tests/unit/test_timing_tests_run_nightly.py` pins this.
+
+The expressions, job by job, are in
+[testing.cross-platform.rules.md](testing.cross-platform.rules.md) "Workflow Marker Filter Convention".
 
 ## Mocking Subprocess
 

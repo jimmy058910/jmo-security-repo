@@ -176,7 +176,8 @@ typecheck:
 		mypy scripts/ --config-file=pyproject.toml || true ; \
 	else echo 'mypy not found. Run: make dev-deps'; fi
 
-# Exclude slow e2e tests by default (matches CI behavior)
+# Wider than the general suite on a pull request, which also leaves out docker
+# and the timing tests (benchmark, stress); the nightly runs those.
 # Run all tests explicitly with: pytest tests/
 TEST_FLAGS ?= -q --maxfail=1 --disable-warnings -m "not smoke and not requires_tools"
 
@@ -185,7 +186,8 @@ test:
 		$(PY) -m pytest $(TEST_FLAGS) --cov --cov-report=term-missing ; \
 	else echo 'no tests/ directory'; fi
 
-# Fast parallel test for development (no coverage, skip slow tests)
+# Fast parallel test for development: no coverage, no slow tests and no timing
+# tests (benchmark; the stress tests are slow too)
 # Requires: pip install pytest-xdist
 test-fast:
 	@if [ -d tests ]; then \
