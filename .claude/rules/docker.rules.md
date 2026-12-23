@@ -63,6 +63,23 @@ gh api users/jimmy058910/packages/container/jmo-security/versions \
 
 ## Download Hardening Convention (CRITICAL)
 
+**A program from a GitHub release is downloaded with the script**, which uses the flags below, and not with a `curl` of its own. A download step has one fixed form, up to the output file:
+
+```dockerfile
+RUN OPA_VERSION="1.23.0" && \
+    OPA_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_${OPA_ARCH}_static" \
+    /usr/local/bin/opa && \
+    chmod +x /usr/local/bin/opa
+```
+
+`scripts/dev/fetch_image_download.sh` looks the whole URL up in `scripts/dev/image_downloads.sha256`, which has one `<sha256>  <url>` line for each URL of the download steps, sorted by URL. It downloads the file and compares its sha256 with the one in that line. When the URL has no line of its own, the download fails or the two values differ, it prints a line that names the URL, removes the output file and exits 1, and the build stops. `tests/unit/test_image_downloads.py` compares the table with the steps' URLs for both architectures, so a line that is missing or left over fails there, without a build.
+
+`update_versions.py --sync` writes that table from the download steps. It refuses a Dockerfile in which a line that names a GitHub release file, the script or the table has another form, and names each such line. It also refuses a heredoc, a `SHELL` instruction and an `escape` or `syntax` directive, with which Docker reads the lines otherwise. It keeps the table's line of a URL that has one, asks GitHub (with `gh`) for the sha256 of the others, and leaves out a line whose URL no step gives. After a failure the Dockerfile and the table are each whole, and have their old content unless a message says that one has its new content; that message also names the file that has the old one, if there was one.
+
+- **Move a version:** `update_versions.py --tool <name> --version <X.Y.Z>`, then `--sync`. When `--sync` says that the release has no file of that name, correct the URL in the download step and run `--sync` again.
+- **Add a tool:** list it in `versions.yaml` with its `github_repo`, write its download step like its neighbours, and run `--sync`, which writes its lines. Where the project publishes a checksum, compare the new lines with it.
+
 Every binary download in `Dockerfile`'s builder stages MUST use these flags. A single missing flag produces the "tar: not in gzip format" cycle that broke v1.0.3 nightly Docker Smoke Tests repeatedly.
 
 **curl** (every invocation):
@@ -89,7 +106,7 @@ xz -t /tmp/foo.tar.xz && \         # before tar -xJf
 unzip -t /tmp/foo.zip > /dev/null  # before unzip
 ```
 
-Binary-only downloads (no extraction step) don't need an integrity check — `--fail` plus the runtime version-check (`<tool> --version` in the verify stage) catches HTTP errors and serving-the-wrong-file mistakes.
+A bare binary has no archive to test; the script's sha256 comparison is its integrity check.
 
 **Checksum verification: keep the canonical asset filename.** When a project publishes a `*_checksums.txt`, `sha256sum -c` resolves the path written *inside* that line and opens it from the working directory — it does not check whatever you piped in. So renaming the download breaks verification permanently, and the failure is easy to misread as a corrupt file:
 
@@ -166,12 +183,11 @@ When setting size thresholds in tests (`tests/e2e/test_docker_workflows.py::IMAG
 
 ### arm64 Build Checklist
 
-- `TARGETARCH` ARG must be **re-declared** in the runtime stage:
+- `TARGETARCH` ARG must be **re-declared** in each stage with a download step, whose architecture line is its only use (`update_versions.py --sync` refuses another):
 
   ```dockerfile
   FROM base AS runtime
   ARG TARGETARCH
-  RUN if [ "$TARGETARCH" = "amd64" ]; then ...; fi
   ```
 - arm64 builds use **native** `ubuntu-24.04-arm` runners (not QEMU).
 - If the arm64 build fails, the merge job creates an **amd64-only manifest** (graceful degradation).

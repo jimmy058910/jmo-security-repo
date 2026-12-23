@@ -207,7 +207,7 @@ jobs:
 
           # Add tool updates if any (env var, not interpolated, to avoid shell injection)
           if [[ "$TOOLS_UPDATED" == "true" ]]; then
-            git add versions.yaml Dockerfile
+            git add versions.yaml Dockerfile scripts/dev/image_downloads.sha256
           fi
 
           # Create commit

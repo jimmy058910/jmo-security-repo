@@ -88,7 +88,11 @@ The `Dockerfile` uses parameterized versions:
 ```dockerfile
 # ✅ CORRECT: Read from ARG/ENV
 RUN TRIVY_VERSION="0.69.3" && \
-    curl -sSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/..."
+    TRIVY_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "ARM64" || echo "64bit") && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${TRIVY_ARCH}.tar.gz" \
+    /tmp/trivy.tar.gz && \
+    gzip -t /tmp/trivy.tar.gz && \
+    tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy
 
 # ❌ WRONG: Hardcoded version
 RUN curl -sSL "https://github.com/aquasecurity/trivy/releases/download/v0.67.2/..."
@@ -239,25 +243,46 @@ python3 scripts/dev/update_versions.py --check-latest
 # 1. Update versions.yaml
 python3 scripts/dev/update_versions.py --tool trivy --version 0.68.0
 
-# 2. Sync the Dockerfile
+# 2. Sync the Dockerfile, and the sha256 of each file it downloads from a GitHub release
 python3 scripts/dev/update_versions.py --sync
 
 # 3. Verify changes
-git diff Dockerfile
+git diff Dockerfile scripts/dev/image_downloads.sha256
 
 # 4. Test locally
 make docker-build
 
 # 5. Commit
-git add versions.yaml Dockerfile
+git add versions.yaml Dockerfile scripts/dev/image_downloads.sha256
 git commit -m "deps(tools): update trivy to v0.68.0"
 ```
+
+**`--sync` writes the sha256 values too.** The image build compares each
+program it downloads from a GitHub release with the sha256 that
+[image_downloads.sha256](../scripts/dev/image_downloads.sha256) has for its URL, and stops
+when the two differ or the URL has no line there. `--sync` writes that file from the
+download steps of the `Dockerfile`: one line for each URL they give for amd64 and arm64.
+A download step is written in one fixed form, as in the
+[example above](#layer-3-dockerfile-build-time-variables), and `--sync` refuses a
+`Dockerfile` in which a line that names a GitHub release file, the download script or the
+table has another form. A URL that has a line keeps it. For a URL without one, after a new
+version or for a new tool, it asks GitHub for the sha256, once per release, so it needs
+the `gh` CLI, signed in; when every URL has a line, it asks for nothing. A line whose URL
+no step gives is left out.
+
+If `--sync` refuses a line of the `Dockerfile` or of the table, or cannot get a value, it
+names the line or the URL, writes neither file, and exits 1. If it says that a release has
+no file of that name, correct the URL in the download step and run it again. If a write
+fails, it exits 1 as well: each of the two files is whole then, and has its old content
+unless a message says that it has its new content. That message also names the file that
+has the old one, if there was one.
 
 **ShellCheck needs one more step.** Its project publishes no checksum file, so
 `jmo tools install` checks the download against sha256 values pinned in
 `PINNED_SHA256` ([install_config.py](../scripts/core/install_config.py)), by file name,
 and each name carries the version. When `update_versions.py` changes the ShellCheck
-version, it prints the files to hash; it writes no hashes itself. For that list it needs
+version, it prints the files to hash; it writes no hashes itself, and `--sync` writes only
+those of the image, into `image_downloads.sha256`. For that list it needs
 `requests`, which the workflows install: without it, it changes the version, warns that it
 could not read the pins, and prints no list. Until the new values are there,
 `jmo tools install shellcheck` refuses the download, and
@@ -631,7 +656,7 @@ docker run --rm -v $(pwd):/scan \
 
 ```bash
 # Commit version updates
-git add versions.yaml Dockerfile
+git add versions.yaml Dockerfile scripts/dev/image_downloads.sha256
 git commit -m "deps(tools): update trivy v0.68.0, semgrep v1.95.1
 
 - trivy: 0.67.2 → 0.68.0 (CVE database updates)
@@ -751,7 +776,7 @@ jmo tools update                                         # Update to versions.ya
 # === Update Workflow ===
 python3 scripts/dev/update_versions.py --tool <name> --version <X.Y.Z>
 python3 scripts/dev/update_versions.py --sync
-git add versions.yaml Dockerfile
+git add versions.yaml Dockerfile scripts/dev/image_downloads.sha256
 git commit -m "deps(tools): update <name> to vX.Y.Z"
 
 # === CI Validation ===

@@ -92,7 +92,7 @@ def test_weekly_tool_branch_is_built_from_dev() -> None:
 
 
 def test_every_step_that_looks_up_releases_has_a_github_token() -> None:
-    """Each tool-update step that asks GitHub for a release carries GH_TOKEN.
+    """Each tool-update step whose script names `update_versions.py` carries GH_TOKEN.
 
     `update_versions.py` looks up GitHub-hosted tools with `gh api`, and `gh`
     refuses to run in Actions without GH_TOKEN (exit 4). The lookup reports that
@@ -100,20 +100,23 @@ def test_every_step_that_looks_up_releases_has_a_github_token() -> None:
     still looks complete: 13 tools failed this way on the 2026-10-18 and
     2026-10-23 runs, and only PyPI tools ever moved. The token belongs on each
     step, not on the job, because the job also runs third-party pre-commit hooks.
-    `--sync` reads versions.yaml only and needs no token.
+    `--sync` asks GitHub for the sha256 of each GitHub release file that has no line in
+    the table, so it needs the token too.
+
+    A step that only names the script, in a comment or a message, needs the token as
+    well. That is the price of not reading shell here.
     """
-    lookups = [
+    steps = [
         step
         for step in _job_steps("auto-update-tools")
-        if re.search(
-            r"update_versions\.py --(check-latest|classify|update-all)\b",
-            step.get("run", ""),
-        )
+        if "update_versions.py" in step.get("run", "")
     ]
+    assert len(steps) >= 4, [step.get("name") for step in steps]
+    for step in steps:
+        assert "GH_TOKEN" in step.get("env", {}), step.get("name")
 
-    assert len(lookups) >= 3, [step.get("name") for step in lookups]
-    for step in lookups:
-        assert "GH_TOKEN" in step.get("env", {}), step["name"]
+    lines = [line.strip() for step in steps for line in step["run"].splitlines()]
+    assert "python3 scripts/dev/update_versions.py --sync" in lines
 
 
 def test_only_the_weekly_job_moves_ruff_mypy_and_bandit() -> None:

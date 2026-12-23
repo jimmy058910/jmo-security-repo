@@ -1275,6 +1275,7 @@ docker build -t my-custom-security:latest .
 
 - Official base image (Ubuntu 24.04)
 - Pinned tool versions (reproducible builds)
+- Each program the build downloads from a GitHub release is compared with a sha256 recorded in the repository
 - Trivy scanning in CI (gate on HIGH/CRITICAL)
 - SBOM generation (transparency)
 - Provenance attestations (supply chain security)

@@ -355,7 +355,7 @@ builds a distribution without cleaning first.
    python3 scripts/dev/update_versions.py --sync         # Sync the Dockerfile
 
    # Commit tool updates
-   git add versions.yaml Dockerfile
+   git add versions.yaml Dockerfile scripts/dev/image_downloads.sha256
    git commit -m "deps(tools): update all to latest before vX.Y.Z
 
    Updated all security tools before release vX.Y.Z:
