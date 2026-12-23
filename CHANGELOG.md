@@ -610,8 +610,8 @@ All notable changes to JMo Security will be documented in this file.
   `scan_tool_runs` names them, and each row there carries its target's type; a scan of
   two types had no one type to record. The column, its CHECK and its index are dropped
   in place from an existing database, as `profile` was. `jmo history repair` copies
-  only the columns both schemas have, in `scans` and `findings`, and names what it
-  leaves behind: it failed on every database v1.1.0's migration had run on, whose
+  only the columns both schemas have, and names the ordinary columns it leaves behind:
+  it failed on every database v1.1.0's migration had run on, whose
   `findings.finding_status` the current schema lacks, and on a pre-v2 `profile`.
   A results directory from before the per-tool rows existed (#722) stores no targets,
   where it stored its `individual-repos` folder names (#1321).
@@ -898,6 +898,20 @@ All notable changes to JMo Security will be documented in this file.
   - The severity trends, the security score, the regressions and the Mann-Kendall test
     still count what each scan found. See
     [Known limitations](docs/KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found).
+- **`jmo history repair` keeps the record of which scanners ran (#1997).** It copied the
+  scans and their findings, and dropped `scan_tool_runs` and `scan_metadata` without a word.
+  After a repair no comparison called a finding resolved, and `jmo history show` had no
+  "Tool Runs" part. Both tables are now copied, and the rows recovered are counted for each.
+  - The record of a scan's scanners is carried over whole or not at all, because a missing
+    row can make a finding of its target read as resolved. A scan has none after the repair
+    when a comparison's checks of that scan declined it before, when its record cannot be
+    carried over whole, or when the scan does not read back the same. Such a scan resolves
+    nothing. Metadata is left out row by row.
+  - The rows that are left out are reported with the reason, and so is a table that the
+    repair does not copy, such as `attestations`, except SQLite's own. `--json` has them in
+    `left_out`. The exit code does not change for them.
+  - The prompt says what is carried over, and that an earlier backup is replaced. See
+    [Known limitations](docs/KNOWN_LIMITATIONS.md#a-repaired-history-database-can-lack-the-record-of-a-scans-scanners).
 - **`jmo diff --tool` and `jmo diff --format md` work when a finding names no scanner
   (#1979).** A `tool` that is null in `findings.json` ended either with `'NoneType' object
   has no attribute 'get'`. Such a finding matches no `--tool`, and the Markdown report
