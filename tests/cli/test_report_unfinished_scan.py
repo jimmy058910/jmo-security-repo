@@ -11,6 +11,7 @@ in `test_scan_target_names.py`.
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 import types
@@ -425,3 +426,23 @@ def test_the_lowest_threshold_is_a_gate_too(results, report, metadata):
 
     assert (got.code, got.found) == (1, [])
     assert "the severity threshold INFO cannot be said to hold" in got.logged[-2][1]
+
+
+@pytest.mark.parametrize("option", ["--fail-on", "--fail-on-policy-violation"])
+@pytest.mark.parametrize(("command", "says_it"), [("report", True), ("ci", False)])
+def test_the_help_of_a_gate_names_the_unfinished_scan(command, says_it, option):
+    """Without it, the 1 of a gate that nothing failed has no reason in `--help`.
+    `jmo ci` reports only on a scan of its own that has ended, so there it would be
+    untrue."""
+    (commands,) = (
+        action
+        for action in jmo.build_parser()._actions
+        if isinstance(action, argparse._SubParsersAction)
+    )
+    (gate,) = (
+        action
+        for action in commands.choices[command]._actions
+        if option in action.option_strings
+    )
+
+    assert ("scan counts as unfinished" in gate.help) is says_it

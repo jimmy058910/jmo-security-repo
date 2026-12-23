@@ -150,6 +150,10 @@ Ctrl-C at the install prompt exits 130, where v1.1.1 exited 1. It is the code Ct
 
 A script that treats every non-zero code as a failure needs no change. One that tests for 1 to catch any of these must test for 2, or 130 for Ctrl-C. One that lets 1 through as "findings" now stops on them. A scan where no tool worked on a target exits 1, and so does one with nothing installed when it starts scanning and no `--allow-missing-tools`, or one that raised an error. See [Exit Codes](docs/CLI_REFERENCE.md#exit-codes).
 
+### `jmo report --fail-on` exits 1 on a scan that did not finish
+
+After a scan that was stopped, `jmo report --fail-on HIGH` (or another severity), run as a step of its own, exits 1 where v1.1.1 could exit 0 because no finding in the partial results reached the threshold. Policies enforced with `--fail-on-policy-violation`, which `jmo report` did not take in v1.1.1, work the same way: the report exits 1 even if they all pass. `jmo scan` now keeps `.scan_session.json` in the results directory until the scan ends, and `jmo report` counts the scan as unfinished when that file is there, or when it cannot find out whether it is ([Known limitations](docs/KNOWN_LIMITATIONS.md#a-scan-that-did-not-finish-is-known-by-a-file-it-leaves)). Finish the scan with `jmo scan --resume` and the same targets, or scan again; the report that `jmo scan` or `jmo ci` writes itself is not affected.
+
 ### `jmo policy test` and `list` do not ignore a policy they cannot read
 
 A policy in `~/.jmo/policies` replaces the built-in policy of the same name. Two exit codes change when JMo cannot read yours:
