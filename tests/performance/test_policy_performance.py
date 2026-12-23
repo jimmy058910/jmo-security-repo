@@ -201,6 +201,7 @@ def sample_findings_large_set():
     return findings
 
 
+@pytest.mark.benchmark
 @pytest.mark.requires_tools
 @pytest.mark.skipif(
     not opa_available(), reason="OPA binary not found (PATH or ~/.jmo/bin)"
@@ -234,6 +235,7 @@ def test_policy_evaluation_performance_small(
     )
 
 
+@pytest.mark.benchmark
 @pytest.mark.requires_tools
 @pytest.mark.skipif(
     not opa_available(), reason="OPA binary not found (PATH or ~/.jmo/bin)"
@@ -271,6 +273,7 @@ def test_policy_evaluation_performance_large(
     )
 
 
+@pytest.mark.benchmark
 @pytest.mark.requires_tools
 @pytest.mark.skipif(
     not opa_available(), reason="OPA binary not found (PATH or ~/.jmo/bin)"
@@ -322,6 +325,7 @@ def test_all_policies_performance(
     )
 
 
+@pytest.mark.benchmark
 @pytest.mark.requires_tools
 @pytest.mark.skipif(
     not opa_available(), reason="OPA binary not found (PATH or ~/.jmo/bin)"

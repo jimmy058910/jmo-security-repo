@@ -76,8 +76,14 @@ PLUGIN_MODULE = "jmo_platform_check_plugin"
 
 # ci.yml's marker filters: test-sharded's windows-2022 entry and the
 # windows-native-shard groups drop `slow`, the Ubuntu shards and macOS keep it.
-WINDOWS_MARKERS = "not smoke and not requires_tools and not docker and not slow"
-POSIX_MARKERS = "not smoke and not requires_tools and not docker"
+# All of them drop the timing tests, `benchmark` and `stress` (#1901).
+WINDOWS_MARKERS = (
+    "not smoke and not requires_tools and not docker and not slow"
+    " and not benchmark and not stress"
+)
+POSIX_MARKERS = (
+    "not smoke and not requires_tools and not docker and not benchmark and not stress"
+)
 
 # name -> (tree, marker filter, environment)
 CONDITIONS: dict[str, tuple[str, str, dict[str, str]]] = {

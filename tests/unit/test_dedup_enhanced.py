@@ -719,6 +719,7 @@ def test_consensus_duplicates_context():
 # ===== Performance Tests =====
 
 
+@pytest.mark.benchmark
 def test_cluster_performance_100_findings():
     """Clustering 100 findings should be fast."""
     import time
@@ -1159,6 +1160,7 @@ def test_lsh_clusterer_basic():
     assert len(clusters) == 2
 
 
+@pytest.mark.benchmark
 def test_lsh_clusterer_large_dataset():
     """Test LSH clusterer performance with large dataset."""
     import time
@@ -1304,6 +1306,7 @@ def test_lsh_clusterer_single_finding():
     assert len(clusters[0].findings) == 1
 
 
+@pytest.mark.benchmark
 def test_lsh_performance_1000_findings():
     """Benchmark LSH performance with 1000 findings.
 

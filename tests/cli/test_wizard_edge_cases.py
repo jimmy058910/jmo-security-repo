@@ -341,6 +341,7 @@ class TestColorizeGracefulDegradation:
 class TestLargeDatasetPerformance:
     """Test wizard handles large datasets efficiently."""
 
+    @pytest.mark.benchmark
     @pytest.mark.timeout(30)  # Should complete in under 30 seconds
     def test_many_findings_loading(self, tmp_path: Path):
         """Test wizard handles loading 10,000 findings efficiently."""
@@ -372,6 +373,7 @@ class TestLargeDatasetPerformance:
         assert len(loaded_data["findings"]) == 10000
         assert elapsed < 5.0  # Should load in under 5 seconds
 
+    @pytest.mark.benchmark
     @pytest.mark.timeout(10)
     def test_large_json_serialization(self, tmp_path: Path):
         """Test JSON serialization performance for large datasets."""

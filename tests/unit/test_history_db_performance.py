@@ -116,6 +116,7 @@ def large_findings_set():
 # ============================================================================
 
 
+@pytest.mark.benchmark
 @pytest.mark.skipif(
     sys.platform == "win32",
     reason="Windows GitHub Actions runners exhibit highly variable file-system "
@@ -185,6 +186,7 @@ def test_large_scan_storage_performance(perf_db, large_findings_set, tmp_path):
     assert elapsed_retrieval < 0.1  # <100ms retrieval
 
 
+@pytest.mark.benchmark
 @pytest.mark.skipif(
     sys.platform == "win32",
     reason="Windows GitHub Actions runners exhibit highly variable file-system "
@@ -270,6 +272,7 @@ def test_single_scan_insert_performance(tmp_path):
 # ============================================================================
 
 
+@pytest.mark.benchmark
 @pytest.mark.slow
 # 20 minutes. Was 600 s, which this test outgrew on Linux CI as well: it is the
 # cause of the intermittent `ubuntu-latest Shard 4/4` failure seen on #799, #826,
@@ -336,6 +339,7 @@ def test_history_list_performance_10k_scans(perf_db, tmp_path):
     assert elapsed < 0.5, f"History list query took {elapsed:.3f}s (target: <500ms)"
 
 
+@pytest.mark.benchmark
 def test_trend_analysis_query_performance(perf_db, tmp_path):
     """
     Test trend analysis query performance (target: <200ms).
@@ -414,6 +418,7 @@ def test_trend_analysis_query_performance(perf_db, tmp_path):
 # ============================================================================
 
 
+@pytest.mark.benchmark
 @pytest.mark.slow
 @pytest.mark.timeout(300)  # 5 minutes - creates 1000 dirs, slow on Windows
 def test_vacuum_on_large_database(perf_db, tmp_path):
@@ -490,6 +495,7 @@ def test_vacuum_on_large_database(perf_db, tmp_path):
 # ============================================================================
 
 
+@pytest.mark.benchmark
 @pytest.mark.slow
 @pytest.mark.timeout(300)  # 5 minutes - creates 1000 dirs, slow on Windows
 def test_export_pagination_for_large_datasets(perf_db, tmp_path):
@@ -760,6 +766,7 @@ def _insert_scan_row(conn, scan_id: str) -> None:
 # ============================================================================
 
 
+@pytest.mark.benchmark
 def test_batch_insert_findings_optimized_performance(perf_db, tmp_path):
     """
     Test optimized batch insert with deferred count calculation.
@@ -863,6 +870,7 @@ def test_batch_insert_findings_optimized_performance(perf_db, tmp_path):
     conn.close()
 
 
+@pytest.mark.benchmark
 def test_upsert_findings_batch_performance(perf_db, tmp_path):
     """
     Test batch upsert performance with conflict handling.
@@ -987,6 +995,7 @@ def test_upsert_findings_batch_performance(perf_db, tmp_path):
     conn.close()
 
 
+@pytest.mark.benchmark
 def test_recalculate_scan_counts_performance(perf_db):
     """
     Test count recalculation performance.
@@ -1085,6 +1094,7 @@ def test_recalculate_scan_counts_performance(perf_db):
     conn.close()
 
 
+@pytest.mark.benchmark
 def test_batch_vs_optimized_performance_comparison(perf_db):
     """
     Compare standard batch insert vs optimized batch insert.

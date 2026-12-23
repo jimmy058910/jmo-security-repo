@@ -436,6 +436,10 @@ jobs:
         # -rfER keeps pytest's default summary (f, E) and adds R, which names
         # every test that needed a rerun. Without it a test that fails and then
         # passes on retry shows only as "1 rerun" in the totals, with no id.
+        #
+        # `not benchmark and not stress`, here and in every run of the suite
+        # below: the tests that judge time or memory run in the nightly, not on
+        # a pull request or a push (#1901). `policy-gate` is the one exception.
         run: |
           python -m pytest -q \
             --disable-warnings \
@@ -447,7 +451,7 @@ jobs:
             --splitting-algorithm least_duration \
             --cov=scripts \
             --cov-report=xml:coverage-shard-${{ matrix.os }}-${{ matrix.shard }}.xml \
-            -m "not smoke and not requires_tools and not docker"
+            -m "not smoke and not requires_tools and not docker and not benchmark and not stress"
 
       - name: Run tests (macOS, no coverage)
         if: matrix.os == 'macos-latest'
@@ -462,7 +466,7 @@ jobs:
             --reruns-delay 2 \
             -rfER \
             -p no:xdist \
-            -m "not smoke and not requires_tools and not docker"
+            -m "not smoke and not requires_tools and not docker and not benchmark and not stress"
 
       - name: Configure Windows temp directory for faster I/O
         if: matrix.os == 'windows-2022'
@@ -491,7 +495,7 @@ jobs:
             --timeout=60 \
             -p no:xdist \
             -p no:rerunfailures \
-            -m "not smoke and not requires_tools and not docker and not slow"
+            -m "not smoke and not requires_tools and not docker and not slow and not benchmark and not stress"
 
       - name: Windows post-test cleanup
         if: matrix.os == 'windows-2022' && always()
@@ -592,7 +596,8 @@ jobs:
         # So the count has a floor.
         #
         # THE RULE: 99% of the count measured on Windows, rounded down to a full
-        # hundred. Measured 15482 (CI run 51189752178, 2026-12-22), so 15300.
+        # hundred. Measured 17915 (CI run 51382746237, 2026-12-23); then #1901
+        # took 38 tests out and added 5: 17882, so 17700.
         #
         # It catches the whole tree, or a large part of it, no longer
         # collecting: more than 182 tests at that count. It cannot catch a
@@ -604,10 +609,10 @@ jobs:
         env:
           CI: "true"
         run: |
-          floor=15300
+          floor=17700
           # Both forms of pytest's summary; the next step says which they are.
           collected=$(python -m pytest --collect-only -q \
-            -m "not smoke and not requires_tools and not docker and not slow" \
+            -m "not smoke and not requires_tools and not docker and not slow and not benchmark and not stress" \
             | grep -oE "^[0-9]+(/[0-9]+)? tests collected" \
             | sed -E 's|^([0-9]+).*|\1|')
           echo "collected: ${collected:-0} (floor: ${floor})"
@@ -629,7 +634,7 @@ jobs:
         # that floor's headroom, and the headroom grows with every test added.
         # tests/jmo_mcp, the package the mcp 2.0 rename silently emptied, is 323
         # tests: against 182 of headroom the global floor would notice, against
-        # the 765 it allows before its notice it would not.
+        # the 885 it allows before its notice it would not.
         #
         # THE RULE: floor = collected - (smallest file - 1), exactly. Then a
         # single test FILE failing to collect, even the smallest, drops the
@@ -659,7 +664,7 @@ jobs:
             # fires spuriously. Take the leading number either way -- that is
             # the SELECTED count, as the global check does.
             n=$(python -m pytest "$pkg" --collect-only -q \
-              -m "not smoke and not requires_tools and not docker and not slow" \
+              -m "not smoke and not requires_tools and not docker and not slow and not benchmark and not stress" \
               | grep -oE "^[0-9]+(/[0-9]+)? tests collected" \
               | sed -E 's|^([0-9]+).*|\1|')
             echo "${pkg}: ${n:-0} collected (floor: ${floor})"
@@ -746,7 +751,7 @@ jobs:
             --splits ${{ strategy.job-total }} \
             --group ${{ matrix.shard }} \
             --splitting-algorithm least_duration \
-            -m "not smoke and not requires_tools and not docker and not slow"
+            -m "not smoke and not requires_tools and not docker and not slow and not benchmark and not stress"
 
       - name: Windows post-test cleanup
         if: always()
@@ -1034,7 +1039,8 @@ jobs:
 
           print(f"📊 Combined coverage: {coverage_pct:.2f}%")
 
-          # CI threshold is 85% (excludes requires_tools/docker/smoke tests).
+          # CI threshold is 85% (excludes the requires_tools, docker, smoke,
+          # benchmark and stress tests).
           # The aggregate XML merge in the previous step recomputes line-rate
           # from merged <line> hits, so this reads true aggregate coverage
           # rather than shard-1's standalone value (which was the source of

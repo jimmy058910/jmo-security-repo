@@ -201,6 +201,7 @@ def test_identical_scans(temp_workspace, sample_finding):
     assert diff["statistics"]["trend"] == "stable"
 
 
+@pytest.mark.benchmark
 def test_large_diff_10k_findings(temp_workspace, sample_finding):
     """Performance test: 10K findings."""
     import time

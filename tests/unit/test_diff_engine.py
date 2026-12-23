@@ -669,6 +669,7 @@ def test_invalid_scan_id(tmp_path):
 # ============================================================================
 
 
+@pytest.mark.benchmark
 def test_large_diff_performance():
     """Test performance with 1000 findings (target: <500ms)."""
     engine = DiffEngine(detect_modifications=False)
@@ -1335,6 +1336,7 @@ class TestDiffEngineEdgeCases:
         assert fp3_mod.changes["severity"] == ["MEDIUM", "LOW"]
         assert fp3_mod.risk_delta == "improved"
 
+    @pytest.mark.benchmark
     def test_diff_with_very_large_datasets(self):
         """Test diff performance with 10,000 findings per scan (target: <2s)."""
         engine = DiffEngine(detect_modifications=False)
