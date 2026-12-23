@@ -793,6 +793,32 @@ All notable changes to JMo Security will be documented in this file.
   passes. The CWE Top 25 example failed a scan while it listed no violation and said
   "PASSED", and the SQL injection blocker did the same for a finding with no source line
   (#1825).
+- **The policy templates and the example policies in `docs/POLICY_AS_CODE.md` and
+  `policies/README.md` now block what they say (#1996). A policy that you copied, or wrote
+  from either template, does not change by itself.** If you copied one of the three examples,
+  copy it again: the corrected ones say `"version": "1.1.0"`. In a policy that you wrote from
+  a template, replace `finding.location.startLine` by
+  `object.get(finding.location, "startLine", 0)`. Searching `~/.jmo/policies` for
+  `location.startLine` finds the policies that need it.
+  - **Both templates dropped a HIGH finding that has no source line**, such as osv-scanner's
+    finding on a package. When no other violation was left, the scan passed and the message
+    said that all was well. The one in `policies/README.md` also began with a line that is
+    not Rego.
+  - The SQL injection example missed findings. It looked for three texts in the message, one
+    of which could never match, and it left out every finding below HIGH. It now blocks every
+    finding that JMo maps to CWE-89, whatever its severity, and no longer goes by the
+    message. So a HIGH or CRITICAL finding whose message says `sqli` or `sql-injection`, which
+    it blocked, now passes when it has another CWE or none.
+  - When the CWE Top 25 example failed a scan, it listed no violation and said "PASSED". It
+    now lists each finding with its CWEs and its own severity.
+  - The container example blocked every HIGH or CRITICAL finding whose leading tool, the one
+    in its `tool` field, was Trivy or Syft. It now blocks a HIGH or CRITICAL vulnerability
+    that either of them reports in an image or a Kubernetes cluster, also when another
+    scanner leads the finding. A secret, a misconfiguration and a vulnerable package in a
+    repository now pass.
+  - In `docs/examples/custom-policy-examples.md`, the sample Dockerfiles no longer have a
+    comment after an instruction, which Docker does not accept after `FROM`. The sample
+    Deployments have the selector and the pod template that Kubernetes requires.
 - **`jmo schedule install` and `jmo schedule uninstall` keep your other cron jobs.**
   Both read the whole crontab and write it back, and three faults there could lose or
   change jobs that were not theirs (points 1 to 3 of #1868). Every line outside the

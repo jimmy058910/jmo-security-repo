@@ -71,6 +71,17 @@ from scripts.core.reporters.policy_reporter import (
 )
 from scripts.core.tool_utils import find_tool
 from tests.conftest import needs_permissions, path_mode
+from tests.policy_docs import (
+    DOC_SQL,
+    DOC_TEMPLATE,
+    OTHER_POLICIES,
+    README,
+    README_CONTAINER,
+    README_CWE,
+    README_TEMPLATE,
+    fenced,
+    other_policy,
+)
 
 BUILTIN_DIR = Path(__file__).parent.parent.parent / "policies" / "builtin"
 USER_DIR = Path.home() / ".jmo" / "policies"
@@ -1186,6 +1197,10 @@ def test_no_opa_variable_changes_what_is_valid(
 # field that JMo writes elsewhere, or in another shape, fails a test. They are in
 # this file because CI's policy-gate job runs it, after a step that fails the job
 # when there is no OPA for these to run.
+#
+# Two templates and three more examples stand in docs/POLICY_AS_CODE.md and
+# policies/README.md (#1996). `OTHER_POLICIES` lists them, and the same findings judge
+# them. tests/unit/test_policy_doc_blocks.py fails when a document prints another one.
 
 ROOT = Path(__file__).resolve().parents[2]
 GUIDE = ROOT / "docs" / "examples" / "custom-policy-examples.md"
@@ -1195,6 +1210,28 @@ CONTAINER = "container-vulnerability-gate"
 CWE_25 = "cwe-top-25"
 CLOUD = "cloud-misconfiguration-blocker"
 EXAMPLES = (SQL, CONTAINER, CWE_25, CLOUD)
+PRINTED = (*EXAMPLES, *OTHER_POLICIES)
+
+#: What each of the others says, word for word: when it blocks, and when it passes.
+SAYS = {
+    DOC_TEMPLATE: ("Found {} violations", "All checks passed"),
+    DOC_SQL: (
+        "🚨 BLOCKED: {} findings mapped to CWE-89 (SQL injection)",
+        "✅ No findings mapped to CWE-89 (SQL injection)",
+    ),
+    README_TEMPLATE: (
+        "Policy FAILED: {} violations found",
+        "Policy PASSED: No violations found",
+    ),
+    README_CONTAINER: (
+        "🚨 BLOCKED: {} HIGH/CRITICAL container vulnerabilities reported by Trivy or Syft",
+        "✅ No HIGH/CRITICAL container vulnerabilities reported by Trivy or Syft",
+    ),
+    README_CWE: (
+        "❌ FAILED: {} HIGH/CRITICAL CWE Top 25 2024 violations",
+        "✅ PASSED: No HIGH/CRITICAL CWE Top 25 2024 violations",
+    ),
+}
 
 # Rules of JMo's own OpenGrep bundle. The Apex ones are about SOQL, and their
 # message says that other languages know the flaw as SQL injection.
@@ -1361,6 +1398,13 @@ def _raw_results() -> dict[str, Any]:
         "Metadata": [{"RepoTags": ["web:1"]}],
         "Results": [{"Target": "app.jar", "Vulnerabilities": [_cve(7, "HIGH")]}],
     }
+    # Trivy lists a manifest apart from its images, with metadata that names none.
+    privileged = {"ID": "KSV-0017", "Title": "Privileged", "Severity": "HIGH"}
+    manifest = {
+        **pod,
+        "Metadata": [{}],
+        "Results": [{"Target": "Pod/web", "Misconfigurations": [privileged]}],
+    }
     return {
         "individual-repos/app/opengrep.json": _opengrep(
             _sast(
@@ -1371,6 +1415,7 @@ def _raw_results() -> dict[str, Any]:
             ),
             _sast("r.query-underscore", "ERROR", "Query built from input", "CWE_89"),
             _sast("r.query-medium", "WARNING", "Formatted query", "CWE-89"),
+            _sast("r.query-low", "INFO", "Query in a test helper", "CWE-89"),
             _sast("r.hibernate", "ERROR", "User input reaches HQL", "CWE-564"),
             # A no-break space, which JMo's mapping reads as a space.
             _sast("r.hibernate-space", "ERROR", "HQL", "CWE\u00a0564: Hibernate"),
@@ -1421,7 +1466,7 @@ def _raw_results() -> dict[str, Any]:
         "individual-repos/lib/trivy.json": _trivy(
             "package-lock.json", "Vulnerabilities", _cve(6, "CRITICAL")
         ),
-        # Two tools at one place, seven times. The report merges each pair, and
+        # Two tools at one place, eight times. The report merges each pair, and
         # the finding's own tool, rule id and message are the first tool's.
         "individual-repos/merged-1/hadolint.json": [
             {
@@ -1491,6 +1536,16 @@ def _raw_results() -> dict[str, Any]:
                 "app.sql.injection", "ERROR", "Unsafe query", "CWE-915", path="query.py"
             )
         ),
+        "individual-repos/merged-8/trivy.json": _trivy(
+            "orders.py", "Secrets", _secret("token-beside-cwe-89")
+        ),
+        "individual-repos/merged-8/opengrep.json": _opengrep(
+            _sast("r.orders", "ERROR", "Unsafe query", "CWE-89", path="orders.py")
+        ),
+        # Alone, and with no source line: osv-scanner gives none for a package.
+        "individual-repos/no-line/osv-scanner.json": _osv(
+            "CVE-2099-0012", "package-12@1.0"
+        ),
         # A package whose name holds "nosql" and ends in "sql".
         "individual-repos/nosql/trivy.json": _trivy(
             "yarn.lock",
@@ -1504,6 +1559,11 @@ def _raw_results() -> dict[str, Any]:
         "individual-images/keys/trivy.json": _trivy(
             "/app/.env", "Secrets", _secret("token-in-image")
         ),
+        "individual-images/root/trivy.json": _trivy(
+            "Dockerfile",
+            "Misconfigurations",
+            {"ID": "DS-0002", "Title": "Image user is root", "Severity": "CRITICAL"},
+        ),
         # Packages that syft only lists. The first has a real name from PyPI.
         "individual-images/syft/syft.json": {
             "artifacts": [
@@ -1512,7 +1572,7 @@ def _raw_results() -> dict[str, Any]:
             ],
             "vulnerabilities": [{"id": "CVE-2099-0008", "severity": "High"}],
         },
-        "individual-k8s/cluster/trivy.json": {"Resources": [pod]},
+        "individual-k8s/cluster/trivy.json": {"Resources": [pod, manifest]},
         "individual-iac/main/trivy.json": _trivy(
             "main.tf",
             "Misconfigurations",
@@ -1533,6 +1593,16 @@ def _raw_results() -> dict[str, Any]:
                 "tags": ["misconfig"],
             },
             "matched-at": "https://example.com/admin",
+        },
+        # INFO, with a CWE. The lowest that an opengrep rule states becomes LOW.
+        "individual-web/shop/nuclei.json": {
+            "template-id": "query-error",
+            "info": {
+                "name": "Database error in a page",
+                "severity": "info",
+                "classification": {"cwe-id": ["cwe-89"]},
+            },
+            "matched-at": "https://example.com/search",
         },
     }
 
@@ -1555,6 +1625,8 @@ BLOCKED_BY: dict[str, set[str]] = {
     "r.query": {SQL, CWE_25},
     "r.query-underscore": {SQL, CWE_25},
     "r.query-medium": {SQL},
+    "r.query-low": {SQL},
+    "query-error": {SQL},  # INFO
     "r.hibernate": {SQL},
     "r.hibernate-space": {SQL},
     "r.hibernate-number": {SQL},
@@ -1613,14 +1685,18 @@ BLOCKED_BY: dict[str, set[str]] = {
     "token-beside-opengrep": {CWE_25, CLOUD},
     "token-beside-sql": {CWE_25, SQL},
     "token-beside-sql.injection": {CWE_25, SQL},
+    "token-beside-cwe-89": {CWE_25, SQL},
     "CVE-2099-0009": {SQL},
     "CVE-2099-0010": set(),  # only its package's name says "sqli"
     "CVE-2099-0011": set(),
+    "CVE-2099-0012": set(),  # not from trivy or syft, and no CWE
     "Package discovered: sqlinjection 0.0.6": set(),
     "Package discovered: nosql2sql injection-1": set(),
     "DL4000": {CLOUD},
     "AWS-0107": {CLOUD},
     "AWS-0104": set(),  # MEDIUM
+    "DS-0002": {CLOUD},  # in an image
+    "KSV-0017": {CLOUD},  # in a Kubernetes cluster
     "CKV_AWS_3": {CLOUD},
     "CKV_SECRET_6": {CLOUD},  # JMo tags it `iac`; the guide says so
     "CKV_GHA_7": set(),  # a CI/CD pipeline
@@ -1632,6 +1708,7 @@ MERGED = {
     "token-beside-opengrep": ["trivy", "opengrep"],
     "token-beside-sql": ["trivy", "opengrep"],
     "token-beside-sql.injection": ["trivy", "opengrep"],
+    "token-beside-cwe-89": ["trivy", "opengrep"],
     "CVE-2099-0009": ["osv-scanner", "trivy"],
     "CVE-2099-0010": ["trivy", "osv-scanner"],
 }
@@ -1684,18 +1761,51 @@ def reported(tmp_path_factory) -> dict[str, dict[str, Any]]:
     return by_rule
 
 
+def _meant(name: str, reported: dict[str, dict[str, Any]]) -> set[str]:
+    """The findings that a policy is meant to block, as the keys of `reported`."""
+    if name in (DOC_TEMPLATE, README_TEMPLATE):
+        severe = ("CRITICAL", "HIGH")
+        return {rule for rule, f in reported.items() if f["severity"] in severe}
+    if name == DOC_SQL:
+        return {
+            "r.query",
+            "r.query-underscore",
+            "r.query-medium",
+            "r.query-low",
+            "query-error",
+            "token-beside-cwe-89",
+        }
+    if name == README_CONTAINER:
+        return {f"CVE-2099-{number:04d}" for number in (1, 2, 3, 4, 7, 8)}
+    same = CWE_25 if name == README_CWE else name
+    return {rule for rule, names in BLOCKED_BY.items() if same in names}
+
+
+def _policy(name: str) -> str:
+    """The text of one of `PRINTED`, as its document prints it."""
+    return other_policy(name) if name in OTHER_POLICIES else _guide_blocks()[name][0]
+
+
 def _judge(name: str, findings: list[dict[str, Any]], folder: Path) -> dict[str, Any]:
-    """The violations the guide's policy lists, by finding id, once its verdict
-    and its message have been checked against them."""
+    """The violations a printed policy lists, by finding id, once its verdict and its
+    message have been checked against them, and each of them against its finding."""
     policy = folder / f"{name}.rego"
-    policy.write_text(_guide_blocks()[name][0], encoding="utf-8")
+    policy.write_text(_policy(name), encoding="utf-8")
     result = PolicyEngine().evaluate(findings, policy)
 
     listed = {violation["fingerprint"]: violation for violation in result.violations}
     assert len(listed) == len(result.violations), result.violations
     said = (result.passed, len(listed), result.message)
     assert result.passed is (not listed), said
-    if listed:
+    for finding in findings:
+        if violation := listed.get(finding["id"]):
+            line = finding["location"].get("startLine", 0)
+            given = (violation["severity"], violation["line"])
+            assert given == (finding["severity"], line), violation
+    if name in SAYS:
+        blocks, passes = SAYS[name]
+        assert result.message == (blocks.format(len(listed)) if listed else passes)
+    elif listed:
         assert re.match(rf"(🚨 BLOCKED|❌ FAILED): {len(listed)} ", result.message), (
             said
         )
@@ -1710,32 +1820,41 @@ def test_the_guide_has_the_four_examples():
     assert GUIDE.read_text(encoding="utf-8").count("```rego\n") == len(EXAMPLES)
 
 
-@pytest.mark.parametrize("name", EXAMPLES)
+def test_the_findings_for_the_templates_are_what_they_should_be(reported):
+    """`_meant` reads severities for them, so pin the ones that matter. The first is a
+    finding with no source line, which both templates once let pass."""
+    assert "startLine" not in reported["CVE-2099-0012"]["location"]
+    for name in (DOC_TEMPLATE, README_TEMPLATE):
+        meant = _meant(name, reported)
+        assert {"CVE-2099-0012", "exposed-panel"} <= meant
+        assert "AWS-0104" not in meant
+
+
+@pytest.mark.parametrize("name", PRINTED)
 def test_a_guide_policy_is_valid_and_allows_an_empty_scan(name, tmp_path):
     policy = tmp_path / f"{name}.rego"
-    policy.write_text(_guide_blocks()[name][0], encoding="utf-8")
+    policy.write_text(_policy(name), encoding="utf-8")
     assert PolicyEngine().validate_policy(policy) == (True, "")
 
     assert _judge(name, [], tmp_path) == {}
 
 
 @pytest.mark.parametrize("rule", BLOCKED_BY)
-@pytest.mark.parametrize("name", EXAMPLES)
+@pytest.mark.parametrize("name", PRINTED)
 def test_a_guide_policy_blocks_what_the_guide_says(name, rule, reported, tmp_path):
     finding = reported[rule]
-    expected = {finding["id"]} if name in BLOCKED_BY[rule] else set()
+    expected = {finding["id"]} if rule in _meant(name, reported) else set()
 
     assert set(_judge(name, [finding], tmp_path)) == expected
 
 
-@pytest.mark.parametrize("name", EXAMPLES)
+@pytest.mark.parametrize("name", PRINTED)
 def test_a_guide_policy_lists_every_finding_it_blocks(name, reported, tmp_path):
     """All of them at once: one that is dropped must not hide behind another."""
     listed = _judge(name, list(reported.values()), tmp_path)
 
-    assert {rule for rule, finding in reported.items() if finding["id"] in listed} == {
-        rule for rule, names in BLOCKED_BY.items() if name in names
-    }
+    blocked = {rule for rule, finding in reported.items() if finding["id"] in listed}
+    assert blocked == _meant(name, reported)
 
 
 #: The ten digits of two other scripts: fullwidth, and Arabic-Indic.
@@ -2482,6 +2601,20 @@ def test_a_guide_policy_knows_jmos_own_rules(name, is_meant, at_least, tmp_path)
     assert {f["ruleId"] for f in findings if f["id"] in listed} == meant
 
 
+def test_the_sql_example_blocks_jmos_own_rules_that_carry_cwe_89(tmp_path):
+    findings = enrich_findings_with_compliance(_bundle_findings(tmp_path))
+
+    listed = _judge(DOC_SQL, findings, tmp_path)
+
+    carry = {
+        rule_id
+        for rule_id, rule in _bundle().items()
+        if any(re.match(r"CWE-89\b", cwe) for cwe in _cwes(rule))
+    }
+    assert carry
+    assert {f["ruleId"] for f in findings if f["id"] in listed} == carry
+
+
 @pytest.mark.parametrize("described_in", ["docker-compose", "bicep"])
 def test_a_family_the_guide_cloud_blocker_leaves_out_reports_medium(described_in):
     """These rules describe infrastructure too. The guide leaves them out only because
@@ -2505,6 +2638,11 @@ def test_a_family_the_guide_cloud_blocker_leaves_out_reports_medium(described_in
         (CWE_25, "r.xss", ("compliance",)),
         (CLOUD, "AWS-0107", ("tags",)),
         (CLOUD, IAM_ADMIN, ()),
+        (DOC_TEMPLATE, "CVE-2099-0012", ()),
+        (DOC_SQL, "r.query", ("compliance",)),
+        (README_TEMPLATE, "CVE-2099-0012", ()),
+        (README_CONTAINER, "CVE-2099-0001", ("tags",)),
+        (README_CWE, "r.xss", ("compliance",)),
     ],
 )
 def test_a_guide_policy_needs_no_optional_field(name, rule, reads, reported, tmp_path):
@@ -2522,7 +2660,30 @@ def test_a_guide_policy_needs_no_optional_field(name, rule, reads, reported, tmp
     assert set(_judge(name, [bare], tmp_path)) == {full["id"]}
 
 
-def test_the_guide_container_gate_reads_every_reporter(reported, tmp_path):
+@pytest.mark.parametrize(
+    ("name", "rule"),
+    [
+        (SQL, "r.query"),
+        (CONTAINER, "CVE-2099-0001"),
+        (CWE_25, "r.xss"),
+        (CLOUD, "AWS-0107"),
+        (DOC_TEMPLATE, "CVE-2099-0012"),
+        (DOC_SQL, "r.query"),
+        (README_TEMPLATE, "CVE-2099-0012"),
+        (README_CONTAINER, "CVE-2099-0001"),
+        (README_CWE, "r.xss"),
+    ],
+)
+def test_no_policy_fails_a_scan_and_lists_nothing(name, rule, reported, tmp_path):
+    """The verdict counts the list and nothing else. JMo always writes a message, so
+    a finding without one is made here: it matches, and no violation can hold it."""
+    finding = {k: v for k, v in reported[rule].items() if k != "message"}
+
+    assert _judge(name, [finding], tmp_path) == {}
+
+
+@pytest.mark.parametrize("name", [CONTAINER, README_CONTAINER])
+def test_the_guide_container_gate_reads_every_reporter(name, reported, tmp_path):
     """The merged finding is made here: only trivy and syft read an image today.
     One more tool that leads by name, as osv-scanner would, must not open the
     gate (#1355 did that to two built-in policies)."""
@@ -2530,8 +2691,8 @@ def test_the_guide_container_gate_reads_every_reporter(reported, tmp_path):
     leads = {"name": "osv-scanner", "version": "2.0.0"}
     merged = {**finding, "tool": leads, "detected_by": [leads, finding["tool"]]}
 
-    assert set(_judge(CONTAINER, [merged], tmp_path)) == {finding["id"]}
-    assert _judge(CONTAINER, [{**finding, "tool": leads}], tmp_path) == {}
+    assert set(_judge(name, [merged], tmp_path)) == {finding["id"]}
+    assert _judge(name, [{**finding, "tool": leads}], tmp_path) == {}
 
 
 @pytest.mark.parametrize(
@@ -2540,12 +2701,67 @@ def test_the_guide_container_gate_reads_every_reporter(reported, tmp_path):
         (CONTAINER, "CVE-2099-0001", "(EPSS 0.5): package-1"),
         (CWE_25, "r.xss", "(Mapped to: CWE-79)"),
         (CLOUD, "AWS-0107", "Open security group (CIS Controls: 4.1, 4.2, "),
+        (README_CWE, "r.xss", "(Mapped to: CWE-79)"),
     ],
 )
 def test_a_guide_policy_says_why(name, rule, words, reported, tmp_path):
     (violation,) = _judge(name, [reported[rule]], tmp_path).values()
 
     assert words in violation["message"]
+
+
+@pytest.mark.parametrize(
+    ("rule", "severity"),
+    [("r.query-medium", "MEDIUM"), ("r.query-low", "LOW"), ("query-error", "INFO")],
+)
+def test_the_sql_example_lists_a_finding_below_high(rule, severity, reported, tmp_path):
+    (violation,) = _judge(DOC_SQL, [reported[rule]], tmp_path).values()
+
+    assert violation["severity"] == severity
+
+
+@pytest.mark.parametrize("name", [CWE_25, README_CWE])
+def test_a_cwe_policy_names_every_mapped_cwe(name, reported, tmp_path):
+    (violation,) = _judge(name, [reported["token-beside-cwe-89"]], tmp_path).values()
+
+    assert violation["message"] == (
+        "CWE Top 25 violation: Token (Mapped to: CWE-798, CWE-89)"
+    )
+
+
+@pytest.mark.parametrize("name", [DOC_SQL, README_CWE])
+def test_a_finding_with_no_compliance_field_passes(name, reported, tmp_path):
+    """HIGH, and blocked with the field. `jmo report` always writes it, and a findings
+    file made by hand need not: the policy must answer, and not fail to evaluate."""
+    finding = dict(reported["r.query"])
+    assert finding.pop("compliance")
+
+    assert _judge(name, [finding], tmp_path) == {}
+
+
+@pytest.mark.parametrize("half", ["SLOW", "FAST"])
+def test_each_half_of_the_fragment_that_filters_early_compiles(half, tmp_path):
+    """Users copy fragments too. Neither half bound the `violation` it adds (#1996)."""
+    (text,) = (b.text for b in fenced(README, "rego") if "# Filter early" in b.text)
+    (rule,) = (r for r in re.split(r"(?m)^(?=# \S+ (?:SLOW|FAST):)", text) if half in r)
+    assert rule.count("violations contains violation if {") == 1
+    imports = "import future.keywords.if\nimport future.keywords.in\n"
+    (tmp_path / "half.rego").write_text(
+        f"package jmo.policy.half\n\n{imports}\n{rule}", encoding="utf-8"
+    )
+    opa = find_tool("opa")
+    assert opa
+
+    done = subprocess.run(
+        [opa, "check", "--strict", "half.rego"],
+        cwd=tmp_path,
+        env=_opa_env(),
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+
+    assert done.returncode == 0, done.stdout + done.stderr
 
 
 def _inside(home: Path, written: str) -> Path:

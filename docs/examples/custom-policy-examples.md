@@ -364,16 +364,20 @@ jmo report results/ --policy container-vulnerability-gate --fail-on-policy-viola
 
 ```dockerfile
 # Vulnerable Dockerfile
-FROM ubuntu:18.04  # ❌ CRITICAL: Outdated base image with HIGH/CRITICAL CVEs
-RUN apt-get update && apt-get install -y openssl=1.1.0  # ❌ Vulnerable package
+# ❌ CRITICAL: Outdated base image with HIGH/CRITICAL CVEs
+FROM ubuntu:18.04
+# ❌ Vulnerable package
+RUN apt-get update && apt-get install -y openssl
 ```
 
 **Remediation:**
 
 ```dockerfile
 # Fixed Dockerfile
-FROM ubuntu:24.04  # ✅ Latest LTS base image
-RUN apt-get update && apt-get install -y openssl  # ✅ Latest patched version
+# ✅ A supported LTS base image
+FROM ubuntu:24.04
+# ✅ Latest patched version
+RUN apt-get update && apt-get install -y openssl
 ```
 
 ---
@@ -577,11 +581,19 @@ kind: Deployment
 metadata:
   name: myapp
 spec:
-  containers:
-    - name: app
-      image: nginx:latest
-      securityContext:
-        privileged: true  # ❌ CRITICAL: Privileged container
+  selector:
+    matchLabels:
+      app: myapp
+  template:
+    metadata:
+      labels:
+        app: myapp
+    spec:
+      containers:
+        - name: app
+          image: nginx:latest
+          securityContext:
+            privileged: true  # ❌ CRITICAL: Privileged container
 ```
 
 **Remediation:**
@@ -593,13 +605,21 @@ kind: Deployment
 metadata:
   name: myapp
 spec:
-  containers:
-    - name: app
-      image: nginx:latest
-      securityContext:
-        privileged: false  # ✅ Non-privileged
-        runAsNonRoot: true
-        readOnlyRootFilesystem: true
+  selector:
+    matchLabels:
+      app: myapp
+  template:
+    metadata:
+      labels:
+        app: myapp
+    spec:
+      containers:
+        - name: app
+          image: nginx:latest
+          securityContext:
+            privileged: false  # ✅ Non-privileged
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
 ```
 
 ---
