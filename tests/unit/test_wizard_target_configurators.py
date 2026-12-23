@@ -16,8 +16,11 @@ Architecture Note:
 - Uses MagicMock for target config objects
 """
 
+import re
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from scripts.cli.wizard_flows.target_configurators import (
     configure_gitlab_target,
@@ -27,6 +30,7 @@ from scripts.cli.wizard_flows.target_configurators import (
     configure_repo_target,
     configure_url_target,
 )
+from scripts.core.tool_descriptors import _TERRAFORM_SUFFIXES
 
 # ========== Category 1: Repository Target Configuration ==========
 
@@ -504,6 +508,31 @@ def test_configure_iac_target_invalid_path_retry():
 
         assert result.iac_path == str(Path("./good.tfstate"))
         assert mock_validate.call_count == 2
+
+
+@pytest.mark.parametrize("ending", _TERRAFORM_SUFFIXES)
+def test_configure_iac_target_knows_each_terraform_ending(ending, tmp_path, capsys):
+    """A repository scan counts these endings as Terraform, so the wizard does too: it
+    suggests Terraform for a file with one, and its list of types names it (#2043)."""
+    iac_file = tmp_path / f"main{ending}"
+    iac_file.touch()
+
+    with (
+        patch(
+            "scripts.cli.wizard_flows.target_configurators._prompter"
+        ) as mock_prompter,
+        patch("builtins.input", return_value=str(iac_file)),
+    ):
+        # Enter: the detected type is kept.
+        mock_prompter.prompt_choice.side_effect = lambda *_, default: default
+
+        result = configure_iac_target(MagicMock(), MagicMock())
+
+    assert result.iac_type == "terraform"
+    lines = capsys.readouterr().out.splitlines()
+    (terraform,) = [line for line in lines if line.startswith("  [terraform")]
+    # Whole names: `.tf` is also the start of `.tf.json`.
+    assert ending in re.findall(r"[.\w]+", terraform)
 
 
 # ========== Category 4: URL Target Configuration ==========

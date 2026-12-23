@@ -193,7 +193,7 @@ def configure_iac_target(
             # Confirm or override
             print("\nIaC file types:")
             types = [
-                ("terraform", "Terraform file (.tf, .tf.json)"),
+                ("terraform", "Terraform file (.tf, .tf.json, .hcl)"),
                 ("cloudformation", "CloudFormation template (.yaml/.json)"),
                 ("k8s-manifest", "Kubernetes manifest (.yaml)"),
             ]
