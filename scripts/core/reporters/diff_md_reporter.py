@@ -3,10 +3,12 @@
 from collections import defaultdict
 from io import StringIO
 from pathlib import Path
+from typing import Any
 
 from scripts.core.diff_engine import DiffResult
 from scripts.core.jmo_version import get_jmo_version
 from scripts.core.reporters.atomic_write import atomic_write_text
+from scripts.core.reporters.markdown_text import code_block, code_span, html_code
 from scripts.core.scan_record import reasons_text
 
 # Emoji mapping for severities
@@ -20,6 +22,9 @@ SEVERITY_EMOJIS = {
 
 # Severity order for grouping
 SEVERITY_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
+
+# Written for a finding without a severity in the list of those not checked
+NO_SEVERITY = "unknown severity"
 
 
 def write_markdown_diff(diff: DiffResult, out_path: Path) -> None:
@@ -77,8 +82,12 @@ def _write_header(md: StringIO, diff: DiffResult) -> None:
     baseline_date = diff.baseline_source.timestamp[:10]
     current_date = diff.current_source.timestamp[:10]
 
-    md.write(f"**Baseline:** `{diff.baseline_source.path}` ({baseline_date})\n")
-    md.write(f"**Current:** `{diff.current_source.path}` ({current_date})\n\n")
+    md.write(
+        f"**Baseline:** {code_span(diff.baseline_source.path)} ({code_span(baseline_date)})\n"
+    )
+    md.write(
+        f"**Current:** {code_span(diff.current_source.path)} ({code_span(current_date)})\n\n"
+    )
     md.write("---\n\n")
 
 
@@ -170,7 +179,7 @@ def _write_unchecked_findings(md: StringIO, diff: DiffResult) -> None:
         return SEVERITY_ORDER.index(severity) if known else len(SEVERITY_ORDER)
 
     for reason, findings in by_reason.items():
-        md.write(f"### {reason} ({len(findings)})\n\n")
+        md.write(f"### {code_span(reason)} ({len(findings)})\n\n")
         for finding in sorted(findings, key=rank):
             location = finding.get("location") or {}
             path = location.get("path", "unknown")
@@ -178,11 +187,11 @@ def _write_unchecked_findings(md: StringIO, diff: DiffResult) -> None:
             rule_id = finding.get("ruleId", "unknown")
             tool_name = (finding.get("tool") or {}).get("name", "unknown")
             message = str(finding.get("message") or "")[:80]
-            severity = finding.get("severity") or "unknown severity"
+            severity = finding.get("severity") or NO_SEVERITY
             emoji = SEVERITY_EMOJIS.get(severity, "❓")
 
             md.write(
-                f"- {emoji} {severity} **{message}** in `{path}:{line}` ({tool_name}, {rule_id})\n"
+                f"- {emoji} {_severity(severity)} {code_span(message)} in {code_span(f'{path}:{line}')} ({code_span(tool_name)}, {code_span(rule_id)})\n"
             )
 
         md.write("\n")
@@ -215,7 +224,7 @@ def _write_resolved_findings(md: StringIO, diff: DiffResult) -> None:
             message = finding.get("message", "")[:80]
 
             md.write(
-                f"- ✅ **{message}** in `{path}:{line}` ({tool_name}, {rule_id})\n"
+                f"- ✅ {code_span(message)} in {code_span(f'{path}:{line}')} ({code_span(tool_name)}, {code_span(rule_id)})\n"
             )
 
         md.write("\n")
@@ -232,7 +241,9 @@ def _write_modified_findings(md: StringIO, diff: DiffResult) -> None:
         # Determine primary change type
         if "severity" in mod.changes:
             old_sev, new_sev = mod.changes["severity"]
-            md.write(f"### ⚠️ Severity Upgraded: {old_sev} → {new_sev}\n\n")
+            md.write(
+                f"### ⚠️ Severity Upgraded: {_severity(old_sev)} → {_severity(new_sev)}\n\n"
+            )
         elif "priority" in mod.changes:
             old_pri, new_pri = mod.changes["priority"]
             md.write(f"### ⚠️ Priority Changed: {old_pri:.1f} → {new_pri:.1f}\n\n")
@@ -249,15 +260,17 @@ def _write_modified_findings(md: StringIO, diff: DiffResult) -> None:
         line = location.get("startLine", "?")
         rule_id = current.get("ruleId", "unknown")
 
-        md.write(f"**Rule:** `{rule_id}`\n")
-        md.write(f"**File:** `{path}:{line}`\n\n")
+        md.write(f"**Rule:** {code_span(rule_id)}\n")
+        md.write(f"**File:** {code_span(f'{path}:{line}')}\n\n")
 
         # Changes summary
         md.write("**What changed:**\n")
         for change_type, change_value in mod.changes.items():
             if change_type == "severity":
                 old, new = change_value
-                md.write(f"- **Severity:** {old} → **{new}** (⚠️ {mod.risk_delta})\n")
+                md.write(
+                    f"- **Severity:** {_severity(old)} → **{_severity(new)}** (⚠️ {mod.risk_delta})\n"
+                )
             elif change_type == "priority":
                 old, new = change_value
                 md.write(
@@ -267,7 +280,7 @@ def _write_modified_findings(md: StringIO, diff: DiffResult) -> None:
                 md.write(f"- **Compliance:** +{len(change_value)} framework mappings\n")
             elif change_type == "cwe":
                 old, new = change_value
-                md.write(f"- **CWE:** {old} → {new}\n")
+                md.write(f"- **CWE:** {code_span(old)} → {code_span(new)}\n")
             elif change_type == "message":
                 old, new = change_value
                 md.write(f"- **Message:** Changed ({len(old)} → {len(new)} chars)\n")
@@ -290,28 +303,28 @@ def _write_finding_details(md: StringIO, finding: dict) -> None:
 
     # Collapsible details
     md.write("<details>\n")
-    md.write(f"<summary><b>{message[:100]}</b></summary>\n\n")
+    md.write(f"<summary>{html_code(message[:100]) or '(no message)'}</summary>\n\n")
 
-    md.write(f"**Rule:** `{rule_id}`\n")
-    md.write(f"**File:** `{path}:{line}`\n")
-    md.write(f"**Tool:** {tool_name} v{tool_version}\n\n")
+    md.write(f"**Rule:** {code_span(rule_id)}\n")
+    md.write(f"**File:** {code_span(f'{path}:{line}')}\n")
+    md.write(f"**Tool:** {code_span(f'{tool_name} v{tool_version}')}\n\n")
 
     md.write("**Message:**\n")
-    md.write(f"{message}\n\n")
+    md.write(f"{code_block(message) or '\n'}")
 
     # Remediation if available
     remediation = finding.get("remediation")
     if remediation:
         md.write("**Remediation:**\n")
-        md.write(f"{remediation}\n\n")
+        md.write(f"{code_block(remediation) or '\n'}")
 
     # Compliance frameworks if available
     compliance = finding.get("compliance", {})
     if compliance:
         md.write("**Compliance:**\n")
         if compliance.get("owaspTop10_2021"):
-            owasp = ", ".join(compliance["owaspTop10_2021"])
-            md.write(f"- OWASP Top 10 2021: {owasp}\n")
+            owasp = compliance["owaspTop10_2021"]
+            md.write(f"- OWASP Top 10 2021: {', '.join(map(code_span, owasp))}\n")
         if compliance.get("cweTop25_2024"):
             cwe_items = compliance["cweTop25_2024"]
             if cwe_items:
@@ -326,7 +339,9 @@ def _write_finding_details(md: StringIO, finding: dict) -> None:
                     else ""
                 )
                 if cwe_id:
-                    md.write(f"- CWE Top 25 2024: {cwe_id}, Rank #{rank}\n")
+                    md.write(
+                        f"- CWE Top 25 2024: {code_span(cwe_id)}, Rank #{code_span(rank)}\n"
+                    )
         md.write("\n")
 
     md.write("</details>\n\n")
@@ -335,6 +350,12 @@ def _write_finding_details(md: StringIO, finding: dict) -> None:
 def _write_footer(md: StringIO) -> None:
     """Write report footer."""
     md.write(f"**Generated by JMo Security v{get_jmo_version()}**\n")
+
+
+def _severity(value: Any) -> str:
+    """One of the five severities or NO_SEVERITY as it is, any other value as code."""
+    known = value in SEVERITY_ORDER or value == NO_SEVERITY
+    return str(value) if known else code_span(value)
 
 
 def _group_by_severity(findings: list[dict]) -> dict[str, list[dict]]:
