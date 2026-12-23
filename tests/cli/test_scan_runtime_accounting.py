@@ -229,11 +229,12 @@ class TestRunTimed:
         def job(a, b, *, c):
             return f"{a}{b}{c}", rows(trivy="ran")
 
-        name, result, elapsed = _run_timed(job, "x", "y", c="z")
+        name, result, elapsed, stopped = _run_timed(job, "x", "y", c="z")
         assert name == "xyz"
         assert result == rows(trivy="ran")
         assert isinstance(elapsed, float)
         assert elapsed >= 0.0
+        assert stopped is False
 
     def test_exceptions_propagate_to_the_future(self):
         def job():

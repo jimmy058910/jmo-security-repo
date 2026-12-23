@@ -1813,14 +1813,15 @@ def test_no_gitlab_group_placeholder_is_ever_a_target(tmp_path):
 
 
 class TestCtrlCKeepsWhatFinished:
-    """A target whose every run finished before Ctrl-C is checkpointed, so
-    `--resume` does not scan it again; one that Ctrl-C cut short is not. The
-    targets are collected in submission order, and every target behind a
-    slow one lost its checkpoint (review of PR 7b)."""
+    """A target whose job ended before Ctrl-C is checkpointed, so `--resume`
+    does not scan it again; one whose job ended after it is not. The targets
+    are collected in submission order, and every target behind a slow one lost
+    its checkpoint (review of PR 7b)."""
 
     def test_only_the_cut_short_target_is_scanned_again(self, tmp_path):
         import threading
 
+        from scripts.cli.scan_orchestrator import _run_timed
         from scripts.core import tool_runner
         from scripts.core.scan_timings import Reason, State, ToolRun
 
@@ -1833,11 +1834,16 @@ class TestCtrlCKeepsWhatFinished:
 
         def scan(repo, *args, **kwargs):
             if Path(repo).name == "fast":
-                fast_done.set()
                 return "fast", {"trivy": ToolRun("trivy", State.RAN)}
-            fast_done.wait(10)
+            assert fast_done.wait(10)
             tool_runner.request_stop()
             return "slow", {"trivy": ToolRun("trivy", State.FAILED, Reason.INTERRUPTED)}
+
+        def run_timed(job, repo, *args, **kwargs):
+            ended = _run_timed(job, repo, *args, **kwargs)
+            if Path(repo).name == "fast":
+                fast_done.set()  # its whole job, so the stop comes after it
+            return ended
 
         session = MagicMock()
         session.found_images.return_value = {}
@@ -1845,6 +1851,7 @@ class TestCtrlCKeepsWhatFinished:
         try:
             with (
                 patch("scripts.cli.scan_jobs.scan_repository", side_effect=scan),
+                patch("scripts.cli.scan_orchestrator._run_timed", run_timed),
                 patch("scripts.cli.scan_session.save_session"),
             ):
                 orchestrator.scan_all(
@@ -1853,6 +1860,9 @@ class TestCtrlCKeepsWhatFinished:
                     session=session,
                     session_path=tmp_path / "s.json",
                 )
+            # `scan_all` takes an assertion that fails in `scan` for a failed
+            # job, so without this the test passed where nothing was stopped.
+            assert tool_runner.stop_requested()
         finally:
             tool_runner.clear_stop()
 
