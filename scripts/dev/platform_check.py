@@ -74,8 +74,8 @@ REPORT_ENV = "JMO_PLATFORM_CHECK_REPORT"
 SOURCE_ENV = "JMO_PLATFORM_CHECK_SOURCE"
 PLUGIN_MODULE = "jmo_platform_check_plugin"
 
-# ci.yml's marker filters: windows-2022 and windows-native-encoding drop `slow`,
-# the Ubuntu shards and macOS keep it.
+# ci.yml's marker filters: test-sharded's windows-2022 entry and the
+# windows-native-shard groups drop `slow`, the Ubuntu shards and macOS keep it.
 WINDOWS_MARKERS = "not smoke and not requires_tools and not docker and not slow"
 POSIX_MARKERS = "not smoke and not requires_tools and not docker"
 

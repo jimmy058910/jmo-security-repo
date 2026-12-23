@@ -59,9 +59,12 @@ beyond its stated scope. For many PRs (a dependency bump) the honest answer is
 - **Diff failing-test ID *sets*, never counts.** A change can fix N tests and
   break N others, leaving every count identical. That is not hypothetical — it
   happened on #695.
-- **Read the `windows-2022` shard's job log, not its check tick.** It is
-  `continue-on-error: true` and reports green over exit-code-1 failures. A shifted
-  **skip** count is as much a signal as a failure.
+- **Read the Windows job logs, not only the check ticks.** On a pull request the
+  suite runs on Windows once, in the `Windows native console encoding shard` jobs.
+  Add up their **skip** counts: a shifted total is as much a signal as a failure,
+  and turns nothing red. A push to `dev` or `main` also runs
+  `Test windows-2022 Shard 1/1`, which is `continue-on-error: true` and reports green
+  over exit-code-1 failures.
 
 ### Plans Are Hypotheses Until Measured
 
