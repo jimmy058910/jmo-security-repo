@@ -718,6 +718,13 @@ All notable changes to JMo Security will be documented in this file.
   scan asked every requested tool, so a repository scan waited 26 s for zap's `-version`
   on a first run, though zap reads only URLs. They now run after the targets are found,
   so a target that does not exist is refused before any tool is asked (#1581).
+- **The image build compares each program it downloads from a GitHub release with a sha256
+  recorded in the repository**, in `scripts/dev/image_downloads.sha256`, by the file's full
+  URL. A file that differs, or has no value there, stops the build with a message that names
+  it. `update_versions.py --sync` writes the values too: one line for each URL of the
+  `Dockerfile`'s download steps. It asks GitHub, through the `gh` CLI, for the sha256 of a
+  file that has no line yet. When it cannot get one, it changes neither that file nor the
+  `Dockerfile`.
 
 ### Fixed
 

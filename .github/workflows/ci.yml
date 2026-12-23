@@ -1588,6 +1588,8 @@ jobs:
           filters: |
             docker:
               - 'Dockerfile'
+              - 'scripts/dev/fetch_image_download.sh'
+              - 'scripts/dev/image_downloads.sha256'
               - 'tests/e2e/test_docker_workflows.py'
               - 'scripts/core/tool_registry.py'
               # TOOL_MATRIX is `tuple(DESCRIPTORS)` here since Phase 3, so a
@@ -1642,7 +1644,8 @@ jobs:
       - name: Skip note (no Docker-affecting changes)
         if: steps.changes.outputs.docker != 'true'
         run: |
-          echo "No Dockerfile, test_docker_workflows.py, tool_registry.py or tool_descriptors.py changes."
+          echo "No Dockerfile, fetch_image_download.sh, image_downloads.sha256, test_docker_workflows.py,"
+          echo "tool_registry.py or tool_descriptors.py changes."
           echo "These tests audit the last RELEASED image, which only a v* tag rebuilds,"
           echo "so nothing in this PR can change their answer. Full sweep runs weekly."
 

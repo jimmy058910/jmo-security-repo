@@ -22,11 +22,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# Each program this stage downloads from a GitHub release is downloaded with this
+# script. It compares the file with the sha256 image_downloads.sha256 has for its
+# URL, and stops the build when the two differ or the URL has no line there.
+COPY scripts/dev/fetch_image_download.sh scripts/dev/image_downloads.sha256 /image-downloads/
+
 # Download TruffleHog (Secrets - working tree and git history)
 RUN TRUFFLEHOG_VERSION="3.100.1" && \
     TRUFFLEHOG_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}/trufflehog_${TRUFFLEHOG_VERSION}_linux_${TRUFFLEHOG_ARCH}.tar.gz" \
-    -o /tmp/trufflehog.tar.gz && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}/trufflehog_${TRUFFLEHOG_VERSION}_linux_${TRUFFLEHOG_ARCH}.tar.gz" \
+    /tmp/trufflehog.tar.gz && \
     gzip -t /tmp/trufflehog.tar.gz && \
     tar -xzf /tmp/trufflehog.tar.gz -C /tmp && \
     mv /tmp/trufflehog /usr/local/bin/trufflehog && \
@@ -42,8 +47,8 @@ RUN TRUFFLEHOG_VERSION="3.100.1" && \
 # Download Gitleaks (Secrets - working tree and git history); amd64 is "x64"
 RUN GITLEAKS_VERSION="8.30.1" && \
     GITLEAKS_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x64") && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GITLEAKS_ARCH}.tar.gz" \
-    -o /tmp/gitleaks.tar.gz && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_${GITLEAKS_ARCH}.tar.gz" \
+    /tmp/gitleaks.tar.gz && \
     gzip -t /tmp/gitleaks.tar.gz && \
     tar -xzf /tmp/gitleaks.tar.gz -C /usr/local/bin gitleaks && \
     chmod +x /usr/local/bin/gitleaks && \
@@ -53,8 +58,8 @@ RUN GITLEAKS_VERSION="8.30.1" && \
 # Download Syft (SBOM)
 RUN SYFT_VERSION="1.57.2" && \
     SYFT_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_${SYFT_ARCH}.tar.gz" \
-    -o /tmp/syft.tar.gz && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_${SYFT_ARCH}.tar.gz" \
+    /tmp/syft.tar.gz && \
     gzip -t /tmp/syft.tar.gz && \
     tar -xzf /tmp/syft.tar.gz -C /usr/local/bin syft && \
     mkdir -p /licenses/syft && \
@@ -63,8 +68,8 @@ RUN SYFT_VERSION="1.57.2" && \
 # Download Trivy (SCA + Vuln)
 RUN TRIVY_VERSION="0.74.0" && \
     TRIVY_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "ARM64" || echo "64bit") && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${TRIVY_ARCH}.tar.gz" \
-    -o /tmp/trivy.tar.gz && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-${TRIVY_ARCH}.tar.gz" \
+    /tmp/trivy.tar.gz && \
     gzip -t /tmp/trivy.tar.gz && \
     tar -xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy && \
     mkdir -p /licenses/trivy && \
@@ -75,8 +80,8 @@ RUN TRIVY_VERSION="0.74.0" && \
 # Download Hadolint (Dockerfile)
 RUN HADOLINT_VERSION="2.15.1" && \
     HADOLINT_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x86_64") && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-Linux-${HADOLINT_ARCH}" \
-    -o /usr/local/bin/hadolint && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-${HADOLINT_ARCH}" \
+    /usr/local/bin/hadolint && \
     chmod +x /usr/local/bin/hadolint && \
     mkdir -p /licenses/hadolint && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/hadolint/hadolint/v${HADOLINT_VERSION}/LICENSE" \
@@ -90,8 +95,8 @@ RUN HADOLINT_VERSION="2.15.1" && \
 # Download shfmt (Shell formatting)
 RUN SHFMT_VERSION="3.14.1" && \
     SHFMT_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_${SHFMT_ARCH}" \
-    -o /usr/local/bin/shfmt && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_${SHFMT_ARCH}" \
+    /usr/local/bin/shfmt && \
     chmod +x /usr/local/bin/shfmt && \
     mkdir -p /licenses/shfmt && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/mvdan/sh/v${SHFMT_VERSION}/LICENSE" \
@@ -99,18 +104,17 @@ RUN SHFMT_VERSION="3.14.1" && \
 
 # Download OWASP ZAP (DAST)
 RUN ZAP_VERSION="2.17.0" && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/zaproxy/zaproxy/releases/download/v${ZAP_VERSION}/ZAP_${ZAP_VERSION}_Linux.tar.gz" \
-    -o /tmp/zap.tar.gz && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/zaproxy/zaproxy/releases/download/v${ZAP_VERSION}/ZAP_${ZAP_VERSION}_Linux.tar.gz" \
+    /tmp/zap.tar.gz && \
     gzip -t /tmp/zap.tar.gz && \
     tar -xzf /tmp/zap.tar.gz -C /opt && \
     mv /opt/ZAP_${ZAP_VERSION} /opt/zaproxy
 
 # Download Nuclei (DAST + API Security)
 RUN NUCLEI_VERSION="3.11.1" && \
-    TARGETARCH=$(dpkg --print-architecture) && \
-    NUCLEI_ARCH=$(case ${TARGETARCH} in amd64) echo "amd64";; arm64) echo "arm64";; *) echo "amd64";; esac) && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_${NUCLEI_ARCH}.zip" \
-    -o /tmp/nuclei.zip && \
+    NUCLEI_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/projectdiscovery/nuclei/releases/download/v${NUCLEI_VERSION}/nuclei_${NUCLEI_VERSION}_linux_${NUCLEI_ARCH}.zip" \
+    /tmp/nuclei.zip && \
     unzip -t /tmp/nuclei.zip > /dev/null && \
     unzip -q /tmp/nuclei.zip -d /usr/local/bin && \
     chmod +x /usr/local/bin/nuclei && \
@@ -122,8 +126,8 @@ RUN NUCLEI_VERSION="3.11.1" && \
 # Download OPA (Policy-as-Code engine)
 RUN OPA_VERSION="1.23.0" && \
     OPA_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_${OPA_ARCH}_static" \
-    -o /usr/local/bin/opa && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_${OPA_ARCH}_static" \
+    /usr/local/bin/opa && \
     chmod +x /usr/local/bin/opa && \
     mkdir -p /licenses/opa && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/open-policy-agent/opa/v${OPA_VERSION}/LICENSE" \
@@ -132,8 +136,8 @@ RUN OPA_VERSION="1.23.0" && \
 # Download ShellCheck (pinned version instead of apt)
 RUN SHELLCHECK_VERSION="0.11.0" && \
     SHELLCHECK_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "aarch64" || echo "x86_64") && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.${SHELLCHECK_ARCH}.tar.xz" \
-    -o /tmp/shellcheck.tar.xz && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.${SHELLCHECK_ARCH}.tar.xz" \
+    /tmp/shellcheck.tar.xz && \
     xz -t /tmp/shellcheck.tar.xz && \
     tar -xJf /tmp/shellcheck.tar.xz -C /tmp && \
     mv /tmp/shellcheck-v${SHELLCHECK_VERSION}/shellcheck /usr/local/bin/shellcheck && \
@@ -149,8 +153,8 @@ RUN SHELLCHECK_VERSION="0.11.0" && \
 # Download zizmor (GitHub Actions); assets are named by target triple, no version
 RUN ZIZMOR_VERSION="1.33.1" && \
     ZIZMOR_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "aarch64" || echo "x86_64") && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-${ZIZMOR_ARCH}-unknown-linux-gnu.tar.gz" \
-    -o /tmp/zizmor.tar.gz && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/zizmor-${ZIZMOR_ARCH}-unknown-linux-gnu.tar.gz" \
+    /tmp/zizmor.tar.gz && \
     gzip -t /tmp/zizmor.tar.gz && \
     tar -xzf /tmp/zizmor.tar.gz -C /usr/local/bin zizmor && \
     chmod +x /usr/local/bin/zizmor && \
@@ -159,12 +163,11 @@ RUN ZIZMOR_VERSION="1.33.1" && \
     -o /licenses/zizmor/LICENSE
 
 # Download opengrep (SAST); a static binary named by arch, no archive, no
-# version in the name. No checksum file is published: each asset
-# has a cosign .sig and .cert beside it, which this build does not check.
+# version in the name
 RUN OPENGREP_VERSION="2.1.0" && \
     OPENGREP_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "aarch64" || echo "x86") && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/opengrep/opengrep/releases/download/v${OPENGREP_VERSION}/opengrep_linux_${OPENGREP_ARCH}" \
-    -o /usr/local/bin/opengrep && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/opengrep/opengrep/releases/download/v${OPENGREP_VERSION}/opengrep_linux_${OPENGREP_ARCH}" \
+    /usr/local/bin/opengrep && \
     chmod +x /usr/local/bin/opengrep && \
     mkdir -p /licenses/opengrep && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/opengrep/opengrep/v${OPENGREP_VERSION}/LICENSE" \
@@ -177,20 +180,13 @@ RUN OPENGREP_VERSION="2.1.0" && \
         "https://github.com/opengrep/opengrep/tree/v${OPENGREP_VERSION}" \
         > /licenses/opengrep/SOURCE.txt
 
-# Download osv-scanner (dependency lockfiles); a raw binary, so it is checked
-# against the release's SHA256SUMS before use. The image carries no offline
-# database: `jmo tools update` fetches it into ~/.jmo/osv-db
+# Download osv-scanner (dependency lockfiles); a raw binary named by arch, no
+# version in the name. The image carries no offline database: `jmo tools update`
+# fetches it into ~/.jmo/osv-db
 RUN OSV_SCANNER_VERSION="2.7.1" && \
     OSV_SCANNER_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
-    OSV_SCANNER_ASSET="osv-scanner_linux_${OSV_SCANNER_ARCH}" && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/${OSV_SCANNER_ASSET}" \
-    -o "/tmp/${OSV_SCANNER_ASSET}" && \
-    curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_SHA256SUMS" \
-    -o /tmp/osv-scanner_SHA256SUMS && \
-    awk -v f="${OSV_SCANNER_ASSET}" '$2 == f {print $1 "  /tmp/" f}' /tmp/osv-scanner_SHA256SUMS > /tmp/osv-scanner.sha256 && \
-    test -s /tmp/osv-scanner.sha256 && \
-    sha256sum -c /tmp/osv-scanner.sha256 && \
-    mv "/tmp/${OSV_SCANNER_ASSET}" /usr/local/bin/osv-scanner && \
+    sh /image-downloads/fetch_image_download.sh "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${OSV_SCANNER_ARCH}" \
+    /usr/local/bin/osv-scanner && \
     chmod +x /usr/local/bin/osv-scanner && \
     mkdir -p /licenses/osv-scanner && \
     curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600 "https://raw.githubusercontent.com/google/osv-scanner/v${OSV_SCANNER_VERSION}/LICENSE" \
