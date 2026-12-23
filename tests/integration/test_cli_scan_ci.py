@@ -167,9 +167,9 @@ def test_ci_runs_the_report_phase_exactly_once(tmp_path: Path, monkeypatch):
     calls: list[object] = []
     original = jmo_mod._cmd_report_impl
 
-    def spy(args, log_fn):
+    def spy(args, log_fn, **kwargs):
         calls.append(args)
-        return original(args, log_fn)
+        return original(args, log_fn, **kwargs)
 
     monkeypatch.setattr(jmo_mod, "_cmd_report_impl", spy)
     # The scan must write results of its own, or `cmd_ci` rightly reports

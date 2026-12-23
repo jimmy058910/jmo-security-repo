@@ -54,7 +54,7 @@ from scripts.core.scan_timings import TARGET_FOLDERS, ToolRun
 from scripts.core.tool_runner import ToolResult, clear_stop, request_stop
 from scripts.dev.reconcile_scan_accounting import reconcile
 from tests.conftest import IS_WINDOWS, needs_permissions, path_mode, unix_only
-from tests.scan_records import write_findings, write_metadata
+from tests.scan_records import Scans, write_findings, write_metadata
 
 JOB_MODULES = (
     "repository_scanner",
@@ -1459,14 +1459,7 @@ class TestAScanHasItsSignFromStartToEnd:
     def test_a_finished_scan_says_that_its_file_stays(
         self, env, scan, monkeypatch, caplog
     ):
-        unlink = Path.unlink
-
-        def refuse(self, *args, **kwargs):
-            if self.name == SESSION_FILE:
-                raise PermissionError(13, "Permission denied", str(self))
-            return unlink(self, *args, **kwargs)
-
-        monkeypatch.setattr(Path, "unlink", refuse)
+        _keep_the_session_file(monkeypatch)
 
         assert scan(*TWO_URLS).rc == 0
 
@@ -1474,9 +1467,109 @@ class TestAScanHasItsSignFromStartToEnd:
         said = [r.getMessage() for r in caplog.records if "remove" in r.getMessage()]
         assert said == [
             f"Could not remove {env.results / SESSION_FILE} (Permission denied). The "
-            "scan did finish, but `jmo diff` treats it as unfinished until that file "
-            "is gone: remove it yourself."
+            "scan did finish, but `jmo diff` and `jmo report` treat it as unfinished "
+            "until that file is gone: remove it yourself."
         ]
+
+
+def _keep_the_session_file(monkeypatch) -> None:
+    """The system does not let a finished scan remove it."""
+    unlink = Path.unlink
+
+    def refuse(self, *args, **kwargs):
+        if self.name == SESSION_FILE:
+            raise PermissionError(13, "Permission denied", str(self))
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+
+
+class TestAReportSaysWhetherItsScanFinished:
+    """#1998, with scans that ran. What the report says, and where, is in
+    `test_report_unfinished_scan.py`."""
+
+    def _reported(self, env, capsys, *flags: str):
+        """`jmo report` on the scan's directory, in a step of its own: its exit
+        code, how often it says that the scan did not finish, and its files."""
+        config = str(env.results.parent / "jmo.yml")
+        capsys.readouterr()
+        rc = Scans.jmo("report", str(env.results), "--config", config, *flags)
+        return rc, capsys.readouterr().err.count("did not finish"), self._files(env)
+
+    @staticmethod
+    def _files(env):
+        document = json.loads((env.results / "summaries/findings.json").read_bytes())
+        return types.SimpleNamespace(
+            meta=document["meta"],
+            targets=[f["target"]["name"] for f in document["findings"]],
+        )
+
+    @pytest.mark.parametrize(
+        ("command", "flags", "config"),
+        [
+            ("scan", [], {"fail_on": "HIGH"}),
+            ("ci", ["--fail-on", "HIGH"], {}),
+        ],
+        ids=["scan", "ci"],
+    )
+    def test_a_scans_own_report_knows_that_it_ended(
+        self, env, scan, monkeypatch, capsys, command, flags, config
+    ):
+        """The session file stays because it could not be removed. A gate that
+        went by it would fail a scan that finished and found nothing."""
+        _keep_the_session_file(monkeypatch)
+        config = {"outputs": ["json", "md", "yaml"], **config}
+        (env.results.parent / "jmo.yml").write_bytes(yaml.safe_dump(config).encode())
+
+        def asked(results_dir):
+            pytest.fail("a scan's own report asked whether its scan finished")
+
+        with monkeypatch.context() as patched:
+            patched.setattr("scripts.cli.report_orchestrator.scan_unfinished", asked)
+            got = scan(*TWO_URLS, *flags, command=command)
+
+        assert (got.rc, (env.results / SESSION_FILE).is_file()) == (0, True)
+        said = got.said("WARN") + got.said("ERROR")
+        assert not [line for line in said if "did not finish" in line]
+        summaries = env.results / "summaries"
+        assert "did not finish" not in (summaries / "SUMMARY.md").read_text("utf-8")
+        in_yaml = yaml.safe_load((summaries / "findings.yaml").read_bytes())["meta"]
+        for meta in (self._files(env).meta, in_yaml):
+            assert (meta["scan_unfinished"], meta["tools"]) == (False, ["zap"])
+
+        # A step of its own does not know, and goes by the file as `jmo diff` does.
+        rc, said_so, later = self._reported(env, capsys, "--fail-on", "HIGH")
+        assert (rc, said_so) == (1, 1)
+        assert later.meta["scan_unfinished"] is True
+
+    def test_a_stopped_scans_report_says_so(self, env, scan, capsys):
+        assert scan(*TWO_URLS, stop_at=2).rc == 130
+        assert not (env.results / "summaries").exists(), "it wrote no report itself"
+        # What the target that was done holds, with a finding in it.
+        alert = {"alert": "Header", "riskcode": "2", "instances": [{"uri": A}]}
+        (env.results / "individual-web" / "h.test" / "zap.json").write_text(
+            json.dumps({"site": [{"alerts": [alert]}]}), encoding="utf-8"
+        )
+
+        rc, said_so, files = self._reported(env, capsys)
+
+        assert (rc, said_so) == (0, 1)
+        assert files.meta["scan_unfinished"] is True
+        assert (files.meta["tools"], files.targets) == (["zap"], ["h.test"])
+
+        # The gate holds without the metadata of any scan.
+        assert not (env.results / ".scan_metadata.json").exists()
+        assert self._reported(env, capsys, "--fail-on", "HIGH")[0] == 1
+
+    def test_a_stopped_ci_is_finished_by_ci(self, env, scan, capsys):
+        """docs/KNOWN_LIMITATIONS.md says so. `jmo scan` has no `--fail-on`."""
+        gated = (*TWO_URLS, "--fail-on", "HIGH")
+        assert scan(*gated, command="ci", stop_at=2).rc == 130
+
+        got = scan(*gated, "--resume", command="ci")
+
+        assert (got.rc, got.scanned) == (0, ["h.test-2"])
+        assert self._files(env).meta["scan_unfinished"] is False
 
 
 class TestHistoryListsEveryTarget:

@@ -870,11 +870,35 @@ tell the truth:
   first to finish can remove the file of the other, and the two can replace each other's
   output.
 - The scan finished and could not remove the file. It warns `Could not remove`, with the
-  file and the reason, and then: `The scan did finish, but jmo diff treats it as unfinished
-  until that file is gone: remove it yourself.` The line is a warning, so `--log-level ERROR`
-  hides it. Until the file is gone, every finding without a match reads as not checked
-  against that directory. The history database has that scan without the record of which
-  scanners ran, also after you removed the file.
+  file and the reason, and then: `The scan did finish, but jmo diff and jmo report treat it
+  as unfinished until that file is gone: remove it yourself.` The line is a warning, so
+  `--log-level ERROR` hides it. Until the file is gone, every finding without a match reads
+  as not checked against that directory. The history database has that scan without the
+  record of which scanners ran, also after you removed the file. The report that `jmo scan`
+  or `jmo ci` writes itself treats the scan as finished. A later `jmo report` on that
+  directory treats it as unfinished, as below.
+
+In a directory that holds results, `jmo report` treats the scan as unfinished when something
+with the file's name is there, or when JMo could not find out whether it is, for example
+because the system denied access. It still writes the report. It warns that the scan did not
+finish, with the name of the directory, and `--log-level ERROR` does not hide this line. Of
+the report files, `SUMMARY.md` says it under its title, and `findings.json` and
+`findings.yaml` have `meta.scan_unfinished: true`; the value is `false` when the report
+treats the scan as finished. The others, such as the dashboard, `simple-report.html`,
+`findings.sarif`, `findings.csv` and the compliance files, do not say it. When the scan
+counts as unfinished:
+
+- The report does not take its list of scanners (`meta.tools`) from the record that a scan
+  writes at its end, because that record can be an earlier scan's. It lists the scanners
+  that have a finding in the report, and a merged finding counts for every scanner that
+  reported it, while the dashboard's own list of scanners counts only the one that leads it.
+  A scanner with no finding in the report is not listed, and `meta.own_config` is absent.
+- In a directory that was used before, the earlier scan's results for targets that this scan
+  had not started on are in the report too, and nothing marks them as older.
+- A severity threshold that JMo recognises (`--fail-on`, or `fail_on` in `jmo.yml`), or
+  policies that are named and enforced, turn a report that would end with exit code 0 into
+  one that ends with 1, because a gate cannot be said to hold for such a scan. Every other
+  exit code is as for a finished scan.
 
 A resumed scan does not scan a completed target again. What changed in that target since is
 not seen, and a scanner that you name only when you resume has no row for it. A target that
@@ -882,10 +906,11 @@ happened to finish at the moment you stopped the scan does not count as complete
 scanned again.
 
 **What to do about it.** Use one results directory for one scan at a time. `jmo scan
---resume` needs the targets that the stopped scan had, and refuses others. A scan is resumed
-only under the file-system encoding it was stopped under, because a name can mean another file
-under another one. The locale and Python's UTF-8 mode (`PYTHONUTF8`, `-X utf8`) set that
-encoding. JMo asks for both only when the stopped scan had the same configuration and had
+--resume` needs the targets that the stopped scan had, and refuses others. A scan that
+`jmo ci` started can be finished with `jmo ci --resume`. A scan is resumed only under the
+file-system encoding it was stopped under, because a name can mean another file under another
+one. The locale and Python's UTF-8 mode (`PYTHONUTF8`, `-X utf8`) set that encoding. JMo asks
+for both only when the stopped scan had the same configuration and had
 completed a target. When it had not, or when the encoding is the same and the results of its
 completed targets are gone, `--resume` skips nothing and starts fresh with the targets it is
 given. If the stopped scan had completed a target, and the place of one of

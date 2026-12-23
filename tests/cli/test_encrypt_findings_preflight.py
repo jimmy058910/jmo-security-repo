@@ -44,7 +44,9 @@ def scan(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(jmo, "ScanOrchestrator", orchestrator)
     reports: list[object] = []
-    monkeypatch.setattr(jmo, "_cmd_report_impl", lambda a, _log: reports.append(a) or 0)
+    monkeypatch.setattr(
+        jmo, "_cmd_report_impl", lambda a, _log, **_: reports.append(a) or 0
+    )
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "app.py").write_bytes(b"eval(input())\n")

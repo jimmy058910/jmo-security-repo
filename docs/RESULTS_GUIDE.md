@@ -1438,7 +1438,8 @@ All formats include consistent metadata:
     "tools": ["trivy", "semgrep", "trufflehog"],
     "target_count": 5,
     "finding_count": 42,
-    "platform": "Linux"
+    "platform": "Linux",
+    "scan_unfinished": false
   },
   "findings": [...]
 }
@@ -1461,6 +1462,15 @@ from a cleaner target. The key is absent when no tool read one:
   }
 ]
 ```
+
+In `findings.json` and `findings.yaml`, `meta.scan_unfinished` is `true` when the report
+treats the scan as unfinished, and `false` when it treats it as finished. When it is `true`,
+results of scanners and targets that the scan had not reached can be missing, or can be an
+earlier scan's. `meta.tools` then names only scanners that have a finding in the report, and
+`meta.own_config` is absent. The key is absent when the file was written by something that
+did not ask, such as `normalize_and_report.py` run by itself or an earlier version of JMo.
+[Known limitations](KNOWN_LIMITATIONS.md#a-scan-that-did-not-finish-is-known-by-a-file-it-leaves)
+says when a scan counts as unfinished.
 
 ### Format Summary
 
