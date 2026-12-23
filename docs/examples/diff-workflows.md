@@ -16,7 +16,7 @@ This guide provides practical workflows for using `jmo diff` in common developme
 
 ## Use Case 1: PR Review Comments
 
-**Goal:** Automatically comment on pull requests with security diff reports, showing only NEW issues introduced by the PR.
+**Goal:** Automatically comment on pull requests with security diff reports. The comment shows the findings that the PR introduced, resolved or changed, and those that the second scan did not check. Add `--only new` to the `jmo diff` command that writes the comment to leave only the new ones.
 
 ### Workflow
 
@@ -383,7 +383,7 @@ def test_no_new_critical_findings(security_baseline):
     ], check=True)
 
     # Load diff
-    with open("test-diff.json") as f:
+    with open("test-diff.json", encoding="utf-8") as f:
         diff = json.load(f)
 
     # Assert no new CRITICAL

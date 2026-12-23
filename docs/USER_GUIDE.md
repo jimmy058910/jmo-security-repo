@@ -1597,7 +1597,7 @@ Notes on exit codes:
 
 Graceful cancel:
 
-- During scans, Ctrl‑C (SIGINT) will request a graceful stop after in‑flight tasks finish.
+- During scans, Ctrl‑C (SIGINT) stops the running scanners and ends the scan with exit code 130 and no report. `jmo scan --resume` with the same arguments continues it. A second Ctrl‑C ends JMo at once.
 
 Environment variables:
 

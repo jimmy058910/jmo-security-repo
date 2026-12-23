@@ -976,6 +976,36 @@ All notable changes to JMo Security will be documented in this file.
     printed `null` for each. They now print the ids. The query for long-term metrics there
     opened a database and named a column that JMo does not make; it is now a
     `jmo history query`. The pytest example named `semgrep` too.
+- **The Grafana dashboard and the dashboard export of `jmo trends analyze` read what JMo
+  writes, and several guides are corrected (#2039).**
+  - **A Grafana dashboard that you already imported does not change by itself:** export it
+    again and import the new file over it; the uid is the same. The gauge "Security Score"
+    ended at 10, while the score goes from 0 to 100, so every score of 9 or more was dark
+    green. It now ends at 100 and changes its colour where the grade changes. The panel
+    "Tool Effectiveness" asked for a metric that `--export-prometheus` does not write, so it
+    showed nothing from that file. It is now "Top Rules" and shows up to 10 rules. A finding
+    counts there once for each analyzed scan that has it.
+  - `jmo trends analyze --export-dashboard` wrote 0 as `percent_change`, `{}` as
+    `by_severity`, and 0 as the `current_value` and `previous_value` of each regression. A
+    program that reads the file now finds the real numbers there. It no longer finds
+    `category` and `message` in a regression; both were always empty.
+  - **If you copied a `jq` filter from `docs/RESULTS_GUIDE.md` or
+    `docs/RESULTS_QUICK_REFERENCE.md`, copy it again.** The 26 that read `findings.json`
+    took it for a list. Most ended with an error, and "Find Exploitable CVEs" printed an
+    empty list whatever the scan had found. The filters for secrets now find those of
+    TruffleHog and Gitleaks as well as Trivy's.
+  - **If you copied the FAQ's example that fails CI on new findings, copy it again.** It
+    relied on `jmo diff` to exit with 1. `jmo diff` exits 0 whatever it finds, so the
+    example let every new finding pass. It now counts the new CRITICAL and HIGH findings.
+  - These named what JMo does not have, and are corrected: `jmo trends compare latest
+    previous` and its `--format` in `docs/TRENDS_GUIDE.md`; the calls of
+    `validate_trend_significance` with two numbers, the Prometheus queries, the panels and
+    the JSON of the dashboard export in `docs/API_REFERENCE.md`; and three keys in the
+    samples of `get_scan_diff_for_ai` and `get_recurring_findings` in
+    `docs/HISTORY_GUIDE.md`.
+  - `docs/USER_GUIDE.md` now says that Ctrl-C stops the running scanners, and `UPGRADE.md`
+    that `scan-timings.json` is at version 5. `docs/DIFF_GUIDE.md` lists every option of
+    `jmo diff` except `--help`.
 - **The four example policies in `docs/examples/custom-policy-examples.md` now do what
   the guide says. If you copied one, copy it again:** a file you already have does not
   change, and the corrected ones say `"version": "1.1.0"`. **The container gate allowed

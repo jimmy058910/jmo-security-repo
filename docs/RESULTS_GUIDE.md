@@ -439,7 +439,7 @@ You've got 8000 findings. Here's how to prioritize them in 30 minutes:
 
 # Extract only CRITICAL and HIGH findings
 
-jq '[.[] | select(.severity == "CRITICAL" or .severity == "HIGH")]' \
+jq '[.findings[] | select(.severity == "CRITICAL" or .severity == "HIGH")]' \
   results/summaries/findings.json > critical-high.json
 
 # Count them
@@ -573,35 +573,37 @@ All findings follow the **CommonFinding schema v1.2.0**. Here's how to query the
 #### 1. Find All Secrets
 
 ```bash
-jq '[.[] | select(.tags[]? == "secret" or .ruleId | contains("secret"))]' \
+jq '[.findings[] | select(any(.tags[]?; . == "secret" or . == "secrets") or (.ruleId | contains("secret")))]' \
   results/summaries/findings.json > secrets.json
 ```
+
+This lists what TruffleHog, Gitleaks and Trivy tag as a secret, and the findings of rules with `secret` in their id; any other hard-coded secret that only a code scanner such as OpenGrep finds is listed under its rule and not here.
 
 #### 2. Find Exploitable CVEs (CVSS ≥7.0)
 
 ```bash
-jq '[.[] | select(.cvss? and (.cvss.score >= 7.0))]' \
+jq '[.findings[] | select(.cvss? and (.cvss.score >= 7.0))]' \
   results/summaries/findings.json > exploitable-cves.json
 ```
 
 #### 3. Find All SQL Injection Issues
 
 ```bash
-jq '[.[] | select(.ruleId | contains("sql") or (.message | ascii_downcase | contains("sql injection")))]' \
+jq '[.findings[] | select((.ruleId | contains("sql")) or (.message | ascii_downcase | contains("sql injection")))]' \
   results/summaries/findings.json > sql-injection.json
 ```
 
 #### 4. Get OWASP A03 (Injection) Findings
 
 ```bash
-jq '[.[] | select(.compliance.owaspTop10_2021[]? == "A03:2021")]' \
+jq '[.findings[] | select(.compliance.owaspTop10_2021[]? == "A03:2021")]' \
   results/summaries/findings.json > owasp-a03.json
 ```
 
 #### 5. Find Findings in Production Code Only
 
 ```bash
-jq '[.[] | select(.location.path | contains("tests/") | not)
+jq '[.findings[] | select(.location.path | contains("tests/") | not)
            | select(.location.path | contains(".venv/") | not)
            | select(.location.path | contains("fixtures/") | not)]' \
   results/summaries/findings.json > production-only.json
@@ -610,7 +612,7 @@ jq '[.[] | select(.location.path | contains("tests/") | not)
 #### 6. Group Findings by File
 
 ```bash
-jq 'group_by(.location.path)
+jq '.findings | group_by(.location.path)
     | map({path: .[0].location.path, count: length, severities: [.[] | .severity] | unique})
     | sort_by(.count) | reverse' \
   results/summaries/findings.json > by-file.json
@@ -780,7 +782,7 @@ cat results/summaries/SUPPRESSIONS.md
 
     - id: jmo-security-scan
 
-      entry: bash -c 'jmo ci --repos-dir . --tools trufflehog opengrep trivy && [ $(jq "[.[] | select(.severity == \"HIGH\" or .severity == \"CRITICAL\")] | length" results/summaries/findings.json) -eq 0 ]'
+      entry: bash -c 'jmo ci --repos-dir . --tools trufflehog opengrep trivy && [ $(jq "[.findings[] | select(.severity == \"HIGH\" or .severity == \"CRITICAL\")] | length" results/summaries/findings.json) -eq 0 ]'
       language: system
       pass_filenames: false
       always_run: true
@@ -820,7 +822,7 @@ jobs:
 
       - name: Check for HIGH/CRITICAL findings
 
-          HIGH_COUNT=$(jq '[.[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' \
+          HIGH_COUNT=$(jq '[.findings[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' \
             results/summaries/findings.json)
 
           if [ "$HIGH_COUNT" -gt 0 ]; then
@@ -874,7 +876,7 @@ jobs:
       - name: Generate Trend Report
 
           # Compare to last week's results
-          CURRENT_HIGH=$(jq '[.[] | select(.severity == "HIGH")] | length' results/summaries/findings.json)
+          CURRENT_HIGH=$(jq '[.findings[] | select(.severity == "HIGH")] | length' results/summaries/findings.json)
           PREVIOUS_HIGH=$(curl -s "<https://api.github.com/repos/${{> github.repository }}/actions/artifacts" \
             | jq '.artifacts[] | select(.name == "weekly-scan-results") | .id' | head -1)
 
@@ -1039,7 +1041,7 @@ security-scan:
 2. **Investigate Trivy CVEs:**
 
    ```bash
-   jq '[.[] | select(.tool.name == "trivy" and .severity == "CRITICAL")]' findings.json
+   jq '[.findings[] | select(.tool.name == "trivy" and .severity == "CRITICAL")]' findings.json
    ```
 
    **Example finding:**
@@ -1096,7 +1098,7 @@ cp results/summaries/COMPLIANCE_SUMMARY.md compliance/soc2/
 2. **Filter to show only production code:**
 
    ```bash
-   jq '[.[] | select(.location.path | contains("tests/") | not)]' findings.json > production-findings.json
+   jq '[.findings[] | select(.location.path | contains("tests/") | not)]' findings.json > production-findings.json
    ```
 
 1. **Document remediation:**
@@ -1120,7 +1122,7 @@ jmo ci --repo . --fail-on HIGH
 
 # Create a "findings-priority.json" with only actionable items
 
-jq '[.[] | select(.severity == "CRITICAL" or .severity == "HIGH")
+jq '[.findings[] | select(.severity == "CRITICAL" or .severity == "HIGH")
          | select(.location.path | contains("tests/") | not)
          | select(.location.path | contains(".venv/") | not)]' \
   findings.json > findings-priority.json
@@ -1131,7 +1133,7 @@ jq '[.[] | select(.severity == "CRITICAL" or .severity == "HIGH")
 **Solution:** Group by ruleId to see systemic issues
 
 ```bash
-jq 'group_by(.ruleId) | map({rule: .[0].ruleId, count: length, severity: .[0].severity})
+jq '.findings | group_by(.ruleId) | map({rule: .[0].ruleId, count: length, severity: .[0].severity})
     | sort_by(.count) | reverse' findings.json
 ```
 **Example output:**
@@ -1187,23 +1189,23 @@ cat results/summaries/SUMMARY.md
 
 # Count HIGH/CRITICAL findings
 
-jq '[.[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' results/summaries/findings.json
+jq '[.findings[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' results/summaries/findings.json
 
-# Find secrets
+# Find secrets by the tag of TruffleHog, Gitleaks and Trivy (one that only a code scanner such as OpenGrep finds is listed under its rule and not here)
 
-jq '[.[] | select(.tags[]? == "secret")]' results/summaries/findings.json
+jq '[.findings[] | select(any(.tags[]?; . == "secret" or . == "secrets"))]' results/summaries/findings.json
 
 # Group by file
 
-jq 'group_by(.location.path) | map({file: .[0].location.path, count: length})' results/summaries/findings.json
+jq '.findings | group_by(.location.path) | map({file: .[0].location.path, count: length})' results/summaries/findings.json
 
 # Get OWASP A03 findings
 
-jq '[.[] | select(.compliance.owaspTop10_2021[]? == "A03:2021")]' results/summaries/findings.json
+jq '[.findings[] | select(.compliance.owaspTop10_2021[]? == "A03:2021")]' results/summaries/findings.json
 
 # Filter production code only
 
-jq '[.[] | select(.location.path | contains("tests/") or contains(".venv/") | not)]' results/summaries/findings.json
+jq '[.findings[] | select(.location.path | contains("tests/") or contains(".venv/") | not)]' results/summaries/findings.json
 ```
 
 ### File Quick Reference
