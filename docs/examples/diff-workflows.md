@@ -47,8 +47,8 @@ graph LR
 ````markdown
 # 🔍 Security Diff Report
 
-**Baseline:** `main` (2025-11-05)
-**Current:** `feature/new-api` (2025-11-05)
+**Baseline:** `main` (`2025-11-05`)
+**Current:** `feature/new-api` (`2025-11-05`)
 
 ---
 
@@ -73,24 +73,26 @@ graph LR
 ### 🔴 HIGH (1)
 
 <details>
-<summary><b>SQL Injection in user query handler</b></summary>
+<summary><code>Unsanitized user input flows into SQL query. Use parameterized queries.</code></summary>
 
 **Rule:** `semgrep.sql-injection`
 **File:** `src/api/users.py:127`
-**Tool:** semgrep v1.50.0
+**Tool:** `semgrep v1.50.0`
 
 **Message:**
-Unsanitized user input flows into SQL query. Use parameterized queries.
+
+    Unsanitized user input flows into SQL query. Use parameterized queries.
 
 **Remediation:**
-```python
-# BAD
-query = f"SELECT * FROM users WHERE id = {user_id}"
 
-# GOOD
-query = "SELECT * FROM users WHERE id = ?"
-cursor.execute(query, (user_id,))
-```
+    ```python
+    # BAD
+    query = f"SELECT * FROM users WHERE id = {user_id}"
+
+    # GOOD
+    query = "SELECT * FROM users WHERE id = ?"
+    cursor.execute(query, (user_id,))
+    ```
 
 </details>
 

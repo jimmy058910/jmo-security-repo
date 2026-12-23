@@ -195,7 +195,7 @@ def test_every_output_says_that_the_scan_did_not_finish(folders, kind):
     text = output(folders, kind)
     assert "the second scan did not finish" in text
     if kind == "md":
-        assert "### hadolint: the second scan did not finish (3)" in text
+        assert "### `hadolint: the second scan did not finish` (3)" in text
 
 
 def test_history_stores_an_unfinished_scan_without_its_scanners(history, capsys):
@@ -500,7 +500,7 @@ def test_markdown_lists_them_before_the_resolved_with_the_reason_once(folders):
     assert section.count("hadolint: unaccepted exit code") == 1
     for f in HADOLINT:
         assert f["message"] in section and f["message"] not in resolved
-        assert f"{f['severity']} **{f['message']}**" in section
+        assert f"{f['severity']} `{f['message']}`" in section
     assert section.index("message of h1") < section.index("message of h2")
     assert "message of gone" in resolved
 
@@ -510,8 +510,8 @@ def test_markdown_groups_by_reason(folders):
     folders.add([*HADOLINT, other], {"app": BOTH_RAN, "other": BOTH_RAN})
     folders.add([], {"app": [FAILED, ran("shellcheck")]})
     text = output(folders, "md")
-    assert "### hadolint: unaccepted exit code (3)" in text
-    assert "### hadolint: target not in the second scan (1)" in text
+    assert "### `hadolint: unaccepted exit code` (3)" in text
+    assert "### `hadolint: target not in the second scan` (1)" in text
 
 
 @pytest.mark.parametrize("severity", ["BLOCKER", None])

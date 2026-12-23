@@ -136,8 +136,8 @@ def test_markdown_header(tmp_path, sample_diff_result):
 
     # Check header elements
     assert "# 🔍 Security Diff Report" in content
-    assert "**Baseline:** `baseline-results/` (2025-11-04)\n" in content
-    assert "**Current:** `current-results/` (2025-11-05)\n" in content
+    assert "**Baseline:** `baseline-results/` (`2025-11-04`)\n" in content
+    assert "**Current:** `current-results/` (`2025-11-05`)\n" in content
 
 
 def test_markdown_summary_table(tmp_path, sample_diff_result):
@@ -185,10 +185,13 @@ def test_markdown_new_findings_section(tmp_path, sample_diff_result):
 
     # Check collapsible details
     assert "<details>" in content
-    assert "<summary><b>SQL injection vulnerability detected</b></summary>" in content
+    assert (
+        "<summary><code>SQL injection vulnerability detected</code></summary>"
+        in content
+    )
     assert "**Rule:** `CWE-89`" in content
     assert "**File:** `src/db.py:89`" in content
-    assert "**Tool:** semgrep v1.50.0" in content
+    assert "**Tool:** `semgrep v1.50.0`" in content
 
 
 def test_markdown_remediation(tmp_path, sample_diff_result):
@@ -212,8 +215,8 @@ def test_markdown_compliance(tmp_path, sample_diff_result):
 
     # Check compliance frameworks
     assert "**Compliance:**" in content
-    assert "OWASP Top 10 2021: A03:2021" in content
-    assert "CWE Top 25 2024: CWE-89, Rank #3" in content
+    assert "OWASP Top 10 2021: `A03:2021`" in content
+    assert "CWE Top 25 2024: `CWE-89`, Rank #`3`" in content
 
 
 def test_markdown_resolved_findings(tmp_path, sample_diff_result):
@@ -227,8 +230,8 @@ def test_markdown_resolved_findings(tmp_path, sample_diff_result):
     assert "## ✅ Resolved Findings (2)" in content
     assert "### 🔴 HIGH (1)" in content
     assert "### 🟡 MEDIUM (1)" in content
-    assert "✅ **XSS vulnerability in template** in `src/views.py:150`" in content
-    assert "(semgrep, CWE-79)" in content
+    assert "✅ `XSS vulnerability in template` in `src/views.py:150`" in content
+    assert "(`semgrep`, `CWE-79`)" in content
 
 
 @pytest.mark.parametrize("section", ["new", "resolved"])
@@ -588,5 +591,5 @@ def test_markdown_modification_types(tmp_path):
 
     # Check change details
     assert "- **Compliance:** +2 framework mappings" in content
-    assert "- **CWE:** CWE-79 → CWE-89" in content
+    assert "- **CWE:** `CWE-79` → `CWE-89`" in content
     assert "- **Message:** Changed" in content

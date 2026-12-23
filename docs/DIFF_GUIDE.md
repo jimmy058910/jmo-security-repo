@@ -256,20 +256,22 @@ Human-readable format with collapsible details:
 ### CRITICAL (1)
 
 <details>
-<summary><b>SQL Injection in user query handler</b></summary>
+<summary><code>Unsanitized user input flows into SQL query...</code></summary>
 
 **Rule:** `semgrep.sql-injection`
 **File:** `src/database.py:127`
 
-**Message:** Unsanitized user input flows into SQL query...
+**Message:**
+
+    Unsanitized user input flows into SQL query...
 
 </details>
 
 ## Not Checked Findings (3)
 
-### hadolint: unaccepted exit code (3)
+### `hadolint: unaccepted exit code` (3)
 
-- HIGH **Last USER should not be root** in `Dockerfile:2` (hadolint, DL3002)
+- HIGH `Last USER should not be root` in `Dockerfile:2` (`hadolint`, `DL3002`)
 ```
 
 **Use Case:** GitHub/GitLab PR comments, team reviews
