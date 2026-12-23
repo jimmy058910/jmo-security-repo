@@ -158,7 +158,17 @@ def _write_html_diff_vanilla(diff: DiffResult, out_path: Path) -> None:
         # External mode: Load JSON via fetch()
         diff_json_path = out_path.parent / "diff-data.json"
         atomic_write_text(diff_json_path, json.dumps(diff_data, indent=2))
-        data_injection = 'fetch("diff-data.json").then(r => r.json()).then(d => { window.DIFF_DATA = d; renderDiff(); });'
+        data_injection = """Promise.resolve().then(() => fetch("diff-data.json")).then(r => {
+      // A file read from disk has no HTTP status: some browsers give 0, not "ok".
+      if (!r.ok && r.status !== 0) throw new Error('no data file');
+      return r.json();
+    }).then(
+      d => { window.DIFF_DATA = d; renderDiff(); },
+      () => {
+        document.getElementById('loading').textContent =
+          'The data file of this report could not be read. This page and diff-data.json must be in the same folder. A browser may refuse to read the file for a page that is opened from disk: then serve the folder with a web server and open the page there.';
+      }
+    );"""
 
     # Generate HTML template
     html_template = _generate_vanilla_template(data_injection, use_inline)
@@ -471,17 +481,97 @@ body.dark-mode .filters select {{
   <div id="loading" class="loading">Loading diff data...</div>
 
   <script>
+    // The words that have a class of their own, by the class's prefix.
+    // A const stands before every statement: one that throws would leave it unset.
+    const CLASSES = {{
+      sev: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'],
+      badge: ['worsening', 'improving', 'stable'],
+    }};
+
     {data_injection}
 
     // Dark mode toggle
     function toggleDarkMode() {{
       document.body.classList.toggle('dark-mode');
-      localStorage.setItem('darkMode', document.body.classList.contains('dark-mode'));
+      try {{
+        localStorage.setItem('darkMode', document.body.classList.contains('dark-mode'));
+      }} catch (error) {{
+        // The browser refuses to store it: it holds for this visit.
+      }}
     }}
 
     // Restore dark mode preference
-    if (localStorage.getItem('darkMode') === 'true') {{
-      document.body.classList.add('dark-mode');
+    try {{
+      if (localStorage.getItem('darkMode') === 'true') {{
+        document.body.classList.add('dark-mode');
+      }}
+    }} catch (error) {{
+      // One that cannot be read is no preference: the page stays light.
+    }}
+
+    // A value of the comparison as a string: '' for null and undefined, JSON
+    // for an object or a list. It never throws: JSON.stringify does for a value
+    // that is nested too deep.
+    function asString(value) {{
+      if (value === null || value === undefined) return '';
+      try {{
+        return typeof value === 'object' ? JSON.stringify(value) : String(value);
+      }} catch (error) {{
+        return '[unreadable value]';
+      }}
+    }}
+
+    // A value as HTML text, for use between tags and in a quoted attribute.
+    // Every interpolation in this script is one call of this function, or of a
+    // function named render..., which returns markup built the same way.
+    // split and join are in every engine. A quote in a regular expression would
+    // break the test that reads this script.
+    function escapeHtml(value) {{
+      return asString(value)
+        .split('&').join('&amp;')
+        .split('<').join('&lt;')
+        .split('>').join('&gt;')
+        .split('"').join('&quot;')
+        .split("'").join('&#x27;');
+    }}
+
+    // The class for a value, from a fixed set, or '' when it has none. A kind of
+    // change has one when it is made of lower-case letters, digits, _ and -.
+    function renderClass(prefix, value) {{
+      const letters = 'abcdefghijklmnopqrstuvwxyz0123456789_-';
+      const known = prefix === 'change'
+        ? value !== '' && asString(value).split('').every(c => letters.includes(c))
+        : CLASSES[prefix].includes(value);
+      if (!known) return '';
+      return `${{escapeHtml(prefix)}}-${{escapeHtml(asString(value).replace('_', '-'))}}`;
+    }}
+
+    // A fixed word where a missing or blank value would read as a statement.
+    function orWord(value, word) {{
+      return asString(value).trim() === '' ? word : value;
+    }}
+
+    // A value of an unexpected type counts as empty.
+    function asObject(value) {{
+      return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : {{}};
+    }}
+
+    function asList(value) {{
+      return Array.isArray(value) ? value : [];
+    }}
+
+    function isAboveZero(value) {{
+      return Number(asString(value)) > 0;
+    }}
+
+    // Draws one part of the page. One that cannot be drawn says so in its place,
+    // and the parts after it are drawn.
+    function drawPart(id, draw) {{
+      try {{
+        draw();
+      }} catch (error) {{
+        document.getElementById(id).textContent = 'This part of the report could not be shown';
+      }}
     }}
 
     // Render diff dashboard
@@ -495,75 +585,92 @@ body.dark-mode .filters select {{
       document.getElementById('loading').style.display = 'none';
 
       // Render metadata
-      const baseline = data.meta.baseline;
-      const current = data.meta.current;
-      document.getElementById('diff-meta').innerHTML = `
-        <strong>Baseline:</strong> ${{baseline.path}} (${{baseline.timestamp.split('T')[0]}}, ${{baseline.total_findings}} findings)<br>
-        <strong>Current:</strong> ${{current.path}} (${{current.timestamp.split('T')[0]}}, ${{current.total_findings}} findings)
-      `;
+      drawPart('diff-meta', () => {{
+        renderMeta(data.meta);
+      }});
 
       // Render summary
-      renderSummary(data.statistics);
+      drawPart('summary', () => {{
+        renderSummary(data.statistics);
+      }});
 
       // Render filters
-      renderFilters(data);
+      drawPart('filters', () => {{
+        renderFilters(data);
+      }});
 
       // Render findings sections
-      renderNewFindings(data.new);
-      renderUncheckedFindings(data.unchecked);
-      renderResolvedFindings(data.resolved);
-      renderModifiedFindings(data.modified);
+      drawPart('new-findings', () => {{
+        renderNewFindings(data.new);
+      }});
+      drawPart('unchecked-findings', () => {{
+        renderUncheckedFindings(data.unchecked);
+      }});
+      drawPart('resolved-findings', () => {{
+        renderResolvedFindings(data.resolved);
+      }});
+      drawPart('modified-findings', () => {{
+        renderModifiedFindings(data.modified);
+      }});
     }}
 
-    function renderSummary(stats) {{
-      const trendClass = stats.trend === 'worsening' ? 'badge-worsening' :
-                         stats.trend === 'improving' ? 'badge-improving' : 'badge-stable';
+    function renderMeta(value) {{
+      const meta = asObject(value);
+      const baseline = asObject(meta.baseline);
+      const current = asObject(meta.current);
+      document.getElementById('diff-meta').innerHTML = `
+        <strong>Baseline:</strong> ${{escapeHtml(baseline.path)}} (${{escapeHtml(asString(baseline.timestamp).split('T')[0])}}, ${{escapeHtml(baseline.total_findings)}} findings)<br>
+        <strong>Current:</strong> ${{escapeHtml(current.path)}} (${{escapeHtml(asString(current.timestamp).split('T')[0])}}, ${{escapeHtml(current.total_findings)}} findings)
+      `;
+    }}
+
+    function renderSummary(statistics) {{
+      const stats = asObject(statistics);
 
       document.getElementById('summary').innerHTML = `
         <div class="summary-grid">
           <div class="summary-card new">
             <h3>🔴 New Findings</h3>
-            <div class="count">${{stats.total_new}}</div>
-            <div>${{renderSeverityBreakdown(stats.new_by_severity)}}</div>
+            <div class="count">${{escapeHtml(orWord(stats.total_new, '?'))}}</div>
+            <div>${{renderSeverityBreakdown(asObject(stats.new_by_severity))}}</div>
           </div>
           <div class="summary-card resolved">
             <h3>✅ Resolved Findings</h3>
-            <div class="count">${{stats.total_resolved}}</div>
-            <div>${{renderSeverityBreakdown(stats.resolved_by_severity)}}</div>
+            <div class="count">${{escapeHtml(orWord(stats.total_resolved, '?'))}}</div>
+            <div>${{renderSeverityBreakdown(asObject(stats.resolved_by_severity))}}</div>
           </div>
           <div class="summary-card unchecked">
             <h3>❔ Not Checked Findings</h3>
-            <div class="count">${{stats.total_unchecked || 0}}</div>
-            <div>${{renderSeverityBreakdown(stats.unchecked_by_severity)}}</div>
+            <div class="count">${{escapeHtml(orWord(stats.total_unchecked, '?'))}}</div>
+            <div>${{renderSeverityBreakdown(asObject(stats.unchecked_by_severity))}}</div>
           </div>
           <div class="summary-card modified">
             <h3>🔄 Modified Findings</h3>
-            <div class="count">${{stats.total_modified}}</div>
-            <div>${{renderModificationBreakdown(stats.modifications_by_type)}}</div>
+            <div class="count">${{escapeHtml(orWord(stats.total_modified, '?'))}}</div>
+            <div>${{renderModificationBreakdown(asObject(stats.modifications_by_type))}}</div>
           </div>
         </div>
         <div style="margin-top: 16px;">
-          <span class="badge"><strong>Net Change:</strong> ${{stats.net_change > 0 ? '+' : ''}}${{stats.net_change}}</span>
-          <span class="badge ${{trendClass}}"><strong>Trend:</strong> ${{stats.trend}}</span>
+          <span class="badge"><strong>Net Change:</strong> ${{escapeHtml(isAboveZero(stats.net_change) ? '+' : '')}}${{escapeHtml(stats.net_change)}}</span>
+          <span class="badge ${{renderClass('badge', stats.trend)}}"><strong>Trend:</strong> ${{escapeHtml(orWord(stats.trend, 'unknown'))}}</span>
         </div>
       `;
     }}
 
     function renderSeverityBreakdown(sevCounts) {{
-      if (!sevCounts || Object.keys(sevCounts).length === 0) return '<span style="color: #9e9e9e;">None</span>';
+      if (Object.keys(sevCounts).length === 0) return '<span style="color: #9e9e9e;">None</span>';
 
-      const severities = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'];
-      return severities
-        .filter(s => sevCounts[s] > 0)
-        .map(s => `<span class="sev-${{s}}">${{s}}: ${{sevCounts[s]}}</span>`)
+      return CLASSES.sev
+        .filter(s => isAboveZero(sevCounts[s]))
+        .map(s => `<span class="${{renderClass('sev', s)}}">${{escapeHtml(s)}}: ${{escapeHtml(sevCounts[s])}}</span>`)
         .join(', ');
     }}
 
     function renderModificationBreakdown(modTypes) {{
-      if (!modTypes || Object.keys(modTypes).length === 0) return '<span style="color: #9e9e9e;">None</span>';
+      if (Object.keys(modTypes).length === 0) return '<span style="color: #9e9e9e;">None</span>';
 
       return Object.entries(modTypes)
-        .map(([type, count]) => `${{type}}: ${{count}}`)
+        .map(([type, count]) => `${{escapeHtml(type)}}: ${{escapeHtml(count)}}`)
         .join(', ');
     }}
 
@@ -599,127 +706,151 @@ body.dark-mode .filters select {{
       }});
     }}
 
-    function renderNewFindings(findings) {{
-      if (!findings || findings.length === 0) {{
+    // Draws one card. One that cannot be drawn is a fixed line, which no filter
+    // hides, and the cards after it are drawn.
+    function renderCard(draw) {{
+      try {{
+        return draw();
+      }} catch (error) {{
+        return '<p>This finding could not be shown</p>';
+      }}
+    }}
+
+    function renderCards(findings, type) {{
+      return findings.map(f => renderCard(() => renderFindingCard(asObject(f), type))).join('');
+    }}
+
+    function renderNewFindings(value) {{
+      const findings = asList(value);
+      if (findings.length === 0) {{
         document.getElementById('new-findings').innerHTML = '';
         return;
       }}
 
-      const html = findings.map(f => renderFindingCard(f, 'new')).join('');
       document.getElementById('new-findings').innerHTML = `
-        <h2>🔴 New Findings (${{findings.length}})</h2>
-        ${{html}}
+        <h2>🔴 New Findings (${{escapeHtml(findings.length)}})</h2>
+        ${{renderCards(findings, 'new')}}
       `;
     }}
 
-    function renderUncheckedFindings(findings) {{
-      if (!findings || findings.length === 0) {{
+    function renderUncheckedFindings(value) {{
+      const findings = asList(value);
+      if (findings.length === 0) {{
         document.getElementById('unchecked-findings').innerHTML = '';
         return;
       }}
 
-      const html = findings.map(f => renderFindingCard(f, 'unchecked')).join('');
       document.getElementById('unchecked-findings').innerHTML = `
-        <h2>❔ Not Checked Findings (${{findings.length}})</h2>
+        <h2>❔ Not Checked Findings (${{escapeHtml(findings.length)}})</h2>
         <p>The baseline has these findings and the current scan does not, but a scanner that reported them did not check their target again, so they are not counted as resolved.</p>
-        ${{html}}
+        ${{renderCards(findings, 'unchecked')}}
       `;
     }}
 
-    // The reasons name scanners as findings.json spells them: text, not markup.
     function renderNotChecked(entries) {{
       if (!entries) return '';
-      const holder = document.createElement('div');
-      holder.textContent = 'Not checked: ' + entries.map(n => `${{n.tool}}: ${{n.reason}}`).join('; ');
-      return `<div class="finding-meta">${{holder.innerHTML}}</div>`;
+      return `<div class="finding-meta">Not checked: ${{renderReasons(asList(entries))}}</div>`;
     }}
 
-    function renderResolvedFindings(findings) {{
-      if (!findings || findings.length === 0) {{
+    // The reasons name scanners as findings.json spells them.
+    function renderReasons(entries) {{
+      return entries
+        .map(asObject)
+        .map(n => `${{escapeHtml(n.tool)}}: ${{escapeHtml(n.reason)}}`)
+        .join('; ');
+    }}
+
+    function renderResolvedFindings(value) {{
+      const findings = asList(value);
+      if (findings.length === 0) {{
         document.getElementById('resolved-findings').innerHTML = '';
         return;
       }}
 
-      const html = findings.map(f => renderFindingCard(f, 'resolved')).join('');
       document.getElementById('resolved-findings').innerHTML = `
-        <h2>✅ Resolved Findings (${{findings.length}})</h2>
-        ${{html}}
+        <h2>✅ Resolved Findings (${{escapeHtml(findings.length)}})</h2>
+        ${{renderCards(findings, 'resolved')}}
       `;
     }}
 
-    function renderModifiedFindings(modifications) {{
-      if (!modifications || modifications.length === 0) {{
+    function renderModificationCards(modifications) {{
+      return modifications.map(m => renderCard(() => renderModificationCard(asObject(m)))).join('');
+    }}
+
+    function renderModifiedFindings(value) {{
+      const modifications = asList(value);
+      if (modifications.length === 0) {{
         document.getElementById('modified-findings').innerHTML = '';
         return;
       }}
 
-      const html = modifications.map(renderModificationCard).join('');
       document.getElementById('modified-findings').innerHTML = `
-        <h2>🔄 Modified Findings (${{modifications.length}})</h2>
-        ${{html}}
+        <h2>🔄 Modified Findings (${{escapeHtml(modifications.length)}})</h2>
+        ${{renderModificationCards(modifications)}}
       `;
     }}
 
     function renderFindingCard(finding, type) {{
-      const severity = finding.severity || 'INFO';
-      const location = finding.location || {{}};
-      const tool = finding.tool || {{}};
+      const severity = orWord(finding.severity, '') || 'INFO';
+      const location = asObject(finding.location);
+      const tool = asObject(finding.tool);
 
       return `
-        <div class="finding-card" data-severity="${{severity}}">
+        <div class="finding-card" data-severity="${{escapeHtml(severity)}}">
           <div class="finding-header">
             <div>
-              <div class="finding-title sev-${{severity}}">${{severity}}</div>
+              <div class="finding-title ${{renderClass('sev', severity)}}">${{escapeHtml(severity)}}</div>
               <div class="finding-meta">
-                <span class="finding-location">${{location.path || 'unknown'}}:${{location.startLine || '?'}}</span>
-                <span> • ${{tool.name || 'unknown'}}</span>
-                <span> • ${{finding.ruleId || 'unknown'}}</span>
+                <span class="finding-location">${{escapeHtml(location.path || 'unknown')}}:${{escapeHtml(location.startLine || '?')}}</span>
+                <span> • ${{escapeHtml(tool.name || 'unknown')}}</span>
+                <span> • ${{escapeHtml(finding.ruleId || 'unknown')}}</span>
               </div>
             </div>
           </div>
-          <div>${{finding.message || 'No message'}}</div>
+          <div>${{escapeHtml(finding.message || 'No message')}}</div>
           ${{renderNotChecked(finding.not_checked)}}
         </div>
       `;
     }}
 
-    function renderModificationCard(mod) {{
-      const current = mod.current || {{}};
-      const baseline = mod.baseline || {{}};
-      const severity = current.severity || baseline.severity || 'INFO';
-      const location = current.location || baseline.location || {{}};
+    function renderChangeTypes(changes) {{
+      return Object.keys(changes)
+        .map(type => `<span class="change-badge ${{renderClass('change', type)}}">${{escapeHtml(type)}}</span>`)
+        .join('');
+    }}
 
-      const changeTypes = Object.keys(mod.changes || {{}}).map(type => {{
-        const typeClass = `change-${{type.replace('_', '-')}}`;
-        return `<span class="change-badge ${{typeClass}}">${{type}}</span>`;
-      }}).join('');
+    function renderModificationCard(mod) {{
+      const current = asObject(mod.current);
+      const baseline = asObject(mod.baseline);
+      const severity = orWord(current.severity, '') || orWord(baseline.severity, '') || 'INFO';
+      const location = asObject(current.location || baseline.location);
 
       return `
-        <div class="finding-card modification-card" data-severity="${{severity}}">
+        <div class="finding-card modification-card" data-severity="${{escapeHtml(severity)}}">
           <div class="finding-header">
             <div>
               <div class="finding-title">
-                <span class="sev-${{severity}}">${{current.ruleId || baseline.ruleId || 'unknown'}}</span>
+                <span class="${{renderClass('sev', severity)}}">${{escapeHtml(current.ruleId || baseline.ruleId || 'unknown')}}</span>
               </div>
               <div class="finding-meta">
-                <span class="finding-location">${{location.path || 'unknown'}}:${{location.startLine || '?'}}</span>
-                <span> • Risk: ${{mod.risk_delta}}</span>
+                <span class="finding-location">${{escapeHtml(location.path || 'unknown')}}:${{escapeHtml(location.startLine || '?')}}</span>
+                <span> • Risk: ${{escapeHtml(mod.risk_delta)}}</span>
               </div>
             </div>
           </div>
           <div style="margin-bottom: 12px;">
-            <strong>Changes:</strong> ${{changeTypes}}
+            <strong>Changes:</strong> ${{renderChangeTypes(asObject(mod.changes))}}
           </div>
           <div class="comparison">
             <div class="comparison-column">
               <h4>📋 Baseline</h4>
-              <div><strong>Severity:</strong> <span class="sev-${{baseline.severity}}">${{baseline.severity}}</span></div>
-              <div><strong>Message:</strong> ${{(baseline.message || '').substring(0, 100)}}...</div>
+              <div><strong>Severity:</strong> <span class="${{renderClass('sev', baseline.severity)}}">${{escapeHtml(orWord(baseline.severity, 'unknown'))}}</span></div>
+              <div><strong>Message:</strong> ${{escapeHtml(asString(baseline.message).substring(0, 100))}}...</div>
             </div>
             <div class="comparison-column">
               <h4>📋 Current</h4>
-              <div><strong>Severity:</strong> <span class="sev-${{current.severity}}">${{current.severity}}</span></div>
-              <div><strong>Message:</strong> ${{(current.message || '').substring(0, 100)}}...</div>
+              <div><strong>Severity:</strong> <span class="${{renderClass('sev', current.severity)}}">${{escapeHtml(orWord(current.severity, 'unknown'))}}</span></div>
+              <div><strong>Message:</strong> ${{escapeHtml(asString(current.message).substring(0, 100))}}...</div>
             </div>
           </div>
         </div>
