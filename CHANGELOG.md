@@ -2379,6 +2379,15 @@ All notable changes to JMo Security will be documented in this file.
   scan 4 s. `--yes` and full presets check their target's tools too, so `--auto-fix`
   installs those rather than the whole matrix. zap's version probe on Linux and macOS
   caps its heap at 512m, as a scan does: 313-365 MB at peak instead of 387-407 MB.
+- **A release moves the image's tags only when both platforms were built (#2045).** When the
+  arm64 build failed, the release gave `:latest` and the version tags to an image for amd64
+  only, which an arm64 machine cannot run without emulation. Without both builds, a release
+  now makes and moves no tag, and it makes no GitHub release that tells you to pull the image.
+  A copy to Docker Hub or ECR Public that failed was ignored, so that registry could keep the
+  old `:latest` after a release that looked complete. Such a copy now fails the release's run.
+  The image is copied only after its checks passed and its scan finished, and the Docker Hub
+  page is updated only after the copies. `docs/RELEASE.md` says how a maintainer repairs a
+  release whose image build or copy failed.
 - **A release's image-size table reports each platform's image (#1482).** It read the
   multi-arch index's `manifests[].size`, the size of each platform's manifest document,
   and printed `7.8KiB` for both platforms of v1.1.1, beside a hard-coded "155 MB

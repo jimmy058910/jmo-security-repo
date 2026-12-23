@@ -21,7 +21,7 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 2. **Bump + CHANGELOG.** **Pick the level before you bump, from the CHANGELOG's section headings rather than the commit subjects** — a `### Removed`, or an entry marked "a behaviour change a script may notice", is a *minor* under semver even when every commit beneath it says `fix:`. See [release.rules.md → Choosing the bump level](../.claude/rules/release.rules.md#choosing-the-bump-level) for why v1.1.1 shipped a `### Removed` as a patch deliberately, and the condition that ends that exemption. Method 1 does this. Manual: bump the version in **all three** files — `pyproject.toml`, `scripts/cli/jmo.py` (`__version__`), `scripts/jmo_mcp/__init__.py` (`__version__`) — and move CHANGELOG `[Unreleased]` → `[X.Y.Z] - YYYY-MM-DD`. `tests/unit/test_version_consistency.py` fails if the three drift apart, so a partial bump is caught in CI rather than shipped.
    **Then run `make deps-lock` and commit `uv.lock` in the same PR — always, not only when a dependency changed.** `uv.lock` pins the project's *own* version (`name = "jmo-security"` / `version = "X.Y.Z"`), so the bump alone makes the lock stale: verified on the 1.0.8 bump, where `uv lock --check` failed on nothing but the three version edits. CI runs that check as a hard gate on every event, so a missed relock fails the release PR with an error that looks unrelated to the bump. A local `uv sync` refreshes the lock silently, which is why the drift stays invisible until CI.
 3. **Merge the release-prep PR to `main`.** No workflow creates the tag, in either method.
-4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`, once all four checks of the Acceptance run for the push to `main` have finished green (`acceptance-release` and its `-j03`, `-j13` and `-j14`); before that the release may stop and publish nothing. Do not move `dev` from that green run until everything is published (see "The publish." [below](#v200-what-blocks-the-tag)). The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge.** Three things follow the publishing, and none of them waits for another: **the GitHub release** (once the image's merge job has ended, also when that job failed or was skipped), **[the smoke tests of the published package](#v200-release-day-steps)** and **the badge check**. (Tagging `origin/main` directly works even if your local tree is dirty.)
+4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`, once all four checks of the Acceptance run for the push to `main` have finished green (`acceptance-release` and its `-j03`, `-j13` and `-j14`); before that the release may stop and publish nothing. Do not move `dev` from that green run until everything is published (see "The publish." [below](#v200-what-blocks-the-tag)). The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge.** Four things follow the PyPI publish, and none of them waits for another: **the GitHub release** (only after the merge succeeded), **the copies to Docker Hub and ECR Public** (only after the merge and the image scan succeeded; the Docker Hub page is updated only after them), **[the smoke tests of the published package](#v200-release-day-steps)** and **the badge check**. If a build, the merge, the scan or a copy fails, see [below](#when-an-image-build-or-a-copy-fails). (Tagging `origin/main` directly works even if your local tree is dirty.)
 5. **Post-release:** confirm PyPI shows the new version; **rerun the pre-tag `main` CI run** so its badge check re-reads PyPI and goes green (gotcha #1); resync `dev` == `main`.
 
 > **One file, two triggers.** `release.yml` runs on **`workflow_dispatch`** (Method 1's `prepare-release`: bump + tools + PR) **and** on **tag push `v*`** (build + publish). **Never `workflow_dispatch` after a manual bump** — `prepare-release` bumps again, double-incrementing the version.
@@ -141,17 +141,79 @@ third reads a verdict on the product:
   that its wheel installs, says the right version and scans, that its amd64 image runs, and
   that the two guides can be read at its commit. It cannot show what only a publish makes:
   the install from PyPI, PyPI's page of the version, and the image's version tag. Those are
-  tested for the first time on the real release. If the arm64 build failed, the merged image
-  may be the amd64 image itself. The clean-up then deletes it when it can, and the three
-  Docker tests may fail for that reason alone.
+  tested for the first time on the real release. If one of the two builds failed, there is
+  no merged image, and the three Docker tests fail because of that.
 
   The first dry run with this job will show two things that nobody has tried: that the amd64
   image can still be pulled by its digest, without a login, after the clean-up, and that the
   runner has room for it.
 
-  When only this job failed, `gh run rerun <run id> --failed` runs it again within a day. The
-  image's digest is an artifact that is kept for one day (`digests-amd64`). After that it is
-  gone, and a new dry run is needed.
+  When only this job failed, `gh run rerun <run id> --failed` runs it again within 30 days.
+  GitHub re-runs a run for that long, and the image's digest is an artifact that is kept for
+  that long (`digests-amd64`). After that a new dry run is needed.
+
+  **One try before the first tag.** After a green dry run, run `released-package-smoke` alone
+  again, with `gh run rerun --job <job id>`. It downloads the package files and the amd64
+  image's digest that the first attempt uploaded, and it publishes nothing. So it shows
+  whether a later attempt can read the files of an earlier one. GitHub's documentation does
+  not say that, and [the repair of a failed build](#when-an-image-build-or-a-copy-fails)
+  needs it. The id comes from
+  `gh run view <run id> --json jobs --jq '.jobs[] | {name, databaseId}'`. The number in the
+  browser's address is another one, and `gh` answers it with 404.
+
+### When an image build or a copy fails
+
+A release publishes to PyPI first. Then it builds the image for amd64 and for arm64, merges
+the two on GHCR, scans the merged image, and copies it to Docker Hub and then to ECR Public.
+When one of these fails after the package is on PyPI, run the failed jobs again:
+
+```bash
+gh run rerun <run id> --failed
+```
+
+That runs each failed job again, and then every job that waits for it. It works only once the
+whole run has ended, and the smoke tests alone may take 120 minutes. It also works only within
+30 days of the run. On 2026-12-23 no re-run of this workflow had been tried yet.
+
+What is public until then depends on what failed:
+
+- **A build.** PyPI has the package. No image tag has moved, on any registry. The GitHub
+  release, the copies and the Docker Hub page wait. The build that succeeded is not repeated:
+  the re-run has to read its digest, and the package files, from the earlier attempt.
+- **The merge job, in its attestation check or its image test.** PyPI has the package, and the
+  version tags and `:latest` on GHCR have already moved. No GitHub release, post, copy or
+  update of the Docker Hub page follows. If the fault is in the commit, a new version is
+  needed. It moves the tags that it shares with this one, such as `:latest`. The others, such
+  as `:2.0.0`, keep the faulty image.
+- **The image scan.** It fails when it cannot run or cannot upload its result, not because of
+  what it finds. The GitHub release and its post in Discussions do not wait for it, so they
+  are normally out. GHCR is complete. Docker Hub and ECR Public have not changed, and the
+  Docker Hub page is not updated.
+- **A copy.** GHCR is complete, and the GitHub release does not wait for the copies. Docker
+  Hub comes first, and the first failure stops the job:
+  - If a login or the download of crane failed, neither registry has changed.
+  - If the copy to Docker Hub failed, Docker Hub has the new image under the tags copied
+    before the failure, if any. The other tags are as they were: one that existed before, such
+    as `:latest`, still names the old image, and one that is new with this version is missing.
+    ECR Public has not changed.
+  - If the copy to ECR Public failed, Docker Hub is complete, or unchanged when
+    `DOCKERHUB_ENABLED` is not `true`. ECR Public is then in the mixed state that the case
+    above describes for Docker Hub.
+
+  The re-run copies every tag from GHCR again. That is safe: each tag gets the image that it
+  names on GHCR at that time.
+
+Three things to know before a re-run:
+
+- **Do not use "Re-run all jobs".** It leaves the files on PyPI alone, but it builds the wheel
+  and the sdist again. A GitHub release made then would carry those new files and their
+  checksums, which need not be the ones on PyPI.
+- **Do not re-run an old release after a newer version is out.** A merge in that re-run moves
+  `:latest` on GHCR back to the old version, and also a short version tag, such as `:2`, that
+  the newer version shares with it. The copies after the merge then carry that to the other
+  registries.
+- **A re-run builds the same commit.** If the commit itself is at fault, a new version is
+  needed.
 
 ---
 
@@ -1007,7 +1069,7 @@ of them blocks the tag. The issues of steps 3 and 4 stay open until their step i
      900", and the error under it says that 2.0.0 was not found. When PyPI shows it,
      `gh run rerun <run id> --failed` runs the job again.
    - **The image is missing.** The Docker tests say "Failed to pull". See the Docker jobs of
-     the same run.
+     the same run, and [what to do when one failed](#when-an-image-build-or-a-copy-fails).
    - **The package is broken.** The maintainer decides between yanking 2.0.0 on PyPI and a
      new version.
 
