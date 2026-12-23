@@ -57,8 +57,13 @@ from __future__ import annotations
 
 import importlib.util
 import inspect
+import logging
 import re
 from pathlib import Path
+
+import pytest
+
+from scripts.core.config import load_config
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOC_CHECKER = REPO_ROOT / "scripts" / "dev" / "check_doc_links.py"
@@ -343,6 +348,54 @@ def test_the_false_positive_detector_finds_the_shape_it_was_written_for() -> Non
         _quantified_false_positive_claims("Coverage is 85% on the marker suite.", mod)
         == []
     )
+
+
+def test_no_guide_offers_a_switch_that_turns_clustering_off() -> None:
+    """`cross_tool_clustering` was documented and read by no version (#2003).
+    CHANGELOG.md keeps the entry that announced it."""
+    mod = _doc_link_checker()
+    guides = [
+        p
+        for p in mod.tracked_paths()
+        if p.endswith(".md") and not p.startswith(mod.ARCHIVAL_PREFIXES)
+    ]
+    assert {"docs/USER_GUIDE.md", "docs/RESULTS_GUIDE.md"} <= set(guides)
+
+    assert not [
+        p
+        for p in guides
+        if "cross_tool_clustering"
+        in (REPO_ROOT / p).read_text(encoding="utf-8", errors="replace")
+    ]
+
+
+@pytest.mark.parametrize("guide", ["docs/USER_GUIDE.md", "docs/RESULTS_GUIDE.md"])
+def test_the_deduplication_examples_hold_only_settings_jmo_reads(
+    guide, tmp_path, caplog
+) -> None:
+    """The loader judges the examples: a key it does not know gives a warning,
+    and so does a value it refuses. A threshold it does not read stays at the
+    default, which both examples show, so each is loaded once as it stands and
+    once with another value in its place."""
+    text = (REPO_ROOT / guide).read_text(encoding="utf-8")
+    blocks = re.findall(r"^```yaml\n(.*?)^```", text, re.MULTILINE | re.DOTALL)
+    examples = [b for b in blocks if re.search(r"^deduplication:", b, re.MULTILINE)]
+    assert examples, f"{guide} shows no deduplication section"
+
+    for number, example in enumerate(examples):
+        setting = re.compile(r"^(  similarity_threshold: )[\d.]+", re.MULTILINE)
+        changed, count = setting.subn(r"\g<1>0.9", example)
+        assert count == 1, example
+        as_shown = tmp_path / f"{number}-as-shown.yml"
+        as_shown.write_bytes(example.encode("utf-8"))
+        with_another = tmp_path / f"{number}-with-another.yml"
+        with_another.write_bytes(changed.encode("utf-8"))
+        with caplog.at_level(logging.WARNING, logger="scripts.core.config"):
+            load_config(str(as_shown))
+            cfg = load_config(str(with_another))
+        assert cfg.deduplication.similarity_threshold == 0.9
+
+    assert not caplog.records, caplog.text
 
 
 def test_clustering_docstring_states_the_real_weights() -> None:

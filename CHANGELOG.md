@@ -728,6 +728,24 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`deduplication.similarity_threshold` in `jmo.yml` takes effect (#2003).** It was read
+  and not used: a report merged the findings of different tools at the threshold in the
+  environment variable `JMO_DEDUP_THRESHOLD`, or at 0.65. `jmo report`, `jmo scan` and
+  `jmo ci` now use the variable, then `jmo.yml`, then 0.65.
+  - A threshold set to anything but a number from 0.5 to 1.0 was passed over without a
+    warning, except `true` in the file, which was read as 1.0. It is now ignored with a
+    warning and counts as not set. Neither such a value nor an unknown key under
+    `deduplication:` makes a command exit with 2.
+  - The User Guide and the Results Guide offered `cross_tool_clustering` as a switch, and no
+    version read it. It is out of both: clustering cannot be turned off. A `jmo.yml` that has
+    it, or any other unknown key under `deduplication:`, gets a warning.
+  - **After an upgrade, a threshold other than 0.65 in `jmo.yml` can change what is merged,
+    and with it the result of a gate.** When a finding joins a merged one and the lead stays,
+    the id stays: a suppression by that `id` then covers the new member too, and `--fail-on`
+    can pass where it failed. When its lead is left alone, or another finding leads it, the id
+    changes: the suppression can stop matching, `--fail-on` can fail where it passed, and
+    findings stored before can read as new or resolved
+    ([Known limitations](docs/KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found)).
 - **`jmo` stops with a message and exit code 2 when the home folder is not an absolute
   path, or cannot be determined; `--help` and `--version` still work.** Importing the MCP
   server's module (`scripts.jmo_mcp.jmo_server`) then ends the importing process the same

@@ -36,6 +36,7 @@ from scripts.core.adapters.common import (
 )
 from scripts.core.common_finding import fingerprint, package_of, target_id
 from scripts.core.compliance_mapper import enrich_findings_with_compliance
+from scripts.core.config import dedup_threshold_from_env
 from scripts.core.cwe_extraction import backfill_risk_cwe
 from scripts.core.exceptions import AdapterParseException
 from scripts.core.home_folder import home_folder_refusal
@@ -588,8 +589,15 @@ def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]
     return outputs
 
 
-def gather_results(results_dir: Path) -> list[dict[str, Any]]:
+def gather_results(
+    results_dir: Path, *, similarity_threshold: float | None = None
+) -> list[dict[str, Any]]:
     """Every finding in the outputs this scan's tools wrote.
+
+    ``similarity_threshold`` is how alike the findings of two tools must be to
+    match by similarity. `jmo report` hands in its configuration's, which has
+    JMO_DEDUP_THRESHOLD over jmo.yml over 0.65, and the variable is then not
+    read here. Without one, it is the variable or 0.65, and never jmo.yml.
 
     Raises OSError when a results folder, or a target's folder in it, cannot be
     checked. Python 3.14's `is_dir()` and `exists()` return False there, which
@@ -834,24 +842,11 @@ def gather_results(results_dir: Path) -> list[dict[str, Any]]:
         )
 
     # Cross-tool deduplication clustering (v1.0.0 Feature #4 - Phase 2)
-    # Threshold configurable via JMO_DEDUP_THRESHOLD env var or jmo.yml deduplication section
+    if similarity_threshold is None:
+        similarity_threshold = dedup_threshold_from_env()
     try:
-        dedup_threshold = 0.65  # Default threshold
-        env_threshold = os.getenv("JMO_DEDUP_THRESHOLD")
-        if env_threshold:
-            try:
-                threshold_val = float(env_threshold)
-                if 0.5 <= threshold_val <= 1.0:
-                    dedup_threshold = threshold_val
-                else:
-                    logger.debug(
-                        f"JMO_DEDUP_THRESHOLD {threshold_val} out of range [0.5-1.0], using default"
-                    )
-            except ValueError:
-                logger.debug(f"Invalid JMO_DEDUP_THRESHOLD value: {env_threshold}")
-
         deduped = _cluster_cross_tool_duplicates(
-            deduped, similarity_threshold=dedup_threshold
+            deduped, similarity_threshold=similarity_threshold
         )
     except Exception as e:  # Acceptable: dedup clustering is best-effort — continue with unfiltered results
         logger.warning(
@@ -1170,8 +1165,8 @@ def _cluster_cross_tool_duplicates(
     Args:
         findings: List of deduplicated findings from Phase 1 (fingerprint-based)
         similarity_threshold: Minimum similarity score (0.5-1.0) for clustering.
-            Configurable via jmo.yml deduplication.similarity_threshold or
-            JMO_DEDUP_THRESHOLD environment variable. Default: 0.65
+            Under `jmo report` it is JMO_DEDUP_THRESHOLD, else jmo.yml's
+            deduplication.similarity_threshold, else 0.65 (`gather_results`)
 
     Returns:
         List of consensus findings with cross-tool duplicates clustered
@@ -1195,7 +1190,6 @@ def _cluster_cross_tool_duplicates(
     # Lower threshold (0.65 vs 0.75) enables better cross-tool clustering
     # Rule equivalence mapping in metadata_similarity prevents false positives
     # Example: Trivy "DS-0001" + Hadolint "DL3006" on same line → clustered
-    # Threshold is configurable via jmo.yml deduplication section or JMO_DEDUP_THRESHOLD env
     logger.debug(f"Using similarity threshold: {similarity_threshold}")
     clusterer = FindingClusterer(similarity_threshold=similarity_threshold)
 

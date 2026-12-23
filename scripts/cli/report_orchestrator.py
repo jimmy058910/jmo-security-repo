@@ -260,7 +260,9 @@ def cmd_report(args, _log_fn) -> int:
 
     # Gather and process findings
     start = time.perf_counter()
-    findings = gather_results(results_dir)
+    findings = gather_results(
+        results_dir, similarity_threshold=cfg.deduplication.similarity_threshold
+    )
     elapsed = time.perf_counter() - start
 
     # Files the tools said they could not analyse (#837). WARNING, not INFO:

@@ -183,7 +183,7 @@ A record of the scanners that someone changed, and that still reads as one, is b
 
 **Choose a window whose first scan is complete as well as its last.** When a scanner failed in the first scan and ran in the last, the findings that the first scan missed appear as new: they count as introduced, and the trend can read `degrading` although nothing changed. Nothing in the metrics tells such findings from new ones. `jmo history show SCAN_ID` lists what a scan ran.
 
-**Keep the environment variable `JMO_DEDUP_THRESHOLD` the same, or unset, across the scans of a window.** It sets how alike two findings must be to be merged. Two scans made with different values store the same findings under different ids, so the comparison shows resolved and new findings although every scanner ran both times.
+**Keep the similarity threshold the same across the scans of a window:** `deduplication.similarity_threshold` in `jmo.yml`, and the environment variable `JMO_DEDUP_THRESHOLD`, which overrides it. It sets how alike two findings of different tools must be to match by similarity. Two scans made with different values can store the same findings under different ids, and the comparison can then show resolved and new findings although every scanner ran both times.
 
 **Everything else in the report is a count of what each scan found:** the security score, the severity trends, the regressions and the Mann-Kendall test, and so are `jmo trends show`, `score` and `regressions`. A scan in which a scanner did not run has fewer findings there, and can read as an improvement ([Known limitations](KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found)).
 
