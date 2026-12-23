@@ -738,6 +738,25 @@ All notable changes to JMo Security will be documented in this file.
   --check-latest` and `--update-all` now exit 3 and name the tools when a latest version
   could not be looked up, where they exited 0 before. The release preparation stops on it;
   the weekly tool update goes on with a warning (#1999).
+- **`jmo diff --format md` writes a finding's values as text.** The report wrote a finding's
+  message, remediation, scanner name and rule, and the reasons of a finding that was not
+  checked, as markup. It now writes each value that it shows of a finding and of the two
+  sources as code, apart from a known severity and a priority score: the title of a new
+  finding in a `<code>` element, its whole message and its remediation in an indented code
+  block, and every other value in a code span. The messages in the lists and in the titles are
+  no longer bold, and a remediation with a link or a code block of its own is shown as its
+  source.
+  - In a code span and in a title, each character from U+0000 to U+001F, a line break and a
+    tab among them, and each of U+007F, U+0085, U+2028 and U+2029 is written as a space, and a
+    run of more than 8 backticks as 8.
+  - A block keeps its line breaks and tabs, and has a space for each other of these
+    characters. Lines of only spaces and tabs at its start and at its end are left out, and a
+    message or a remediation that has no other line has no block. A line of only spaces
+    between other lines is shown as an empty one.
+  - The five severities are written plain, and so is JMo's own `unknown severity`, which
+    stands for a missing one in the list of findings not checked. Any other severity is
+    written as code.
+  - A new finding whose message is empty or missing has the title `(no message)`.
 - **`jmo diff --format html` writes a finding's values as text.** The page wrote a
   finding's message, path, rule and scanner name, the names of the two sources and the
   summary's values as markup. It now writes `&`, `<`, `>`, `"` and `'` in each of them as
