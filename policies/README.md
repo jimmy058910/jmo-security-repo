@@ -199,7 +199,8 @@ matching two mapped CWEs is two violations.
 ### Policy Structure Template
 
 ```rego
-package jmo.policy.<policy-name>
+# Rename `my_policy`: a letter first, then letters, digits and underscores
+package jmo.policy.my_policy
 
 import future.keywords.if
 import future.keywords.in
@@ -229,13 +230,14 @@ violations contains violation if {
     # Add your filtering logic here
     finding.severity in ["CRITICAL", "HIGH"]
 
-    # Create violation object
+    # Create violation object. Read an optional field with `object.get`, because a
+    # missing one drops the violation and the scan can pass
     violation := {
         "fingerprint": finding.id,
         "severity": finding.severity,
         "tool": finding.tool.name,
         "path": finding.location.path,
-        "line": finding.location.startLine,
+        "line": object.get(finding.location, "startLine", 0),
         "message": finding.message,
         "remediation": "Remediation steps here",
     }
@@ -252,6 +254,10 @@ message := msg if {
 
 #### Example 1: Block Container Vulnerabilities
 
+This policy blocks a HIGH or CRITICAL vulnerability that Trivy or Syft reports in an
+image or a Kubernetes cluster. A secret, a misconfiguration or a vulnerable package in a
+repository is not blocked here.
+
 ```rego
 package jmo.policy.container_security
 
@@ -259,9 +265,9 @@ import future.keywords.if
 import future.keywords.in
 
 metadata := {
-    "name": "Container Security Policy",
-    "version": "1.0.0",
-    "description": "Block HIGH/CRITICAL container vulnerabilities",
+    "name": "Container Vulnerability Policy",
+    "version": "1.1.0",
+    "description": "Block HIGH/CRITICAL container vulnerabilities reported by Trivy or Syft",
     "author": "DevSecOps Team",
     "tags": ["container", "docker", "kubernetes"],
 }
@@ -269,15 +275,23 @@ metadata := {
 default allow := false
 
 allow if {
-    count(container_vulnerabilities) == 0
+    count(violations) == 0
 }
 
 container_vulnerabilities contains finding if {
     finding := input.findings[_]
     finding.severity in ["CRITICAL", "HIGH"]
 
-    # Filter container scanning tools
-    finding.tool.name in ["trivy", "syft"]
+    # Filter container scanning tools. JMo merges several tools' reports of one
+    # issue into one finding, and `detected_by` lists them all.
+    some tool in array.concat([finding.tool], object.get(finding, "detected_by", []))
+    tool.name in ["trivy", "syft"]
+
+    # Leave out their secrets and misconfigurations
+    "vulnerability" in finding.tags
+
+    # Leave out what these tools found in a repository
+    object.get(finding, ["target", "type"], "image") in ["image", "k8s"]
 }
 
 violations contains violation if {
@@ -287,7 +301,7 @@ violations contains violation if {
         "severity": finding.severity,
         "tool": finding.tool.name,
         "path": finding.location.path,
-        "line": finding.location.startLine,
+        "line": object.get(finding.location, "startLine", 0),
         "message": sprintf("Container vulnerability: %s", [finding.message]),
         "remediation": "Update base image or patch vulnerable package",
     }
@@ -295,8 +309,8 @@ violations contains violation if {
 
 message := msg if {
     count(violations) > 0
-    msg := sprintf("🚨 BLOCKED: %d container vulnerabilities", [count(violations)])
-} else := "✅ No container vulnerabilities"
+    msg := sprintf("🚨 BLOCKED: %d HIGH/CRITICAL container vulnerabilities reported by Trivy or Syft", [count(violations)])
+} else := "✅ No HIGH/CRITICAL container vulnerabilities reported by Trivy or Syft"
 ```
 
 #### Example 2: Enforce CWE Top 25 Compliance
@@ -309,8 +323,8 @@ import future.keywords.in
 
 metadata := {
     "name": "CWE Top 25 Policy",
-    "version": "1.0.0",
-    "description": "Block CWE Top 25 2024 vulnerabilities",
+    "version": "1.1.0",
+    "description": "Block HIGH/CRITICAL CWE Top 25 2024 vulnerabilities",
     "author": "Security Team",
     "tags": ["cwe", "compliance"],
 }
@@ -318,7 +332,7 @@ metadata := {
 default allow := false
 
 allow if {
-    count(cwe_top_25_findings) == 0
+    count(violations) == 0
 }
 
 cwe_top_25_findings contains finding if {
@@ -326,28 +340,30 @@ cwe_top_25_findings contains finding if {
     finding.severity in ["CRITICAL", "HIGH"]
 
     # Check if finding has CWE Top 25 mapping
-    finding.compliance.cweTop25_2024
     count(finding.compliance.cweTop25_2024) > 0
 }
 
 violations contains violation if {
     finding := cwe_top_25_findings[_]
-    cwe_entries := concat(", ", finding.compliance.cweTop25_2024)
+
+    # Extract CWE ids. An entry is {"id": "CWE-79", "rank": 1, "category": "Injection"}.
+    cwe_list := concat(", ", [entry.id | some entry in finding.compliance.cweTop25_2024])
+
     violation := {
         "fingerprint": finding.id,
-        "severity": "CRITICAL",
+        "severity": finding.severity,
         "tool": finding.tool.name,
         "path": finding.location.path,
-        "line": finding.location.startLine,
-        "message": sprintf("CWE Top 25 violation: %s (%s)", [finding.message, cwe_entries]),
-        "remediation": finding.remediation,
+        "line": object.get(finding.location, "startLine", 0),
+        "message": sprintf("CWE Top 25 violation: %s (Mapped to: %s)", [finding.message, cwe_list]),
+        "remediation": object.get(finding, "remediation", ""),
     }
 }
 
 message := msg if {
     count(violations) > 0
-    msg := sprintf("❌ FAILED: %d CWE Top 25 violations", [count(violations)])
-} else := "✅ PASSED: No CWE Top 25 violations"
+    msg := sprintf("❌ FAILED: %d HIGH/CRITICAL CWE Top 25 2024 violations", [count(violations)])
+} else := "✅ PASSED: No HIGH/CRITICAL CWE Top 25 2024 violations"
 ```
 
 ### Development Workflow
@@ -487,15 +503,17 @@ Policies not yet accepted into `policies/builtin/` can be shared via:
    # ❌ SLOW: Compute compliance checks on all findings
    violations contains violation if {
        finding := input.findings[_]
-       cwe_entries := concat(", ", finding.compliance.cweTop25_2024)
+       cwe_entries := concat(", ", [entry.id | some entry in finding.compliance.cweTop25_2024])
        finding.severity in ["CRITICAL", "HIGH"]  # Filter too late
+       violation := {"fingerprint": finding.id, "message": cwe_entries}
    }
 
    # ✅ FAST: Filter first, then compute
    violations contains violation if {
        finding := input.findings[_]
        finding.severity in ["CRITICAL", "HIGH"]  # Filter early
-       cwe_entries := concat(", ", finding.compliance.cweTop25_2024)
+       cwe_entries := concat(", ", [entry.id | some entry in finding.compliance.cweTop25_2024])
+       violation := {"fingerprint": finding.id, "message": cwe_entries}
    }
    ```
 

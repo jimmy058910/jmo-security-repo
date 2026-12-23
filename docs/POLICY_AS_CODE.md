@@ -246,7 +246,9 @@ are worth reading before writing a rule.
 **Optional -- may be absent entirely.** `Finding.to_dict()` drops `None`
 values, so an unset optional field has no key at all. Read these with
 `object.get`, or a violation object that mentions one will be undefined and
-the finding will vanish from `violations` while `allow` still fails:
+the finding will vanish from `violations`. When `allow` counts `violations`,
+the scan then passes, unless another violation is left. When `allow` counts
+another list, it still fails, and nothing says which finding failed it:
 
 ```rego
 # WRONG -- drops the whole violation when the finding has no remediation
@@ -333,12 +335,15 @@ violations contains violation if {
     finding := input.findings[_]
     finding.severity in ["CRITICAL", "HIGH"]
     # Add custom conditions here
+
+    # Read an optional field with `object.get`, because a missing one drops the
+    # violation and the scan can pass
     violation := {
         "fingerprint": finding.id,
         "severity": finding.severity,
         "tool": finding.tool.name,
         "path": finding.location.path,
-        "line": finding.location.startLine,
+        "line": object.get(finding.location, "startLine", 0),
         "message": finding.message,
         "remediation": "Custom remediation steps",
     }
@@ -351,7 +356,12 @@ message := msg if {
 } else := "All checks passed"
 ```
 
-### Example: Block SQL Injection
+### Example: Block SQL Injection (CWE-89)
+
+This policy blocks every finding that JMo maps to CWE-89, whatever its severity. A
+finding with another CWE or none passes, even when its message or rule id says SQL
+injection. The [SQL Injection Blocker](examples/custom-policy-examples.md#1-sql-injection-blocker)
+reads those and CWE-564 too.
 
 ```rego
 package jmo.policy.sql_injection
@@ -360,9 +370,9 @@ import future.keywords.if
 import future.keywords.in
 
 metadata := {
-    "name": "SQL Injection Blocker",
-    "version": "1.0.0",
-    "description": "Block all SQL injection findings",
+    "name": "CWE-89 (SQL Injection) Blocker",
+    "version": "1.1.0",
+    "description": "Block findings that JMo maps to CWE-89 (SQL injection)",
     "author": "Security Team",
     "tags": ["sql", "injection", "owasp-a03"],
 }
@@ -370,27 +380,25 @@ metadata := {
 default allow := false
 
 allow if {
-    count(sql_injection_findings) == 0
+    count(violations) == 0
 }
 
 sql_injection_findings contains finding if {
     finding := input.findings[_]
-    finding.severity in ["CRITICAL", "HIGH"]
 
-    # Check for SQL injection patterns
-    sqli_patterns := ["sql-injection", "sqli", "A03:2021"]
-    some pattern in sqli_patterns
-    contains(lower(finding.message), pattern)
+    # `jmo report` writes a finding's CWE Top 25 entries here, each id in one spelling
+    some entry in finding.compliance.cweTop25_2024
+    entry.id == "CWE-89"
 }
 
 violations contains violation if {
     finding := sql_injection_findings[_]
     violation := {
         "fingerprint": finding.id,
-        "severity": "CRITICAL",
+        "severity": finding.severity,
         "tool": finding.tool.name,
         "path": finding.location.path,
-        "line": finding.location.startLine,
+        "line": object.get(finding.location, "startLine", 0),
         "message": sprintf("SQL Injection: %s", [finding.message]),
         "remediation": "Use parameterized queries or prepared statements",
     }
@@ -398,8 +406,8 @@ violations contains violation if {
 
 message := msg if {
     count(violations) > 0
-    msg := sprintf("🚨 BLOCKED: %d SQL injection vulnerabilities", [count(violations)])
-} else := "✅ No SQL injection vulnerabilities"
+    msg := sprintf("🚨 BLOCKED: %d findings mapped to CWE-89 (SQL injection)", [count(violations)])
+} else := "✅ No findings mapped to CWE-89 (SQL injection)"
 ```
 
 ### Installing Custom Policies
