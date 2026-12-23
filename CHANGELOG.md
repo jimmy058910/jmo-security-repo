@@ -931,8 +931,25 @@ All notable changes to JMo Security will be documented in this file.
   - The rows that are left out are reported with the reason, and so is a table that the
     repair does not copy, such as `attestations`, except SQLite's own. `--json` has them in
     `left_out`. The exit code does not change for them.
-  - The prompt says what is carried over, and that an earlier backup is replaced. See
+  - The prompt says what is carried over, and that no earlier backup is replaced. See
     [Known limitations](docs/KNOWN_LIMITATIONS.md#a-repaired-history-database-can-lack-the-record-of-a-scans-scanners).
+- **`jmo history repair` keeps every backup and puts back the right counts (#2035, #2036).**
+  When a repair failed after it had deleted the old database, a second one copied the new,
+  empty database over the backup, and no file held the scans any more. Each repair now makes
+  a backup of its own, under the first free name of `history.db.backup`,
+  `history.db.backup.2` and so on, and writes to no file that is there already. **Backups
+  now add up:** each is as large as the database, so delete one when you have checked the
+  repaired history.
+  - The backup holds the database's files as they are on disk. The changes that SQLite still
+    had in `history.db-wal` were missing from it. When another process changes the database
+    while it is copied, the repair stops before it changes anything.
+  - The counts of each scan, which `jmo history list`, `jmo history show`, the trends and the
+    security score read, are again the numbers of its findings. A repair added the findings
+    to the counts that were there: 13 read as 26 after one repair and as 39 after two. One
+    more repair corrects a database with such counts.
+  - A repair that fails says whether the old database was replaced, and names the files of
+    its backup. When the new database is empty or incomplete, it prints the steps to put the
+    backup back. `--json` gains `backup_files` and `database_replaced`.
 - **`jmo diff --tool` and `jmo diff --format md` work when a finding names no scanner
   (#1979).** A `tool` that is null in `findings.json` ended either with `'NoneType' object
   has no attribute 'get'`. Such a finding matches no `--tool`, and the Markdown report
@@ -1203,8 +1220,8 @@ All notable changes to JMo Security will be documented in this file.
   floor to `>=2.2.0`. `jmo tools outdated --json` prints `[]` with exit 0 when all tools
   are up to date. `jmo history optimize|migrate|verify|repair --json` route progress and
   prompts to stderr so stdout carries pure JSON (or stays empty when repair is cancelled),
-  and `jmo history repair` now writes its backup to `<name>.backup` (e.g.
-  `history.db.backup`) to match its confirmation prompt.
+  and `jmo history repair` now writes its first backup to `<name>.backup` (e.g.
+  `history.db.backup`), a name that its confirmation prompt gives.
 
 - **`jmo attest --sign` finishes, writes the signing certificate as PEM, and can sign
   the same file again.** With sigstore 4.6.0, the version `uv.lock` pins, every

@@ -1106,10 +1106,28 @@ the tables that it does not copy except SQLite's own, with the reason, under "Le
 - **Metadata is left out row by row**, or all of it when its table cannot be read to its end
   or cannot be copied. No comparison reads it.
 - **Other tables are not carried over.** The report has their names where these can be read.
-  Look for them in the backup, `history.db.backup` beside `history.db`. `attestations` is
-  such a table.
-- **The next repair replaces that backup.** Copy it to another place first when the repair
-  left something out.
+  Look for them in the backup that the repair names. `attestations` is such a table.
+
+**Every repair makes a backup of its own and replaces none.** The first one is
+`history.db.backup` beside `history.db`, the next `history.db.backup.2`, and so on. It is a
+copy of the database's files as they were before the repair, so it can have a second file,
+`history.db.backup-wal` or `history.db.backup-journal`, which belongs to it. Each backup is
+as large as the database: delete it once you have checked the repaired history. A repair
+that is killed while it copies can leave a cut backup file under a new name; the database is
+untouched then.
+
+To put a backup back, here `history.db.backup`:
+
+1. Remove `history.db`, `history.db-wal`, `history.db-shm` and `history.db-journal`, each if
+   it is there.
+2. Copy `history.db.backup` to `history.db`.
+3. Only when this backup has them, copy `history.db.backup-wal` to `history.db-wal` and
+   `history.db.backup-journal` to `history.db-journal`.
+
+A repair that fails after it deleted the old database prints these steps with the full
+paths, and with `--json` only the paths of the backup's files, in `backup_files`. After
+these steps, a new repair does not touch the backup, but it stops at the same error until
+its cause is gone.
 
 ### A finding whose message text changes is reported as resolved plus new
 
