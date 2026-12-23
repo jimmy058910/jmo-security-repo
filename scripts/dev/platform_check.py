@@ -540,18 +540,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("paths", nargs="*", help="test files or node ids to run")
     parser.add_argument("--base", default="origin/dev", help="default: origin/dev")
     parser.add_argument("--rev", default="HEAD", help="commit to check (HEAD)")
-    # The system temp directory: the clones borrow the source's objects
-    # (`--shared`), so each holds only a working tree, and every run removes its
-    # own unless --keep. The basetemps the five runs write go there too.
     parser.add_argument(
         "--workdir",
         type=Path,
-        default=Path(tempfile.gettempdir()) / "jmo-platform-check",
         help="scratch root (default <system temp dir>/jmo-platform-check)",
     )
     parser.add_argument("--keep", action="store_true", help="keep the clones")
     parser.add_argument("--json", type=Path, help="also write the result here")
     args = parser.parse_args(argv)
+
+    # Imported here and not at the top: every pytest run loads a copy of this file
+    # as a plugin, in a clone of a commit that may not have the module.
+    if __package__ in (None, ""):  # pragma: no cover - only on direct execution
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from scripts.core.home_folder import home_folder_refusal
+
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+
+    # Not a parser default: the system is asked for its temp directory only once the
+    # home folder has been checked. The clones borrow the source's objects
+    # (`--shared`), so each holds only a working tree, and every run removes its
+    # own unless --keep. The basetemps the five runs write go there too.
+    workdir = args.workdir or Path(tempfile.gettempdir()) / "jmo-platform-check"
 
     try:
         repo = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
@@ -568,8 +581,8 @@ def main(argv: list[str] | None = None) -> int:
         if rev == head and dirty.strip():
             print("  uncommitted changes are not checked (commit them first):")
             print("    " + "\n    ".join(dirty.strip().splitlines()))
-        args.workdir.mkdir(parents=True, exist_ok=True)
-        tmp = tempfile.mkdtemp(prefix=f"{rev[:12]}-", dir=args.workdir)
+        workdir.mkdir(parents=True, exist_ok=True)
+        tmp = tempfile.mkdtemp(prefix=f"{rev[:12]}-", dir=workdir)
         try:
             results = check(repo, rev, targets, Path(tmp))
         finally:

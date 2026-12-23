@@ -47,6 +47,7 @@ import hashlib
 import logging
 import os
 import re
+import sys
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
@@ -93,10 +94,18 @@ except ImportError:
     )
 
 from scripts.core.exceptions import ConfigurationException
+from scripts.core.home_folder import home_folder_refusal
 from scripts.core.suppress import append_suppression, load_suppressions
 from scripts.jmo_mcp.utils.findings_loader import FindingsLoader
 from scripts.jmo_mcp.utils.rate_limiter import RateLimiter
 from scripts.jmo_mcp.utils.source_context import SourceContextExtractor
+
+# Here and not under `__main__`: `mcp run` and `mcp dev` import this file and start
+# the server object it defines.
+_refusal = home_folder_refusal()
+if _refusal:
+    print(_refusal, file=sys.stderr)
+    raise SystemExit(2)
 
 # Configure logging.
 #

@@ -128,6 +128,7 @@ from scripts.cli.wizard_generators import (
     generate_shell_script,
 )
 from scripts.core.exceptions import ToolExecutionException
+from scripts.core.home_folder import home_folder_refusal
 from scripts.core.tool_registry import TOOL_MATRIX, TOOL_SCAN_TYPES
 from scripts.core.wizard_outcome import VARIABLE as OUTCOME_VARIABLE
 
@@ -1561,6 +1562,11 @@ def main() -> int:
     )
 
     args = parser.parse_args()
+
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
 
     if args.mode == "diff":
         return run_diff_wizard(

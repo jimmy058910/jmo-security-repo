@@ -24,7 +24,7 @@ Run it locally exactly as CI does:
     python scripts/dev/mcp_smoke.py
 
 Exit codes: 0 all checks passed, 1 a check failed, 2 the server could not be
-started at all.
+started at all, or the home folder is refused.
 """
 
 from __future__ import annotations
@@ -38,6 +38,11 @@ import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+if __package__ in (None, ""):  # pragma: no cover - only on direct execution
+    sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.core.home_folder import home_folder_refusal  # noqa: E402
 
 # Derived from the module, not restated. A hand-written list is a mirror, and
 # chunk 11 found what mirrors do: `jmo ci` parsed nine flags its hand-written
@@ -173,6 +178,11 @@ async def _probe(results_dir: Path, repo_root: Path) -> list[str]:
 
 
 def main() -> int:
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+
     tmp = Path(tempfile.mkdtemp(prefix="jmo-mcp-smoke-"))
     try:
         summaries = tmp / "results" / "summaries"

@@ -9,11 +9,12 @@ from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, TypeVar
-
-from croniter import croniter
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from scripts.core.validation import gitlab_clone_base
+
+if TYPE_CHECKING:
+    from croniter import croniter
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,14 @@ REPOSITORY_KEY_TO_SCAN_FLAG: dict[str, str] = {
     "targets": "--targets",
     "tsv": "--tsv",
 }
+
+
+def read_cron(expression: str, start: datetime | None = None) -> croniter:
+    """The schedule a cron expression names, from `start` on. Raises what croniter
+    raises for a bad one. The library is loaded here, when a schedule is read."""
+    from croniter import croniter
+
+    return croniter(expression, start)
 
 
 class ConflictingTargetsError(ValueError):
@@ -538,7 +547,7 @@ class ScheduleManager:
         """Create new schedule."""
         # Validate cron syntax
         try:
-            croniter(schedule.spec.schedule)
+            read_cron(schedule.spec.schedule)
         except ValueError as e:
             raise ValueError(f"Invalid cron syntax: {e}")
 
@@ -647,7 +656,7 @@ class ScheduleManager:
     def _next_run(cron_expr: str, now: datetime | None = None) -> str:
         """Next fire time for `cron_expr`, as an ISO-8601 string."""
         base = now or datetime.now(UTC)
-        return croniter(cron_expr, base).get_next(datetime).isoformat()
+        return read_cron(cron_expr, base).get_next(datetime).isoformat()
 
     def _to_dict(self, schedule: ScanSchedule) -> dict:
         """Convert dataclass to dict."""
