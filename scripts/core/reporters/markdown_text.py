@@ -26,6 +26,18 @@ def code_span(value: Any) -> str:
     return f"{delimiter}{pad}{text}{pad}{delimiter}"
 
 
+def cell_span(value: Any) -> str:
+    r"""`code_span` for a cell of a table, where a `|` would end the cell.
+
+    Each `|` of the text is written with an odd run of backslashes directly before
+    it: one backslash more than the text has there, or two more where the text has
+    an odd run. One of the run is not shown. So the cell shows the text, except
+    that an odd run of backslashes before a `|` is shown one longer: `a\|b` is
+    shown as `a\\|b`.
+    """
+    return re.sub(r"(?<!\\)(\\*)\|", _odd_run, code_span(value))
+
+
 def code_block(value: Any) -> str:
     """An indented code block with a blank line before and after it, for a text of
     several lines.
@@ -66,6 +78,11 @@ def _cut_runs(value: Any) -> str:
 
 def _one_line(value: Any) -> str:
     return re.sub(rf"[\t\n{_SPACED}]", " ", _cut_runs(value))
+
+
+def _odd_run(before_pipe: re.Match[str]) -> str:
+    run = before_pipe[1]
+    return f"{run}{'\\' * (1 + len(run) % 2)}|"
 
 
 def _longest_run(text: str) -> int:

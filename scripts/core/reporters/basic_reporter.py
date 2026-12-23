@@ -13,6 +13,7 @@ from typing import Any
 from scripts.core.jmo_version import get_jmo_version
 from scripts.core.reporters.atomic_write import atomic_write_text
 from scripts.core.reporters.compliance_reporter import FRAMEWORK_TAGS_NOTICE
+from scripts.core.reporters.markdown_text import cell_span, code_span
 
 SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
 SEV_EMOJI = {
@@ -120,7 +121,7 @@ def _truncate_path(path: str, max_len: int = 50) -> str:
 
 
 def _get_top_issue_summary(findings_for_file: list[dict[str, Any]]) -> str:
-    """Generate a summary of top issue for a file."""
+    """Generate a summary of top issue for a file, for a cell of a table."""
     if not findings_for_file:
         return "N/A"
 
@@ -132,8 +133,8 @@ def _get_top_issue_summary(findings_for_file: list[dict[str, Any]]) -> str:
     display_rule: str = str(top_rule.split(".")[-1] if "." in top_rule else top_rule)
 
     if count > 1:
-        return f"{display_rule} ({count}×)"
-    return display_rule
+        return f"{cell_span(display_rule)} ({count}×)"
+    return cell_span(display_rule)
 
 
 def _get_remediation_priorities(findings: list[dict[str, Any]]) -> list[str]:
@@ -175,7 +176,7 @@ def _get_remediation_priorities(findings: list[dict[str, Any]]) -> list[str]:
             top_rule, count = rule_counts.most_common(1)[0]
             display_rule = top_rule.split(".")[-1] if "." in top_rule else top_rule
             priorities.append(
-                f"**Fix {display_rule}** ({count} finding{'s' if count > 1 else ''}) → Review container security best practices"
+                f"**Fix {code_span(display_rule)}** ({count} finding{'s' if count > 1 else ''}) → Review container security best practices"
             )
 
     # Priority 3: IaC misconfigurations
@@ -370,7 +371,7 @@ def to_markdown_summary(
             top_issue = _get_top_issue_summary(file_finds)
 
             lines.append(
-                f"| {truncated_path} | {count} | {emoji} {max_sev} | {top_issue} |"
+                f"| {cell_span(truncated_path)} | {count} | {emoji} {max_sev} | {top_issue} |"
             )
 
         lines.append("")
@@ -417,9 +418,9 @@ def to_markdown_summary(
 
                 emoji = _get_severity_emoji(severity)
                 lines.append(
-                    f"- {emoji} **{rule_id}** (Priority: {priority_score:.0f}/100, Due: {due_date})"
+                    f"- {emoji} {code_span(rule_id)} (Priority: {priority_score:.0f}/100, Due: {code_span(due_date)})"
                 )
-                lines.append(f"  - File: `{_truncate_path(path)}`")
+                lines.append(f"  - File: {code_span(_truncate_path(path))}")
 
             lines.append("")
 
@@ -459,9 +460,9 @@ def to_markdown_summary(
 
                 emoji = _get_severity_emoji(severity)
                 lines.append(
-                    f"- {emoji} **{rule_id}** (EPSS: {epss * 100:.1f}%, {percentile * 100:.0f}th percentile)"
+                    f"- {emoji} {code_span(rule_id)} (EPSS: {epss * 100:.1f}%, {percentile * 100:.0f}th percentile)"
                 )
-                lines.append(f"  - File: `{_truncate_path(path)}`")
+                lines.append(f"  - File: {code_span(_truncate_path(path))}")
 
             lines.append("")
 
@@ -513,9 +514,9 @@ def to_markdown_summary(
             path = f.get("location", {}).get("path", "unknown")
 
             lines.append(
-                f"- {emoji} **{rule_id}** ({severity}) - detected by {count} tools: {', '.join(tool_names)}"
+                f"- {emoji} {code_span(rule_id)} ({severity}) - detected by {count} tools: {', '.join(map(code_span, tool_names))}"
             )
-            lines.append(f"  - File: `{_truncate_path(path)}`")
+            lines.append(f"  - File: {code_span(_truncate_path(path))}")
 
         lines.append("")
 
@@ -554,7 +555,7 @@ def to_markdown_summary(
 
             sev_str = ", ".join(sev_parts) if sev_parts else "INFO"
             lines.append(
-                f"- **{tool}**: {total_tool} finding{'s' if total_tool > 1 else ''} ({sev_str})"
+                f"- {code_span(tool)}: {total_tool} finding{'s' if total_tool > 1 else ''} ({sev_str})"
             )
 
         lines.append("")
@@ -588,9 +589,11 @@ def to_markdown_summary(
         # Simplify long rule IDs
         display_rule = rule.split(".")[-1] if len(rule) > 40 and "." in rule else rule
         if display_rule != rule:
-            lines.append(f"- {display_rule}: {count} *(full: {rule})*")
+            lines.append(
+                f"- {code_span(display_rule)}: {count} (full: {code_span(rule)})"
+            )
         else:
-            lines.append(f"- {rule}: {count}")
+            lines.append(f"- {code_span(rule)}: {count}")
     lines.append("")
 
     return "\n".join(lines)
@@ -665,7 +668,8 @@ def _unanalysed_section(unanalysed: list[tuple[str, str, str]]) -> str:
         "| --- | --- | --- |",
     ]
     for tool, path, reason in sorted(unanalysed):
-        safe = reason.replace("|", "\\|")
-        lines.append(f"| {tool} | `{path or '(run-level)'}` | {safe} |")
+        lines.append(
+            f"| {cell_span(tool)} | {cell_span(path) if path else '(run-level)'} | {cell_span(reason)} |"
+        )
     lines.append("")
     return "\n".join(lines)
