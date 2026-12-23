@@ -60,6 +60,7 @@ def _describe_filters(
     days: int | None,
     scan_ids: list[str] | None,
     last_n: int | None,
+    all_time: bool,
 ) -> str:
     """Render the filters that were actually applied, for an empty result.
 
@@ -72,6 +73,8 @@ def _describe_filters(
     parts = [f"branch={branch!r}" if branch else "all branches"]
     if last_n is not None:
         parts.append(f"last {last_n} scans")
+    elif all_time:
+        parts.append("all time")
     else:
         parts.append(f"last {days if days is not None else DEFAULT_WINDOW_DAYS} days")
     return ", ".join(parts)
@@ -131,6 +134,7 @@ class TrendAnalyzer:
         days: int | None = None,
         scan_ids: list[str] | None = None,
         last_n: int | None = None,
+        all_time: bool = False,
     ) -> dict[str, Any]:
         """
         Analyze security trends over time.
@@ -143,6 +147,9 @@ class TrendAnalyzer:
             days: Number of days to analyze
             scan_ids: Specific scan IDs to analyze
             last_n: Last N scans to analyze
+            all_time: Analyze every scan, however old. It takes no days, scan_ids
+                or last_n beside it. With none of the four, the window is the last
+                DEFAULT_WINDOW_DAYS days.
 
         Returns:
             Dictionary with comprehensive trend analysis:
@@ -160,7 +167,7 @@ class TrendAnalyzer:
             raise RuntimeError("TrendAnalyzer not initialized. Use context manager.")
 
         # 1. Get scans based on filters
-        scans = self._get_scans(branch, days, scan_ids, last_n)
+        scans = self._get_scans(branch, days, scan_ids, last_n, all_time)
 
         if not scans:
             return {
@@ -170,7 +177,7 @@ class TrendAnalyzer:
                     "status": "no_data",
                     "message": (
                         f"No scans found for the specified criteria "
-                        f"({_describe_filters(branch, days, scan_ids, last_n)})"
+                        f"({_describe_filters(branch, days, scan_ids, last_n, all_time)})"
                     ),
                     "filters": {
                         "branch": branch,
@@ -250,9 +257,11 @@ class TrendAnalyzer:
         days: int | None,
         scan_ids: list[str] | None,
         last_n: int | None,
+        all_time: bool = False,
     ) -> list[dict[str, Any]]:
         """
-        Get scans based on filters.
+        Get scans based on filters, oldest first. Scans of one second are in the
+        order in which they were stored.
 
         Priority order:
         1. scan_ids (explicit scan list)
@@ -260,13 +269,21 @@ class TrendAnalyzer:
         3. days (last N days)
         4. Default to last 30 days
 
+        `all_time` takes every scan. Beside one of the first three it is an error,
+        because one of the two would be ignored.
+
         `last_n` and `days` are tested against None rather than truthiness, so
         an explicit 0 is rejected as invalid instead of being indistinguishable
         from an omitted flag.
 
         Raises:
-            ValueError: If last_n or days is not >= 1.
+            ValueError: If last_n or days is not >= 1, or all_time is given with
+                scan_ids, last_n or days.
         """
+        if all_time and (days, scan_ids, last_n) != (None, None, None):
+            raise ValueError(
+                "all_time cannot be combined with days, scan_ids or last_n"
+            )
         if last_n is not None and last_n < 1:
             raise ValueError(f"--last must be >= 1, got {last_n}")
         if days is not None and days < 1:
@@ -275,23 +292,29 @@ class TrendAnalyzer:
         if scan_ids:
             # Get specific scans by ID. Two ids can name one scan, whole and
             # short, and one scan is no window.
-            named = {}
+            named = set()
             for scan_id in scan_ids:
                 scan = get_scan_by_id(self.conn, scan_id)  # type: ignore[arg-type]  # Connection validated in __enter__
                 if scan:
-                    named[scan["id"]] = dict(scan)
-            scans = list(named.values())
-            # Sort by timestamp
-            scans.sort(key=lambda s: s["timestamp"])
-            return scans
+                    named.add(scan["id"])
+            placeholders = ",".join("?" * len(named))
+            # Security: placeholders are "?" characters, values are parameterized
+            rows = self.conn.execute(  # type: ignore[union-attr]  # Connection validated in __enter__
+                f"""
+                SELECT * FROM scans
+                WHERE id IN ({placeholders})
+                ORDER BY timestamp ASC, rowid ASC
+                """,  # nosec B608 - only placeholders are formatted
+                list(named),
+            )
+            return [dict(row) for row in rows]
 
         # Use list_scans with appropriate filters
         if last_n is not None:
-            scans = list(
-                map(dict, list_scans(self.conn, branch=branch, limit=last_n))  # type: ignore[arg-type]  # Connection validated in __enter__
-            )
-            # Sort by timestamp (oldest first) for regression detection
-            scans.sort(key=lambda s: s["timestamp"])
+            scans = list_scans(self.conn, branch=branch, limit=last_n)  # type: ignore[arg-type]  # Connection validated in __enter__
+            # Oldest first, for regression detection. Reversed and not sorted by
+            # time: a sort would leave the scans of one second newest first.
+            scans.reverse()
             return scans
 
         # A time window returns every scan inside it. It previously carried a
@@ -299,19 +322,17 @@ class TrendAnalyzer:
         # byte-identical results on a 2214-scan database and reported the
         # truncation point as the window's start date.
         window_days = days if days is not None else DEFAULT_WINDOW_DAYS
-        since = int(time.time()) - (window_days * 86400)
-        scans = list(
-            map(dict, list_scans(self.conn, branch=branch, since=since, limit=None))  # type: ignore[arg-type]  # Connection validated in __enter__
-        )
+        since = None if all_time else int(time.time()) - (window_days * 86400)
+        scans = list_scans(self.conn, branch=branch, since=since, limit=None)  # type: ignore[arg-type]  # Connection validated in __enter__
         if len(scans) > LARGE_RESULT_WARN_THRESHOLD:
             logger.warning(
-                "Analysing %d scans over %d days; this may be slow. "
+                "Analysing %d scans over %s; this may be slow. "
                 "Narrow the window with --days or --last, or filter with --branch.",
                 len(scans),
-                window_days,
+                "all time" if all_time else f"{window_days} days",
             )
-        # Sort by timestamp (oldest first) for regression detection
-        scans.sort(key=lambda s: s["timestamp"])
+        # Oldest first, as above
+        scans.reverse()
         return scans
 
     def _calculate_severity_trends(self, scans: list[dict[str, Any]]) -> dict[str, Any]:

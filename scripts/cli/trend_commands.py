@@ -239,33 +239,34 @@ def _context_window(
     Returns:
         The window including the target, ordered oldest first. Fewer than
         ``2 * context_size + 1`` entries near either end of the timeline.
+        Of the scans of the target's own second, those stored before it are
+        before it and those stored later are after it.
     """
     where = "branch = ?" if branch else "1=1"
-    prefix: tuple = (branch,) if branch else ()
+    params = [*([branch] if branch else []), scan["id"], context_size]
+    target = "(SELECT timestamp, rowid FROM scans WHERE id = ?)"
 
-    # Security: `where` is one of two internal literals, never user input.
+    # Security: `where` and `target` are internal literals, never user input.
     before = conn.execute(
         f"""
         SELECT * FROM scans
-        WHERE {where} AND timestamp <= ? AND id != ?
-        ORDER BY timestamp DESC
+        WHERE {where} AND (timestamp, rowid) < {target}
+        ORDER BY timestamp DESC, rowid DESC
         LIMIT ?
-        """,  # nosec B608 - internal literal, values parameterized
-        prefix + (scan["timestamp"], scan["id"], context_size),
+        """,  # nosec B608 - internal literals, values parameterized
+        params,
     ).fetchall()
     after = conn.execute(
         f"""
         SELECT * FROM scans
-        WHERE {where} AND timestamp > ? AND id != ?
-        ORDER BY timestamp ASC
+        WHERE {where} AND (timestamp, rowid) > {target}
+        ORDER BY timestamp ASC, rowid ASC
         LIMIT ?
-        """,  # nosec B608 - internal literal, values parameterized
-        prefix + (scan["timestamp"], scan["id"], context_size),
+        """,  # nosec B608 - internal literals, values parameterized
+        params,
     ).fetchall()
 
-    window = [dict(r) for r in before] + [dict(scan)] + [dict(r) for r in after]
-    window.sort(key=lambda s: s["timestamp"])
-    return window
+    return [dict(row) for row in (*reversed(before), scan, *after)]
 
 
 def cmd_trends_show(args) -> int:
@@ -550,6 +551,12 @@ def _score_to_grade(score: int) -> str:
 # ============================================================================
 
 
+def _write_left_out(findings: list[dict]) -> None:
+    """Say how many findings a list of ten leaves out, as `jmo history diff` does."""
+    if len(findings) > 10:
+        sys.stdout.write(f"  ... and {len(findings) - 10} more\n")
+
+
 def cmd_trends_compare(args) -> int:
     """
     Compare two specific scans side-by-side.
@@ -614,6 +621,7 @@ def cmd_trends_compare(args) -> int:
                     sys.stdout.write(
                         f"  + {f['severity']:8s} {f['rule_id']:30s} {f['path']}\n"
                     )
+                _write_left_out(diff["new"])
                 sys.stdout.write("\n")
 
             if diff["resolved"]:
@@ -623,6 +631,7 @@ def cmd_trends_compare(args) -> int:
                     sys.stdout.write(
                         f"  - {f['severity']:8s} {f['rule_id']:30s} {f['path']}\n"
                     )
+                _write_left_out(diff["resolved"])
                 sys.stdout.write("\n")
 
             if diff["unchecked"]:
@@ -634,6 +643,7 @@ def cmd_trends_compare(args) -> int:
                         f"  ? {f['severity']:8s} {f['rule_id']:30s} {f['path']}\n"
                         f"      {reasons}\n"
                     )
+                _write_left_out(diff["unchecked"])
                 sys.stdout.write("\n")
 
         return 0

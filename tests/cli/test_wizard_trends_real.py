@@ -26,6 +26,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing
+from itertools import chain, repeat
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -170,7 +171,8 @@ def test_the_runner_has_no_developers_command(history, monkeypatch, capsys):
 
 
 def test_compare_lists_a_scan_without_branch_and_compares(history, capsys):
-    with mock.patch("builtins.input", side_effect=["1", "2", ""]):
+    # Both are of one second: the list begins with the one stored last.
+    with mock.patch("builtins.input", side_effect=["2", "1", ""]):
         _compare_scans_interactive(history.db)
 
     out = capsys.readouterr()
@@ -215,6 +217,57 @@ def test_menu_export_writes_the_report(history, tmp_path, capsys, answers, html)
     out = capsys.readouterr()
     _assert_no_failure(out.out + out.err)
     _assert_reports(results / "summaries", html=html, json_=not html)
+
+
+@pytest.fixture
+def old_history(history):
+    """Both scans are 400 days old: of the export's ranges only "All time" holds them."""
+    with closing(sqlite3.connect(history.db)) as conn, conn:
+        conn.execute("UPDATE scans SET timestamp = timestamp - 400 * 86400")
+    return history
+
+
+@pytest.mark.parametrize("earlier", [None, "a page of an earlier export"])
+@pytest.mark.parametrize("fmt", ["html", "json"])
+@pytest.mark.parametrize("choice, days", [("1", 7), ("2", 30), ("3", 90)])
+def test_export_of_a_range_without_scans(
+    old_history, tmp_path, capsys, choice, days, fmt, earlier
+):
+    """The page said "0.0/100" and "Grade: F", which nobody had measured."""
+    summaries = tmp_path / "results" / "summaries"
+    page = summaries / "trend_report.html"
+    if earlier:
+        summaries.mkdir(parents=True)
+        page.write_text(earlier, encoding="utf-8")
+    answers = chain([fmt, choice], repeat(""))
+    with (
+        mock.patch("builtins.input", side_effect=answers) as asked,
+        mock.patch("webbrowser.open") as opened,
+    ):
+        _export_trends_interactive(old_history.db, str(tmp_path / "results"))
+
+    out = capsys.readouterr().out
+    report = out.split("=== Generating Trend Report ===")[1]
+    found = (
+        f"No scans found for the specified criteria (all branches, last {days} days)"
+    )
+    assert (page.read_text(encoding="utf-8") if page.exists() else None) == earlier
+    assert ("No report was written." in report) == (fmt == "html")
+    assert ("exported" in report) == (fmt == "json")
+    assert found in report.split("exported")[0]
+    # The format, the range and the pause: nobody is asked to open a page.
+    assert asked.call_count == 3 and not opened.called
+    if fmt == "json":
+        text = (summaries / "trend_report.json").read_text(encoding="utf-8")
+        assert json.loads(text)["metadata"]["status"] == "no_data"
+
+
+def test_export_of_all_time_writes_the_page(old_history, tmp_path, capsys):
+    with mock.patch("builtins.input", side_effect=["html", "4", "n", ""]):
+        _export_trends_interactive(old_history.db, str(tmp_path / "results"))
+    out = capsys.readouterr().out
+    assert "HTML report exported" in out and "No report was written" not in out
+    _assert_reports(tmp_path / "results" / "summaries", json_=False)
 
 
 def test_export_options_write_both_reports(history, capsys):

@@ -542,8 +542,9 @@ each scanner that did not check. The rule and the reasons are in the
 same findings. A scan stored by JMo v1.x has no record of its scanners, so a comparison
 with it resolves nothing.
 
-The console view lists at most the first 10 new, resolved and not-checked findings. For
-the complete set, or to filter by severity or change type, take the JSON and process it:
+The console view lists at most 10 new, 10 resolved and 10 not-checked findings. Each list
+begins with the most severe finding and says how many are left out. For the complete set,
+or to filter by severity or change type, take the JSON and process it:
 
 ```bash
 # Every new CRITICAL/HIGH finding

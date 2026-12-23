@@ -4128,7 +4128,7 @@ class TestRecurringFindings:
     def test_get_recurring_findings_severity_ordering(
         self, tmp_path, isolate_database, monkeypatch
     ):
-        """Test results are ordered by occurrence_count DESC, then severity DESC."""
+        """Of two findings seen equally often, the worse one comes first."""
         from scripts.core.history_db import (
             get_connection,
             get_recurring_findings,
@@ -4163,19 +4163,19 @@ class TestRecurringFindings:
             )
             store_scan(results_dir, tools=["semgrep"], branch="main")
 
-        # Create finding 2: CRITICAL severity, 5 occurrences (should be first)
-        for i in range(5):
+        # Create finding 2: CRITICAL severity, 3 occurrences (should be first)
+        for i in range(3):
             mock_time = 1000000000 + (i * 86400)
             monkeypatch.setattr("time.time", lambda t=mock_time: t)
 
-            results_dir = tmp_path / f"critical_5_{i}"
+            results_dir = tmp_path / f"critical_3_{i}"
             summaries_dir = results_dir / "summaries"
             summaries_dir.mkdir(parents=True)
             (summaries_dir / "findings.json").write_text(
                 json.dumps(
                     [
                         {
-                            "id": "fp-critical-5",
+                            "id": "fp-critical-3",
                             "severity": "CRITICAL",
                             "ruleId": "CWE-89",
                             "tool": {"name": "bandit"},
@@ -4193,9 +4193,9 @@ class TestRecurringFindings:
         conn.close()
 
         assert len(recurring) == 2
-        # First should be fp-critical-5 (more occurrences)
-        assert recurring[0]["fingerprint"] == "fp-critical-5"
-        assert recurring[0]["occurrence_count"] == 5
+        # First should be fp-critical-3 (as many occurrences, and more severe)
+        assert recurring[0]["fingerprint"] == "fp-critical-3"
+        assert recurring[0]["occurrence_count"] == 3
         # Second should be fp-high-3
         assert recurring[1]["fingerprint"] == "fp-high-3"
         assert recurring[1]["occurrence_count"] == 3
@@ -6079,11 +6079,10 @@ class TestFindingDetailsBatch:
         # Verify all 3 findings returned
         assert len(batch) == 3
 
-        # Verify sorted by severity DESC (alphabetically: MEDIUM, HIGH, CRITICAL)
-        # Note: SQLite sorts severity as strings, not by custom order
-        assert batch[0]["severity"] == "MEDIUM"
+        # The worst first, and not in the order of the words
+        assert batch[0]["severity"] == "CRITICAL"
         assert batch[1]["severity"] == "HIGH"
-        assert batch[2]["severity"] == "CRITICAL"
+        assert batch[2]["severity"] == "MEDIUM"
 
         # Verify fingerprints match
         batch_fps = {f["fingerprint"] for f in batch}
