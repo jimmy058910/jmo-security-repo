@@ -41,6 +41,7 @@ from scripts.core.history_db import (
     prune_old_scans,
     store_scan,
 )
+from tests.scan_records import record_tool_runs
 
 
 class TestDatabaseInitialization:
@@ -1109,6 +1110,7 @@ class TestComputeDiff:
 
         # Compute diff
         conn = get_connection(db_path)
+        record_tool_runs(conn)
         diff = compute_diff(conn, scan_id_1, scan_id_2)
         conn.close()
 
@@ -1272,6 +1274,7 @@ class TestComputeDiff:
         from scripts.core.history_db import compute_diff
 
         conn = get_connection(db_path)
+        record_tool_runs(conn)
         diff = compute_diff(conn, scan_id_1, scan_id_2)
         conn.close()
 
@@ -1355,6 +1358,7 @@ class TestComputeDiff:
         from scripts.core.history_db import compute_diff
 
         conn = get_connection(db_path)
+        record_tool_runs(conn)
         diff = compute_diff(conn, scan_id_1, scan_id_2)
         conn.close()
 
@@ -1450,6 +1454,7 @@ class TestGetTrendSummary:
 
         # Get trend summary
         conn = get_connection(db_path)
+        record_tool_runs(conn)
         trend = get_trend_summary(conn, "main", days=30)
         conn.close()
 
@@ -1632,6 +1637,7 @@ class TestGetTrendSummary:
         from scripts.core.history_db import get_trend_summary
 
         conn = get_connection(db_path)
+        record_tool_runs(conn)
 
         # Patch time.time() to ensure consistent time window calculation
         # get_trend_summary() calls time.time() internally at line 1305
@@ -1713,6 +1719,7 @@ class TestGetTrendSummary:
         from scripts.core.history_db import get_trend_summary
 
         conn = get_connection(db_path)
+        record_tool_runs(conn)
 
         # Patch time.time() to ensure consistent time window calculation
         with patch("time.time", return_value=current_time):
@@ -4435,6 +4442,7 @@ class TestScanDiffForAI:
 
         # Get AI-friendly diff
         conn = get_connection()
+        record_tool_runs(conn)
         diff = get_scan_diff_for_ai(conn, scan_id1, scan_id2)
         conn.close()
 
@@ -4789,6 +4797,7 @@ class TestScanDiffForAI:
 
         # Get AI-friendly diff
         conn = get_connection()
+        record_tool_runs(conn)
         diff = get_scan_diff_for_ai(conn, scan_id1, scan_id2)
         conn.close()
 

@@ -763,9 +763,10 @@ finding of its own. A tool that names an advisory only by an id the other
 tools' reports do not carry (a GHSA with no CVE beside one that has only the
 CVE) stays a finding of its own.
 
-**What to do:** lower `deduplication.similarity_threshold` toward `0.5` if you
-would rather over-cluster than under-cluster, or raise it toward `1.0` for the
-opposite. Values outside `0.5`–`1.0` are rejected at config load. How much
+**What to do:** set the environment variable `JMO_DEDUP_THRESHOLD` below the
+default of `0.65`, toward `0.5`, if you would rather over-cluster than
+under-cluster, or above it, toward `1.0`, for the opposite. A value outside
+`0.5`–`1.0` is ignored, and the default is used. How much
 clustering you see depends heavily on how much the tools that ran overlap: a
 scan whose tools examine different things (SBOM, secrets, SAST) will cluster
 very little, because there is nothing for them to agree on.
@@ -834,7 +835,9 @@ label in the second. The label is a name, not proof that the two are the same th
 - Two IaC files of one type and one file name (`prod/main.tf` and `dev/main.tf`) share the
   label `terraform:main.tf`. In two results directories, every one with that label must
   have been checked; if only the other file was scanned the second time, it stands for
-  both. The history database keeps one row for the two.
+  both. The history database keeps one row for the two. Two rows of one scan for one label
+  can differ only when someone changed the record; that scan is then stored without its
+  record of the scanners, and a scan as JMo wrote it keeps its own.
 - A `scan-timings.json` in the first directory that could not be rewritten names the
   target of an earlier scan.
 
@@ -883,9 +886,10 @@ time. In the last case, remove `.scan_session.json` yourself.
 
 ### Two scans from the history database are compared less exactly
 
-`jmo diff --scan A --scan B` reads the history database, which stores neither a
-finding's target nor every scanner that reported it, nor whether a secret scanner read
-git history. So:
+`jmo diff --scan A --scan B`, `jmo history diff` and `jmo trends compare` read the
+history database, and so do `jmo trends analyze` and `jmo history trends`, which compare
+the first scan of the window with the last. It stores neither a finding's target nor
+every scanner that reported it, nor whether a secret scanner read git history. So:
 
 - With several targets, a finding is resolved only when its scanner checked every target
   it had in the first scan. One target that failed keeps the scanner's findings on the
@@ -899,9 +903,128 @@ git history. So:
   later scan, and is judged by the later scan's targets.
 - A secret found only in git history reads as resolved when the second scan ran the
   scanner and did not read the history.
+- A database written by a development build of v2.0.0 can hold a scan of which one damaged
+  row on a scanner was left out, or stored under another name, and that scanner's findings
+  can then read as resolved; such a scan is now stored without any scanner row, and no
+  stored one is changed.
 
-**What to do about it.** Compare the two results directories while you have them. They
-name each finding's target and all its scanners.
+**What to do about it.** Compare the two results directories with `jmo diff` while you
+have them. They name each finding's target and all its scanners. That does not help against
+files that someone changed: see
+[a changed record](#a-record-of-the-scanners-that-was-changed-is-believed-when-it-still-reads-as-one).
+
+### A trend over several scans counts what each scan found
+
+`jmo trends analyze` and `jmo history trends` compare the first scan of the window with
+the last, and count a finding that the last did not check as still open
+([Trends Guide](TRENDS_GUIDE.md#findings-that-were-not-checked)). Everything that follows
+the counts from scan to scan does not know which scanners ran: the severity trends, the
+security score, the regressions, the Mann-Kendall test, and `jmo trends show`, `score`
+and `regressions`. A scan in which a scanner failed or was left out has fewer findings
+there. The score can then rise and its trend read "IMPROVING", a severity can read
+"Improving", and the next complete scan can read as a regression.
+
+The comparison of the first scan with the last has a limit of its own. When the scanner
+that leads a finding of several scanners failed in the last scan, and another one still
+reports it, the finding counts once as not checked and once as new, because the database
+does not store the other scanner's id for it. The net change is then one too high, and
+three such HIGH findings read as "DEGRADED". The report names the scanner that failed.
+
+Nor does it know what the first scan missed. When a scanner failed there and ran in the
+last scan, the findings that the first scan missed appear as new: for a scanner that
+returned nothing, three findings beside one that was there before read as three
+introduced, +300%, "DEGRADED".
+
+Two scans made with different values of the environment variable `JMO_DEDUP_THRESHOLD`,
+which sets how alike two findings must be to be merged, store the same findings under
+different ids: what is one merged finding in one of them is two findings in the other. A
+comparison of the stored scans then shows resolved or new findings, although every scanner
+ran both times.
+
+When the first and the last scan cannot be compared, there is no trend (`insufficient_data`)
+and every change is 0. That is so when one of them has no record of which scanners ran, when
+they cannot be read, and when the comparison could not account for each of their findings:
+one whose id is only `cluster-`, or one that a scanner's own output names under
+`context.duplicates`. It is also so when the database was changed and a finding of theirs
+has a severity that JMo does not know. When they cannot be read, or a finding is not
+accounted for, the resolved and the introduced findings are not counted either: the report
+says "not counted", and in the JSON both are 0 and `counted` is `false`.
+
+**What to do about it.** Look at "Not checked" under the improvement metrics of `jmo
+trends analyze` before you trust a score or a severity trend that improved, or compare
+the two scans with `jmo history diff`. Choose a window whose first scan is complete as well
+as its last. Scan with the same tools each time and `JMO_DEDUP_THRESHOLD` the same, or unset,
+and scan again when a scanner failed.
+
+### A record of the scanners that was changed is believed when it still reads as one
+
+`jmo scan` writes which scanners ran, and how each ended, to `.scan_metadata.json` in the
+results directory, and the history database keeps those rows. JMo declines what it can see
+to be damaged, there and in the findings.
+
+A scan is stored without its record of the scanners, with a warning, when
+
+- a value of that record cannot be read as what it is, a key is written twice in the file,
+  or two different rows stand for one scanner and target (only the fields that JMo knows
+  are compared: two rows that differ in another field alone are one row);
+- `findings.json` holds no list of findings, or something else is among them (the list is
+  `findings` in the object that JMo writes, and a file that is only the list is taken too);
+- a finding could not be stored for its id: it has none, it is not text or only
+  `cluster-`, or another finding of the scan has the same.
+
+No comparison of stored scans then calls a finding resolved by that scan
+([Trends Guide](TRENDS_GUIDE.md#findings-that-were-not-checked)). A finding that the first
+scan left behind reads as new when the last one has it.
+
+All of that is asked once `findings.json` has been read: a file that Python cannot read as
+JSON, also because of a whole number longer than its digit limit (4,300 digits unless that
+was changed), ends `jmo history store` with an error, and nothing is stored.
+
+Two stored scans are not compared when the database holds, for one of them,
+
+- a row on a finding or on a scanner whose scan id is stored as bytes and not as text;
+- two rows for one scanner and target, a row that cannot be read, or one that breaks the
+  table's own rules: a state that is none, or a reason that is missing or one too many;
+- two findings with one id (`cluster-x` and `x` are one), or a finding whose own id is
+  empty, not text or only `cluster-`, whatever its scanner's output names;
+- a finding whose stored scanner output (`raw_finding`) is not text, or a table of findings
+  without that column. An empty or an encrypted output is no such case;
+- a finding whose stored scanner output is nested deeper than Python's JSON reader goes,
+  whether or not the rest of it is JSON. Any other text that is not JSON counts as an empty
+  output.
+
+`jmo history diff`, `jmo trends compare` and `jmo diff --scan` then say so in one line and
+exit with 1, and `jmo trends analyze` and `jmo history trends` have no trend. The same is so
+for a row on a finding that SQLite cannot decode, but there the three commands print SQLite's
+own message, which quotes the stored value and can have more than one line.
+
+**Any other change that leaves the files or the database readable is believed**, also when
+the record then says something else than the scan did. JMo does not ask whether the parts
+of a row agree with each other or with the scanner. Two examples, each a change of one
+reason:
+
+- A scanner failed on a target in the first scan and had found something there. Its reason
+  is changed to `not installed`. A scanner that was not installed found nothing, so the
+  comparison no longer asks whether it checked that target again.
+- hadolint was skipped in the second scan because it was not installed. Its reason is
+  changed to `no shell scripts`, which only another scanner gives. The comparison takes it
+  for a target that holds nothing to check.
+
+Findings that nobody looked for again then read as resolved, and the trend as improving.
+The same can happen with another scanner's name, or the same one in another case, with
+another target or state, with another id of a finding, and with a row taken out or put in.
+A row whose scan id was emptied or changed to one that no scan has is such a row taken out.
+Nor does JMo check the table of the scans themselves, whose columns choose and order the
+scans of a window: another time there can turn a rise into a fall.
+
+All of this is about stored scans. `jmo diff` on two results directories reads the files
+itself and is less strict. When it cannot read a scanner's row, that scanner's findings are
+not checked there either. But of a key that is written twice in `.scan_metadata.json` it
+takes the last value, and can then call a finding resolved that nobody looked for again.
+
+**What to do about it.** Scan again instead of editing `.scan_metadata.json`,
+`findings.json` or the database. Let only those write to them whom you trust with the
+findings: someone who can change the record can change `findings.json` beside it.
 
 ### A finding whose message text changes is reported as resolved plus new
 

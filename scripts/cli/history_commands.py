@@ -20,6 +20,7 @@ import re
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 from rich.console import Console
@@ -30,6 +31,7 @@ from scripts.core.history_db import (
     DEFAULT_DB_PATH,
     AmbiguousScanIdError,
     compute_diff,
+    findings_in,
     get_connection,
     get_database_stats,
     get_findings_for_scan,
@@ -45,6 +47,7 @@ from scripts.core.history_db import (
 )
 from scripts.core.history_integrity import recover_database, verify_database_integrity
 from scripts.core.history_migrations import get_current_version, run_migrations
+from scripts.core.scan_record import NotChecked, reasons_text
 from scripts.core.scan_timings import OFF_TARGET_REASONS
 from scripts.core.unicode_utils import safe_write
 
@@ -171,14 +174,8 @@ def cmd_history_store(args) -> int:
         # AttributeError and a traceback instead of storing the scan.
         tools = getattr(args, "tools", None)
         if not tools:
-            if isinstance(data, list):
-                entries = data
-            elif isinstance(data, dict):
-                entries = data.get("findings", [])
-            else:
-                entries = []
             tool_set = set()
-            for finding in entries:
+            for finding in findings_in(data)[0]:
                 tool_info = finding.get("tool", {})
                 if isinstance(tool_info, dict):
                     tool_set.add(tool_info.get("name", "unknown"))
@@ -794,9 +791,8 @@ def cmd_history_diff(args) -> int:
         return 1
 
     try:
-        conn = get_connection(db_path, read_only=True)
-        diff = compute_diff(conn, scan_id_1, scan_id_2)
-        conn.close()
+        with closing(get_connection(db_path, read_only=True)) as conn:
+            diff = compute_diff(conn, scan_id_1, scan_id_2)
 
         # Output formatting
         if getattr(args, "json", False):
@@ -810,6 +806,7 @@ def cmd_history_diff(args) -> int:
             # read as "✅ New findings: 17".
             safe_write(f"⚠️ New findings:       {len(diff['new'])}\n")
             safe_write(f"✅ Resolved findings:  {len(diff['resolved'])}\n")
+            safe_write(f"❔ Not checked:        {len(diff['unchecked'])}\n")
             sys.stdout.write(f"   Unchanged findings: {len(diff['unchanged'])}\n")
 
             if diff["new"]:
@@ -831,6 +828,22 @@ def cmd_history_diff(args) -> int:
                     sys.stdout.write(f"  - {severity:8s} {rule_id:30s} {path}\n")
                 if len(diff["resolved"]) > 10:
                     sys.stdout.write(f"  ... and {len(diff['resolved']) - 10} more\n")
+
+            if diff["unchecked"]:
+                safe_write("\n❔ Not Checked (top 10):\n")
+                for f in diff["unchecked"][:10]:
+                    severity = f["severity"]
+                    rule_id = f["rule_id"]
+                    path = f["path"]
+                    reasons = reasons_text(NotChecked(**n) for n in f["not_checked"])
+                    sys.stdout.write(f"  - {severity:8s} {rule_id:30s} {path}\n")
+                    sys.stdout.write(f"      {reasons}\n")
+                if len(diff["unchecked"]) > 10:
+                    sys.stdout.write(f"  ... and {len(diff['unchecked']) - 10} more\n")
+                sys.stdout.write(
+                    "  These were not looked for again in the second scan, and are "
+                    "not counted as resolved.\n"
+                )
 
             sys.stdout.write("\n")
 
@@ -920,11 +933,14 @@ def cmd_history_trends(args) -> int:
             }.get(metrics["trend"], "[?]")
 
             sys.stdout.write(f"Trend:            {trend_icon}\n")
+            if "message" in metrics:
+                sys.stdout.write(f"                  {metrics['message']}\n")
             sys.stdout.write(
                 f"Total change:     {metrics['total_change']:+d} findings\n"
             )
             sys.stdout.write(f"CRITICAL change:  {metrics['critical_change']:+d}\n")
             sys.stdout.write(f"HIGH change:      {metrics['high_change']:+d}\n")
+            sys.stdout.write(f"Not checked:      {metrics['unchecked']}\n")
             sys.stdout.write("\n")
 
             # Top rules

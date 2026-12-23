@@ -30,6 +30,7 @@ from scripts.core.trend_analyzer import (
     mann_kendall_test,
     validate_trend_significance,
 )
+from tests.scan_records import record_tool_runs
 
 # ============================================================================
 # Fixtures
@@ -226,7 +227,7 @@ def test_trend_analyzer_no_scans(trend_temp_db):
     assert "No scans found" in analysis["metadata"]["message"]
 
 
-def test_trend_analyzer_improvement_trend(trend_temp_db, sample_scans_data):
+def test_trend_analyzer_improvement_trend(trend_temp_db, sample_scans_data, seed_conn):
     """Test TrendAnalyzer correctly identifies improving trend."""
     # Store sample scans
     for scan_data in sample_scans_data:
@@ -246,6 +247,8 @@ def test_trend_analyzer_improvement_trend(trend_temp_db, sample_scans_data):
                 commit_hash=scan_data["commit_hash"],
                 branch=scan_data["branch"],
             )
+
+    record_tool_runs(seed_conn, tools=["trivy", "semgrep"])
 
     # Analyze trends
     with TrendAnalyzer(trend_temp_db) as analyzer:
@@ -268,7 +271,7 @@ def test_trend_analyzer_improvement_trend(trend_temp_db, sample_scans_data):
     assert metrics["confidence"] == "high", "10 scans should give high confidence"
 
 
-def test_trend_analyzer_degrading_trend(trend_temp_db, degrading_scans_data):
+def test_trend_analyzer_degrading_trend(trend_temp_db, degrading_scans_data, seed_conn):
     """Test TrendAnalyzer correctly identifies degrading trend."""
     # Store degrading scans
     for scan_idx, scan_data in enumerate(degrading_scans_data):
@@ -334,6 +337,8 @@ def test_trend_analyzer_degrading_trend(trend_temp_db, degrading_scans_data):
                 commit_hash=scan_data["commit_hash"],
                 branch=scan_data["branch"],
             )
+
+    record_tool_runs(seed_conn)
 
     # Analyze trends
     with TrendAnalyzer(trend_temp_db) as analyzer:
@@ -734,7 +739,11 @@ def test_improvement_metrics_edge_cases():
     ]
     metrics = analyzer._compute_improvement_metrics(two_scans)
     assert metrics["confidence"] == "low", "2 scans should have low confidence"
-    assert metrics["total_change"] == -2
+    # Without a connection nothing says whether the last scan checked what is
+    # gone, so the difference of the counts is not a change (#1979).
+    assert metrics["trend"] == "insufficient_data"
+    assert metrics["total_change"] == 0
+    assert "could not be compared (ProgrammingError)" in metrics["message"]
 
 
 def test_top_rules_empty():
@@ -888,11 +897,12 @@ def test_get_scans_with_days_filter(trend_temp_db, tmp_path, seed_conn):
         assert len(scans) == 2
 
 
-def test_severity_trends_medium_confidence(trend_temp_db, tmp_path):
+def test_severity_trends_medium_confidence(trend_temp_db, tmp_path, seed_conn):
     """Test medium confidence condition (line 304) in _compute_improvement_metrics."""
     # Store exactly 5 scans for medium confidence
     for i in range(5):
         _create_test_scan(tmp_path, trend_temp_db, f"commit{i}", ["trivy"])
+    record_tool_runs(seed_conn, tools=["trivy"])
 
     with TrendAnalyzer(db_path=trend_temp_db) as analyzer:
         # Fix: Provide all required parameters

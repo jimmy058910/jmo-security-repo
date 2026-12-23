@@ -21,119 +21,38 @@ import jsonschema
 import pytest
 
 import scripts.cli.diff_commands as diff_commands
-from scripts.cli.diff_commands import VALID_SEVERITIES, cmd_diff
-from scripts.cli.jmo import main, parse_args
+from scripts.cli.diff_commands import VALID_SEVERITIES
+from scripts.cli.jmo import main
 from scripts.cli.scan_session import SESSION_FILE
-from scripts.core.diff_engine import DiffEngine
+from scripts.core.diff_engine import (
+    DiffEngine,
+    DiffResult,
+    DiffSource,
+    ModifiedFinding,
+    UncheckedFinding,
+)
 from scripts.core.history_db import store_scan
 from scripts.core.scan_timings import Reason
 from tests.scan_records import (
+    BOTH_RAN,
+    FAILED,
+    HADOLINT,
+    SECOND_SCANS,
+    SHELLCHECK,
+    Scans,
     failed,
+    finding,
+    forget_tool_runs,
     leave_unfinished,
     ran,
     skipped,
+    the_issues_scans,
     write_scan,
     write_target,
 )
 
 FIXTURES = Path(__file__).parents[1] / "fixtures"
 GOLDEN = FIXTURES / "golden"
-# What a row says of a failure beyond its reason: it can hold a path or a tool's
-# own error text, and stays in the results directory.
-DETAIL = "/home/someone/private: hadolint said something of its own"
-
-
-def finding(fid, tool, severity="MEDIUM", target="app", **extra):
-    return {
-        "schemaVersion": "1.2.0",
-        "id": fid,
-        "ruleId": f"RULE-{fid}",
-        "severity": severity,
-        "message": f"message of {fid}",
-        "tool": {"name": tool, "version": "1.0"},
-        "location": {"path": "Dockerfile", "startLine": 1},
-        "target": {"type": "repo", "name": target},
-        "raw": {"code": fid},
-        **extra,
-    }
-
-
-HADOLINT = [
-    finding("h1", "hadolint", "HIGH"),
-    finding("h2", "hadolint"),
-    finding("h3", "hadolint", "LOW"),
-]
-SHELLCHECK = [finding("s1", "shellcheck", "LOW")]
-BOTH_RAN = [ran("hadolint"), ran("shellcheck")]
-FAILED = failed("hadolint", Reason.EXIT_CODE, detail=DETAIL)
-
-# The issue's scans 2, 3 and 4: the second scan's rows, and what the first's
-# three hadolint findings are then.
-SECOND_SCANS = {
-    "failed": (
-        [FAILED, ran("shellcheck")],
-        {"tool": "hadolint", "state": "failed", "reason": "unaccepted exit code"},
-    ),
-    "not-installed": (
-        [
-            skipped("hadolint", Reason.NOT_INSTALLED, detail=DETAIL),
-            ran("shellcheck"),
-        ],
-        {"tool": "hadolint", "state": "skipped", "reason": "not installed"},
-    ),
-    "not-requested": (
-        [ran("shellcheck")],
-        {"tool": "hadolint", "state": None, "reason": "not requested"},
-    ),
-}
-
-
-class Scans:
-    """Two scans, compared from their folders or from the history database."""
-
-    def __init__(self, tmp_path: Path, mode: str) -> None:
-        self.tmp_path = tmp_path
-        self.mode = mode
-        self.sources: list[str] = []
-
-    def add(self, findings, targets, *, stopped=None) -> None:
-        """`stopped` holds the rows of a later scan into the same directory that
-        did not finish: it wrote its timing files, and left its checkpoint
-        beside the metadata of the scan before it."""
-        folder = self.tmp_path / f"scan{len(self.sources) + 1}"
-        write_scan(folder, findings, targets)
-        if stopped is not None:
-            for name, rows in stopped.items():
-                write_target(folder, rows, name=name)
-            leave_unfinished(folder)
-        if self.mode == "folders":
-            self.sources.append(str(folder))
-            return
-        tools = sorted({row.tool for rows in targets.values() for row in rows})
-        self.sources.append(store_scan(folder, tools, db_path=self.database))
-
-    @property
-    def database(self) -> Path:
-        return self.tmp_path / "history.db"
-
-    def diff(self, *flags: str) -> int:
-        if self.mode == "folders":
-            chosen = self.sources
-        else:
-            first, second = self.sources
-            chosen = ["--scan", first, "--scan", second]
-            chosen += ["--history-db", str(self.database)]
-        saved, sys.argv = sys.argv, ["jmo", "diff", *chosen, *flags]
-        try:
-            args = parse_args()
-        finally:
-            sys.argv = saved
-        return cmd_diff(args)
-
-    def json(self, capsys, *flags: str) -> dict:
-        capsys.readouterr()
-        assert self.diff("--format", "json", *flags) == 0
-        return json.loads(capsys.readouterr().out)
 
 
 @pytest.fixture(params=["folders", "history"])
@@ -149,12 +68,6 @@ def folders(tmp_path):
 @pytest.fixture
 def history(tmp_path):
     return Scans(tmp_path, "history")
-
-
-def the_issues_scans(scans: Scans, second="failed") -> Scans:
-    scans.add(HADOLINT + SHELLCHECK, {"app": BOTH_RAN})
-    scans.add(SHELLCHECK, {"app": SECOND_SCANS[second][0]})
-    return scans
 
 
 def counts(document: dict) -> tuple:
@@ -397,16 +310,6 @@ def test_folders_two_scanners_of_one_finding(folders, capsys):
 
 
 # --- the history database ------------------------------------------------------
-
-
-def forget_tool_runs(scans: Scans, which: int) -> None:
-    """A scan stored before the database had the rows."""
-    conn = sqlite3.connect(scans.database)
-    with conn:
-        conn.execute(
-            "DELETE FROM scan_tool_runs WHERE scan_id = ?", (scans.sources[which],)
-        )
-    conn.close()
 
 
 @pytest.mark.parametrize(
@@ -787,3 +690,64 @@ def test_only_drops_them_as_it_drops_the_other_categories(folders, category, cap
     ids = {"new": ["came"], "resolved": ["gone"], "modified": []}
     assert [f["id"] for f in listed] == ids[category]
     assert not any(document["statistics"]["unchecked_by_severity"].values())
+
+
+ALL_LISTS = ("new", "resolved", "unchanged", "modified", "unchecked")
+NAMELESS = finding("nameless", "hadolint") | {"tool": None}
+
+
+def _modified(baseline: dict, current: dict) -> dict:
+    change = {"severity": ["LOW", "HIGH"]}
+    return {"modified": [ModifiedFinding("x", change, baseline, current, "worsened")]}
+
+
+# A finding without a scanner's name in each list, beside one that has it, and
+# on either side of a modified one.
+WITHOUT_A_NAME = {
+    "new": {"new": [NAMELESS, HADOLINT[0]]},
+    "resolved": {"resolved": [NAMELESS, HADOLINT[0]]},
+    "unchanged": {"unchanged": [NAMELESS, HADOLINT[0]]},
+    "unchecked": {
+        "unchecked": [UncheckedFinding(f, []) for f in (NAMELESS, HADOLINT[0])]
+    },
+    "modified-before": _modified(NAMELESS, HADOLINT[0]),
+    "modified-now": _modified(HADOLINT[0], NAMELESS),
+}
+
+
+@pytest.mark.parametrize("where", WITHOUT_A_NAME)
+def test_the_tool_filter_passes_over_a_finding_without_a_scanner(
+    folders, where, monkeypatch, capsys
+):
+    """`tool` can be null in a `findings.json`, and the filter asked it for a
+    name: `'NoneType' object has no attribute 'get'`, and no comparison."""
+    source = DiffSource("directory", "scan", "", 1)
+    lists = WITHOUT_A_NAME[where]
+    found = DiffResult(**lists, baseline_source=source, current_source=source)
+    monkeypatch.setattr(DiffEngine, "compare_directories", lambda *args: found)
+    folders.add([], {"app": BOTH_RAN})
+    folders.add([], {"app": BOTH_RAN})
+
+    kind = where.split("-")[0]
+    for tool, expected in (("hadolint", 1), ("None", 0)):
+        document = folders.json(capsys, "--tool", tool)
+        totals = {k: document["statistics"][f"total_{k}"] for k in ALL_LISTS}
+        assert totals == dict.fromkeys(ALL_LISTS, 0) | {kind: expected}
+
+
+def test_the_tool_filter_with_a_null_tool_in_both_scans(folders, capsys):
+    """The same from two real directories."""
+    folders.add([NAMELESS, *HADOLINT], {"app": BOTH_RAN})
+    folders.add([NAMELESS | {"id": "other"}], {"app": [FAILED, ran("shellcheck")]})
+    assert counts(folders.json(capsys)) == (1, 0, 4, 0)
+    assert counts(folders.json(capsys, "--tool", "hadolint")) == (0, 0, 3, 0)
+
+
+@pytest.mark.parametrize("kind", ["md", "html", "sarif"])
+def test_every_report_is_written_with_a_null_tool(folders, tmp_path, kind):
+    """The Markdown one ended with the same error for a new finding."""
+    folders.add([NAMELESS, *HADOLINT], {"app": BOTH_RAN})
+    folders.add([NAMELESS | {"id": "other"}], {"app": [FAILED, ran("shellcheck")]})
+    out = tmp_path / f"diff.{kind}"
+    assert folders.diff("--format", kind, "--output", str(out)) == 0
+    assert NAMELESS["ruleId"] in out.read_text(encoding="utf-8")

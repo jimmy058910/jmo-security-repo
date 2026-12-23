@@ -18,15 +18,19 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import sqlite3
 import stat
 import subprocess
 import time
+import traceback
 import uuid
+from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -60,6 +64,9 @@ SCHEMA_VERSION = "1.0.0"
 
 # Default database location
 DEFAULT_DB_PATH = Path(".jmo/history.db")
+
+# The severities a finding can be stored with. `scans` has a count of each.
+SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
 
 # How to add the cryptography package, printed where encryption or decryption cannot import it
 CRYPTOGRAPHY_INSTALL_HINT = 'uv tool install --python 3.12 "jmo-security[yara]" --with cryptography (or pip install cryptography)'
@@ -1095,7 +1102,7 @@ def _scanned_repo_paths(results_dir: Path) -> list[Path]:
     return [Path(entry) for entry in raw if isinstance(entry, str) and entry]
 
 
-def _scan_duration_seconds(results_dir: Path) -> float | None:
+def _scan_duration_seconds(meta: Any) -> float | None:
     """Return the scan phase's own wall clock, or None if it was not recorded.
 
     Read from `duration_seconds` in `.scan_metadata.json`, written at the end of
@@ -1106,29 +1113,86 @@ def _scan_duration_seconds(results_dir: Path) -> float | None:
     which is honestly empty (#981).
 
     None is therefore the correct answer for a results directory produced before
-    this key existed, or by something other than `jmo scan`.
+    this key existed, or by something other than `jmo scan`, and for a value that
+    is no finite number of seconds.
     """
+    raw = meta.get("duration_seconds") if isinstance(meta, dict) else None
+    # bool is an int subclass, and `True` would store as 1.0 second.
+    if isinstance(raw, bool) or not isinstance(raw, int | Decimal) or raw < 0:
+        return None
     try:
-        meta = json.loads((results_dir / ".scan_metadata.json").read_text("utf-8"))
+        seconds = float(raw)
+    except OverflowError:
+        return None
+    return seconds if math.isfinite(seconds) else None
+
+
+class _KeyTwice(dict[str, Any]):
+    """A JSON object that holds a key twice, without that key: neither of its
+    values is the one. `json.loads` keeps the last, and says nothing."""
+
+
+def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """An `object_pairs_hook` that marks such an object. It does not raise: that
+    would end the decoding of the whole document."""
+    times = Counter(key for key, _ in pairs)
+    if len(times) == len(pairs):
+        return dict(pairs)
+    return _KeyTwice((key, value) for key, value in pairs if times[key] == 1)
+
+
+def _exact(text: str) -> Decimal | float:
+    """A `parse_float` that does not round. What no `Decimal` holds is no
+    number, and raises nothing: that would end the decoding too."""
+    try:
+        return Decimal(text)
+    except InvalidOperation:
+        return math.nan
+
+
+def _read_metadata(results_dir: Path) -> Any:
+    """The scan's `.scan_metadata.json`, or None when there is none to read."""
+    try:
+        return json.loads(
+            (results_dir / ".scan_metadata.json").read_text("utf-8"),
+            object_pairs_hook=_object,
+            parse_float=_exact,
+        )
     except (OSError, json.JSONDecodeError):
         return None
-    if not isinstance(meta, dict):
-        return None
-    raw = meta.get("duration_seconds")
-    # bool is an int subclass, and `True` would store as 1.0 second.
-    if isinstance(raw, bool) or not isinstance(raw, int | float):
-        return None
-    return float(raw) if raw >= 0 else None
 
 
-def _scan_tool_runs(results_dir: Path) -> list[tuple[Any, ...]]:
-    """The scan's accounting rows as `scan_tool_runs` values (without scan_id).
+def _holds_key_twice(value: Any) -> bool:
+    """Whether a decoded value is such an object, or has one anywhere in it."""
+    left = [value]
+    while left:
+        value = left.pop()
+        if isinstance(value, _KeyTwice):
+            return True
+        if isinstance(value, dict | list):
+            left.extend(value.values() if isinstance(value, dict) else value)
+    return False
 
-    Read from `tool_runs` in `.scan_metadata.json`, which `cmd_scan` writes
+
+def _scan_tool_runs(
+    results_dir: Path, meta: Any
+) -> tuple[list[tuple[Any, ...]], list[str]]:
+    """The scan's accounting rows as `scan_tool_runs` values (without scan_id),
+    and the targets they name.
+
+    Read from `tool_runs` in its metadata (`_read_metadata`), which `cmd_scan` writes
     from what every target returned -- including a target whose scanner raised
     and so wrote no `scan-timings.json`. Empty for a results directory from
-    before the key existed. A row that does not parse is skipped and said:
-    losing one row must not lose the scan.
+    before the key existed.
+
+    The rows count only when each can be read as what it is. A comparison judges
+    a scanner by the targets it has here, so without one row, or with it under
+    another name, the findings of its target would read as resolved (#1979). One
+    damaged row leaves the scan without any, and is said; losing it must not
+    lose the scan. The targets are then those of the other rows. A key that the
+    document holds twice leaves it without any too; when that is `tool_runs`,
+    no row names a target. A record that can be read is believed, whoever wrote
+    it.
 
     Empty too, and said, when the scan did not finish: the file is then an
     earlier scan's, and its `ran` rows would be stored with this scan's
@@ -1141,44 +1205,141 @@ def _scan_tool_runs(results_dir: Path) -> list[tuple[Any, ...]]:
             "checked",
             results_dir,
         )
-        return []
-    try:
-        meta = json.loads((results_dir / ".scan_metadata.json").read_text("utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    raw = meta.get("tool_runs") if isinstance(meta, dict) else None
-    if not isinstance(raw, list):
-        return []
-    values: list[tuple[Any, ...]] = []
+        return [], []
+    raw = []
+    if isinstance(meta, dict) and isinstance(meta.get("tool_runs"), list):
+        raw = meta.pop("tool_runs")
+    # By the table's key: of two rows with one key, the INSERT would keep one.
+    # The same row twice loses nothing. Each field of a `ToolRun` is compared as it
+    # was written, also one that the table has no column for and a digit it would round.
+    rows: dict[tuple[str, str, str], tuple[ToolRun, dict[str, Any]]] = {}
+    unreadable: list[str] = []
     for place, entry in enumerate(raw, start=1):
         try:
-            row = ToolRun.from_dict(entry)
-            target = str(entry["target"])
-            target_type = str(entry["target_type"])
-        except (KeyError, TypeError, ValueError) as exc:
+            if _holds_key_twice(entry):
+                raise ValueError("a key stands twice")
+            row, target, target_type = _whole_row(entry)
+            written = {field: entry.get(field) for field in row.to_dict()}
+            key = (target_type, target, row.tool)
+            if rows.setdefault(key, (row, written))[1] != written:
+                raise ValueError("another row for the same scanner and target")
+        except Exception as exc:  # Acceptable: no row may end the store of its scan
             # Its place and the error's type, never a value of the row: a target
             # can be a URL with a query string, and the error quotes what it
             # could not read.
-            logger.warning(
-                "Skipping unreadable tool_runs row %d (%s)", place, type(exc).__name__
-            )
-            continue
-        values.append(
-            (
-                target,
-                target_type,
-                row.tool,
-                row.state.value,
-                None if row.reason is None else row.reason.value,
-                row.seconds,
-                row.exit_code,
-                row.attempts,
-                None
-                if row.own_config is None
-                else json.dumps([c._asdict() for c in row.own_config]),
-            )
+            unreadable.append(f"{place} ({type(exc).__name__})")
+    targets = list(dict.fromkeys(target for _, target, _ in rows))
+    problems = []
+    if unreadable:
+        problems.append(f"Unreadable tool_runs row {', '.join(unreadable)}")
+    if _holds_key_twice(meta):  # outside the list of rows, which was taken out of it
+        problems.append("A key written twice in .scan_metadata.json")
+    if problems:
+        logger.warning(
+            "%s: which scanners ran is not stored for this scan, and a comparison "
+            "lists its unmatched findings as not checked",
+            "; ".join(problems),
         )
-    return values
+        return [], targets
+    return [
+        (
+            target,
+            target_type,
+            row.tool,
+            row.state.value,
+            None if row.reason is None else row.reason.value,
+            row.seconds,
+            row.exit_code,
+            row.attempts,
+            None
+            if row.own_config is None
+            else json.dumps([c._asdict() for c in row.own_config]),
+        )
+        for (target_type, target, _), (row, _written) in rows.items()
+    ], targets
+
+
+def _written_number(value: Any, *, whole: bool) -> Any:
+    """A number of a scanner row, as the `int` or `float` it stands for. Raises
+    when it stands for none; what is not a number is for the caller."""
+    if isinstance(value, bool) or not isinstance(value, int | Decimal):
+        return value
+    if not whole:
+        if value < 0:
+            raise ValueError("below 0")
+        return float(value)
+    # Before `int`, which takes seconds to write out `1e1000000`.
+    if not -(2**63) <= value < 2**63:
+        raise OverflowError("no number that SQLite holds")
+    if value != int(value):
+        raise ValueError("not a whole number")
+    return int(value)
+
+
+def _whole_row(entry: Any) -> tuple[ToolRun, str, str]:
+    """One entry of `tool_runs`, its target and that target's type. Raises
+    unless each field is of the type and in the range that `cmd_scan` writes.
+    Whether the fields agree with each other is not asked, beyond what `ToolRun`
+    itself refuses: a well-formed row is believed.
+
+    `ToolRun.from_dict` converts what it reads (`int("3")`, `str(None)`) and
+    has a default for what is missing, so a damaged entry could be stored as a
+    different whole row. What it read is therefore held against the entry. An
+    absent key counts as null: a row from before `own_config` has none. A number
+    is the one that is written (`2.0` is 2, and 2.7 is no count).
+    """
+    tool, target, target_type = names = [
+        entry[key] for key in ("tool", "target", "target_type")
+    ]
+    if not all(isinstance(name, str) and name.strip() for name in names):
+        raise ValueError("a tool row without a scanner, a target or its type")
+    entry = entry | {
+        key: _written_number(entry.get(key), whole=key != "seconds")
+        for key in ("seconds", "exit_code", "attempts", "invocations", "kept_findings")
+    }
+    row = ToolRun.from_dict(entry)
+    # `to_dict` rounds the seconds. `True == 1`, so a boolean is refused by name.
+    for key, value in (row.to_dict() | {"seconds": row.seconds}).items():
+        if entry.get(key) != value or isinstance(entry.get(key), bool):
+            raise ValueError(f"{key} is not as a scan writes it")
+    if not isinstance(row.detail, str | None):
+        raise TypeError("detail is not text")
+    # Not the exit code: a process that a signal ended has one below 0.
+    numbers = (row.seconds, row.attempts, row.invocations, row.kept_findings or 0)
+    if min(numbers) < 0 or not math.isfinite(row.seconds):
+        raise ValueError("a number is out of its range")
+    # The rest SQLite would refuse at the INSERT, and fail the whole scan.
+    if not isinstance(row.exit_code, int | None):
+        raise TypeError("exit_code is not a whole number")
+    f"{target}{target_type}{tool}".encode()
+    return row, target, target_type
+
+
+def findings_in(document: Any) -> tuple[list[dict[str, Any]], int | None]:
+    """The findings of a decoded `findings.json`, and how many of its entries
+    are none: None when it has no list of them.
+
+    The report phase writes `{"meta": ..., "findings": [...]}`; the bare list is
+    the older form, and both are read."""
+    found = document.get("findings") if isinstance(document, dict) else document
+    if not isinstance(found, list):
+        return [], None
+    findings = [finding for finding in found if isinstance(finding, dict)]
+    return findings, len(found) - len(findings)
+
+
+def _storable_id(finding: dict[str, Any]) -> str | None:
+    """The identity by which a comparison finds this finding again, or None when
+    its id gives none, or is a text that SQLite cannot take."""
+    # Imported here: the engine imports this module.
+    from scripts.core.diff_engine import DiffEngine
+
+    identity = DiffEngine._primary_identity(finding)
+    try:
+        (identity or "").encode()
+    except UnicodeEncodeError:
+        return None
+    return identity
 
 
 def get_scan_tool_runs(conn: sqlite3.Connection, scan_id: str) -> list[dict[str, Any]]:
@@ -1209,11 +1370,34 @@ def get_scan_tool_runs(conn: sqlite3.Connection, scan_id: str) -> list[dict[str,
     return runs
 
 
+def tables_with_the_id_as_bytes(conn: sqlite3.Connection, scan_id: str) -> list[str]:
+    """The tables that hold a row of this scan which no query for it finds: SQLite
+    takes a BLOB and a text of the same bytes for two values, so `WHERE scan_id
+    = ?` passes such a row over without a word."""
+    queries = {
+        "findings": "SELECT 1 FROM findings WHERE scan_id = CAST(? AS BLOB) LIMIT 1",
+        "scan_tool_runs": "SELECT 1 FROM scan_tool_runs "
+        "WHERE scan_id = CAST(? AS BLOB) LIMIT 1",
+    }
+    found = []
+    for table, query in queries.items():
+        try:
+            if conn.execute(query, (scan_id,)).fetchone():
+                found.append(table)
+        except sqlite3.OperationalError as exc:
+            # A database of v1.x has no `scan_tool_runs`, and nothing hidden there.
+            if "no such table" not in str(exc):
+                raise
+    return found
+
+
 def _by_tool(findings: list[dict[str, Any]]) -> str:
     """`tool=count` pairs, so a count points at something actionable."""
     counts: dict[str, int] = {}
     for finding in findings:
-        tool = (finding.get("tool") or {}).get("name") or "unknown"
+        tool = finding.get("tool")
+        tool = tool.get("name") if isinstance(tool, dict) else tool
+        tool = tool if isinstance(tool, str) and tool else "unknown"
         counts[tool] = counts.get(tool, 0) + 1
     return ", ".join(f"{tool}={n}" for tool, n in sorted(counts.items()))
 
@@ -1324,8 +1508,9 @@ def store_scan(
     # each caller for the same reason `repo_paths` is: both production callers
     # run in the report phase, and neither has a duration worth passing. The
     # column was NULL on 2470 of 2470 rows before this (#981).
+    meta = _read_metadata(results_dir)
     if duration_seconds is None:
-        duration_seconds = _scan_duration_seconds(results_dir)
+        duration_seconds = _scan_duration_seconds(meta)
 
     # The report phase passes the findings it reported. It used to leave this
     # to the file below, which is written only when `outputs` has `json` and
@@ -1344,21 +1529,21 @@ def store_scan(
                 "Set it to a secret key string to enable encryption."
             )
 
-    if findings is None:
+    # A comparison calls a finding resolved by a scan's record of its scanners.
+    # So a scan is stored without that record, with a warning, unless
+    # S1. each row of the record can be read as what a scan writes, no key
+    #     stands twice, and no two rows differ for one scanner and target;
+    # S2. each number in it is, as written, one that its field can hold;
+    # S3. each finding is stored: its id is one that a comparison can use, and
+    #     no other finding has it;
+    # S4. the findings document is a list of findings, or an object with one.
+    # S1 and S2 are `_scan_tool_runs`' and `_whole_row`'s. What passes is
+    # believed, and an empty list is a scan that found nothing.
+    document: Any = findings
+    if document is None:
         with open(findings_json, encoding="utf-8") as f:
-            findings_data = json.load(f)
-
-        # Handle both artifact shapes. The labels here used to be reversed:
-        # `summaries/findings.json` as written by the report phase is the
-        # DICT form, {"meta": ..., "findings": [...]}; the bare list is the
-        # older one. Nothing depended on the comment, but it sent readers to
-        # the wrong branch when `jmo history store` crashed on a real file.
-        if isinstance(findings_data, list):
-            findings = findings_data
-        elif isinstance(findings_data, dict):
-            findings = findings_data.get("findings", [])
-        else:
-            findings = []
+            document = json.load(f)
+    findings, foreign = findings_in(document)
 
     # One id per scan, the report's when there is one: generated here as well,
     # the row and findings.json's `meta.scan_id` were two different UUIDs.
@@ -1372,8 +1557,7 @@ def store_scan(
     # was the folders under `individual-repos`, which every scan creates, so an
     # image or URL scan listed none and a repository was named by its folder
     # (#1321). A results directory from before the rows names no target.
-    tool_runs = _scan_tool_runs(results_dir)
-    targets = list(dict.fromkeys(target for target, *_ in tool_runs))
+    tool_runs, targets = _scan_tool_runs(results_dir, meta)
 
     # Get Git context (if not provided).
     #
@@ -1533,14 +1717,15 @@ def store_scan(
             dropped_duplicate: list[dict[str, Any]] = []
             seen_fingerprints: set[str] = set()
             for finding in findings:
-                fingerprint = finding.get("id")
-                if not fingerprint:
+                identity = _storable_id(finding)
+                if not identity:
                     dropped_no_id.append(finding)
                     continue
-                if fingerprint in seen_fingerprints:
+                if identity in seen_fingerprints:
                     dropped_duplicate.append(finding)
                     continue
-                seen_fingerprints.add(fingerprint)
+                seen_fingerprints.add(identity)
+                fingerprint = finding["id"]
                 severity = finding.get("severity", "INFO").upper()
                 tool_info = finding.get("tool", {})
                 tool_name = (
@@ -1677,7 +1862,13 @@ def store_scan(
             )
 
             # Per-tool accounting (#722), in the same transaction as the scan.
-            if tool_runs:
+            # Not beside findings that are missing: they would read as resolved.
+            left_behind = (
+                None
+                if foreign is None
+                else foreign + len(dropped_no_id) + len(dropped_duplicate)
+            )
+            if tool_runs and left_behind == 0:
                 conn.executemany(
                     """
                     INSERT OR REPLACE INTO scan_tool_runs (
@@ -1689,6 +1880,15 @@ def store_scan(
                 )
 
         _report_findings_not_stored(dropped_no_id, dropped_duplicate, scan_id)
+        if left_behind != 0:
+            logger.warning(
+                "Scan %s: %s, so it is stored without a record of which scanners "
+                "ran, and no comparison calls a finding resolved by it",
+                scan_id,
+                "its findings are not a list"
+                if left_behind is None
+                else f"{left_behind} of its findings were not stored",
+            )
         logger.info(
             f"Stored scan {scan_id}: {len(finding_rows)} findings from {len(tools)} tools"
         )
@@ -1885,10 +2085,12 @@ def compute_diff(
     scan_id_2: str,
 ) -> dict[str, list[dict[str, Any]]]:
     """
-    Compare two scans and identify new, resolved, and unchanged findings.
+    Compare two scans and identify new, resolved, unchecked and unchanged findings.
 
-    Uses fingerprint-based matching to determine if a finding is the same
-    across scans. Fingerprints are stable hashes of (tool, rule, location, message).
+    The classification is `DiffEngine.compare_stored_scans`', so this and
+    `jmo diff --scan` name the same findings. A finding of the first scan with
+    no match in the second is resolved only when its scanner checked again
+    there; otherwise it is unchecked (#1979).
 
     Args:
         conn: Database connection
@@ -1896,43 +2098,242 @@ def compute_diff(
         scan_id_2: Second scan ID (comparison)
 
     Returns:
-        Dictionary with keys "new", "resolved", "unchanged"
-        Each value is a list of findings (dict format)
+        Dictionary with keys "new", "resolved", "unchanged", "unchecked"
+        Each value is a list of findings, as `get_findings_for_scan` gives them.
+        One of "unchecked" also has "not_checked": a list of
+        {"tool", "state", "reason"}, one for each scanner that did not check.
 
     Raises:
         ValueError: If either scan ID doesn't exist
         AmbiguousScanIdError: If a short scan ID matches several scans
+            (also a ValueError, as a stored scan raises that cannot be compared)
 
     Example:
         >>> diff = compute_diff(conn, scan1_id, scan2_id)
         >>> print(f"New: {len(diff['new'])}, Resolved: {len(diff['resolved'])}")
     """
-    # 1. Validate scan IDs exist
+    # Imported here: the engine imports this module.
+    from scripts.core.diff_engine import DiffEngine
+
     scan_1 = get_scan_by_id(conn, scan_id_1)
     scan_2 = get_scan_by_id(conn, scan_id_2)
     if not scan_1 or not scan_2:
         raise ValueError(f"Invalid scan ID: {scan_id_1 if not scan_1 else scan_id_2}")
 
-    # 2. Get all findings for both scans, by the ids the lookup resolved: a
-    # short id matches no finding's scan_id
-    findings_1 = get_findings_for_scan(conn, scan_1["id"])
-    findings_2 = get_findings_for_scan(conn, scan_2["id"])
-
-    # 3. Build sets of fingerprints
-    fingerprints_1 = {f["fingerprint"]: f for f in findings_1}
-    fingerprints_2 = {f["fingerprint"]: f for f in findings_2}
-
-    # 4. Compute set differences
-    new_fps = set(fingerprints_2.keys()) - set(fingerprints_1.keys())
-    resolved_fps = set(fingerprints_1.keys()) - set(fingerprints_2.keys())
-    unchanged_fps = set(fingerprints_1.keys()) & set(fingerprints_2.keys())
-
-    # 5. Build result dictionary
+    stored = DiffEngine(detect_modifications=False).compare_stored_scans(
+        conn, scan_1, scan_2
+    )
+    # The engine's findings carry their fingerprint as `id`.
+    first = {row["fingerprint"]: row for row in stored.first_rows}
+    second = {row["fingerprint"]: row for row in stored.second_rows}
     return {
-        "new": [fingerprints_2[fp] for fp in new_fps],
-        "resolved": [fingerprints_1[fp] for fp in resolved_fps],
-        "unchanged": [fingerprints_2[fp] for fp in unchanged_fps],
+        "new": [second[f["id"]] for f in stored.diff.new],
+        "resolved": [first[f["id"]] for f in stored.diff.resolved],
+        "unchanged": [second[f["id"]] for f in stored.diff.unchanged],
+        "unchecked": [
+            first[u.finding["id"]]
+            | {"not_checked": [n._asdict() for n in u.not_checked]}
+            for u in stored.diff.unchecked
+        ],
     }
+
+
+def _warn_unread(problem: str, exc: Exception) -> None:
+    """Log what a trend goes without. Where the error arose, never its text: it
+    can quote what could not be read."""
+    logger.warning("%s", problem)
+    logger.debug("%s", "".join(traceback.format_tb(exc.__traceback__)))
+
+
+def read_top_rules(
+    conn: sqlite3.Connection, query: str, params: list[Any]
+) -> list[sqlite3.Row]:
+    """
+    The rows of a query for the top rules, and none when they cannot be read.
+
+    Like `compute_window_change`, it must not take down the report it is part
+    of: one finding whose rule id is not UTF-8 ended the command (#1979). The
+    queries read the id as text, so that one stored as bytes raises here too.
+    Every column but the count is text, or no output could print it.
+    """
+    try:
+        rows = conn.execute(query, params).fetchall()
+    except sqlite3.Error as exc:
+        _warn_unread(
+            f"The top rules could not be read ({type(exc).__name__}), so none are listed",
+            exc,
+        )
+        return []
+    if any(
+        not isinstance(row[column], str)
+        for row in rows
+        for column in row.keys()
+        if column != "count"
+    ):
+        logger.warning(
+            "The top rules could not be read (a value is not text), so none are listed"
+        )
+        return []
+    return rows
+
+
+def _no_change(message: str) -> dict[str, Any]:
+    """What `compute_window_change` says when nothing was compared, and why."""
+    return {
+        "total_change": 0,
+        "resolved": 0,
+        "introduced": 0,
+        "unchecked": 0,
+        **{f"{severity.lower()}_change": 0 for severity in SEVERITIES},
+        "percentage_change": 0.0,
+        "unchecked_by_severity": dict.fromkeys(SEVERITIES, 0),
+        "unchecked_reasons": [],
+        "counted": False,
+        "message": message,
+    }
+
+
+def compute_window_change(
+    conn: sqlite3.Connection | None, scans: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """
+    How the last scan of a window differs from its first, as every trend counts it.
+
+    A finding of the first scan that the last did not check counts as still
+    open (#1979). So each change is the difference of the two scans' findings
+    plus those that were not checked: a scanner that failed in the last scan is
+    no improvement. The findings are the ones the comparison read, not the
+    count columns of `scans`, and when it could not account for each of them
+    nothing is claimed.
+
+    Never raises, whatever the database holds: a trend is a display metric, and
+    must not take down the report it is part of.
+
+    Args:
+        conn: Database connection
+        scans: The window's rows of `scans`, oldest first
+
+    Returns:
+        {
+            "total_change", "critical_change", ... "info_change": int,
+            "percentage_change": float (of the first scan's findings),
+            "resolved", "introduced", "unchecked": int (counts of findings),
+            "unchecked_by_severity": {"CRITICAL": int, ...},
+            "unchecked_reasons": [{"tool", "reason", "findings"}, ...],
+            "counted": False,
+            "message": str
+        }
+        `message` is there only when the two scans cannot be compared, and says
+        why. Every change is then 0. `counted` is there only when "resolved" and
+        "introduced" are no counts, and both are then 0: nothing was compared, or
+        the comparison could not account for a finding of one of the two scans.
+        That finding's counterpart in the other scan would count as resolved or
+        introduced. The counts are kept when every finding has its place, and a
+        scan has no record of its scanners or a finding with a severity that is
+        none of the five. Those not checked are kept whenever the scans were
+        compared.
+    """
+    if len(scans) < 2:
+        return _no_change("Need at least 2 scans for trend analysis")
+    try:
+        if conn is None:
+            raise sqlite3.ProgrammingError("no connection to the history database")
+        return _change_between(conn, scans[0], scans[-1])
+    except Exception as exc:
+        # The error's type, never its text: it can quote what it could not read.
+        problem = (
+            f"The first and the last scan could not be compared ({type(exc).__name__})"
+        )
+        _warn_unread(f"{problem}, so no change between them is counted", exc)
+        return _no_change(problem)
+
+
+def _change_between(
+    conn: sqlite3.Connection, first: dict[str, Any], last: dict[str, Any]
+) -> dict[str, Any]:
+    """`compute_window_change` for two scans, raising what the comparison raises."""
+    # Imported here: the engine imports this module.
+    from scripts.core.diff_engine import DiffEngine
+
+    stored = DiffEngine(detect_modifications=False).compare_stored_scans(
+        conn, first, last, leave_out_without_id=True
+    )
+    diff = stored.diff
+    by_severity = {
+        severity: diff.statistics["unchecked_by_severity"][severity]
+        for severity in SEVERITIES
+    }
+    reasons: Counter[tuple[str, str]] = Counter()
+    for unchecked in diff.unchecked:
+        # A set: a scanner can give one reason twice, for two targets.
+        reasons.update({(n.tool, n.reason) for n in unchecked.not_checked})
+
+    before, after = (
+        Counter(row["severity"] for row in rows)
+        for rows in (stored.first_rows, stored.second_rows)
+    )
+    total_change = after.total() - before.total() + len(diff.unchecked)
+    change: dict[str, Any] = {
+        "total_change": total_change,
+        "resolved": len(diff.resolved),
+        "introduced": len(diff.new),
+        "unchecked": len(diff.unchecked),
+    }
+    for severity, unchecked_count in by_severity.items():
+        change[f"{severity.lower()}_change"] = (
+            after[severity] - before[severity] + unchecked_count
+        )
+    change["percentage_change"] = (
+        round(total_change / before.total() * 100, 2) if before else 0.0
+    )
+    change["unchecked_by_severity"] = by_severity
+    change["unchecked_reasons"] = [
+        {"tool": tool, "reason": reason, "findings": count}
+        for (tool, reason), count in sorted(
+            reasons.items(), key=lambda item: (-item[1], item[0])
+        )
+    ]
+
+    names = [
+        f"the {place} scan ({scan['id'][:8]})"
+        for place, scan in (("first", first), ("last", last))
+    ]
+    recorded = (stored.first_recorded, stored.second_recorded)
+    unrecorded = [name for name, has in zip(names, recorded, strict=True) if not has]
+    # Check R5 of a stored scan (the others: `diff_engine._checked_tool_runs`), for
+    # the trends alone. The table refuses such a severity, so it was written past it.
+    strange = [
+        sum(n for severity, n in counted.items() if severity not in SEVERITIES)
+        for counted in (before, after)
+    ]
+    unrated, unaccounted = (
+        [f"{n} finding(s) of {name}" for name, n in zip(names, each, strict=True) if n]
+        for each in (strange, stored.unaccounted())
+    )
+    if unaccounted:
+        # Whichever reason is given below. Either count can hold the counterpart
+        # of a finding that was left out, so neither is a count of anything.
+        change |= {"resolved": 0, "introduced": 0, "counted": False}
+    # In each case neither direction can be claimed. Without a record, no
+    # finding without a match counts as resolved, and after an upgrade that
+    # changed every id the whole last scan is new: the sum above would call that
+    # a rise. A severity of no name moves the total alone, so the same finding
+    # would read as one CRITICAL fewer. A finding with no place in the comparison
+    # can have gone without anyone looking for it, and the sum would call that a
+    # fall.
+    if unrecorded:
+        problem = (
+            f"There is no record of which scanners ran in {' and '.join(unrecorded)}"
+        )
+    elif unrated:
+        problem = f"JMo does not know the severity of {' and '.join(unrated)}"
+    elif unaccounted:
+        problem = f"The comparison could not account for {' and '.join(unaccounted)}"
+    else:
+        return change
+    change |= dict.fromkeys((key for key in change if key.endswith("_change")), 0)
+    change["message"] = f"{problem}, so the first and the last scan cannot be compared"
+    return change
 
 
 def get_trend_summary(
@@ -1944,6 +2345,9 @@ def get_trend_summary(
     Analyze security trends for a branch over time.
 
     Computes severity trends, top recurring rules, and improvement metrics.
+    The severity trends are what each scan found. The improvement metrics
+    compare the first scan with the last, and count a finding that the last did
+    not check as still open (`compute_window_change`).
 
     Args:
         conn: Database connection
@@ -1970,7 +2374,10 @@ def get_trend_summary(
                 "trend": "improving" | "degrading" | "stable" | "insufficient_data",
                 "total_change": int (negative = improvement),
                 "critical_change": int,
-                "high_change": int
+                "high_change": int,
+                "unchecked": int (findings of the first scan that the last did
+                    not check; the changes count them as still open),
+                "message": str (only with "insufficient_data": why)
             }
         }
 
@@ -2024,9 +2431,10 @@ def get_trend_summary(
     placeholders = ",".join("?" * len(scan_ids))
     # Security: placeholders are "?" repeated, scan_ids are internal DB integers from
     # the scans table above. All values use parameterized queries.
-    cursor = conn.execute(
+    rules = read_top_rules(
+        conn,
         f"""
-        SELECT rule_id, severity, COUNT(*) as count
+        SELECT CAST(rule_id AS TEXT) as rule_id, severity, COUNT(*) as count
         FROM findings
         WHERE scan_id IN ({placeholders})
         GROUP BY rule_id, severity
@@ -2035,27 +2443,18 @@ def get_trend_summary(
         """,  # nosec B608 - placeholders are "?" characters, values are parameterized
         scan_ids,
     )
-    top_rules = [dict(row) for row in cursor.fetchall()]
+    top_rules = [dict(row) for row in rules]
 
     # 5. Compute improvement metrics
-    if len(scans) >= 2:
-        first_scan = scans[0]
-        last_scan = scans[-1]
-        total_change = last_scan["total_findings"] - first_scan["total_findings"]
-        critical_change = last_scan["critical_count"] - first_scan["critical_count"]
-        high_change = last_scan["high_count"] - first_scan["high_count"]
-
-        if total_change < -5:  # Threshold: 5+ fewer findings
-            trend = "improving"
-        elif total_change > 5:
-            trend = "degrading"
-        else:
-            trend = "stable"
-    else:
-        total_change = 0
-        critical_change = 0
-        high_change = 0
+    change = compute_window_change(conn, scans)
+    if "message" in change:
         trend = "insufficient_data"
+    elif change["total_change"] < -5:  # Threshold: more than 5 fewer findings
+        trend = "improving"
+    elif change["total_change"] > 5:
+        trend = "degrading"
+    else:
+        trend = "stable"
 
     return {
         "scan_count": len(scans),
@@ -2067,9 +2466,17 @@ def get_trend_summary(
         "top_rules": top_rules,
         "improvement_metrics": {
             "trend": trend,
-            "total_change": total_change,
-            "critical_change": critical_change,
-            "high_change": high_change,
+            **{
+                key: change[key]
+                for key in (
+                    "total_change",
+                    "critical_change",
+                    "high_change",
+                    "unchecked",
+                    "message",
+                )
+                if key in change
+            },
         },
     }
 
@@ -3339,7 +3746,8 @@ def get_scan_diff_for_ai(
 
     This function provides a structured diff optimized for LLM consumption,
     focusing on new findings that need remediation and resolved findings to
-    learn from.
+    learn from. A finding that is gone because its scanner did not check again
+    is in neither: it is listed apart, with the reason (#1979).
 
     Args:
         conn: Database connection
@@ -3366,10 +3774,23 @@ def get_scan_diff_for_ai(
                     "fingerprint": str,
                     "rule_id": str,
                     "path": str,
-                    "likely_fix": str  # Heuristic guess at what fixed it
+                    "start_line": int,
+                    "likely_fix": str,  # Heuristic guess at what fixed it
+                    "severity": str
                 },
                 ...
             ],
+            "unchecked_findings": [
+                {
+                    "fingerprint": str,
+                    "rule_id": str,
+                    "path": str,
+                    "start_line": int,
+                    "severity": str,
+                    "not_checked": [{"tool": str, "state": str | None, "reason": str}]
+                },
+                ...
+            ],  # In scan 1, not in scan 2, and not looked for there again
             "context": {
                 "scan_1": {...},  # Full scan metadata
                 "scan_2": {...},
@@ -3452,6 +3873,18 @@ def get_scan_diff_for_ai(
             }
         )
 
+    unchecked_findings = [
+        {
+            "fingerprint": finding["fingerprint"],
+            "rule_id": finding["rule_id"],
+            "path": finding["path"],
+            "start_line": finding.get("start_line"),
+            "severity": finding["severity"],
+            "not_checked": finding["not_checked"],
+        }
+        for finding in base_diff["unchecked"]
+    ]
+
     # Context
     time_delta_days = (
         (scan_2["timestamp"] - scan_1["timestamp"]) // 86400 if scan_1 and scan_2 else 0
@@ -3473,6 +3906,7 @@ def get_scan_diff_for_ai(
     return {
         "new_findings": new_findings_enriched,
         "resolved_findings": resolved_findings_enriched,
+        "unchecked_findings": unchecked_findings,
         "context": context,
     }
 

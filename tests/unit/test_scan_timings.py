@@ -25,7 +25,7 @@ import pytest
 
 from scripts.cli.scan_jobs.tool_loop import _row_from_results
 from scripts.cli.scan_session import ScanSession
-from scripts.core.history_db import _scan_tool_runs
+from scripts.core.history_db import _read_metadata, _scan_tool_runs
 from scripts.core.scan_timings import (
     FAIL_REASONS,
     SCAN_TIMINGS_FILENAME,
@@ -184,8 +184,9 @@ def test_a_row_that_names_no_tool_is_refused(tool):
         ToolRun.from_dict(row)
 
 
-def test_every_reader_skips_a_row_that_names_no_tool(tmp_path, caplog):
-    """The report, the history and a resumed session, each with its own words."""
+def test_no_reader_takes_a_row_that_names_no_tool(tmp_path, caplog):
+    """The report, the history and a resumed session, each with its own words.
+    The history then has no record of the scan's scanners at all."""
     good = ToolRun("trivy", State.RAN).to_dict()
     bad = good | {"tool": None}
     folder = tmp_path / "individual-repos" / "app"
@@ -204,8 +205,8 @@ def test_every_reader_skips_a_row_that_names_no_tool(tmp_path, caplog):
     (tmp_path / ".scan_metadata.json").write_text(
         json.dumps({"tool_runs": [good | where, bad | where]}), encoding="utf-8"
     )
-    assert [run[2] for run in _scan_tool_runs(tmp_path)] == ["trivy"]
-    assert "Skipping unreadable tool_runs row 2 (ValueError)" in caplog.text
+    assert _scan_tool_runs(tmp_path, _read_metadata(tmp_path)) == ([], ["app"])
+    assert "Unreadable tool_runs row 2 (ValueError): which scanners" in caplog.text
 
     session = ScanSession.from_dict(
         {

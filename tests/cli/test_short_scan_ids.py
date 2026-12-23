@@ -127,6 +127,7 @@ class TestTheDiffsOfShortIds:
             "new": ["fp-three"],
             "resolved": ["fp-one"],
             "unchanged": ["fp-two"],
+            "unchecked": [],
         }
         assert diff(TWIN_A[:10], OTHER[:8]) == whole
 
@@ -136,10 +137,11 @@ class TestTheDiffsOfShortIds:
             assert code == 0
             lines = out.splitlines()
             start = lines.index("Change Summary:")
-            return [line.strip() for line in lines[start + 1 : start + 4]]
+            return [line.strip() for line in lines[start + 1 : start + 5]]
 
         whole = summary(TWIN_A, OTHER)
-        assert [line.split()[-1] for line in whole] == ["1", "1", "1"]
+        # New, resolved, not checked, unchanged.
+        assert [line.split()[-1] for line in whole] == ["1", "1", "0", "1"]
         assert summary(TWIN_A[:10], OTHER[:8]) == whole
 
     def test_jmo_diff(self, history, capsys):

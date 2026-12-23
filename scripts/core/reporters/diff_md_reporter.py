@@ -211,7 +211,7 @@ def _write_resolved_findings(md: StringIO, diff: DiffResult) -> None:
             path = location.get("path", "unknown")
             line = location.get("startLine", "?")
             rule_id = finding.get("ruleId", "unknown")
-            tool_name = finding.get("tool", {}).get("name", "unknown")
+            tool_name = (finding.get("tool") or {}).get("name", "unknown")
             message = finding.get("message", "")[:80]
 
             md.write(
@@ -284,7 +284,7 @@ def _write_finding_details(md: StringIO, finding: dict) -> None:
     line = location.get("startLine", "?")
     rule_id = finding.get("ruleId", "unknown")
     message = finding.get("message", "")
-    tool = finding.get("tool", {})
+    tool = finding.get("tool") or {}
     tool_name = tool.get("name", "unknown")
     tool_version = tool.get("version", "")
 

@@ -231,6 +231,21 @@ def test_markdown_resolved_findings(tmp_path, sample_diff_result):
     assert "(semgrep, CWE-79)" in content
 
 
+@pytest.mark.parametrize("section", ["new", "resolved"])
+def test_markdown_null_tool_reads_as_no_tool(tmp_path, sample_diff_result, section):
+    """`tool` can be null in a `findings.json`, and ended the report (#1979)."""
+    out_path = tmp_path / "diff.md"
+    finding = getattr(sample_diff_result, section)[0]
+    del finding["tool"]
+    write_markdown_diff(sample_diff_result, out_path)
+    without = out_path.read_bytes()
+    assert b"unknown" in without
+
+    finding["tool"] = None
+    write_markdown_diff(sample_diff_result, out_path)
+    assert out_path.read_bytes() == without
+
+
 def test_markdown_modified_findings(tmp_path, sample_diff_result):
     """Test modified findings section."""
     out_path = tmp_path / "diff.md"

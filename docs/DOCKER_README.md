@@ -756,8 +756,8 @@ docker run --rm \
 
 **Output includes:**
 
-- Finding velocity (new findings per day)
-- Remediation rate (fixes per day)
+- Findings introduced, from the first scan of the window to the last
+- Findings resolved, from the first scan of the window to the last
 - Security score trends (0-100)
 - Statistical significance (Mann-Kendall test, p < 0.05)
 
@@ -856,8 +856,10 @@ docker run --rm \
 
 - `jmo_security_score` (0-100)
 - `jmo_findings_total` (by severity)
-- `jmo_remediation_rate` (fixes per day)
-- `jmo_finding_velocity` (new findings per day)
+- `jmo_remediation_rate` (findings resolved per step from one scan of the window to the next)
+- `jmo_introduction_rate` (findings introduced per step from one scan of the window to the next)
+- `jmo_findings_unchecked` (findings of the first scan that the last did not check)
+- `jmo_trend_comparable` (1 when the first and the last scan were compared; while it is 0, the rates and `jmo_findings_unchecked` mean nothing)
 
 ### Docker Compose Workflow for Trends
 

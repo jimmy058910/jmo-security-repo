@@ -18,11 +18,12 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from scripts.core.scan_record import (
     CLUSTER_ID_PREFIX,
@@ -31,6 +32,7 @@ from scripts.core.scan_record import (
     ResultsRecord,
     ScanRecord,
 )
+from scripts.core.scan_timings import State
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +142,175 @@ class DiffResult:
     current_source: DiffSource = None  # type: ignore[assignment]  # Dataclass default for optional field
     statistics: dict[str, Any] = field(default_factory=dict)
     unchecked: list[UncheckedFinding] = field(default_factory=list)
+
+
+class StoredComparison(NamedTuple):
+    """Two scans of the history database compared, and what was read for it.
+
+    Attributes:
+        diff: The classified findings
+        first_rows: The first scan's rows, as `get_findings_for_scan` gives them
+        second_rows: The second scan's rows
+        first_recorded: Whether the first scan has any row on its scanners.
+            Without one, no finding of it can be called resolved.
+        second_recorded: The same for the second scan
+    """
+
+    diff: DiffResult
+    first_rows: list[dict[str, Any]]
+    second_rows: list[dict[str, Any]]
+    first_recorded: bool
+    second_recorded: bool
+
+    def unaccounted(self) -> tuple[int, int]:
+        """How many rows of the first and of the second scan `diff` has no place for.
+
+        Without modification detection, a row of the first scan is resolved,
+        not checked, or the same finding as one unchanged row of the second,
+        and a row of the second is new or such an unchanged one. Two kinds are
+        not: a finding without a usable id, which the comparison leaves out,
+        and one that was matched only because a tool's own payload names it
+        under `context.duplicates`. An unchanged row counts here only with a
+        row of its own id, so the two kinds cannot cancel each other out. Two
+        rows without a usable id are not the same finding.
+        """
+        placed = {f["id"] for f in self.diff.resolved}
+        placed |= {u.finding["id"] for u in self.diff.unchecked}
+        kept = (
+            {"id": row["fingerprint"]}
+            for row in self.first_rows
+            if row["fingerprint"] not in placed
+        )
+        first, second = (
+            Counter(filter(None, map(DiffEngine._primary_identity, findings)))
+            for findings in (kept, self.diff.unchanged)
+        )
+        same = (first & second).total()
+        return (
+            len(self.first_rows) - len(placed) - same,
+            len(self.second_rows) - len(self.diff.new) - same,
+        )
+
+
+def _whole_number(digits: str) -> int | str:
+    """A `parse_int` for a stored payload that cannot fail: the digits as they are,
+    when this Python reads no number that long (`sys.set_int_max_str_digits`)."""
+    try:
+        return int(digits)
+    except ValueError:
+        return digits
+
+
+def _is_text(run: Mapping[str, Any]) -> bool:
+    """Whether what a stored row on a scanner says is text. SQLite keeps a BLOB
+    in a TEXT column, and gives it back without an error."""
+    said = [run[key] for key in ("target", "target_type", "tool", "state")]
+    if run["reason"] is not None:
+        said.append(run["reason"])
+    return all(isinstance(value, str) for value in said)
+
+
+def _read_tool_runs(conn: sqlite3.Connection, scan_id: str) -> list[dict[str, Any]]:
+    """A scan's stored rows on its scanners, or a ValueError of one line.
+
+    It says which scan and what kind of error, never the error's text: SQLite
+    quotes the value it could not read, a target can be a URL with a query
+    string, and `own_config` names files. A row that is passed over, or taken for
+    another one, leaves its scanner one target fewer, whose findings would read
+    as resolved. The table refuses most of these rows, so they were written past
+    it.
+    """
+    from scripts.core.history_db import get_scan_tool_runs
+
+    unread = f"Scan {scan_id[:8]}: the stored rows on its scanners cannot be read"
+    try:
+        runs = get_scan_tool_runs(conn, scan_id)
+    except Exception as exc:  # Acceptable: every error becomes the one the callers show
+        raise ValueError(f"{unread} ({type(exc).__name__})") from None
+    if not all(map(_is_text, runs)):
+        raise ValueError(f"{unread} (not text)")
+    if not all(run["state"] in State for run in runs):
+        raise ValueError(f"{unread} (not a state)")
+    for key, name in (
+        ("tool", "scanner name"),
+        ("target", "target"),
+        ("target_type", "target type"),
+    ):
+        if not all(run[key].strip() for run in runs):
+            raise ValueError(f"{unread} (no {name})")
+    if not all((run["state"] == State.RAN) == (run["reason"] is None) for run in runs):
+        raise ValueError(f"{unread} (a reason is missing, or is one too many)")
+    if len({(r["target_type"], r["target"], r["tool"]) for r in runs}) < len(runs):
+        raise ValueError(f"{unread} (two for one scanner and target)")
+    return runs
+
+
+def _checked_tool_runs(
+    conn: sqlite3.Connection,
+    scan_id: str,
+    rows: list[dict[str, Any]],
+    findings: list[dict[str, Any]],
+    leave_out_without_id: bool,
+) -> list[dict[str, Any]]:
+    """A stored scan's rows on its scanners, after every check of what is stored
+    of it. One that fails is a ValueError of one line, without a stored value:
+    the scan cannot be the ground for a "resolved".
+
+    R1. No row of it has the scan's id as bytes, which no query finds.
+    R2. There is one row for each scanner and target.
+    R3. Each of these rows keeps the table's rules: a state that is one of the
+        three, and a reason exactly when the scanner did not run. Its names are
+        text that is not blank. (The first scan's reasons can be older names.)
+    R4. Each finding has a usable id, and no two of them have the same. A trend
+        leaves one without a usable id out (`leave_out_without_id`). It then
+        counts nothing as resolved or introduced, and says `counted: False`.
+    R5. Each severity is one of the five: for the trends alone, which ask it
+        themselves (`history_db._change_between`).
+    R6. SQLite can read the rows. The findings have their `raw_finding` column,
+        each payload in it is text or NULL, and none is nested deeper than
+        Python's JSON reader goes, whether or not the rest of it is JSON. Any
+        other text that is not JSON counts as empty, as NULL does: encrypted
+        findings are stored that way. A number in a payload that this Python
+        cannot hold is read as its digits.
+
+    `_read_tool_runs` asks R2, R3 and its part of R6. A scan that passes is
+    believed, whatever else was changed in the database.
+    """
+    from scripts.core.history_db import tables_with_the_id_as_bytes
+
+    cannot = "so the two scans cannot be compared"
+    runs = _read_tool_runs(conn, scan_id)
+    if hidden := tables_with_the_id_as_bytes(conn, scan_id):
+        raise ValueError(
+            f"Scan {scan_id[:8]}: a row in {' and '.join(hidden)} has its id as "
+            f"bytes, {cannot}"
+        )
+    if rows and "raw_finding" not in rows[0]:
+        raise ValueError(
+            f"Scan {scan_id[:8]}: the findings table has no raw_finding column, {cannot}"
+        )
+    if odd := sum(not isinstance(row["raw_finding"], str | None) for row in rows):
+        raise ValueError(
+            f"Scan {scan_id[:8]}: the scanner output stored with {odd} finding(s) is "
+            f"not text, {cannot}"
+        )
+    ids = [DiffEngine._primary_identity(finding) for finding in findings]
+    usable = [identity for identity in ids if identity]
+    if len(usable) < len(ids) and not leave_out_without_id:
+        raise ValueError(
+            f"Scan {scan_id[:8]}: {len(ids) - len(usable)} finding(s) have no usable "
+            f"id, {cannot}"
+        )
+    if repeated := len(usable) - len(set(usable)):
+        raise ValueError(
+            f"Scan {scan_id[:8]}: {repeated} finding(s) repeat the id of another, "
+            f"{cannot}"
+        )
+    for finding, identity in zip(findings, ids, strict=True):
+        if not identity:
+            # It is left out, also when its payload names other findings.
+            finding.pop("context", None)
+    return runs
 
 
 # ============================================================================
@@ -268,7 +439,6 @@ class DiffEngine:
             DEFAULT_DB_PATH,
             get_connection,
             get_scan_by_id,
-            get_scan_tool_runs,
         )
 
         db_path = db_path or DEFAULT_DB_PATH
@@ -289,46 +459,98 @@ class DiffEngine:
             if not current_scan:
                 raise ValueError(f"Current scan not found: {current_scan_id}")
 
-            logger.info(f"Loading baseline scan {baseline_scan['id']} from database")
-            baseline_findings = self._load_sqlite_findings(conn, baseline_scan["id"])
-
-            logger.info(f"Loading current scan {current_scan['id']} from database")
-            current_findings = self._load_sqlite_findings(conn, current_scan["id"])
-
-            logger.info(
-                f"Loaded {len(baseline_findings)} baseline, "
-                f"{len(current_findings)} current findings"
-            )
-
-            # Build source metadata
-            baseline_source = DiffSource(
-                source_type="sqlite",
-                path=baseline_scan_id,
-                timestamp=baseline_scan.get("timestamp_iso", ""),
-                total_findings=baseline_scan.get("total_findings", 0),
-            )
-
-            current_source = DiffSource(
-                source_type="sqlite",
-                path=current_scan_id,
-                timestamp=current_scan.get("timestamp_iso", ""),
-                total_findings=current_scan.get("total_findings", 0),
-            )
-
-            # Perform diff
-            return self._compare_findings(
-                baseline_findings,
-                current_findings,
-                baseline_source,
-                current_source,
-                HistoryRecord(
-                    get_scan_tool_runs(conn, baseline_scan["id"]),
-                    get_scan_tool_runs(conn, current_scan["id"]),
-                ),
-            )
+            return self.compare_stored_scans(
+                conn,
+                baseline_scan,
+                current_scan,
+                named=(baseline_scan_id, current_scan_id),
+            ).diff
 
         finally:
             conn.close()
+
+    def compare_stored_scans(
+        self,
+        conn: sqlite3.Connection,
+        baseline_scan: Mapping[str, Any],
+        current_scan: Mapping[str, Any],
+        *,
+        named: tuple[str, str] | None = None,
+        leave_out_without_id: bool = False,
+    ) -> StoredComparison:
+        """
+        Compare two scans of an open history database.
+
+        Every command that compares stored scans takes its answer from here:
+        `jmo diff --scan`, `jmo history diff`, `jmo trends compare`, and the
+        first-to-last comparison of `jmo trends analyze` and `jmo history
+        trends`. So they cannot disagree on which findings are resolved (#1979).
+
+        Args:
+            conn: Open database connection
+            baseline_scan: The first scan's row in `scans`
+            current_scan: The second scan's row
+            named: What the result calls the two scans (default: their ids)
+            leave_out_without_id: Compare the rest when a finding has no usable
+                id. Only for a caller that then asks `unaccounted`
+
+        Raises:
+            sqlite3.Error: If the findings cannot be read
+            ValueError: If a stored scan cannot be compared
+                (`_checked_tool_runs`)
+        """
+        from scripts.core.history_db import get_findings_for_scan
+
+        baseline_id, current_id = baseline_scan["id"], current_scan["id"]
+        logger.info(f"Loading baseline scan {baseline_id} from database")
+        baseline_rows = get_findings_for_scan(conn, baseline_id)
+        baseline_findings = self._findings_from_rows(baseline_rows)
+        logger.debug(f"Loaded {len(baseline_rows)} findings for scan {baseline_id}")
+
+        logger.info(f"Loading current scan {current_id} from database")
+        current_rows = get_findings_for_scan(conn, current_id)
+        current_findings = self._findings_from_rows(current_rows)
+        logger.debug(f"Loaded {len(current_rows)} findings for scan {current_id}")
+
+        logger.info(
+            f"Loaded {len(baseline_findings)} baseline, "
+            f"{len(current_findings)} current findings"
+        )
+
+        # Build source metadata
+        baseline_name, current_name = named or (baseline_id, current_id)
+        baseline_source = DiffSource(
+            source_type="sqlite",
+            path=baseline_name,
+            timestamp=baseline_scan.get("timestamp_iso", ""),
+            total_findings=baseline_scan.get("total_findings", 0),
+        )
+        current_source = DiffSource(
+            source_type="sqlite",
+            path=current_name,
+            timestamp=current_scan.get("timestamp_iso", ""),
+            total_findings=current_scan.get("total_findings", 0),
+        )
+
+        baseline_runs, current_runs = (
+            _checked_tool_runs(conn, scan_id, rows, findings, leave_out_without_id)
+            for scan_id, rows, findings in (
+                (baseline_id, baseline_rows, baseline_findings),
+                (current_id, current_rows, current_findings),
+            )
+        )
+        diff = self._compare_findings(
+            baseline_findings,
+            current_findings,
+            baseline_source,
+            current_source,
+            HistoryRecord(baseline_runs, current_runs),
+            # A trend may not count what this line says (R4). It reports its own.
+            logging.DEBUG if leave_out_without_id else logging.INFO,
+        )
+        return StoredComparison(
+            diff, baseline_rows, current_rows, bool(baseline_runs), bool(current_runs)
+        )
 
     # ========================================================================
     # Private Methods - Loading
@@ -383,23 +605,23 @@ class DiffEngine:
         logger.debug(f"Loaded {len(usable)} findings from {findings_path}")
         return usable
 
-    def _load_sqlite_findings(self, conn, scan_id: str) -> list[dict[str, Any]]:
-        """Load findings from SQLite database."""
-        from scripts.core.history_db import get_findings_for_scan
-
-        findings_rows = get_findings_for_scan(conn, scan_id)
+    @staticmethod
+    def _findings_from_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The findings that rows of `get_findings_for_scan` were stored from."""
         findings = []
 
-        for row in findings_rows:
+        for row in rows:
             # Reconstruct CommonFinding dict from SQLite row. raw_finding is
             # the lead tool's own payload (`finding["raw"]`), not the finding.
             try:
                 raw = (
-                    json.loads(row["raw_finding"])
+                    json.loads(row["raw_finding"], parse_int=_whole_number)
                     if isinstance(row.get("raw_finding"), str)
                     else {}
                 )
             except (json.JSONDecodeError, KeyError):
+                # No `RecursionError`: nested too deep, JSON or not, is no empty
+                # payload (R6 of `_checked_tool_runs`).
                 raw = {}
             if not isinstance(raw, dict):
                 raw = {}
@@ -432,7 +654,6 @@ class DiffEngine:
                 finding["location"]["endLine"] = row["end_line"]
             findings.append(finding)
 
-        logger.debug(f"Loaded {len(findings)} findings for scan {scan_id}")
         return findings
 
     def _extract_source_info(
@@ -540,6 +761,7 @@ class DiffEngine:
         baseline_source: DiffSource,
         current_source: DiffSource,
         record: ScanRecord,
+        counts_level: int = logging.INFO,
     ) -> DiffResult:
         """
         Core diff algorithm using fingerprint matching.
@@ -547,6 +769,7 @@ class DiffEngine:
         `record` is the current scan's account of its scanners. It decides
         whether a baseline finding with no match is resolved or not checked,
         and has no default: without one, nothing can be called resolved.
+        `counts_level` is the level of the log line with the counts.
 
         Steps:
         1. Build fingerprint indexes for O(1) lookup
@@ -605,11 +828,12 @@ class DiffEngine:
         unchanged = [f for f in current_findings if id(f) in pairs]
         modified = []
 
-        logger.info(
+        logger.log(
+            counts_level,
             f"Classification: {len(new)} new, "
             f"{len(resolved)} resolved, "
             f"{len(unchecked)} not checked, "
-            f"{len(unchanged)} unchanged"
+            f"{len(unchanged)} unchanged",
         )
 
         if baseline_skipped or current_skipped:

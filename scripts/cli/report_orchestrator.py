@@ -324,8 +324,8 @@ def cmd_report(args, _log_fn) -> int:
     scan_metadata_path = results_dir / ".scan_metadata.json"
     tools_from_scan: list[str] = []
     # True when the scan's rows say no tool ran on any target. Such a run is
-    # not stored in history: a scan of 0 findings reads, to `jmo trends` and
-    # `jmo diff`, as every earlier finding resolved.
+    # not stored in history: the severity trends and the score of `jmo trends`
+    # count what each scan found, and it would count as one that found nothing.
     nothing_ran = False
     # Which of a target's own config files each tool read, per target (#1430):
     # the report then says why it may hold fewer findings.
@@ -717,8 +717,8 @@ def cmd_report(args, _log_fn) -> int:
             args,
             "WARN",
             "No tool ran on any target, so this scan was not stored in the "
-            "history database: stored, its 0 findings would read as every "
-            "earlier finding resolved.",
+            "history database: `jmo trends` would count it as a scan that found "
+            "nothing.",
         )
     elif getattr(args, "store_history", False):
         try:
