@@ -137,8 +137,10 @@ on Windows it substitutes an environment **no real user has**. CI was green for
 releases while `jmo trends explain score` exited 1 for every Windows user.
 
 **Keep `PYTHONUTF8=1` on the existing shards** — removing it reddens all four.
-The guard is the additional `windows-native-encoding` job, which deliberately
-omits it.
+The guard is the additional `windows-native-shard` job, which runs the suite in
+groups and deliberately omits it. `windows-native-encoding`, the required check,
+runs no test: it reports on the groups and on `windows-native-collect`, the
+collection floors.
 
 ### What a Windows console codec actually is
 
@@ -234,7 +236,7 @@ type a `/` division result — and that is the dominant pytest idiom. It reporte
 against ruff's **153**.
 
 **Consequence:** a lint rule cannot be the durable guard here. The
-`windows-native-encoding` job must run the **full suite**, not just
+`windows-native-shard` groups must together run the **full suite**, not just
 `-m native_encoding`.
 
 ### Verifying a change in this area

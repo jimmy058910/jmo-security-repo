@@ -40,13 +40,22 @@ jobs:
   # `quick-checks`, and only on `main`. Everything else was advisory in the
   # mechanical sense, however loudly it failed.
   #
-  # Required on `refs/heads/main` (ruleset 9147592, "Protect main branch"):
+  # Required on `refs/heads/main` (ruleset 9147592, "Protect main branch"), ten
+  # checks, measured 2026-12-22 with
+  # `gh api repos/jimmy058910/jmo-security-repo/rulesets/9147592`:
   #   quick-checks · cli-smoke · Windows native console encoding ·
   #   Aggregate Coverage · Lint (quick checks) ·
-  #   Test ubuntu-latest Shard 1..4/4
+  #   Test ubuntu-latest Shard 1..4/4 · windows-opengrep
+  #
+  # `Windows native console encoding` runs no test itself. It reports on the
+  # collection floors and on the groups that run the suite, so when it is red,
+  # read the log of each `Windows native console encoding shard N/M`, and of
+  # `Windows native collection floors`.
   #
   # ADVISORY ON PURPOSE -- these can report red, and nothing stops a merge:
-  #   Test windows-2022 Shard 1/1  -- `continue-on-error: true`. It reports
+  #   Test windows-2022 Shard 1/1  -- runs on a `dev`/`main` push and on
+  #     workflow_dispatch, not on `pull_request`, where the native groups are
+  #     the one Windows run (#1902). `continue-on-error: true`: it reports
   #     GREEN OVER EXIT CODE 1, so requiring it would add a check that cannot
   #     fail. Read its job LOG, never its tick, and diff the skip count too.
   #     A green run that did not pass still carries a failure-level annotation
@@ -58,15 +67,12 @@ jobs:
   #     matrix comment in test-sharded. It still runs on every `dev`/`main`
   #     push, so every merge is covered -- but a PR's checks list will not
   #     contain it, which is expected and not a missing report.
-  #   dashboard-smoke, tool-contract-tests, policy-gate, rule-bundle-reproducible,
-  #   windows-opengrep
-  #     -- deliberately not in the maintainer's chosen set. policy-gate (and
-  #     rule-bundle-reproducible and windows-opengrep, for the same reason) is
-  #     also too new: a required check that does not yet exist on main leaves
-  #     every PR waiting on a report that never arrives, so it can only be
-  #     added after it has run on main at least once.
-  #   phase-audit -- ADVISORY, and new for the same reason as policy-gate: it
-  #     does not exist on main yet. It reports red when an open issue is in no
+  #   dashboard-smoke, tool-contract-tests
+  #     -- deliberately not in the maintainer's chosen set.
+  #   policy-gate, rule-bundle-reproducible
+  #     -- advisory because the maintainer has not added them to the ruleset.
+  #   phase-audit -- ADVISORY, because the maintainer has not added it to the
+  #     ruleset. It reports red when an open issue is in no
   #     phase of the v1.1.0 fix-program plan, or when the phase:N labels have
   #     drifted from it. Promote it in Phase 9 alongside policy-gate and
   #     docker-smoke; until then it is a visible X, not a gate, and this
@@ -359,11 +365,16 @@ jobs:
     strategy:
       fail-fast: false
       # macOS is ADVISORY -- see the gating comment at the top of this file. It
-      # is not one of the nine checks the `main` ruleset requires, yet it is
+      # is not one of the ten checks the `main` ruleset requires, yet it is
       # ~11 of this workflow's ~55 compute-minutes and carries a 10x multiplier
       # wherever Actions is billed. So it runs on `dev`/`main` pushes -- which
       # means on every merge -- and on workflow_dispatch, but not on each PR
-      # revision. Ubuntu and Windows are unchanged on both events.
+      # revision. The advisory windows-2022 entry follows the same rule, because
+      # windows-native-shard already runs the suite on Windows on a PR (#1902).
+      # Ubuntu runs on both events.
+      #
+      # coverage-aggregate needs this whole job, so on a PR it waits for the
+      # four Ubuntu shards only; on a push, for macOS and Windows as well.
       #
       # This must be built as a single `include:` expression. `exclude:` cannot
       # express it: exclude is applied BEFORE include, so it never removes an
@@ -374,8 +385,7 @@ jobs:
           && '[{"os":"ubuntu-latest","shard":1,"total-shards":4},
           {"os":"ubuntu-latest","shard":2,"total-shards":4},
           {"os":"ubuntu-latest","shard":3,"total-shards":4},
-          {"os":"ubuntu-latest","shard":4,"total-shards":4},
-          {"os":"windows-2022","shard":1,"total-shards":1}]'
+          {"os":"ubuntu-latest","shard":4,"total-shards":4}]'
           || '[{"os":"ubuntu-latest","shard":1,"total-shards":4},
           {"os":"ubuntu-latest","shard":2,"total-shards":4},
           {"os":"ubuntu-latest","shard":3,"total-shards":4},
@@ -502,7 +512,7 @@ jobs:
           path: coverage-shard-${{ matrix.os }}-${{ matrix.shard }}.xml
           retention-days: 1
 
-  # The only job that runs as an ordinary Windows user does.
+  # The Windows jobs that run as an ordinary Windows user does.
   #
   # Every other test step above sets PYTHONUTF8: "1", which enables Python UTF-8
   # Mode and overrides the locale codec for open(), read_text() AND stdio. On
@@ -512,14 +522,23 @@ jobs:
   # under a green tick while `jmo trends explain score` exited 1 for every
   # Windows user.
   #
-  # Everything except the console codec is identical to the windows-2022 shard,
-  # so a failure here is attributable to the codec and nothing else.
+  # Three jobs (#1902):
+  #   windows-native-collect  -- the two collection floors, once. Runs no test.
+  #   windows-native-shard    -- the suite, in groups, each on its own runner.
+  #   windows-native-encoding -- the check `main` requires. Red unless both of
+  #     the others succeeded.
   #
-  # DO NOT add PYTHONUTF8 here, and DO NOT add continue-on-error. Either one
-  # makes this job decorative. See
-  # .claude/rules/testing.cross-platform.rules.md "Console Encoding (Windows)".
-  windows-native-encoding:
-    name: Windows native console encoding
+  # On a pull request this is the only Windows run of the suite, so a red group
+  # says that a test fails on Windows, not that the codec is why. On a push,
+  # test-sharded's windows-2022 entry runs the same tests with PYTHONUTF8=1, in
+  # one process: a test that fails here and passes there points at the codec,
+  # or at the tests that ran before it in its group.
+  #
+  # DO NOT add PYTHONUTF8 to any of the three, and DO NOT add continue-on-error.
+  # Either one makes them decorative. See
+  # .claude/rules/windows-encoding.rules.md "Console Encoding (Windows)".
+  windows-native-collect:
+    name: Windows native collection floors
     runs-on: windows-2022
     timeout-minutes: 30
     defaults:
@@ -639,11 +658,66 @@ jobs:
           check_package tests/jmo_mcp 302
           exit "$fail"
 
-      - name: Run the full suite on a native (non-UTF-8) console
+  # Two groups: the suite took 797 s in one on 2026-12-22. If a group takes more
+  # than 12 minutes in CI, add one to the matrix; nothing else names the count.
+  windows-native-shard:
+    name: Windows native console encoding shard ${{ matrix.shard }}/${{ strategy.job-total }}
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.13.1"  # pinned: single uv version across all sites (PR #488)
+          python-version: '3.12'  # preserves the pin actions/setup-python held
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install dependencies
+        run: uv sync --locked --group dev
+
+      - name: Put the project venv on PATH
+        # cygpath -w is mandatory: shutil.which() on Windows cannot read a POSIX
+        # PATH entry, so tool discovery silently returns None. See the same step
+        # in test-sharded for the full explanation.
+        run: |
+          cygpath -w "$PWD/.venv/Scripts" >> "$GITHUB_PATH"
+
+      - name: Configure Windows temp directory for faster I/O
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "D:\Temp" | Out-Null
+          "TEMP=D:\Temp" | Out-File -Append $env:GITHUB_ENV
+          "TMP=D:\Temp" | Out-File -Append $env:GITHUB_ENV
+
+      - name: Report the console codec this job actually got
+        # Proves the job is testing what it claims to. If this ever prints utf-8,
+        # something upstream (a runner image change, an inherited env var) has
+        # silently neutralised the job.
+        run: |
+          python -c "import sys, locale; print(
+            'stdout:', sys.stdout.encoding,
+            '| preferred:', locale.getpreferredencoding(False),
+            '| utf8_mode:', sys.flags.utf8_mode)"
+
+      - name: Run this group of the suite on a native (non-UTF-8) console
         # PYTHONUTF8 is DELIBERATELY ABSENT -- that is the entire point.
-        # Flags match the windows-2022 shard exactly so the codec is the only
-        # variable. Not `-m native_encoding`: the read-side class lives in
-        # ordinary tests all over the suite and a marker cannot see it.
+        # Apart from the split, the flags are those of test-sharded's Windows
+        # step, so on a push the two runs can be compared. Not
+        # `-m native_encoding`: the read-side class lives in ordinary tests all
+        # over the suite and a marker cannot see it.
         env:
           CI: "true"
           JMO_THREADS: "2"
@@ -653,6 +727,9 @@ jobs:
             --timeout=60 \
             -p no:xdist \
             -p no:rerunfailures \
+            --splits ${{ strategy.job-total }} \
+            --group ${{ matrix.shard }} \
+            --splitting-algorithm least_duration \
             -m "not smoke and not requires_tools and not docker and not slow"
 
       - name: Windows post-test cleanup
@@ -665,6 +742,39 @@ jobs:
             Write-Host "Killing $($procs.Count) orphan processes"
             $procs | Stop-Process -Force -ErrorAction SilentlyContinue
           }
+
+  # The required check: the ruleset of `main` names it, so the name stays.
+  #
+  # always(), because a job whose `needs` failed is skipped without it, and a
+  # skipped required check counts as passed. Only the exact word `success`
+  # passes, for the same reason.
+  #
+  # So when this job runs and a job it needs did not end in `success`, cancelled
+  # included, it is red, on purpose. `!cancelled()` would be wrong here: it would
+  # leave this job skipped in a cancelled run, and a skipped check passes.
+  windows-native-encoding:
+    name: Windows native console encoding
+    runs-on: ubuntu-latest
+    needs: [windows-native-collect, windows-native-shard]
+    if: always()
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail unless the floors and every group succeeded
+        shell: bash
+        env:
+          FLOORS_RESULT: ${{ needs.windows-native-collect.result }}
+          # One result for the whole matrix.
+          GROUPS_RESULT: ${{ needs.windows-native-shard.result }}
+        run: |
+          echo "collection floors: ${FLOORS_RESULT:-(empty)}"
+          echo "groups of the suite: ${GROUPS_RESULT:-(empty)}"
+          if [ "$FLOORS_RESULT" != "success" ] || [ "$GROUPS_RESULT" != "success" ]; then
+            echo "::error::The Windows run did not succeed. Read the logs of" \
+              "'Windows native collection floors' and of each" \
+              "'Windows native console encoding shard'."
+            exit 1
+          fi
 
   # Aggregate coverage from all shards and upload to Codecov
   coverage-aggregate:
@@ -1281,8 +1391,8 @@ jobs:
         run: echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Report the interpreter this job actually got
-        # Proves the step above worked, in the same spirit as
-        # windows-native-encoding's codec probe. Both smoke scripts run through
+        # Proves the step above worked, in the same spirit as the codec probe
+        # of the windows-native jobs. Both smoke scripts run through
         # `python`, so a silent fallback to the system interpreter would make
         # them fail on an ImportError that reads as a broken dependency.
         run: |
@@ -1884,8 +1994,8 @@ jobs:
   #      a step above fails for a missing file.
   #
   # Not continue-on-error, and no step can report green over a failure. That is
-  # properties 1 and 2 of the header. Property 3, a ruleset naming it, is the
-  # maintainer's to add once it has run on main (see rule-bundle-reproducible).
+  # properties 1 and 2 of the header. It has property 3 as well: the ruleset of
+  # `main` names it.
   #
   # The name is older than the OPA steps. `main` requires this check by name, so
   # renaming it would leave every PR to main waiting for the old one.
@@ -1897,10 +2007,11 @@ jobs:
   # (adapters/common.py) and the report phase that applies it to every tool's
   # location.path (normalize_and_report.py).
   #
-  # PYTHONUTF8 is deliberately absent, as in windows-native-encoding. The other
-  # Windows shard sets it, which hides code that only works under Python's
-  # UTF-8 mode, and a user's console has no such mode. If this job goes red on a
-  # codec, that is a defect in the product, not a reason to add the variable.
+  # PYTHONUTF8 is deliberately absent, as in the windows-native jobs.
+  # test-sharded's windows-2022 entry sets it, which hides code that only works
+  # under Python's UTF-8 mode, and a user's console has no such mode. If this
+  # job goes red on a codec, that is a defect in the product, not a reason to
+  # add the variable.
   #
   # Native Windows paths throughout, so there is no cygpath: a Git Bash `$PWD`
   # on PATH is what that trap in release.rules.md is about. The tests find the
