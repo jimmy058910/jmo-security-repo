@@ -40,6 +40,7 @@ def _generate_metadata(
     tools: list[str] | None = None,
     target_count: int | None = None,
     own_config: list[dict[str, Any]] | None = None,
+    scan_unfinished: bool | None = None,
 ) -> dict[str, Any]:
     """Generate metadata block for findings output.
 
@@ -51,6 +52,8 @@ def _generate_metadata(
         own_config: The targets' own config files their tools read, one
             entry per target, tool and file (#1430); the key is left out
             when there are none
+        scan_unfinished: Whether the report treats the scan as unfinished
+            (#1998); the key is left out when nobody asked (None)
 
     Returns:
         Metadata dictionary with output version, jmo version, timestamp, etc.,
@@ -69,6 +72,8 @@ def _generate_metadata(
         "platform": platform.system(),
         "compliance_notice": FRAMEWORK_TAGS_NOTICE,
     }
+    if scan_unfinished is not None:
+        metadata["scan_unfinished"] = scan_unfinished
     if own_config:
         metadata["own_config"] = own_config
     return metadata
@@ -271,12 +276,25 @@ def _get_category_summary(findings: list[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(categories.items(), key=lambda x: x[1], reverse=True))
 
 
-def to_markdown_summary(findings: list[dict[str, Any]]) -> str:
+# Under the title of SUMMARY.md when the report treats its scan as unfinished (#1998).
+UNFINISHED_NOTICE = (
+    "> **The scan did not finish**, so this summary holds only what is in the results "
+    "directory (scanners and targets that the scan had not reached are missing, or "
+    "are there from an earlier scan); finish it with `jmo scan --resume`, or scan "
+    "again."
+)
+
+
+def to_markdown_summary(
+    findings: list[dict[str, Any]], scan_unfinished: bool = False
+) -> str:
     """Generate enhanced markdown summary with actionable insights."""
     total = len(findings)
     sev_counts = Counter(f.get("severity", "INFO") for f in findings)
 
     lines = ["# Security Summary", ""]
+    if scan_unfinished:
+        lines += [UNFINISHED_NOTICE, ""]
 
     # Enhanced header with emoji badges
     severity_badges = []
@@ -582,6 +600,7 @@ def write_markdown(
     findings: list[dict[str, Any]],
     out_path: str | Path,
     unanalysed: list[tuple[str, str, str]] | None = None,
+    scan_unfinished: bool = False,
 ) -> None:
     """Write findings to Markdown SUMMARY.md file.
 
@@ -595,6 +614,8 @@ def write_markdown(
             it could not analyse (#837). A reader cannot otherwise tell
             "0 findings in this file" from "this file was never looked at".
             The section is omitted entirely when there are none.
+        scan_unfinished: The report treats the scan as unfinished (#1998); a
+            notice under the title then says so.
 
     Returns:
         None (writes file to disk)
@@ -617,7 +638,7 @@ def write_markdown(
     """
     p = Path(out_path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    body = to_markdown_summary(findings)
+    body = to_markdown_summary(findings, scan_unfinished)
     if unanalysed:
         body += _unanalysed_section(unanalysed)
     atomic_write_text(p, body)

@@ -2199,6 +2199,24 @@ All notable changes to JMo Security will be documented in this file.
   stopped during its clone, or while an image found in it was scanned, counted as
   completed. A checkpoint of an earlier version is not resumed. What remains is in
   `docs/KNOWN_LIMITATIONS.md`.
+- **`jmo report` treats a stopped scan as unfinished, and says so (#1998).** It wrote the
+  report of a stopped scan as if the scan were whole, and with `--fail-on` it could exit 0.
+  In a directory that was used before, it named the earlier scan's scanners as this one's.
+  Like `jmo diff`, it now treats a scan as unfinished when `.scan_session.json` is in the
+  results directory, or when JMo could not find out whether it is. It still writes the
+  report, and prints a warning that `--log-level ERROR` does not hide. `SUMMARY.md` says it
+  under its title. In `findings.json` and `findings.yaml`, `meta.scan_unfinished` is `true`,
+  and it is `false` when the report treats the scan as finished. For an unfinished scan,
+  `meta.tools` there names the scanners with a finding in the report, because
+  `.scan_metadata.json` can be an earlier scan's.
+  If you run `jmo report --fail-on` as a step of its own: when the scan counts as unfinished,
+  a severity threshold that JMo recognises, or policies that are named and enforced, turn a
+  report that would exit 0 into one that exits 1. Every other exit code is as before. The
+  report that `jmo scan` or `jmo ci` writes itself treats its scan as finished. The
+  dashboard, SARIF, CSV and the other report files do not say it. Where a report infers the
+  scanners from the findings, for `meta.tools` in `findings.json` and `findings.yaml` and for
+  the scan that `jmo scan` or `jmo ci` stores in the history, a merged finding now counts for
+  every scanner that reported it. See `docs/KNOWN_LIMITATIONS.md`.
 - **EPSS keeps the scores it fetched when its cache cannot be written, and checks the
   cache on one connection (#1701, #1702).** With a read-only cache, a
   bulk lookup that fetched 99 scores returned none, and a single lookup returned none

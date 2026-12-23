@@ -548,8 +548,8 @@ def load_session(session_path: Path) -> ScanSession | None:
 
 
 def delete_session(session_path: Path) -> None:
-    """Delete session file (clean exit). One that stays is said: `jmo diff`
-    then takes the scan that did finish for an unfinished one.
+    """Delete session file (clean exit). One that stays is said: `jmo diff` and
+    `jmo report` then take the scan that did finish for an unfinished one.
 
     Args:
         session_path: Path to session file
@@ -562,8 +562,9 @@ def delete_session(session_path: Path) -> None:
         if no_such_file(e):
             return
         logger.warning(
-            "Could not remove %s (%s). The scan did finish, but `jmo diff` treats "
-            "it as unfinished until that file is gone: remove it yourself.",
+            "Could not remove %s (%s). The scan did finish, but `jmo diff` and "
+            "`jmo report` treat it as unfinished until that file is gone: remove it "
+            "yourself.",
             session_path,
             e.strerror or type(e).__name__,
         )

@@ -3997,7 +3997,8 @@ def cmd_scan(args) -> int:
     if not hasattr(args, "allow_missing_tools"):
         args.allow_missing_tools = False
 
-    report_code = _cmd_report_impl(args, _log)
+    # This scan has ended, also when its session file could not be removed (#1998).
+    report_code = _cmd_report_impl(args, _log, scan_ended=True)
 
     # Report's threshold verdict wins when it fails -- it is the more specific
     # answer. Otherwise a target that produced nothing is itself a failure: the
@@ -4015,7 +4016,13 @@ def cmd_report(args) -> int:
 
 def cmd_ci(args) -> int:
     """Wrapper for CI orchestrator."""
-    return _cmd_ci_impl(args, cmd_scan, _cmd_report_impl)
+
+    # It reports only on a scan of its own that has ended: `cmd_scan` returns to
+    # the report from one place, after `delete_session` (#1998).
+    def report(report_args, log_fn) -> int:
+        return _cmd_report_impl(report_args, log_fn, scan_ended=True)
+
+    return _cmd_ci_impl(args, cmd_scan, report)
 
 
 def cmd_adapters(args) -> int:

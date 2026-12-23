@@ -233,7 +233,7 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 
 ### jmo report
 
-Generate reports from completed scan results.
+Generate reports from the results of a scan. When the scan counts as unfinished, the command warns and still writes the report. [Known limitations](KNOWN_LIMITATIONS.md#a-scan-that-did-not-finish-is-known-by-a-file-it-leaves) says when that is so, and what the report then holds.
 
 | Flag | Description |
 |------|-------------|
@@ -241,11 +241,11 @@ Generate reports from completed scan results.
 | `--results-dir DIR` | Same as positional argument (optional form) |
 | `--out DIR` | Output directory (default: `<results_dir>/summaries`) |
 | `--config FILE` | Config file (default: `jmo.yml`) |
-| `--fail-on SEV` | Exit non-zero if findings at severity or above (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`) |
+| `--fail-on SEV` | Exit non-zero if findings at severity or above (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`). When the scan counts as unfinished, each of these thresholds also turns an exit code of 0 into 1 |
 | `--profile` | Write `timings.json`: per-adapter parse timing for the report phase (tool run times are in each target's `scan-timings.json`, written by scan) |
 | `--threads N` | Worker threads for aggregation (default: auto) |
 | `--policy NAME` | Policy to evaluate (repeatable: `--policy owasp-top-10 --policy zero-secrets`) |
-| `--fail-on-policy-violation` | Exit code 2 if there is no policy to evaluate, or if any requested policy could not be evaluated (OPA missing, unknown name, a user policy that cannot be read, evaluation error); otherwise 1 if an evaluated policy fails (its `allow` is false) |
+| `--fail-on-policy-violation` | Exit code 2 if there is no policy to evaluate, or if any requested policy could not be evaluated (OPA missing, unknown name, a user policy that cannot be read, evaluation error); otherwise 1 if an evaluated policy fails (its `allow` is false), or if the scan counts as unfinished |
 | `--allow-missing-tools` | Accepted for compatibility; reporting tolerates missing tool outputs by default |
 | `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN`, `ERROR` |
 | `--human-logs` | Human-friendly colored logs instead of JSON |
