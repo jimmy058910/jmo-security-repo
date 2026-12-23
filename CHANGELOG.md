@@ -941,6 +941,16 @@ All notable changes to JMo Security will be documented in this file.
     `left_out`. The exit code does not change for them.
   - The prompt says what is carried over, and that an earlier backup is replaced. See
     [Known limitations](docs/KNOWN_LIMITATIONS.md#a-repaired-history-database-can-lack-the-record-of-a-scans-scanners).
+- **The history is read in a folder with `#`, `?` or `%` in its name (#2040).** A scan was
+  stored in a folder such as `C#`, and then `jmo history list`, `jmo trends show` and the
+  other commands that only read the history, except `jmo history query` and
+  `jmo history verify`, failed with "no such table: scans", and left an empty file `C`
+  beside the folder. In a folder such as `a%20b` they failed with "unable to open database
+  file". A `#`, a `?` or a `%` in the folder's name no longer stops them, and they leave no
+  such file; one that they left before is empty and can be deleted. `jmo history query` did
+  read such a folder, by an address of its own. SQLite refuses that one for a database on a
+  Windows network share ("invalid uri authority"), so the command now uses the same address
+  as the others.
 - **`jmo diff --tool` and `jmo diff --format md` work when a finding names no scanner
   (#1979).** A `tool` that is null in `findings.json` ended either with `'NoneType' object
   has no attribute 'get'`. Such a finding matches no `--tool`, and the Markdown report
