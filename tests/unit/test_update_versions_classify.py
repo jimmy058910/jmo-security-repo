@@ -78,11 +78,11 @@ def test_classify_writes_only_json_to_stdout(monkeypatch, capsys) -> None:
     same file ahead of the JSON, so nothing could parse it (#1467's body).
     """
 
-    def checks_that_log() -> dict[str, tuple[str, str, bool]]:
+    def checks_that_log() -> tuple[dict[str, tuple[str, str, bool]], list[str]]:
         update_versions.log("Checking latest versions for binary tools...")
         update_versions.warn("trivy: Failed to check latest version")
         update_versions.ok("yara: 4.5.4 (latest)")
-        return {"ruff": ("0.16.5", "0.17.2", True)}
+        return {"ruff": ("0.16.5", "0.17.2", True)}, ["trivy"]
 
     monkeypatch.setattr(update_versions, "check_latest_versions", checks_that_log)
     monkeypatch.setattr(

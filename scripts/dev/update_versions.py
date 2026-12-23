@@ -10,7 +10,8 @@ Usage:
   # Validate all versions exist upstream BEFORE building (RECOMMENDED)
   python3 scripts/dev/update_versions.py --validate
 
-  # Check for latest versions of all tools (informational; exits 0 even if outdated)
+  # Check for latest versions of all tools (exits 0 even if outdated, and 3 if
+  # the latest version of a tool could not be looked up)
   python3 scripts/dev/update_versions.py --check-latest
 
   # Opt into strict gating: exit 1 if outdated tools are found
@@ -43,6 +44,9 @@ Exit codes:
      --fail-if-outdated for strict CI gating)
   1: Validation errors OR strict-gating triggered OR real operational failure
   2: Missing dependencies
+  3: --check-latest or --update-all could not look up the latest version of at
+     least one tool; the last line names each. It goes before the 1 of
+     --fail-if-outdated. --update-all has updated the other tools.
 """
 
 from __future__ import annotations
@@ -100,6 +104,9 @@ DOCKERFILE = REPO_ROOT / "Dockerfile"
 INSTALL_TOOLS = REPO_ROOT / "scripts" / "dev" / "install_tools.sh"
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 ACTIONS_DIR = REPO_ROOT / ".github" / "actions"
+
+# The exit code for a lookup that failed. release.yml and maintenance.yml read it.
+EXIT_LOOKUP_FAILED = 3
 
 # ANSI colors
 BLUE = "\033[0;34m"
@@ -575,77 +582,81 @@ def validate_all_versions() -> tuple[list[str], list[str]]:
     return passed, failed
 
 
-def check_latest_versions() -> dict[str, tuple[str, str, bool]]:
+def _check_tool(
+    tool: str,
+    info: dict,
+    results: dict[str, tuple[str, str, bool]],
+    failed: list[str],
+) -> None:
+    """
+    Look up one tool's latest version, print its line, and record the outcome.
+
+    The field an entry carries decides where to look, not its section, in the
+    order of `_validate_one`. The registry makes both fields optional. An entry
+    with neither (no key, null or empty) gets a warning and is not recorded.
+    Reading `github_repo` for a whole section ended the run on the first entry
+    without it, with the tools after it unchecked.
+    """
+    current = info["version"]
+    pypi_package = info.get("pypi_package")
+    github_repo = info.get("github_repo")
+    if pypi_package:
+        latest = get_latest_pypi_version(pypi_package)
+    elif github_repo:
+        latest = get_latest_github_release(github_repo)
+    else:
+        warn(f"{tool}: no pypi_package or github_repo to check against")
+        return
+    if latest:
+        is_outdated = current != latest
+        results[tool] = (current, latest, is_outdated)
+        if is_outdated:
+            warn(f"{tool}: {current} → {latest} (UPDATE AVAILABLE)")
+        else:
+            ok(f"{tool}: {current} (latest)")
+    else:
+        warn(f"{tool}: Failed to check latest version")
+        failed.append(tool)
+
+
+def check_latest_versions() -> tuple[dict[str, tuple[str, str, bool]], list[str]]:
     """
     Check for latest versions of all tools.
 
     Returns:
-        Dict mapping tool name to (current_version, latest_version, is_outdated)
+        (results, failed): a dict mapping tool name to (current_version,
+        latest_version, is_outdated), and the tools whose latest version could
+        not be looked up. A tool with no source to look up is in neither.
     """
     versions = load_versions()
-    results = {}
+    results: dict[str, tuple[str, str, bool]] = {}
+    failed: list[str] = []
 
     log("Checking latest versions for Python tools...")
     for tool, info in versions.get("python_tools", {}).items():
-        current = info["version"]
-        pypi_package = info.get("pypi_package")
-        if not pypi_package:
-            # Skip tools without a PyPI package
-            continue
-        latest = get_latest_pypi_version(pypi_package)
-        if latest:
-            is_outdated = current != latest
-            results[tool] = (current, latest, is_outdated)
-            if is_outdated:
-                warn(f"{tool}: {current} → {latest} (UPDATE AVAILABLE)")
-            else:
-                ok(f"{tool}: {current} (latest)")
-        else:
-            warn(f"{tool}: Failed to check latest version")
+        _check_tool(tool, info, results, failed)
 
     log("Checking latest versions for binary tools...")
     for tool, info in versions.get("binary_tools", {}).items():
-        current = info["version"]
-        latest = get_latest_github_release(info["github_repo"])
-        if latest:
-            is_outdated = current != latest
-            results[tool] = (current, latest, is_outdated)
-            if is_outdated:
-                warn(f"{tool}: {current} → {latest} (UPDATE AVAILABLE)")
-            else:
-                ok(f"{tool}: {current} (latest)")
-        else:
-            warn(f"{tool}: Failed to check latest version")
+        _check_tool(tool, info, results, failed)
 
     log("Checking latest versions for special tools...")
     for tool, info in versions.get("special_tools", {}).items():
-        current = info["version"]
-        # `special_tools` is a mixed section: most entries are GitHub releases,
-        # but `yara` is a PyPI package. Indexing `github_repo` unconditionally
-        # raised `KeyError: 'github_repo'` and took the whole command down --
-        # AFTER printing every other tool's result, so it read as a successful
-        # run with a stray traceback rather than a failure. `python_tools`
-        # already dispatches on which key is present; this now does the same.
-        pypi_package = info.get("pypi_package")
-        github_repo = info.get("github_repo")
-        if pypi_package:
-            latest = get_latest_pypi_version(pypi_package)
-        elif github_repo:
-            latest = get_latest_github_release(github_repo)
-        else:
-            warn(f"{tool}: no pypi_package or github_repo to check against")
-            continue
-        if latest:
-            is_outdated = current != latest
-            results[tool] = (current, latest, is_outdated)
-            if is_outdated:
-                warn(f"{tool}: {current} → {latest} (UPDATE AVAILABLE)")
-            else:
-                ok(f"{tool}: {current} (latest)")
-        else:
-            warn(f"{tool}: Failed to check latest version")
+        _check_tool(tool, info, results, failed)
 
-    return results
+    return results, failed
+
+
+def _name_failed_lookups(failed: list[str]) -> None:
+    """Name the tools nothing is known about, in one line.
+
+    On stdout, like the lines about each tool: written to a file together, stderr
+    would come first there, and this has to be the last line.
+    """
+    warn(
+        f"Could not look up the latest version of {len(failed)} tool(s): "
+        + ", ".join(failed)
+    )
 
 
 def _print_classification_json() -> int:
@@ -672,7 +683,7 @@ def _print_classification_json() -> int:
     # The checks report progress with print(). Send it to stderr so stdout is
     # the JSON alone: maintenance.yml writes stdout to classify_before.json.
     with contextlib.redirect_stdout(sys.stderr):
-        results = check_latest_versions()
+        results, _ = check_latest_versions()
     manifest: dict[str, dict[str, Any]] = {}
 
     for tool, (current, latest, _is_outdated) in results.items():
@@ -1151,15 +1162,17 @@ def _close_superseded_version_issues(tool_names: list[str]) -> None:
                 warn(f"  Failed to close issue #{issue['number']}")
 
 
-def check_outdated_and_create_issues(create_issues: bool = False) -> int:
+def check_outdated_and_create_issues(
+    create_issues: bool = False,
+) -> tuple[int, list[str]]:
     """
     Check for outdated tools and optionally create GitHub issues.
 
     Returns:
-        Number of outdated tools found
+        (number of outdated tools found, tools that could not be looked up)
     """
     versions = load_versions()
-    results = check_latest_versions()
+    results, failed_lookups = check_latest_versions()
 
     outdated_critical = []
     outdated_normal = []
@@ -1294,14 +1307,14 @@ python3 scripts/dev/update_versions.py --sync
 
     # Manual tools are counted as outdated (messaging/`--fail-if-outdated`
     # stay honest) even though no issue is filed for them.
-    return len(outdated_critical) + len(outdated_normal)
+    return len(outdated_critical) + len(outdated_normal), failed_lookups
 
 
 def update_all_tools(
     critical_only: bool = False,
     level: str = "all",
     dry_run: bool = False,
-) -> int:
+) -> tuple[int, list[str]]:
     """
     Update tools to their latest versions, optionally filtered by bump level.
 
@@ -1316,10 +1329,11 @@ def update_all_tools(
                  versions.yaml. Useful for verification and maintainer preview.
 
     Returns:
-        Number of tools updated (0 if all already up-to-date).
+        (number of tools updated, tools that could not be looked up). The second
+        list's tools keep their versions; the others are updated all the same.
     """
     log("Checking for tool updates...")
-    results = check_latest_versions()
+    results, failed_lookups = check_latest_versions()
     versions = load_versions()
 
     to_update, skipped_tools = _select_tools_for_update(
@@ -1366,19 +1380,20 @@ def update_all_tools(
             log(
                 "Dry run — versions.yaml was NOT modified. Re-run without --dry-run to apply."
             )
-            return 0
+            return 0, failed_lookups
         log("Next steps:")
         print("  1. Run: python3 scripts/dev/update_versions.py --sync")
         print("  2. Test: make docker-build")
         print("  3. Commit: git add versions.yaml Dockerfile*")
         print('  4. Commit: git commit -m "deps(tools): update all to latest"')
-        return len(updated_tools)
+        return len(updated_tools), failed_lookups
     elif failed_tools:
         err("Some tool updates failed. Fix errors and retry.")
-        return 1
+        return 1, failed_lookups
     else:
-        ok("All tools are already up-to-date!")
-        return 0
+        if not failed_lookups:
+            ok("All tools are already up-to-date!")
+        return 0, failed_lookups
 
 
 def main() -> int:
@@ -1496,16 +1511,17 @@ def main() -> int:
     # Execute commands
     try:
         if args.check_latest:
-            results = check_latest_versions()
+            results, failed = check_latest_versions()
             outdated = sum(1 for _, _, is_outdated in results.values() if is_outdated)
             if outdated > 0:
                 warn(f"{outdated} tool(s) have updates available")
-                if args.fail_if_outdated:
-                    return 1
-                return 0
-            else:
-                ok("All tools are up to date")
-                return 0
+            if failed:
+                _name_failed_lookups(failed)
+                return EXIT_LOOKUP_FAILED
+            if outdated > 0:
+                return 1 if args.fail_if_outdated else 0
+            ok("All tools are up to date")
+            return 0
 
         elif args.classify:
             return _print_classification_json()
@@ -1530,18 +1546,17 @@ def main() -> int:
             return 0
 
         elif args.check_outdated:
-            count = check_outdated_and_create_issues(args.create_issues)
+            count, failed = check_outdated_and_create_issues(args.create_issues)
             if count > 0:
                 warn(f"{count} outdated tool(s) found")
-                if args.fail_if_outdated:
-                    return 1
-                return 0
-            else:
+            elif not failed:
                 ok("All tools are up to date")
-                return 0
+            if failed:
+                _name_failed_lookups(failed)
+            return 1 if count > 0 and args.fail_if_outdated else 0
 
         elif args.update_all:
-            updated_count = update_all_tools(
+            updated_count, failed = update_all_tools(
                 critical_only=args.critical_only,
                 level=args.level,
                 dry_run=args.dry_run,
@@ -1550,6 +1565,9 @@ def main() -> int:
                 log(
                     "Don't forget to run: python3 scripts/dev/update_versions.py --sync"
                 )
+            if failed:
+                _name_failed_lookups(failed)
+                return EXIT_LOOKUP_FAILED
             return 0
 
         elif args.validate:

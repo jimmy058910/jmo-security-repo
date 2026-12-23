@@ -89,13 +89,26 @@ jobs:
 
       - name: Update ALL tools to latest versions
         id: tool_updates
+        # The script asks GitHub for each release with `gh api`, which needs a
+        # token in a workflow. A lookup that fails must stop the release here:
+        # it used to pass for "up-to-date", so old tools could go out (#1999).
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           echo "Checking for tool updates..."
-          python3 scripts/dev/update_versions.py --check-latest > check_output.txt || true
+          rc=0
+          python3 scripts/dev/update_versions.py --check-latest > check_output.txt || rc=$?
           cat check_output.txt
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::No release is prepared: the check for tool updates failed with exit code $rc." \
+              "Code 3 means that the latest version of the tools on the line above could not be looked up."
+            exit "$rc"
+          fi
 
           if grep -q "UPDATE AVAILABLE" check_output.txt; then
             echo "Updating all tools to latest versions..."
+            # It looks every version up again. If one fails now, it exits 3 with
+            # the tools on its last line, and that ends the step.
             python3 scripts/dev/update_versions.py --update-all
             python3 scripts/dev/update_versions.py --sync
             echo "tools_updated=true" >> "$GITHUB_OUTPUT"

@@ -21,7 +21,7 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 2. **Bump + CHANGELOG.** **Pick the level before you bump, from the CHANGELOG's section headings rather than the commit subjects** — a `### Removed`, or an entry marked "a behaviour change a script may notice", is a *minor* under semver even when every commit beneath it says `fix:`. See [release.rules.md → Choosing the bump level](../.claude/rules/release.rules.md#choosing-the-bump-level) for why v1.1.1 shipped a `### Removed` as a patch deliberately, and the condition that ends that exemption. Method 1 does this. Manual: bump the version in **all three** files — `pyproject.toml`, `scripts/cli/jmo.py` (`__version__`), `scripts/jmo_mcp/__init__.py` (`__version__`) — and move CHANGELOG `[Unreleased]` → `[X.Y.Z] - YYYY-MM-DD`. `tests/unit/test_version_consistency.py` fails if the three drift apart, so a partial bump is caught in CI rather than shipped.
    **Then run `make deps-lock` and commit `uv.lock` in the same PR — always, not only when a dependency changed.** `uv.lock` pins the project's *own* version (`name = "jmo-security"` / `version = "X.Y.Z"`), so the bump alone makes the lock stale: verified on the 1.0.8 bump, where `uv lock --check` failed on nothing but the three version edits. CI runs that check as a hard gate on every event, so a missed relock fails the release PR with an error that looks unrelated to the bump. A local `uv sync` refreshes the lock silently, which is why the drift stays invisible until CI.
 3. **Merge the release-prep PR to `main`.** No workflow creates the tag, in either method.
-4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`, once all four checks of the Acceptance run for the push to `main` have finished green (`acceptance-release` and its `-j03`, `-j13` and `-j14`); before that the release may stop and publish nothing. Do not move `dev` between that green run and the tag (see "The publish." [below](#v200-what-blocks-the-tag)). The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge → GitHub release → badge verify.** (Tagging `origin/main` directly works even if your local tree is dirty.)
+4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`, once all four checks of the Acceptance run for the push to `main` have finished green (`acceptance-release` and its `-j03`, `-j13` and `-j14`); before that the release may stop and publish nothing. Do not move `dev` from that green run until everything is published (see "The publish." [below](#v200-what-blocks-the-tag)). The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge → GitHub release → badge verify.** (Tagging `origin/main` directly works even if your local tree is dirty.)
 5. **Post-release:** confirm PyPI shows the new version; **rerun the pre-tag `main` CI run** so its badge check re-reads PyPI and goes green (gotcha #1); resync `dev` == `main`.
 
 > **One file, two triggers.** `release.yml` runs on **`workflow_dispatch`** (Method 1's `prepare-release`: bump + tools + PR) **and** on **tag push `v*`** (build + publish). **Never `workflow_dispatch` after a manual bump** — `prepare-release` bumps again, double-incrementing the version.
@@ -62,7 +62,7 @@ follow as each one turns green and stays green. Until a check is required, GitHu
 enforce it.
 
 **What does not block the v2.0.0 tag.** The [Pre-Release Checklist](#pre-release-checklist)
-below is preparation, even where it says mandatory, critical or enforced by CI. The same is
+below is preparation, even where it says mandatory or critical. The same is
 true of `jmo validate` and the WSL and macOS checks. Three things still apply, and only the
 third reads a verdict on the product:
 
@@ -84,12 +84,14 @@ third reads a verdict on the product:
   finished green.** The Docker check, `acceptance-release-j13`, usually takes about five
   minutes, and its job's limit is three hours.
 
-  **Do not move `dev` between that green run and the tag.** The pushes of one commit to
-  `dev` and to `main` share a concurrency group in `acceptance.yml`, so the run for `main`
-  starts after the one for `dev` has ended. A push of the same commit to `dev` after the
-  run for `main` starts a newer run. For each check the newest check suite decides, and in
-  it the newest run, so a tag is then refused until all four checks of that newer run have
-  finished green.
+  **Do not move `dev` from that green run until everything is published.** The pushes of
+  one commit to `dev` and to `main` share a concurrency group in `acceptance.yml`, so the
+  run for `main` starts after the one for `dev` has ended. A push of the same commit to
+  `dev` after the run for `main` starts a newer run. For each check the newest check suite
+  decides, and in it the newest run, so a release is then refused until all four checks of
+  that newer run have finished green. `pre-release-check` reads the checks once, after the
+  tag is pushed, and reads them again each time that job is re-run. So the tag alone does
+  not end this rule.
 
   After a refusal, the step prints the reason for each check. Its last line is `Refused:`
   and the names of the checks that did not pass. The reasons are:
@@ -122,9 +124,12 @@ third reads a verdict on the product:
   check is red, but nothing is published until all four are green on the tagged commit.
   That is intended.
 
-  Start a dry run from a branch. One started from a tag, `v*` or any other, stops in the
-  first step of `pypi-publish`, before anything is built or pushed, and its error says to
-  start it from a branch. A dry run pushes one image tag, `dryrun-<run id>`, never a
+  Start a dry run from a branch. A run started from a tag uses that tag's own copy of
+  `release.yml`. If the copy has the fix for #1871, the run stops in the first step of
+  `pypi-publish`, before anything is built or pushed, and its error says to start it from a
+  branch. The copies in `v1.1.0` and `v1.1.1` do not have it: a dry run started from one of
+  those tags also pushes image tags of the release, and its clean-up then deletes them.
+  From a branch that has the fix, a dry run pushes one image tag, `dryrun-<run id>`, never a
   release's own, and at the end deletes the package version that holds it. If that version
   also holds another tag, it is left alone and a warning names it.
 
@@ -339,7 +344,7 @@ builds a distribution without cleaning first.
 
 **🔴 CRITICAL FIRST STEP: Update ALL security tools to latest versions**
 
-1. **Update ALL security tools (MANDATORY - enforced by CI):**
+1. **Update ALL security tools (MANDATORY - CI does not check it):**
 
    ```bash
    # Check for available updates
@@ -367,7 +372,7 @@ builds a distribution without cleaning first.
 
    - Outdated tools miss security vulnerabilities (semgrep 41 versions behind = 200+ missing rules)
    - Users expect latest security tools in fresh releases
-   - CI will BLOCK release if tools are outdated (pre-release-check job)
+   - Nothing else will stop you: `pre-release-check` does not compare the tools with their latest releases, so a tag with outdated tools is published. Method 1 updates them, and stops if it cannot look up a tool's latest version; here, the commands above are the only check. `--check-latest` exits 3 and names the tools when a lookup fails
 
 2. **Run full test suite locally:**
 

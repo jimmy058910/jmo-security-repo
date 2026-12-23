@@ -714,6 +714,10 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A failed version lookup no longer passes for "up to date".** `update_versions.py
+  --check-latest` and `--update-all` now exit 3 and name the tools when a latest version
+  could not be looked up, where they exited 0 before. The release preparation stops on it;
+  the weekly tool update goes on with a warning (#1999).
 - **`jmo diff --format html` writes a finding's values as text.** The page wrote a
   finding's message, path, rule and scanner name, the names of the two sources and the
   summary's values as markup. It now writes `&`, `<`, `>`, `"` and `'` in each of them as
