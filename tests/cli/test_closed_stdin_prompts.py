@@ -43,6 +43,7 @@ import yaml
 
 from scripts.cli import jmo, tool_commands
 from scripts.cli.installers.models import InstallProgress, InstallResult
+from scripts.cli.scan_orchestrator import ScanTargets, identify_targets
 from scripts.cli.scan_session import (
     SESSION_FILE,
     ScanSession,
@@ -282,7 +283,10 @@ def resumable_scan(tmp_path: Path, home: Path, monkeypatch):
         started_at=time.time(),
         pid=1,
     )
-    session.register_target("repo", "proj", ["trufflehog"])
+    (proj,) = identify_targets(ScanTargets(repos=[repos_dir / "proj"]))
+    session.register_target(
+        "repo", "proj", ["trufflehog"], source=proj.source, folder=proj.folder
+    )
     session.mark_target_complete("repo", "proj", row)
     save_session(session, results_dir / SESSION_FILE)
 
@@ -348,6 +352,23 @@ def test_resume_prompt_still_asks_a_terminal(home, resumable_scan, monkeypatch):
     assert rc == 0
     assert asked == ["Resume previous scan? [Y/n] "]
     assert scanned == 0
+
+
+def test_other_targets_start_fresh_at_a_terminal_and_nothing_is_asked(
+    home, no_prompt, resumable_scan, monkeypatch, capsys, tmp_path
+):
+    """A yes could only mean a resume that would skip the wrong ones (#2000)."""
+    monkeypatch.setattr(sys, "stdin", _Tty())
+    monkeypatch.setattr(sys, "stdout", _Tty())
+    (tmp_path / "repos" / "late").mkdir()
+
+    rc, scanned = resumable_scan()
+
+    assert rc == 0
+    assert scanned == 2, "every target is scanned"
+    said = [line for line in capsys.readouterr().err.splitlines() if '"WARN"' in line]
+    assert len(said) == 1
+    assert "starting fresh scan. repo late (given now, not in the" in said[0]
 
 
 # --------------------------------------------------------------------------

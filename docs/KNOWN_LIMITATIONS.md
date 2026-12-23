@@ -847,24 +847,44 @@ when the scan ends. A comparison resolves nothing against a directory that holds
 tell the truth:
 
 - Someone removed it by hand. The stopped scan then reads as a finished one.
-- The scan could not write it. It warned `Failed to save scan session checkpoint` and went
-  on, and then it was stopped.
-- Two scans ran into one results directory at the same time. The first to finish removes
-  the file of the other.
-- The scan was resumed with other targets, or with the same ones in another order. `jmo
-  scan --resume` does not compare its targets with those of the stopped scan. It skips a
-  target that was completed, by its name, while another target can be given that folder
-  and replace its output. The scan then ends as a finished one, and the findings of the
-  first target read as resolved, from two results directories and from the history
-  database.
-- The scan finished and could not remove the file. It may warn `Failed to delete session
-  file`, but the file can also stay without a warning. Every finding without a match then
-  reads as not checked against that directory.
+- Two scans ran into one results directory at the same time. JMo does not notice it. The
+  first to finish can remove the file of the other, and the two can replace each other's
+  output.
+- The scan finished and could not remove the file. It warns `Could not remove`, with the
+  file and the reason, and then: `The scan did finish, but jmo diff treats it as unfinished
+  until that file is gone: remove it yourself.` The line is a warning, so `--log-level ERROR`
+  hides it. Until the file is gone, every finding without a match reads as not checked
+  against that directory. The history database has that scan without the record of which
+  scanners ran, also after you removed the file.
 
-**What to do about it.** Resume a scan with the arguments it was started with, in the same
-order, or start afresh with `--no-resume`. Without either option JMo can ask, in a
-terminal, whether to resume, and takes Enter for yes. Use one results directory for one scan at a
-time. In the last case, remove `.scan_session.json` yourself.
+A resumed scan does not scan a completed target again. What changed in that target since is
+not seen, and a scanner that you name only when you resume has no row for it. A target that
+happened to finish at the moment you stopped the scan does not count as completed, and is
+scanned again.
+
+**What to do about it.** Use one results directory for one scan at a time. `jmo scan
+--resume` needs the targets that the stopped scan had, and refuses others. A scan is resumed
+only under the file-system encoding it was stopped under, because a name can mean another file
+under another one. The locale and Python's UTF-8 mode (`PYTHONUTF8`, `-X utf8`) set that
+encoding. JMo asks for both only when the stopped scan had the same configuration and had
+completed a target. When it had not, or when the encoding is the same and the results of its
+completed targets are gone, `--resume` skips nothing and starts fresh with the targets it is
+given. If the stopped scan had completed a target, and the place of one of
+its repositories or IaC files could not be determined when it started, it cannot be resumed;
+`--no-resume` starts afresh. Use that to scan other targets as well.
+Without either option JMo can ask, in a terminal, whether to resume, and takes Enter for yes.
+When the scan could not remove `.scan_session.json`, remove it yourself.
+
+A repository is known by the place its path leads to and by the results folder JMo gives it.
+JMo makes that folder's name from the last name in the path, and adds the parent folder's
+name, and a number if that is not enough, where two repositories would get one folder. An IaC
+file is known by the place its path leads to, by its file name, and by the option it was given
+with. A local `--api-spec` file is known by its path as given, made absolute: a link is not
+followed, so one that leads elsewhere at the resume is not noticed, and another path to the
+same file is another definition. The order of the targets matters only where it decides a
+target's results folder, as it does for two URLs on one host. Under a file-system encoding in
+which two different names on the disk read as one text (some multi-byte encodings, Big5 among
+them, have such names), JMo cannot tell those two apart, as no path given as text can.
 
 ### Two scans from the history database are compared less exactly
 
@@ -1183,8 +1203,8 @@ Tracked in [#1809](https://github.com/jimmy058910/jmo-security-repo/issues/1809)
 
 `jmo scan` can ask two questions before it scans: whether to resume a scan that was stopped,
 and, the first time it runs, for an email address. Ctrl-C at either question does not stop
-the command, and the scan runs. At the resume question, it also deletes the saved scan, so
-everything is scanned again. Once the scan has started, Ctrl-C works as expected: the scan
+the command, and the scan runs. At the resume question, the new scan also replaces the saved
+one, so everything is scanned again. Once the scan has started, Ctrl-C works as expected: the scan
 stops, exits 130 and keeps its checkpoint.
 
 The issue measured this on a real terminal on 2026-11-28. Ctrl-C at either question gave

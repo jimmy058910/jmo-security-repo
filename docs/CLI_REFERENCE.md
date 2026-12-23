@@ -65,7 +65,7 @@ during the install.
 |-----:|---------|----------|
 | `0` | Success. The command ran and the answer is affirmative. | Scan completed; `validate` verdict GO; policy passed; `--help`; `--version` |
 | `1` | The command ran, and the answer is negative — **or** it hit a runtime error. | Findings at or above `--fail-on`; `validate` verdict NO-GO; a policy FAILED; verification failed; `opa` not installed, for a `jmo policy` subcommand that needs it |
-| `2` | **Usage error, or nothing to check.** The command was invoked incorrectly, or had nothing to check, and did not run. | Unknown flag or subcommand; missing required argument; mutually exclusive flags; an unknown name or a path that does not exist; a scan left with no tool (`--skip-tools` naming every one, or `tools: []`); a [policy setting](POLICY_AS_CODE.md#accepted-values) JMo cannot read; `opa` not installed when `jmo report` or `jmo ci` must fail on a policy violation; a scan with no usable target, and two more cases (below) |
+| `2` | **Usage error, or nothing to check.** The command was invoked incorrectly, or had nothing to check, and did not run. | Unknown flag or subcommand; missing required argument; mutually exclusive flags; an unknown name or a path that does not exist; a scan left with no tool (`--skip-tools` naming every one, or `tools: []`); a [policy setting](POLICY_AS_CODE.md#accepted-values) JMo cannot read; `opa` not installed when `jmo report` or `jmo ci` must fail on a policy violation; a scan with no usable target, and six more cases (below) |
 
 The distinction that matters is **1 vs 2**. `1` means the check ran and
 reported a problem; `2` means nothing was checked. A CI gate that treats every
@@ -93,9 +93,10 @@ $ echo $?
 > meaning "any problem" are unaffected; scripts that need to tell a failed gate
 > from a broken invocation now can.
 
-`jmo scan` and `jmo ci` also exit `2` in three cases where they stop before
+`jmo scan` and `jmo ci` also exit `2` in seven cases where they stop before
 scanning anything. They write no results, store nothing in history, and leave an
-earlier scan's results as they were:
+earlier scan's results as they were. What `--tsv` cloned or updated under `--dest`
+stays, also when `--dest` lies inside the results directory:
 
 - **No usable target.** None was given, or every one was rejected: a path that
   does not exist, an empty `--repos-dir`, a `--tsv` whose every clone failed.
@@ -103,6 +104,32 @@ earlier scan's results as they were:
   prompt exits `130` instead.
 - **Nothing to scan with.** `--allow-missing-tools` was given, and none of the
   requested tools that read these targets is installed.
+- **`--resume` with other targets, or under another file-system encoding.** The
+  targets are not those of the stopped scan, or one would get another results folder
+  than it had there. And a scan is resumed only under the file-system encoding it was
+  stopped under, because a name can mean another file under another one. The locale
+  and Python's UTF-8 mode (`PYTHONUTF8`, `-X utf8`) set that encoding. The message
+  names the differences. Nothing is installed, and the stopped scan can still be
+  resumed with its own targets under its own encoding, with one exception: if it had
+  completed a target, and the place of one of its repositories or IaC files could not
+  be determined when it started, it cannot be resumed, and `--no-resume` starts
+  afresh. All this is asked only when the stopped scan had the same configuration and
+  had completed a target. When it had not, or when the encoding is the same and the
+  results of its completed targets are gone, the scan skips nothing and starts fresh
+  with the targets it is given.
+- **A target's place or the stopped scan's results cannot be looked at.** The system
+  gives an error for the path of a repository or an IaC file, or for the results
+  directory or a folder in it, so JMo cannot tell whether this scan may go on from
+  the stopped one. This holds only where the results directory has a stopped scan
+  with the same configuration, the same file-system encoding and at least one
+  completed target, and there it holds without `--resume` too. The message names the
+  path and the reason. `--no-resume` passes this comparison by.
+- **The results directory cannot be made.** JMo may not write there, or a file
+  has the name of one of its folders. The message names the folder and the reason.
+- **The session file of a new scan cannot be written.** `.scan_session.json` in the
+  results directory is the sign of a scan that has not finished. Without it, a
+  stopped scan could not be told from a finished one. A resumed scan goes on with
+  the file that is there.
 
 A scan that ran keeps its own code, even when some of its targets were rejected:
 `1` if no tool ran successfully on one of its targets, which includes a scan
@@ -110,9 +137,10 @@ with none installed when it starts scanning and no `--allow-missing-tools`: unde
 `--no-install`, after the answer `[2]` at the install prompt, or when the install
 failed. A scan that raised an error also exits `1`.
 
-> **Changed in v2.0.0.** Both commands exited `1` in these three cases, and for
-> Ctrl-C at the install prompt (measured on v1.1.1). A script that checked for
-> `1` to catch them must check for `2`, or `130` for Ctrl-C.
+> **Changed in v2.0.0.** Both commands exited `1` in the first three cases (no
+> usable target, the scan cancelled at the install prompt, nothing to scan with),
+> and for Ctrl-C at the install prompt (measured on v1.1.1). A script that checked
+> for `1` to catch them must check for `2`, or `130` for Ctrl-C.
 
 ---
 

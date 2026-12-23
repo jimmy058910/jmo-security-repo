@@ -185,7 +185,8 @@ def test_a_row_that_names_no_tool_is_refused(tool):
 
 
 def test_every_reader_skips_a_row_that_names_no_tool(tmp_path, caplog):
-    """The report, the history and a resumed session, each with its own words."""
+    """The report and the history, each with its own words. A resumed scan does
+    not go on without the row: it scans the target again (#2000)."""
     good = ToolRun("trivy", State.RAN).to_dict()
     bad = good | {"tool": None}
     folder = tmp_path / "individual-repos" / "app"
@@ -221,8 +222,8 @@ def test_every_reader_skips_a_row_that_names_no_tool(tmp_path, caplog):
             },
         }
     )
-    resumed = session.completed_rows("repo", "app")
-    assert resumed is not None and list(resumed[1]) == ["trivy"]
+    assert not session.is_target_completed("repo", "app")
+    assert session.completed_rows("repo", "app") is None
     assert "Session row for app/None unreadable" in caplog.text
 
 
