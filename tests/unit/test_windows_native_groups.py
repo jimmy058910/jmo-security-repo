@@ -204,3 +204,62 @@ def test_the_required_check_passes_on_two_successes_only(
     lines = output.splitlines()
     assert lines[0].endswith(f": {floors or '(empty)'}"), output
     assert lines[1].endswith(f": {groups or '(empty)'}"), output
+
+
+# ---------------------------------------------------------------------------
+# The global floor's own script (#1903)
+# ---------------------------------------------------------------------------
+
+
+def _global_floor() -> tuple[str, int]:
+    (script,) = [
+        s["run"]
+        for s in _jobs()[FLOORS]["steps"]
+        if s["name"] == "Assert the suite still collects"
+    ]
+    (floor,) = re.findall(r"^floor=(\d+)$", script, re.MULTILINE)
+    return script, int(floor)
+
+
+def _count(tmp_path: Path, script: str, collected: int | None) -> tuple[int, str]:
+    """Run the step with a `python` that reports this count, or prints nothing."""
+    stand_in = tmp_path / "bin" / "python"
+    stand_in.parent.mkdir()
+    line = ""
+    if collected is not None:
+        line = f"{collected}/{collected + 700} tests collected (700 deselected)"
+    stand_in.write_bytes(f"#!/bin/sh\necho '{line}'\n".encode())
+    stand_in.chmod(0o755)
+    path = os.pathsep.join([str(stand_in.parent), os.environ["PATH"]])
+    return _bash(script, tmp_path, {**os.environ, "PATH": path})
+
+
+def test_the_global_floor_is_a_full_hundred() -> None:
+    _, floor = _global_floor()
+    assert floor > 0 and floor % 100 == 0, floor
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("percent_above", "extra", "code", "notices"),
+    [(0, -1, 1, 0), (0, 0, 0, 0), (5, 0, 0, 0), (5, 1, 0, 1)],
+)
+def test_the_global_floor_fails_below_and_says_when_it_is_stale(
+    tmp_path: Path, percent_above: int, extra: int, code: int, notices: int
+) -> None:
+    """The old floor came to stand 7,700 below the count with nobody told."""
+    script, floor = _global_floor()
+    # A whole number: the floor is a full hundred.
+    collected = floor * (100 + percent_above) // 100 + extra
+    exit_code, output = _count(tmp_path, script, collected)
+    assert exit_code == code, output
+    assert f"collected: {collected} (floor: {floor})" in output
+    assert output.count("::notice::") == notices, output
+    assert output.count("::error::") == (1 if code else 0), output
+
+
+@needs_bash
+def test_a_collection_that_reports_no_count_fails(tmp_path: Path) -> None:
+    script, _ = _global_floor()
+    exit_code, output = _count(tmp_path, script, None)
+    assert exit_code != 0, output

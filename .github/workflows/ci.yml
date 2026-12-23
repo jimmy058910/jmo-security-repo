@@ -590,41 +590,52 @@ jobs:
       - name: Assert the suite still collects
         # `0 tests collected` exits 0, and a conftest that quietly stops
         # collecting a package (mcp 2.0 hid 235 tests behind a green tick)
-        # exits 0 too. Only a count floor catches that. Measured 7935 with this
-        # filter; the floor is a deliberate tripwire -- if you legitimately
-        # remove tests, lower it in the same PR and say why.
+        # exits 0 too. Only a count floor catches that.
+        #
+        # THE RULE: 99% of the count measured on Windows, rounded down to a full
+        # hundred. Measured 15482 (CI run 51189752178, 2026-12-22), so 15300.
+        #
+        # It catches the whole tree, or a large part of it, no longer
+        # collecting: more than 182 tests at that count. It cannot catch a
+        # smaller package, which needs a floor of its own in the next step.
+        #
+        # If you legitimately remove tests, lower it in the same PR by the rule
+        # and say why. Above it by more than 5%, the step says so in a notice
+        # and still passes: raise it then.
         env:
           CI: "true"
         run: |
+          floor=15300
           collected=$(python -m pytest --collect-only -q \
             -m "not smoke and not requires_tools and not docker and not slow" \
             | grep -oE "^[0-9]+/[0-9]+ tests collected" | cut -d/ -f1)
-          echo "collected: ${collected:-0} (floor: 7800)"
-          if [ -z "$collected" ] || [ "$collected" -lt 7800 ]; then
-            echo "::error::Collected ${collected:-0} tests, expected >=7800." \
+          echo "collected: ${collected:-0} (floor: ${floor})"
+          if [ -z "$collected" ] || [ "$collected" -lt "$floor" ]; then
+            echo "::error::Collected ${collected:-0} tests, expected >=${floor}." \
               "Collection broke, or tests were removed without lowering the floor."
             exit 1
           fi
+          # `if`, not `[ ... ] && echo`: under bash -e that would fail the step
+          # whenever there is nothing to say.
+          if [ $((collected * 100)) -gt $((floor * 105)) ]; then
+            echo "::notice::Collected ${collected} tests, more than 5% above the" \
+              "floor of ${floor}. Raise it by its rule: 99% of the count on" \
+              "Windows, rounded down to a full hundred."
+          fi
 
       - name: Assert the optional-dependency packages still collect
-        # THE GLOBAL FLOOR ABOVE CANNOT CATCH WHAT ITS OWN COMMENT CITES.
-        # Measured at chunk 20: 8993 collected against a floor of 7800 is 1193
-        # of headroom, and tests/jmo_mcp is 295 tests -- the package the mcp 2.0
-        # rename silently emptied can vanish *four times over* and the global
-        # assertion still passes.
+        # The global floor above catches a package only while it is larger than
+        # that floor's headroom, and the headroom grows with every test added.
+        # tests/jmo_mcp, the package the mcp 2.0 rename silently emptied, is 323
+        # tests: against 182 of headroom the global floor would notice, against
+        # the 765 it allows before its notice it would not.
         #
-        # The per-package floor is set close enough to catch a single test FILE
-        # failing to collect, not just the whole tree going to zero. That means
-        # the arithmetic is: floor <= collected - (smallest file - 1), so losing
-        # the smallest file drops BELOW it.
+        # THE RULE: floor = collected - (smallest file - 1), exactly. Then a
+        # single test FILE failing to collect, even the smallest, drops the
+        # count below it. A lower floor lets that file go: 302 did.
         #
-        # THE HEADROOM IS PART OF THE SPEC, AND THIS FLOOR MISSED ITS OWN.
-        # Chunk 20 set 280 against 295 collected -- 15 of headroom against a
-        # smallest file of 13, so `test_auth.py` failing to collect would have
-        # left 282, and 282 > 280 passes. The floor could not catch the case
-        # its comment describes. Same shape as the global floor it was added to
-        # fix, one order of magnitude down. Re-measured at chunk 22.1:
-        # 314 collected, smallest file still 13, so the floor is 302.
+        # Measured 323 on Windows (CI run 51189752178, 2026-12-22). The smallest
+        # file is test_rate_limit_identity.py with 5, so 323 - 4 = 319.
         #
         # A package gated behind an optional dependency is the case that needs
         # its own floor: the failure mode is an import probe going false, which
@@ -656,8 +667,9 @@ jobs:
                 "without lowering the floor. Uncollected tests cannot fail."
               fail=1
             fi
+            if [ $((n * 100)) -gt $((floor * 105)) ]; then echo "::notice::${pkg} collects ${n}: recompute its floor, ${floor}."; fi
           }
-          check_package tests/jmo_mcp 302
+          check_package tests/jmo_mcp 319
           exit "$fail"
 
   # Two groups: the suite took 797 s in one on 2026-12-22. If a group takes more
