@@ -746,6 +746,14 @@ All notable changes to JMo Security will be documented in this file.
     changes: the suppression can stop matching, `--fail-on` can fail where it passed, and
     findings stored before can read as new or resolved
     ([Known limitations](docs/KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found)).
+- **The wizard's Docker scan uses `JMO_DEDUP_THRESHOLD` (#2044).** The guides offer this
+  variable to merge more or fewer findings, but the wizard's `docker run` did not pass it
+  into the container. A threshold set for a Docker scan did nothing, nothing said so, and the
+  report could have another number of findings than the same scan without Docker. The command
+  that the wizard runs, and the script and Makefile that `--emit-script` and
+  `--emit-make-target` write, now pass `-e JMO_DEDUP_THRESHOLD`, by name and without a value,
+  also with `--skip-policies`. Docker hands it on when it is set where the command runs. A
+  script or a Makefile that an earlier version wrote does not pass it until you write it again.
 - **`jmo` stops with a message and exit code 2 when the home folder is not an absolute
   path, or cannot be determined; `--help` and `--version` still work.** Importing the MCP
   server's module (`scripts.jmo_mcp.jmo_server`) then ends the importing process the same
