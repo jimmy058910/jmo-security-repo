@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import codecs
 import fnmatch
+import hashlib
 import json
 import logging
 import os
@@ -21,15 +22,17 @@ import re
 import sys
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from scripts.cli.path_sanitizers import _sanitize_path_component
+from scripts.cli.scan_session import ScanSession, TargetIdentity
 from scripts.core.config import RetryConfig
 from scripts.core.scan_timings import (
     OFF_TARGET_REASONS,
     OUTCOME_FAILED_BEFORE_TOOLS,
+    TARGET_FOLDERS,
     Reason,
     State,
     ToolRun,
@@ -284,6 +287,9 @@ class ScanTargets:
     # Each repository's results folder, parallel to `repos` and unique in the
     # scan (#1303). Filled by `discover_targets`; see `repo_result_names`.
     repo_names: list[str] = field(default_factory=list)
+    # Whether `--repos-dir` listed the repositories, so that the user named none
+    # of them. One flag for all: discovery takes them from one option (#2000).
+    repos_listed: bool = False
     # A URL target -> the OpenAPI definition zap imports and attacks it with:
     # `--url` paired with `--api-spec` (#1331).
     api_specs: dict[str, str] = field(default_factory=dict)
@@ -509,18 +515,163 @@ def repo_result_names(repos: list[Path]) -> list[str]:
     )
 
 
-def _run_timed(scan_job, *args: Any, **kwargs: Any) -> tuple[str, dict, float]:
-    """Run one scan job and return its result plus the seconds it took.
+def _source(*what: str) -> str:
+    """The digest of what a target is. JSON keeps the fields apart, and its
+    ASCII escapes an argument that is not valid UTF-8, which would raise."""
+    return hashlib.sha256(json.dumps(what).encode("ascii")).hexdigest()
+
+
+def _place(path: Path) -> str:
+    """Where a path leads to. Raises OSError, naming `path`, when the system does
+    not say. `strict`: without it a link that could not be read stays in the path
+    as it is, and `link/../app` becomes the `app` beside the link (#2000)."""
+    try:
+        return os.path.realpath(path, strict=True)
+    except OSError as exc:
+        exc.filename = str(path)
+        raise
+
+
+def _path_source(path: Path) -> str:
+    """The digest of the place a path leads to, which is what is scanned.
+    `normcase`: `c:\\x` and `C:\\x` are one on Windows. Of its bytes: two paths can
+    decode to one text under two encodings (#2000). Raises as `_place` does."""
+    return _source(os.fsencode(os.path.normcase(_place(path))).hex())
+
+
+def identify_targets(
+    targets: ScanTargets, *, comparing: bool = False
+) -> list[TargetIdentity]:
+    """Each target's session id, what it is, and its results folder, unique
+    within its type (#1312), type by type in the order of `targets`.
+
+    The one place that gives out folders. `scan_all` scans into these, and the
+    session stores them: a resumed scan skips a completed target by its id, so
+    were its folder another target's by then, its output would be gone and its
+    rows would still say `ran` (#2000).
+
+    `comparing` is for the comparison with a stopped scan: there a path whose
+    place the system does not say raises OSError. Elsewhere it must not stop the
+    scan: the target's source is then "", which equals nothing.
+    """
+    from scripts.cli.scan_jobs.gitlab_scanner import _gitlab_out_dir
+    from scripts.cli.scan_jobs.iac_scanner import iac_target_name
+    from scripts.cli.scan_jobs.url_scanner import url_folder_name
+
+    def path_source(path: Path) -> str:
+        try:
+            return _path_source(path)
+        except OSError:
+            if comparing:
+                raise
+            return ""
+
+    def spec_source(spec: str) -> str:
+        """The definition `zap` is given for a URL: an address, or none, is its
+        text, and a file is the bytes of its path, as `_path_source` says. The
+        path is not resolved, so the system is asked nothing."""
+        if not spec or spec.startswith(("http://", "https://")):
+            return spec
+        return os.fsencode(os.path.normcase(spec)).hex()
+
+    repo_names = targets.repo_names or repo_result_names(targets.repos)
+    image_folders = unique_names(
+        [_sanitize_path_component(image) for image in targets.images]
+    )
+    # One file per IaC flag, so a shared stem is two types: `k8s__main`.
+    iac_folders = unique_names(
+        [_sanitize_path_component(path.stem) for _, path in targets.iac_files],
+        [iac_type for iac_type, _ in targets.iac_files],
+    )
+    url_folders = unique_names([url_folder_name(url) for url in targets.urls])
+
+    found = [
+        # A repository's id is its folder, not its path (#1303).
+        TargetIdentity("repo", name, path_source(repo), name)
+        for repo, name in zip(targets.repos, repo_names, strict=True)
+    ]
+    found += [
+        TargetIdentity("image", image, _source(image), folder)
+        for image, folder in zip(targets.images, image_folders, strict=True)
+    ]
+    found += [
+        # The name its job records, so a scanner that raises is recorded under
+        # the name success would have used (#1315).
+        TargetIdentity("iac", iac_target_name(kind, path), path_source(path), folder)
+        for (kind, path), folder in zip(targets.iac_files, iac_folders, strict=True)
+    ]
+    for url, folder in zip(targets.urls, url_folders, strict=True):
+        source = _source(url, spec_source(targets.api_specs.get(url, "")))
+        found.append(TargetIdentity("url", url, source, folder))
+    for info in targets.gitlab_repos:
+        full_path = info.get("full_path", "unknown")
+        source = _source(info.get("url", ""), full_path)
+        folder = str(_gitlab_out_dir(Path(), full_path))
+        found.append(TargetIdentity("gitlab", full_path, source, folder))
+    for info in targets.k8s_resources:
+        ctx, ns = info.get("context", "unknown"), info.get("namespace", "unknown")
+        # The folder `scan_k8s_resource` writes: it has no helper to share, so
+        # the same two replacements.
+        folder = f"{ctx}_{ns}".replace("/", "_").replace("*", "all")
+        found.append(TargetIdentity("k8s", f"{ctx}:{ns}", _source(ctx, ns), folder))
+    return found
+
+
+def without_new_results_dir(
+    targets: ScanTargets, results_dir: Path, session: ScanSession
+) -> tuple[ScanTargets, list[Path]]:
+    """`targets` for a scan that resumes `session`, and what was left out: each
+    repository that `--repos-dir` listed and that is the results directory or
+    holds it, unless the stopped scan had one of its place or of its name.
+
+    `--repos-dir` lists every subfolder, and the stopped scan made its results
+    directory after it had listed them, so `--repos-dir X --results-dir
+    X/results` has one repository more when the same command resumes (#2000). A
+    repository the user named is never left out: it is a target like any other.
+    Raises as `_place` does.
+    """
+    if not targets.repos_listed:
+        return targets, []
+    results = Path(_place(results_dir))
+    # Two sets: a folder can have the name that is another one's digest. By its
+    # name alone stays one that leads elsewhere now, or whose place the stopped
+    # scan did not know, and the comparison says so of it.
+    stopped = [t for t in session.targets.values() if t.target_type == "repo"]
+    places = {t.source for t in stopped if t.source}
+    names = {t.target_id for t in stopped}
+    left_out = [
+        repo
+        for repo, name in zip(targets.repos, targets.repo_names, strict=True)
+        if results.is_relative_to(_place(repo))
+        and _path_source(repo) not in places
+        and name not in names
+    ]
+    if not left_out:
+        return targets, []
+    kept = [repo for repo in targets.repos if repo not in left_out]
+    return replace(targets, repos=kept, repo_names=repo_result_names(kept)), left_out
+
+
+def _run_timed(scan_job, *args: Any, **kwargs: Any) -> tuple[str, dict, float, bool]:
+    """Run one scan job and return its result plus the seconds it took, and
+    whether a stop had been asked for by the time it ended.
 
     Timed **inside the worker**, not around ``future.result()``: with more
     targets than workers a future sits queued, and charging that wait to the
     target would report a scheduling backlog as a slow scan. ``perf_counter``
     rather than ``time.time`` because the latter is coarser than the former on
     Windows (~15 ms vs ~1 ms) and a fast target would round to zero.
+
+    The stop is asked about here for the same reason: a target that ended before
+    Ctrl-C can wait for its result to be read until long after it. A stop is
+    noted before anything is killed, so a job that ends without one lost nothing
+    to it.
     """
+    from scripts.core.tool_runner import stop_requested
+
     started = time.perf_counter()
     name, statuses = scan_job(*args, **kwargs)
-    return name, statuses, time.perf_counter() - started
+    return name, statuses, time.perf_counter() - started, stop_requested()
 
 
 def _record_raised_scan(
@@ -616,6 +767,7 @@ class ScanOrchestrator:
         # methods are also called directly (7 tests do exactly that) and must
         # not depend on state their usual caller happens to set first.
         self._rejected: list[str] = []
+        self._repos_listed = False
         self._api_specs: dict[str, str] = {}
 
     def discover_targets(self, args) -> ScanTargets:
@@ -632,6 +784,7 @@ class ScanOrchestrator:
         # Reset per call - discover_targets may run more than once per process
         # (the wizard and `jmo ci` both build orchestrators).
         self._rejected = []
+        self._repos_listed = False
         self._api_specs = {}
 
         # Discover repositories
@@ -655,6 +808,7 @@ class ScanOrchestrator:
         # Apply repository filters (include/exclude patterns)
         targets.repos = self._filter_repos(targets.repos)
         targets.repo_names = repo_result_names(targets.repos)
+        targets.repos_listed = self._repos_listed
 
         targets.rejected = list(self._rejected)
         targets.api_specs = dict(self._api_specs)
@@ -723,6 +877,7 @@ class ScanOrchestrator:
                 # Find all subdirectories (assumed to be repos)
                 found, listing_why = _probe_children(base)
                 repos.extend(found)
+                self._repos_listed = True
                 if listing_why:
                     self._reject("--repos-dir", repos_dir_path, listing_why)
                 elif not repos:
@@ -1277,13 +1432,8 @@ class ScanOrchestrator:
             scan_repository,
             scan_url,
         )
-        from scripts.cli.scan_jobs.gitlab_scanner import (
-            DiscoveredImages,
-            _gitlab_out_dir,
-        )
-        from scripts.cli.scan_jobs.iac_scanner import iac_target_name
+        from scripts.cli.scan_jobs.gitlab_scanner import DiscoveredImages
         from scripts.cli.scan_jobs.tool_loop import rows_without_running
-        from scripts.cli.scan_jobs.url_scanner import url_folder_name
         from scripts.cli.scan_session import found_image_id
         from scripts.core.tool_runner import scan_limits, stop_requested
 
@@ -1400,18 +1550,11 @@ class ScanOrchestrator:
         for image_id in found_earlier:
             skipped_count += 1
             _resumed("image", image_id)
-        repo_names = targets.repo_names or repo_result_names(targets.repos)
-        # Each target's folder, unique within its type (#1312). Assigned over
-        # every target, completed or not, so a resumed scan assigns the same.
-        # One file per IaC flag, so a shared stem is two types: `k8s__main`.
-        image_folders = unique_names(
-            [_sanitize_path_component(image) for image in targets.images]
-        )
-        iac_folders = unique_names(
-            [_sanitize_path_component(path.stem) for _, path in targets.iac_files],
-            [iac_type for iac_type, _ in targets.iac_files],
-        )
-        url_folders = unique_names([url_folder_name(url) for url in targets.urls])
+        # Each target's id and folder. Assigned over every target, completed or
+        # not, so a resumed scan assigns the same.
+        given: dict[str, list[TargetIdentity]] = {t: [] for t in TARGET_FOLDERS}
+        for identity in identify_targets(targets):
+            given[identity.target_type].append(identity)
 
         # One memory budget and `max_workers` CPU slots for every tool run in
         # the scan, whatever its target (Phase 7, B2). Entered first, so it
@@ -1420,7 +1563,9 @@ class ScanOrchestrator:
             scan_limits(self.get_effective_memory_budget(), max_workers),
             ThreadPoolExecutor(max_workers=max_workers) as executor,
         ):
-            for repo, result_name in zip(targets.repos, repo_names, strict=True):
+            for repo, (*_, result_name) in zip(
+                targets.repos, given["repo"], strict=True
+            ):
                 if _is_completed("repo", result_name):
                     skipped_count += 1
                     _resumed("repo", result_name)
@@ -1441,7 +1586,7 @@ class ScanOrchestrator:
                 )
                 futures.append(("repo", result_name, jobs_dir / result_name, future))
 
-            for image, folder in zip(targets.images, image_folders, strict=True):
+            for image, (*_, folder) in zip(targets.images, given["image"], strict=True):
                 if _is_completed("image", image):
                     skipped_count += 1
                     _resumed("image", image)
@@ -1461,12 +1606,9 @@ class ScanOrchestrator:
                 )
                 futures.append(("image", image, jobs_dir / folder, future))
 
-            for (iac_type, iac_path), folder in zip(
-                targets.iac_files, iac_folders, strict=True
+            for (iac_type, iac_path), (_, iac_id, _, folder) in zip(
+                targets.iac_files, given["iac"], strict=True
             ):
-                # The name its job records, so a scanner that raises is
-                # recorded under the name success would have used (#1315).
-                iac_id = iac_target_name(iac_type, iac_path)
                 if _is_completed("iac", iac_id):
                     skipped_count += 1
                     _resumed("iac", iac_id)
@@ -1487,7 +1629,7 @@ class ScanOrchestrator:
                 )
                 futures.append(("iac", iac_id, jobs_dir / folder, future))
 
-            for url, folder in zip(targets.urls, url_folders, strict=True):
+            for url, (*_, folder) in zip(targets.urls, given["url"], strict=True):
                 if _is_completed("url", url):
                     skipped_count += 1
                     _resumed("url", url)
@@ -1508,8 +1650,9 @@ class ScanOrchestrator:
                 )
                 futures.append(("url", url, jobs_dir / folder, future))
 
-            for gitlab_repo_info in targets.gitlab_repos:
-                gl_id = gitlab_repo_info.get("full_path", "unknown")
+            for gitlab_repo_info, (_, gl_id, _, folder) in zip(
+                targets.gitlab_repos, given["gitlab"], strict=True
+            ):
                 if _is_completed("gitlab", gl_id):
                     skipped_count += 1
                     _resumed("gitlab", gl_id)
@@ -1527,14 +1670,11 @@ class ScanOrchestrator:
                     self.config.allow_missing_tools,
                     images=discovered,
                 )
-                futures.append(
-                    ("gitlab", gl_id, _gitlab_out_dir(jobs_dir, gl_id), future)
-                )
+                futures.append(("gitlab", gl_id, jobs_dir / folder, future))
 
-            for k8s_resource_info in targets.k8s_resources:
-                ctx = k8s_resource_info.get("context", "unknown")
-                ns = k8s_resource_info.get("namespace", "unknown")
-                k8s_id = f"{ctx}:{ns}"
+            for k8s_resource_info, (_, k8s_id, _, folder) in zip(
+                targets.k8s_resources, given["k8s"], strict=True
+            ):
                 if _is_completed("k8s", k8s_id):
                     skipped_count += 1
                     _resumed("k8s", k8s_id)
@@ -1551,10 +1691,7 @@ class ScanOrchestrator:
                     per_tool_config,
                     self.config.allow_missing_tools,
                 )
-                # The folder `scan_k8s_resource` writes: it has no helper to
-                # share, so the same two replacements.
-                k8s_folder = f"{ctx}_{ns}".replace("/", "_").replace("*", "all")
-                futures.append(("k8s", k8s_id, jobs_dir / k8s_folder, future))
+                futures.append(("k8s", k8s_id, jobs_dir / folder, future))
 
             if skipped_count > 0:
                 # WARNING, not INFO. `configure_scan_logging` sets the `scripts`
@@ -1590,7 +1727,7 @@ class ScanOrchestrator:
                     # Stopped before it started: `--resume` scans it.
                     continue
                 try:
-                    name, rows, elapsed = future.result()
+                    name, rows, elapsed, stopped = future.result()
                 except Exception as e:
                     # Log error but continue with other targets
                     logger.error(
@@ -1635,12 +1772,14 @@ class ScanOrchestrator:
                     continue
 
                 all_results.append((target_type, name, rows))
-                if stop_requested() and any(
-                    r.reason is Reason.INTERRUPTED for r in rows.values()
-                ):
-                    # Ctrl-C cut its runs short: not a completed target, so
-                    # it is not checkpointed and `--resume` scans it again.
-                    # One that finished before it keeps its checkpoint.
+                if stopped:
+                    # Ctrl-C came before its job ended, so it may have cut the
+                    # job short: neither the target nor an image found in it is
+                    # checkpointed, and `--resume` scans it again. Its rows are
+                    # not asked. A killed `git clone` reads `target not
+                    # scanned`, and a scanner whose first run failed keeps that
+                    # reason when its second is killed (#2000). One that ended
+                    # before the stop keeps its checkpoint.
                     continue
                 # What runs after a scan that worked is not the scan: a step
                 # that raises is logged, and the target stays recorded once,

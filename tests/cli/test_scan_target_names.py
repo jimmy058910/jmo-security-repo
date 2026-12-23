@@ -24,13 +24,17 @@ name the test chose.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
+import os
 import shutil
 import sqlite3
 import subprocess
 import sys
 import types
+from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -38,13 +42,18 @@ import pytest
 import yaml
 
 from scripts.cli import jmo
+from scripts.cli.scan_orchestrator import (
+    ScanTargets,
+    _path_source,
+    identify_targets,
+)
 from scripts.cli.scan_session import SESSION_FILE
 from scripts.core.diff_engine import DiffEngine
 from scripts.core.scan_record import ResultsRecord
-from scripts.core.scan_timings import ToolRun
+from scripts.core.scan_timings import TARGET_FOLDERS, ToolRun
 from scripts.core.tool_runner import ToolResult, clear_stop, request_stop
 from scripts.dev.reconcile_scan_accounting import reconcile
-from tests.conftest import unix_only
+from tests.conftest import IS_WINDOWS, needs_permissions, path_mode, unix_only
 from tests.scan_records import write_findings, write_metadata
 
 JOB_MODULES = (
@@ -132,13 +141,13 @@ def env(tmp_path: Path, monkeypatch):
     results = tmp_path / "results"
     db = tmp_path / "history.db"
 
-    def run(*argv: str, command: str = "scan") -> int:
+    def run(*argv: str, command: str = "scan", into: Path = results) -> int:
         full = [
             "jmo",
             command,
             *argv,
             "--results-dir",
-            str(results),
+            str(into),
             "--config",
             str(cfg),
             "--history-db",
@@ -369,6 +378,23 @@ class _StoppingRunner(_WritingRunner):
         ]
 
 
+class _LateRunner(_WritingRunner):
+    """Ctrl-C arrives, and every tool finishes all the same."""
+
+    def run_all_parallel(self) -> list[ToolResult]:
+        request_stop()
+        return super().run_all_parallel()
+
+
+class _FailedThenStoppedRunner(_StoppingRunner):
+    """A scanner's first run fails for its own reason, and Ctrl-C kills its
+    second."""
+
+    def run_all_parallel(self) -> list[ToolResult]:
+        first, second = super().run_all_parallel()
+        return [replace(first, failure="crash", returncode=2), second]
+
+
 class TestTheCheckpointSaysWhetherAScanFinished:
     """`jmo diff` and the history believe `.scan_metadata.json` only without it
     (#1979): the file of the scan before says `ran` of every scanner."""
@@ -445,6 +471,1012 @@ class TestTheCheckpointSaysWhetherAScanFinished:
         assert (env.results / ".scan_metadata.json").read_bytes() == before
         diff = self._compared(env, first)
         assert (len(diff.resolved), len(diff.unchecked)) == (0, 1)
+
+
+A, B, C = (f"http://h.test/{name}" for name in "abc")
+TWO_URLS = ("--url", A, "--url", B, "--tools", "zap")
+SPEC = "http://spec.test/api.json"
+GITLAB_AND_K8S = "--gitlab-repo group/app --gitlab-token GL-TOKEN --k8s-context ctx"
+# How a scan is stopped, how it is then resumed, its tools, and what is said.
+REFUSED = {
+    "order-that-decides-a-folder": (
+        f"--url {A} --url {B}",
+        f"--url {B} --url {A}",
+        "zap",
+        [
+            f"url {A} (the same name, but another results folder: h.test in the "
+            "stopped scan, h.test-2 now)",
+            f"url {B} (the same name, but another results folder: h.test-2 in the "
+            "stopped scan, h.test now)",
+        ],
+    ),
+    "one-more": (
+        f"--url {A} --url {B}",
+        f"--url {A} --url {B} --url {C}",
+        "zap",
+        [f"url {C} (given now, not in the stopped scan)"],
+    ),
+    "one-fewer-as-it-was-refused": (
+        f"--url {A} --url {B}",
+        f"--url {A} --url ftp://h.test/b",
+        "zap",
+        [
+            f"url {B} (in the stopped scan, not a target of this run)",
+            "This run also refused 1 of the things it was given; each has its own "
+            '"Not scanning" warning.',
+        ],
+    ),
+    # The results lie below the folder named here. `--repos-dir` may leave such a
+    # one out, and a repository the user named may not go without a word.
+    "repository-that-holds-the-results": (
+        f"--url {A} --url {B}",
+        f"--url {A} --url {B} --repo .",
+        "zap trufflehog",
+        [" (given now, not in the stopped scan)"],
+    ),
+    "one-more-in-the-file-that-holds-the-results": (
+        "--targets x.txt",
+        "--targets x-and-here.txt",
+        "trufflehog",
+        [" (given now, not in the stopped scan)"],
+    ),
+    "repository-of-the-same-name": (
+        "--targets x.txt",
+        "--targets y.txt",
+        "trufflehog",
+        ["repo app (the same name, but another path)"],
+    ),
+    "iac-file-of-the-same-name": (
+        f"--terraform-state x/main.tf --url {A}",
+        f"--terraform-state y/main.tf --url {A}",
+        "trivy zap",
+        ["iac terraform:main.tf (the same name, but another path)"],
+    ),
+    "api-spec": (
+        f"--url {A} --urls-file plain.txt --api-spec {SPEC}?key=1",
+        f"--url {A} --urls-file plain.txt --api-spec {SPEC}?key=2",
+        "zap",
+        [f"url {A} (the same name, but another --api-spec)"],
+    ),
+    "api-spec-that-is-refused": (
+        f"--url {A} --urls-file plain.txt --api-spec {SPEC}?key=1",
+        f"--url {A} --urls-file plain.txt --api-spec {SPEC}?key=file:2",
+        "zap",
+        [
+            f"url {A} (in the stopped scan, not a target of this run)",
+            "This run also refused 2 of the things it was given; ",
+        ],
+    ),
+    # The URL is given, and refused with its definition.
+    "api-spec-that-is-missing": (
+        f"--url {A} --urls-file plain.txt --api-spec x/main.tf",
+        f"--url {A} --urls-file plain.txt --api-spec x/gone.json",
+        "zap",
+        [
+            f"url {A} (in the stopped scan, not a target of this run)",
+            "This run also refused 2 of the things it was given; ",
+        ],
+    ),
+    "gitlab-url": (
+        f"{GITLAB_AND_K8S} --gitlab-url https://one.gitlab.test",
+        f"{GITLAB_AND_K8S} --gitlab-url https://two.gitlab.test",
+        "trivy",
+        ["gitlab group/app (the same name, but another --gitlab-url)"],
+    ),
+}
+
+
+TAKES_DOTS_OUT = pytest.mark.skipif(
+    IS_WINDOWS, reason="Windows itself takes `link/..` out before it looks"
+)
+# A target in `x` by way of `y/in-x`, the one in `y` that its text says, the
+# tools, and how the first is given.
+BY_DOTS = pytest.mark.parametrize(
+    ("in_x", "in_y", "tools", "path"),
+    [
+        ("--targets x-by-dots.txt", "--targets y.txt", "trufflehog", "y/in-x/../app"),
+        (
+            f"--terraform-state y/in-x/../main.tf --url {A}",
+            f"--terraform-state y/main.tf --url {A}",
+            "trivy zap",
+            "y/in-x/../main.tf",
+        ),
+    ],
+    ids=["repository", "iac-file"],
+)
+
+
+@pytest.fixture
+def scan(env, tmp_path, monkeypatch, capsys):
+    """Return `scan(*argv, stop_at=n)`: `jmo scan` on one thread, with Ctrl-C
+    while the nth target is scanned, whose tools then end as `stopping` has it.
+    It gives the exit code, the results folders scanned, and the lines logged at
+    a level. The files the cases name are there, `x` and `y` holding a
+    repository and an IaC file of one name each. No `git` of the scan or the
+    test reads the machine's settings."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for repo in ("x/app", "y/app", "z/other"):
+        (tmp_path / repo).mkdir(parents=True)
+        (tmp_path / repo / "README.md").write_bytes(b"# r\n")
+    for name, text in {
+        "x/main.tf": "{}",
+        "y/main.tf": "{}",
+        "x.txt": "x/app\nz/other\n",
+        "y.txt": "y/app\nz/other\n",
+        "x-turned.txt": "z/other\nx/app\n",
+        "x-and-here.txt": "x/app\nz/other\n.\n",
+        "x-by-link.txt": "link/app\nz/other\n",
+        "x-by-dots.txt": "y/in-x/../app\nz/other\n",
+        "plain.txt": "http://plain.test/\n",
+    }.items():
+        (tmp_path / name).write_bytes(text.encode())
+
+    def run(*argv: str, stop_at: int = 0, stopping=_StoppingRunner, **how):
+        scanned: list[str] = []
+
+        class Runner(stopping):
+            def run_all_parallel(self) -> list[ToolResult]:
+                (folder,) = {d.output_file.parent.name for d in self._definitions}
+                scanned.append(folder)
+                if stop_at and len(scanned) >= stop_at:
+                    return super().run_all_parallel()
+                return _WritingRunner.run_all_parallel(self)
+
+        for module in JOB_MODULES:
+            monkeypatch.setattr(f"scripts.cli.scan_jobs.{module}.ToolRunner", Runner)
+        capsys.readouterr()
+        try:
+            rc = env.run(*argv, "--threads", "1", **how)
+        finally:
+            clear_stop()
+        lines = capsys.readouterr().err.splitlines()
+        logged = [json.loads(line) for line in lines if line.startswith("{")]
+        return types.SimpleNamespace(
+            rc=rc,
+            scanned=scanned,
+            said=lambda level: [r["msg"] for r in logged if r["level"] == level],
+        )
+
+    return run
+
+
+def _link(link: Path, to: Path) -> None:
+    """Make `link` lead to `to`, or skip the test."""
+    try:
+        link.symlink_to(to, target_is_directory=to.is_dir())
+    except (OSError, NotImplementedError):
+        pytest.skip("this system does not let the test make a symbolic link")
+
+
+def _link_y_into_x(tmp_path: Path) -> None:
+    """`y/in-x/..` is then `x`, and `y` only by its text."""
+    (tmp_path / "x" / "deep").mkdir()
+    _link(tmp_path / "y" / "in-x", tmp_path / "x" / "deep")
+
+
+def _two_repositories(tmp_path: Path) -> None:
+    """`one` and `two` in `all`, for `--repos-dir all`."""
+    for repo in ("one", "two"):
+        (tmp_path / "all" / repo).mkdir(parents=True)
+        (tmp_path / "all" / repo / "README.md").write_bytes(b"# r\n")
+
+
+def _failing_place(monkeypatch, name: str) -> None:
+    """The system does not say where a path that ends in `name` leads."""
+    real = os.path.realpath
+
+    def ask(path, *, strict=False):
+        if strict and Path(path).name == name:
+            raise OSError(errno.EIO, "Input/output error", "a part of it")
+        return real(path, strict=strict)
+
+    monkeypatch.setattr(os.path, "realpath", ask)
+
+
+def _failing(monkeypatch, call: str, where, error=None, times: int = 1) -> None:
+    """The first `times` calls of `os.<call>` for a path `where` says yes to
+    raise `error`, as a network drive or a bad disk does."""
+    error = error or OSError(errno.EIO, "Input/output error")
+    real, left = getattr(os, call), [error] * times
+
+    def ask(path=".", *args, **kwargs):
+        if left and isinstance(path, (str, Path)) and where(Path(path)):
+            failure = left.pop()
+            failure.filename = str(path)
+            raise failure
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, call, ask)
+
+
+def _under(monkeypatch, encoding: str, errors: str = "surrogateescape") -> None:
+    """What a process under another file-system encoding says. It reads the names on
+    the disk as this one does: a test that needs others gives them itself."""
+    monkeypatch.setattr(sys, "getfilesystemencoding", lambda: encoding)
+    monkeypatch.setattr(sys, "getfilesystemencodeerrors", lambda: errors)
+
+
+OTHER_ENCODING = (
+    "the file-system encoding (latin-1/surrogateescape in the stopped scan, "
+    "utf-8/surrogateescape now)"
+)
+
+
+def _must_not_ask(*args):
+    raise AssertionError("asked about tools before it refused")
+
+
+def _no_place(path: Path) -> list[str]:
+    return [
+        f"Could not determine the place of {path} (Input/output error), so nothing "
+        "was scanned. Try again, or start afresh with --no-resume."
+    ]
+
+
+def _no_look(path: Path, reason: str) -> list[str]:
+    return [
+        f"Could not look at the stopped scan's results in {path} ({reason}), so "
+        "nothing was scanned. Try again, or start afresh with --no-resume."
+    ]
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {str(p): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+def _session(results: Path) -> dict:
+    return json.loads((results / SESSION_FILE).read_bytes())
+
+
+def _completed(results: Path) -> list[str]:
+    return [k for k, t in _session(results)["targets"].items() if t["completed"]]
+
+
+def _at_a_terminal(monkeypatch, answer) -> None:
+    """Someone is there, and `answer` is what they type, or what `input` raises."""
+
+    def typed(prompt: str = "") -> str:
+        if isinstance(answer, str):
+            return answer
+        raise answer
+
+    monkeypatch.setattr(jmo, "stream_is_tty", lambda stream: stream is not sys.stderr)
+    monkeypatch.setattr("builtins.input", typed)
+
+
+def _on_session_write(monkeypatch, hook) -> None:
+    """Call `hook(n, path)` just before the nth write of a session file lands."""
+    real, writes = os.replace, []
+
+    def replace(src, dst, **kwargs):
+        if Path(dst).name == SESSION_FILE:
+            writes.append(dst)
+            hook(len(writes), Path(dst))
+        return real(src, dst, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace)
+
+
+class TestAScanResumesOnlyWithItsOwnTargets:
+    """#2000: a resumed scan skipped a completed target by its id, and gave the
+    folders out over the targets it had now. `--url b --url a` after a stopped
+    `--url a --url b` wrote b's output over a's, recorded both as `ran` and
+    exited 0; another repository of the same folder name was never scanned."""
+
+    @pytest.mark.parametrize("case", REFUSED)
+    @pytest.mark.parametrize("command", ["scan", "ci"])
+    def test_other_targets_are_refused_and_nothing_changes(
+        self, env, scan, monkeypatch, caplog, case, command
+    ):
+        first, now, tools, differences = REFUSED[case]
+        argv = [*first.split(), "--tools", *tools.split()]
+        assert scan(*argv, stop_at=2).rc == 130
+        assert len(_completed(env.results)) == 1
+        stopped = {t["target_id"] for t in _session(env.results)["targets"].values()}
+        before = _files(env.results)
+        monkeypatch.setattr(jmo, "_check_scan_tools", _must_not_ask)
+        argv = [*now.split(), "--tools", *tools.split(), "--resume"]
+        got = scan(*argv, command=command)
+
+        assert (got.rc, got.scanned) == (2, [])
+        (said,) = got.said("ERROR")
+        assert "the targets are not those of the stopped scan" in said
+        assert "--no-resume" in said
+        for difference in differences:
+            assert said.count(difference) == 1, said
+        assert said.count(" (") == sum(" (" in d for d in differences), said
+        assert "spec.test" not in said and "gitlab.test" not in said
+        # What is refused is counted, and no reason is said. It is named only where
+        # it is a target of the stopped scan too: once, as the difference.
+        warned = [m for m in caplog.messages if m.startswith("Not scanning ")]
+        count = f"This run also refused {len(warned)} of the things it was given"
+        assert said.count("also refused") == said.count(count) == bool(warned)
+        for value, _, reason in (m.partition(": ") for m in warned):
+            refused = value.split()[-1]
+            assert said.count(refused) == (refused in stopped), said
+            assert reason not in said
+        # The session file, the outputs, and no report of `jmo ci`'s.
+        assert _files(env.results) == before
+        assert not env.db.exists()
+
+    @pytest.mark.parametrize(
+        ("first", "now", "again"),
+        [
+            pytest.param(TWO_URLS, TWO_URLS, "h.test-2", id="the-same"),
+            pytest.param(
+                ("--targets", "x.txt", "--tools", "trufflehog"),
+                ("--targets", "x-turned.txt", "--tools", "trufflehog"),
+                "other",
+                id="order-that-decides-nothing",
+            ),
+        ],
+    )
+    def test_its_own_targets_resume(self, env, scan, first, now, again):
+        stopped = scan(*first, stop_at=2)
+        done = next(env.results.glob(f"individual-*/{stopped.scanned[0]}"))
+        before = _files(done)
+
+        got = scan(*now, "--resume")
+
+        assert (got.rc, got.scanned) == (0, [again])
+        assert _files(done) == before
+        rows = json.loads((env.results / ".scan_metadata.json").read_bytes())
+        assert [r["state"] for r in rows["tool_runs"]] == ["ran", "ran"]
+        assert len({r["target"] for r in rows["tool_runs"]}) == 2
+        assert not (env.results / SESSION_FILE).exists()
+
+    def test_a_clone_of_another_address_is_counted_and_not_named(
+        self, env, scan, tmp_path
+    ):
+        """The reason named the address of the clone that is there, with the
+        key in its query."""
+        clone = tmp_path / "clones" / "acme" / "widget"
+        clone.mkdir(parents=True)
+        other = "https://gitlab.test/other/widget.git?key=EXAMPLE"
+        for cmd in (["init", "-q"], ["remote", "add", "origin", other]):
+            subprocess.run(
+                ["git", "-C", str(clone), *cmd],
+                check=True,
+                capture_output=True,
+                timeout=60,
+            )
+        rows = b"url\nhttps://gitlab.test/acme/widget.git\n"
+        (tmp_path / "rows.tsv").write_bytes(rows)
+        assert scan(*TWO_URLS, stop_at=2).rc == 130
+
+        tsv = ("--tsv", "rows.tsv", "--dest", "clones")
+        got = scan("--url", A, *tsv, "--tools", "zap", "--resume")
+
+        assert (got.rc, got.scanned) == (2, [])
+        (said,) = got.said("ERROR")
+        assert said.endswith(
+            f"url {B} (in the stopped scan, not a target of this run). This run also "
+            "refused 2 of the things it was given; each has its own "
+            '"Not scanning" warning.'
+        )
+        for held in ("gitlab.test", "EXAMPLE", "widget", "is a clone of"):
+            assert held not in said
+
+    @TAKES_DOTS_OUT
+    @BY_DOTS
+    def test_two_dots_after_a_link_lead_where_the_system_says(
+        self, env, scan, tmp_path, in_x, in_y, tools, path
+    ):
+        """`y/in-x` leads to a folder in `x`, so `y/in-x/../app` is `x/app`, and
+        only its text says `y/app`. That one was skipped, with exit 0."""
+        _link_y_into_x(tmp_path)
+        assert Path(path).samefile(Path("x", Path(path).name))
+        tools = ("--tools", *tools.split())
+        assert scan(*in_x.split(), *tools, stop_at=2).rc == 130
+        before = _files(env.results)
+
+        got = scan(*in_y.split(), *tools, "--resume")
+
+        assert (got.rc, got.scanned) == (2, [])
+        (said,) = got.said("ERROR")
+        assert f"{Path(path).name} (the same name, but another path)" in said
+        assert _files(env.results) == before
+
+    @pytest.mark.parametrize("now", ["the-place", "the-link", "the-link-moved"])
+    def test_a_link_and_the_place_it_leads_to_are_one_target(
+        self, env, scan, tmp_path, now
+    ):
+        link = tmp_path / "link"
+        _link(link, tmp_path / "x")
+        by_link = ("--targets", "x-by-link.txt", "--terraform-state", "link/main.tf")
+        by_place = ("--targets", "x.txt", "--terraform-state", "x/main.tf")
+        first, again = by_link, by_place
+        if now == "the-link":
+            first, again = by_place, by_link
+        elif now == "the-link-moved":
+            again = by_link
+        tools = ("--tools", "trufflehog", "trivy")
+        stopped = scan(*first, *tools, stop_at=3)
+        assert (stopped.rc, stopped.scanned) == (130, ["app", "other", "main"])
+        if now == "the-link-moved":
+            link.unlink()
+            _link(link, tmp_path / "y")
+
+        got = scan(*again, *tools, "--resume")
+
+        if now == "the-link-moved":
+            assert (got.rc, got.scanned) == (2, [])
+            assert got.said("ERROR")[0].count("but another path") == 2
+        else:
+            assert (got.rc, got.scanned) == (0, ["main"])
+
+    @pytest.mark.parametrize(
+        ("now", "rc"),
+        [("api.json", 0), ("api.json, moved", 0), ("absolute", 0), ("x/main.tf", 2)],
+    )
+    def test_a_definition_is_known_by_its_path_as_given(
+        self, env, scan, tmp_path, now, rc
+    ):
+        """`zap` is given that path, so no link is followed."""
+        link = tmp_path / "api.json"
+        _link(link, tmp_path / "x" / "main.tf")
+        argv = ("--url", A, "--urls-file", "plain.txt", "--tools", "zap", "--api-spec")
+        assert scan(*argv, link.name, stop_at=2).rc == 130
+        if now == "api.json, moved":
+            link.unlink()
+            _link(link, tmp_path / "y" / "main.tf")
+        spec = {"absolute": str(link), "x/main.tf": now}.get(now, link.name)
+
+        got = scan(*argv, spec, "--resume")
+
+        assert (got.rc, got.scanned) == (rc, [] if rc else ["plain.test"])
+        if rc:
+            said = f"--no-resume. url {A} (the same name, but another --api-spec)"
+            assert got.said("ERROR")[0].endswith(said)
+
+    @TAKES_DOTS_OUT
+    @pytest.mark.parametrize("call", ["lstat", "readlink"])
+    @pytest.mark.parametrize("flags", [["--resume"], []], ids=["--resume", "without"])
+    @BY_DOTS
+    def test_a_target_whose_place_is_not_known_is_not_compared(
+        self, env, scan, tmp_path, monkeypatch, call, flags, in_x, in_y, tools, path
+    ):
+        """One question about the link failed, and `x/app` passed for `y/app`: it
+        was skipped, with exit 0."""
+        _link_y_into_x(tmp_path)
+        tools = ("--tools", *tools.split())
+        assert scan(*in_y.split(), *tools, stop_at=2).rc == 130
+        before = _files(env.results)
+        monkeypatch.setattr(jmo, "_check_scan_tools", _must_not_ask)
+        _failing(monkeypatch, call, lambda p: p.name == "in-x")
+
+        got = scan(*in_x.split(), *tools, *flags)
+
+        assert (got.rc, got.scanned) == (2, [])
+        assert got.said("ERROR") == _no_place(Path(path))
+        assert _files(env.results) == before
+
+    @pytest.mark.parametrize("command", ["scan", "ci"])
+    def test_another_encoding_is_refused_before_anything_is_looked_at(
+        self, env, scan, monkeypatch, command
+    ):
+        argv = ("--repos-dir", "x", "--url", A, "--tools", "trufflehog", "zap")
+        _under(monkeypatch, "latin-1")
+        assert scan(*argv, stop_at=2).rc == 130
+        assert _completed(env.results) == ["repo:app"]
+        before = _files(env.results)
+        _under(monkeypatch, "utf-8")
+        scandir, realpath = os.scandir, os.path.realpath
+
+        def look(path="."):
+            assert not Path(path).is_relative_to(env.results), "looked at the results"
+            return scandir(path)
+
+        def resolve(path, *, strict=False):
+            assert not strict, "asked where a target's path leads"
+            return realpath(path)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(jmo, "_check_scan_tools", _must_not_ask)
+            patched.setattr(os, "scandir", look)
+            patched.setattr(os.path, "realpath", resolve)
+            got = scan(*argv, "--resume", command=command)
+
+        assert (got.rc, got.scanned) == (2, [])
+        assert got.said("ERROR") == [
+            "--resume: a name can mean another file than in the stopped scan, so "
+            "nothing was scanned. Run it under the stopped scan's file-system encoding, "
+            f"or start again with --no-resume. {OTHER_ENCODING}"
+        ]
+        assert _files(env.results) == before
+        _under(monkeypatch, "latin-1")
+        got = scan(*argv, "--resume")
+        assert (got.rc, got.scanned) == (0, ["h.test"])
+
+    def test_an_encoding_with_another_error_handler_is_another(
+        self, env, scan, monkeypatch
+    ):
+        """A name that is not valid in it is then other bytes, or none."""
+        _under(monkeypatch, "utf-8")
+        assert scan(*TWO_URLS, stop_at=2).rc == 130
+        before = _files(env.results)
+        _under(monkeypatch, "utf-8", "strict")
+
+        got = scan(*TWO_URLS, "--resume")
+
+        assert (got.rc, got.scanned) == (2, [])
+        assert got.said("ERROR")[0].endswith(
+            "--no-resume. the file-system encoding (utf-8/surrogateescape in the "
+            "stopped scan, utf-8/strict now)"
+        )
+        assert _files(env.results) == before
+
+    @pytest.mark.parametrize("somebody", [False, True])
+    def test_another_encoding_starts_fresh_without_resume(
+        self, env, scan, monkeypatch, somebody
+    ):
+        _under(monkeypatch, "latin-1")
+        assert scan(*TWO_URLS, stop_at=2).rc == 130
+        _under(monkeypatch, "utf-8")
+        if somebody:
+            _at_a_terminal(monkeypatch, AssertionError("asked whether to resume"))
+
+        got = scan(*TWO_URLS)
+
+        assert (got.rc, got.scanned) == (0, ["h.test", "h.test-2"])
+        said = [m for m in got.said("WARN") if "encoding" in m]
+        assert said == somebody * [
+            "A name can mean another file than in the stopped scan, starting fresh "
+            f"scan. {OTHER_ENCODING}"
+        ]
+
+    @pytest.mark.parametrize("way", ["none completed", "config changed"])
+    def test_an_encoding_is_not_compared_where_nothing_is(
+        self, env, scan, monkeypatch, way
+    ):
+        _under(monkeypatch, "latin-1")
+        assert scan(*TWO_URLS, stop_at=2 if way == "config changed" else 1).rc == 130
+        if way == "config changed":
+            config = env.results.parent / "jmo.yml"
+            config.write_bytes(config.read_bytes() + b"# changed\n")
+        _under(monkeypatch, "utf-8")
+
+        got = scan(*TWO_URLS, "--resume")
+
+        assert (got.rc, got.scanned) == (0, ["h.test", "h.test-2"])
+
+    def test_equal_names_that_are_other_folders_are_not_resumed(
+        self, env, scan, tmp_path, monkeypatch
+    ):
+        """Three repositories, each found by one text under both encodings. The
+        resume took B's folder for A's and wrote C's output over A's, exit 0."""
+        c = "\xe9"
+        b = (a := c.encode("utf-8").decode("latin-1")).encode("utf-8").decode("latin-1")
+        for parent, name in zip("ABC", (a, b, c), strict=True):
+            (tmp_path / parent / name).mkdir(parents=True)
+            (tmp_path / parent / name / "README.md").write_bytes(b"# r\n")
+        listed = f"A/{a}\nB/{b}\nC/{c}\n"
+        (tmp_path / "abc.txt").write_bytes(listed.encode("utf-8"))
+        argv = ("--targets", "abc.txt", "--tools", "trufflehog")
+        _under(monkeypatch, "latin-1")
+        stopped = scan(*argv, stop_at=2)
+        assert (stopped.rc, stopped.scanned[:2]) == (130, [a, b])
+        assert _completed(env.results) == [f"repo:{a}"]
+        # The bytes that Latin-1 wrote for A and B, as UTF-8 reads them. Not every
+        # file system takes C's one byte, so what C has by then goes.
+        folders = env.results / "individual-repos"
+        shutil.rmtree(folders / c, ignore_errors=True)
+        for name in (a, b):
+            (folders / name).rename(folders / name.encode("latin-1").decode("utf-8"))
+        before = _files(env.results)
+        assert str(folders / c / "trufflehog.json") in before, "A's output"
+        _under(monkeypatch, "utf-8")
+
+        got = scan(*argv, "--resume")
+
+        assert (got.rc, got.scanned) == (2, [])
+        assert got.said("ERROR")[0].endswith(f"--no-resume. {OTHER_ENCODING}")
+        assert _files(env.results) == before
+
+    @pytest.mark.parametrize("name", ["results", "one"])
+    def test_what_is_left_out_is_not_decided_without_its_place(
+        self, env, scan, tmp_path, monkeypatch, name
+    ):
+        _two_repositories(tmp_path)
+        into = tmp_path / "all" / "results"
+        argv = ("--repos-dir", "all", "--tools", "trufflehog")
+        assert scan(*argv, stop_at=2, into=into).rc == 130
+        _failing_place(monkeypatch, name)
+
+        got = scan(*argv, "--resume", into=into)
+
+        assert (got.rc, got.scanned) == (2, [])
+        place = into if name == "results" else Path("all", "one")
+        assert got.said("ERROR") == _no_place(place)
+
+    @TAKES_DOTS_OUT
+    @pytest.mark.parametrize("call", ["lstat", "readlink"])
+    def test_a_place_not_known_at_the_start_is_no_other_one_later(
+        self, env, scan, tmp_path, monkeypatch, call
+    ):
+        """The scan runs. What it stores equals nothing, and not `y/app`."""
+        _link_y_into_x(tmp_path)
+        _failing(monkeypatch, call, lambda p: p.name == "in-x")
+        tools = ("--tools", "trufflehog")
+
+        got = scan("--targets", "x-by-dots.txt", *tools, stop_at=2)
+
+        assert (got.rc, got.scanned) == (130, ["app", "other"])
+        assert _session(env.results)["targets"]["repo:app"]["source"] == ""
+        assert _completed(env.results) == ["repo:app"]
+        got = scan("--targets", "y.txt", *tools, "--resume")
+        assert (got.rc, got.scanned) == (2, [])
+        assert got.said("ERROR")[0].endswith(
+            "--no-resume. repo app (the same name, but its place could not be "
+            "determined in the stopped scan)"
+        )
+
+    def test_one_not_known_at_the_start_is_not_left_out_later(
+        self, env, scan, tmp_path, monkeypatch
+    ):
+        """It holds the results directory. Left out, it would be called no target
+        of this run."""
+        _two_repositories(tmp_path)
+        into = tmp_path / "all" / "one" / "results"
+        argv = ("--repos-dir", "all", "--tools", "trufflehog")
+        with monkeypatch.context() as patched:
+            _failing_place(patched, "one")
+            assert scan(*argv, stop_at=2, into=into).rc == 130
+
+        got = scan(*argv, "--resume", into=into)
+
+        assert (got.rc, got.scanned) == (2, [])
+        assert got.said("ERROR")[0].endswith(
+            "--no-resume. repo one (the same name, but its place could not be "
+            "determined in the stopped scan)"
+        )
+
+    @pytest.mark.parametrize("command", ["scan", "ci"])
+    @pytest.mark.parametrize(
+        ("way", "reason"),
+        [
+            (errno.EACCES, "Permission denied"),
+            (errno.EBADF, "Bad file descriptor"),
+            (errno.ELOOP, "Too many levels of symbolic links"),
+            (errno.ENOTDIR, "Not a directory"),
+            ("winerror 53", "The network path was not found"),
+            pytest.param("mode", "Permission denied", marks=needs_permissions),
+            pytest.param("mode above", "Permission denied", marks=needs_permissions),
+        ],
+    )
+    def test_results_that_cannot_be_looked_at_are_not_missing(
+        self, env, scan, monkeypatch, way, reason, command
+    ):
+        """A scan of other targets took them for missing, ran as a fresh one and
+        replaced the stopped scan (#2000)."""
+        assert scan(*TWO_URLS, stop_at=2).rc == 130
+        folder = env.results / "individual-web" / "h.test"
+        before = _files(env.results)
+        monkeypatch.setattr(jmo, "_check_scan_tools", _must_not_ask)
+
+        shut = {"mode": folder, "mode above": folder.parent}.get(way)
+        closed = path_mode(shut, 0o000) if shut else nullcontext()
+        with monkeypatch.context() as patched, closed:
+            # Whatever is asked about it or the folder above, as on a lost drive.
+            for call in () if shut else ("scandir", "stat", "lstat"):
+                error = OSError(way if isinstance(way, int) else errno.ENOENT, reason)
+                if way == "winerror 53":
+                    error.winerror = 53
+                there = (folder, folder.parent)
+                _failing(patched, call, lambda p: p in there, error, times=9)
+            got = scan("--url", C, "--tools", "zap", "--resume", command=command)
+
+        assert (got.rc, got.scanned) == (2, [])
+        assert got.said("ERROR") == _no_look(folder, reason)
+        assert _files(env.results) == before
+
+    @pytest.mark.parametrize("flags", [["--resume"], []], ids=["--resume", "without"])
+    @pytest.mark.parametrize(
+        "way", ["listing", pytest.param("mode", marks=needs_permissions)]
+    )
+    @pytest.mark.parametrize("name", ["app", "other"])
+    def test_a_folder_that_can_be_read_hides_none_that_cannot(
+        self, env, scan, monkeypatch, way, flags, name
+    ):
+        """The one the disk listed second was not looked at. The resume went on, the
+        report left out what it held, and a finding there read as resolved."""
+        argv = ("--targets", "x.txt", "--url", A, "--tools", "trufflehog", "zap")
+        assert scan(*argv, stop_at=3).rc == 130
+        assert _completed(env.results) == ["repo:app", "repo:other"]
+        folder = env.results / "individual-repos" / name
+        before = _files(env.results)
+
+        closed = path_mode(folder, 0o000) if way == "mode" else nullcontext()
+        with monkeypatch.context() as patched, closed:
+            if way == "listing":
+                error = PermissionError(errno.EACCES, "Permission denied")
+                _failing(patched, "scandir", lambda p: p == folder, error)
+            got = scan(*argv, *flags)
+
+        assert (got.rc, got.scanned) == (2, [])
+        assert got.said("ERROR") == _no_look(folder, "Permission denied")
+        assert _files(env.results) == before
+
+    def test_a_link_that_leads_to_the_results_now_is_a_difference(
+        self, env, scan, tmp_path
+    ):
+        """Left out, it would be called no target of this run, and a fresh scan
+        would then scan it."""
+        _two_repositories(tmp_path)
+        link, into = tmp_path / "all" / "app", tmp_path / "z" / "results"
+        _link(link, tmp_path / "x" / "app")
+        argv = ("--repos-dir", "all", "--tools", "trufflehog")
+        assert scan(*argv, stop_at=2, into=into).rc == 130
+        link.unlink()
+        _link(link, tmp_path / "z")
+
+        got = scan(*argv, "--resume", into=into)
+
+        assert (got.rc, got.scanned) == (2, [])
+        assert got.said("ERROR")[0].endswith(
+            "--no-resume. repo app (the same name, but another path)"
+        )
+
+    @pytest.mark.parametrize("asked", [False, True], ids=["--resume", "at-a-terminal"])
+    @pytest.mark.parametrize("name", ["results", "digest"])
+    def test_a_results_directory_inside_repos_dir_is_no_difference(
+        self, env, scan, tmp_path, monkeypatch, asked, name
+    ):
+        """`--repos-dir X --results-dir X/results`: discovery lists the results
+        directory once the stopped scan has made it. Its name can be the digest
+        of a repository's place, and passed for that repository."""
+        _two_repositories(tmp_path)
+        if name == "digest":
+            name = _path_source(Path("all", "one"))
+        into = tmp_path / "all" / name
+        argv = ("--repos-dir", "all", "--tools", "trufflehog")
+        stopped = scan(*argv, stop_at=2, into=into)
+        assert stopped.rc == 130 and into.is_dir()
+        if asked:
+            _at_a_terminal(monkeypatch, "y")
+
+        got = scan(*argv, *([] if asked else ["--resume"]), into=into)
+
+        assert (got.rc, got.scanned) == (0, [stopped.scanned[1]])
+        assert [t for _type, t, _tool in _tool_runs(into)] == ["one", "two"]
+        said = [line for line in got.said("INFO") if "results directory is" in line]
+        assert len(said) == 1 and str(Path("all", name)) in said[0]
+
+    def test_the_session_file_gains_no_address_and_no_token(self, env, scan):
+        argv = f"{GITLAB_AND_K8S} --gitlab-url https://one.gitlab.test --url {A}"
+        argv += f" --api-spec {SPEC}?key=SPEC-KEY --tools zap trivy"
+        assert scan(*argv.split(), stop_at=2).rc == 130
+        text = (env.results / SESSION_FILE).read_text(encoding="utf-8")
+        assert "group/app" in text and A in text
+        for secret in ("gitlab.test", "spec.test", "SPEC-KEY", "GL-TOKEN"):
+            assert secret not in text
+
+    def test_a_file_from_before_the_targets_were_compared_starts_fresh(
+        self, env, scan, caplog
+    ):
+        scan(*TWO_URLS, stop_at=2)
+        old = _session(env.results) | {"version": 1}
+        (env.results / SESSION_FILE).write_bytes(json.dumps(old).encode())
+
+        got = scan(*TWO_URLS, "--resume")
+
+        assert (got.rc, got.scanned) == (0, ["h.test", "h.test-2"])
+        assert "Session file version mismatch" in caplog.text
+
+    def test_the_folders_it_compares_are_those_a_scan_writes(self, env, monkeypatch):
+        """Each type, and two targets of one name where a type can have them."""
+        seen: list = []
+
+        def spy(targets):
+            seen.append(identify_targets(targets))
+            return seen[-1]
+
+        monkeypatch.setattr("scripts.cli.scan_orchestrator.identify_targets", spy)
+        (env.results.parent / "twice.txt").write_bytes(b"a/app\nb/app\n")
+        for repo in ("a/app", "b/app"):
+            (env.results.parent / repo).mkdir(parents=True)
+            (env.results.parent / repo / "README.md").write_bytes(b"# r\n")
+        argv = ["--targets", "twice.txt", "--url", A, "--url", B]
+        argv += ["--image", "registry/app:1", "--image", "registry_app:1"]
+        argv += ["--cloudformation", "myproj/main.json"]
+        argv += ["--k8s-manifest", "myproj/main.yaml", *GITLAB]
+        argv += ["--k8s-context", "ctx", "--k8s-all-namespaces"]
+        assert env.run(*argv, "--tools", "trivy", "zap") == 0
+
+        # The session's, and `scan_all`'s.
+        assert len(seen) == 2 and seen[0] == seen[1]
+        given = seen[0]
+        assert {t.target_type for t in given} == set(TARGET_FOLDERS)
+        assert len(given) == 10
+        assert _timings(env.results) == {
+            f"{TARGET_FOLDERS[t.target_type]}/{t.folder}": (t.target_type, t.target_id)
+            for t in given
+        }
+
+    def test_a_path_that_is_not_utf_8_has_a_source(self, tmp_path):
+        repos = [tmp_path / "\udcff", tmp_path / "\udcfe"]
+        try:
+            for repo in repos:
+                repo.mkdir()
+        except OSError:
+            pytest.skip("this file system takes only names that are UTF-8")
+        one, other = identify_targets(ScanTargets(repos=repos), comparing=True)
+        assert one.source != other.source
+
+    @pytest.mark.parametrize("given", ["repository", "--api-spec"])
+    def test_a_path_is_its_bytes(self, monkeypatch, given):
+        """Two paths can decode to one text under two encodings, and one path to
+        two: the first passed for the same repository, or definition."""
+
+        def source(raw: bytes, encoding: str) -> str:
+            text = raw.decode(encoding, "surrogateescape")
+            targets = ScanTargets(repos=[Path(text)])
+            if given == "--api-spec":
+                targets = ScanTargets(urls=[A], api_specs={A: text})
+            with monkeypatch.context() as patched:
+                patched.setattr(os.path, "realpath", lambda p, strict: str(p))
+                patched.setattr(
+                    os, "fsencode", lambda p: p.encode(encoding, "surrogateescape")
+                )
+                (one,) = identify_targets(targets, comparing=True)
+            return one.source
+
+        accented = b"/work/\xc3\xa9/app"
+        assert source(accented, "utf-8") != source(b"/work/\xe9/app", "latin-1")
+        assert source(accented, "utf-8") == source(accented, "ascii")
+
+    def test_an_address_or_a_name_is_its_text(self, monkeypatch):
+        targets = ScanTargets(
+            images=["app:1"],
+            urls=[A, B],
+            api_specs={A: SPEC},
+            gitlab_repos=[{"url": "https://one.gitlab.test", "full_path": "g/app"}],
+            k8s_resources=[{"context": "ctx", "namespace": "ns"}],
+        )
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "fsencode", None)  # to be asked for would raise
+            found = identify_targets(targets, comparing=True)
+        assert len({t.source for t in found}) == len(found) == 5
+
+
+class TestAScanHasItsSignFromStartToEnd:
+    """#2000: a scan went on without the file that shows it was stopped, a new
+    scan removed the old file before it wrote its own, and a finished one could
+    leave the file without a word."""
+
+    def test_one_that_cannot_write_it_scans_nothing(self, env, scan):
+        (env.results / SESSION_FILE).mkdir(parents=True)
+
+        got = scan(*TWO_URLS)
+
+        assert (got.rc, got.scanned) == (2, [])
+        (said,) = got.said("ERROR")
+        assert str(env.results / SESSION_FILE) in said
+        assert "a stopped scan could not be told from a finished one" in said
+        assert not (env.results / ".scan_metadata.json").exists()
+
+    @pytest.mark.parametrize("command", ["scan", "ci"])
+    def test_one_that_cannot_make_its_results_directory_scans_nothing(
+        self, env, scan, command
+    ):
+        """It ended in a traceback. A file in its place stops every user."""
+        env.results.write_bytes(b"in the way")
+
+        got = scan(*TWO_URLS, command=command)
+
+        assert (got.rc, got.scanned) == (2, [])
+        (said,) = got.said("ERROR")
+        assert said.startswith("Could not make the results directory ")
+        assert str(env.results) in said
+        assert env.results.read_bytes() == b"in the way"
+
+    @TAKES_DOTS_OUT
+    def test_its_file_lies_where_the_system_takes_the_results_directory(
+        self, scan, tmp_path
+    ):
+        """`mkstemp` took `in-x/..` out as text: the file was asked for in
+        `y/out`, which is not there, and the scan ended with exit 2."""
+        _link_y_into_x(tmp_path)
+        into = tmp_path / "y" / "in-x" / ".." / "out"
+
+        assert scan(*TWO_URLS, stop_at=2, into=into).rc == 130
+
+        assert _completed(tmp_path / "x" / "out") == [f"url:{A}"]
+        assert not (tmp_path / "y" / "out").exists()
+        got = scan(*TWO_URLS, "--resume", into=into)
+        assert (got.rc, got.scanned) == (0, ["h.test-2"])
+
+    def test_the_earlier_file_stays_when_the_new_one_cannot_be_written(
+        self, env, scan, monkeypatch
+    ):
+        scan(*TWO_URLS, stop_at=2)
+        before = (env.results / SESSION_FILE).read_bytes()
+
+        def refuse(n: int, path: Path) -> None:
+            raise PermissionError(13, "Permission denied", str(path))
+
+        _on_session_write(monkeypatch, refuse)
+
+        got = scan(*TWO_URLS, "--no-resume")
+
+        assert (got.rc, got.scanned) == (2, [])
+        assert (env.results / SESSION_FILE).read_bytes() == before
+
+    def test_a_checkpoint_that_fails_later_costs_only_the_progress(
+        self, env, scan, monkeypatch
+    ):
+        there: list[list[str]] = []
+
+        def refuse_later(n: int, path: Path) -> None:
+            if n > 1:
+                there.append(_completed(env.results))
+                raise PermissionError(13, "Permission denied", str(path))
+
+        _on_session_write(monkeypatch, refuse_later)
+
+        got = scan(*TWO_URLS)
+
+        assert (got.rc, got.scanned) == (0, ["h.test", "h.test-2"])
+        assert there == [[], []], "the file from the start was there each time"
+
+    @pytest.mark.parametrize(
+        ("way", "flags"),
+        [
+            ("config changed", ["--resume"]),
+            ("results missing", ["--resume"]),
+            ("nobody there", []),
+            ("n", []),
+            (EOFError(), []),
+            (KeyboardInterrupt(), []),
+            ("--no-resume", ["--no-resume"]),
+        ],
+        ids=lambda v: repr(v) if isinstance(v, BaseException) else None,
+    )
+    def test_a_new_file_replaces_the_old_one(self, env, scan, monkeypatch, way, flags):
+        scan(*TWO_URLS, stop_at=2)
+        old = _session(env.results)["session_id"]
+        monkeypatch.setattr(jmo, "stream_is_tty", lambda stream: False)
+        if way == "config changed":
+            config = env.results.parent / "jmo.yml"
+            config.write_bytes(config.read_bytes() + b"# changed\n")
+        elif way == "results missing":
+            shutil.rmtree(env.results / "individual-web")
+        elif way == "n" or isinstance(way, BaseException):
+            _at_a_terminal(monkeypatch, way)
+        replaced: list[str] = []
+        _on_session_write(
+            monkeypatch,
+            lambda n, path: replaced.append(_session(env.results)["session_id"]),
+        )
+
+        got = scan(*TWO_URLS, *flags)
+
+        assert (got.rc, got.scanned) == (0, ["h.test", "h.test-2"])
+        assert replaced[0] == old
+        assert old not in replaced[1:]
+
+    def test_a_finished_scan_says_that_its_file_stays(
+        self, env, scan, monkeypatch, caplog
+    ):
+        unlink = Path.unlink
+
+        def refuse(self, *args, **kwargs):
+            if self.name == SESSION_FILE:
+                raise PermissionError(13, "Permission denied", str(self))
+            return unlink(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "unlink", refuse)
+
+        assert scan(*TWO_URLS).rc == 0
+
+        assert (env.results / SESSION_FILE).is_file()
+        said = [r.getMessage() for r in caplog.records if "remove" in r.getMessage()]
+        assert said == [
+            f"Could not remove {env.results / SESSION_FILE} (Permission denied). The "
+            "scan did finish, but `jmo diff` treats it as unfinished until that file "
+            "is gone: remove it yourself."
+        ]
 
 
 class TestHistoryListsEveryTarget:
@@ -686,7 +1718,7 @@ class TestTheSessionKnowsEveryTarget:
         def recording_save(session, path):
             last.clear()
             last.update({tid: t.completed for tid, t in session.targets.items()})
-            real_save(session, path)
+            return real_save(session, path)
 
         monkeypatch.setattr(scan_session, "save_session", recording_save)
 
@@ -1452,6 +2484,176 @@ class TestTheScanRecordsAndResumesTheImagesItFound:
             ("gitlab", gitlab),
             ("image", image),
         }
+
+
+class TestAResumedScansRecordIsWhole:
+    """#2000: a target stayed completed with a row that could not be read, or
+    with images Ctrl-C had cut short, and no later scan looked at it again."""
+
+    # A URL first, which completes and is not scanned again; the cluster last.
+    ARGV = ("--url", A, *GITLAB, "--k8s-context", "ctx", "--tools", "zap", "trivy")
+    IMAGES = ("group_app__registry_app_1", "group_app__registry_app_1-2")
+
+    @pytest.fixture
+    def names_two_images(self, monkeypatch):
+        """The GitLab repository names two images whose folders collide."""
+        files = {"Dockerfile": b"FROM registry/app:1\n"}
+        files["web.Dockerfile"] = b"FROM registry_app:1\n"
+        monkeypatch.setattr(
+            "scripts.cli.scan_jobs.gitlab_scanner._git_clone", _clone_holding(files)
+        )
+
+    @pytest.mark.parametrize("bad", ["one", "all", "none left"])
+    def test_a_target_with_an_unreadable_row_is_scanned_again(
+        self, env, scan, caplog, bad
+    ):
+        argv = ("--url", "http://first.test/", *TWO_URLS[:4], "--tools", "zap", "trivy")
+        assert scan(*argv, stop_at=3).rc == 130
+        session = _session(env.results)
+        rows = session["targets"][f"url:{A}"]["rows"]
+        assert set(rows) == {"zap", "trivy"}
+        for tool in {"one": ["zap"], "all": ["zap", "trivy"]}.get(bad, []):
+            rows[tool]["state"] = "?"
+        if bad == "none left":
+            rows.clear()
+        (env.results / SESSION_FILE).write_bytes(json.dumps(session).encode())
+
+        got = scan(*argv, "--resume")
+
+        assert (got.rc, got.scanned) == (0, ["h.test", "h.test-2"])
+        assert _tool_runs(env.results) == sorted(
+            ("url", url, tool)
+            for url in ("http://first.test/", A, B)
+            for tool in ("zap", "trivy")
+        )
+        said = [m for m in caplog.messages if "the target is scanned again" in m]
+        assert len(said) == {"one": 1, "all": 2, "none left": 1}[bad]
+
+    def test_an_image_found_in_a_gitlab_target_takes_it_along(
+        self, env, scan, names_two_images
+    ):
+        """Nothing but that target's scan finds the image, and each image gets
+        the folder of the first scan, not the other one's."""
+        assert scan(*self.ARGV, stop_at=5).rc == 130
+        first = _timings(env.results)
+        session = _session(env.results)
+        image = session["targets"]["image:image: registry_app:1"]
+        image["rows"]["trivy"]["state"] = "?"
+        (env.results / SESSION_FILE).write_bytes(json.dumps(session).encode())
+
+        got = scan(*self.ARGV, "--resume")
+
+        assert (got.rc, got.scanned) == (0, ["group_app", *self.IMAGES, "ctx_default"])
+        assert _timings(env.results) == first
+        for folder, image in zip(
+            self.IMAGES, ("registry/app:1", "registry_app:1"), strict=True
+        ):
+            output = env.results / "individual-images" / folder / "trivy.json"
+            assert image in json.loads(output.read_bytes())["command"]
+        assert reconcile(env.results).ok
+
+    @pytest.mark.parametrize(
+        ("way", "looked_at"),
+        [
+            ("as it was", None),
+            ("not there", None),
+            ("empty", None),
+            ("one not listed", "second"),
+            ("none listed", "all"),
+        ],
+    )
+    def test_a_completed_found_image_is_looked_at_before_a_resume(
+        self, env, scan, names_two_images, monkeypatch, way, looked_at
+    ):
+        """The session has no folder for it: it goes by its GitLab target's. One
+        whose scan raised may have none, so only an error says something."""
+        assert scan(*self.ARGV, stop_at=5).rc == 130
+        assert len(_completed(env.results)) == 4
+        images = env.results / "individual-images"
+        second = images / self.IMAGES[1]
+        if way in ("not there", "empty"):
+            shutil.rmtree(second)
+        if way == "empty":
+            second.mkdir()
+        folder = {"second": second, "all": images}.get(looked_at)
+        error = PermissionError(errno.EACCES, "Permission denied")
+        _failing(monkeypatch, "scandir", lambda p: p == folder, error)
+
+        got = scan(*self.ARGV, "--resume")
+
+        if folder is None:
+            assert (got.rc, got.scanned) == (0, ["ctx_default"])
+        else:
+            assert (got.rc, got.scanned) == (2, [])
+            assert got.said("ERROR") == _no_look(folder, "Permission denied")
+
+    @pytest.mark.parametrize(
+        ("stopping", "row"),
+        [
+            (_LateRunner, ("ran", None)),
+            (_FailedThenStoppedRunner, ("failed", "unaccepted exit code")),
+        ],
+    )
+    def test_a_target_that_ends_after_the_stop_is_scanned_again(
+        self, env, scan, tmp_path, stopping, row
+    ):
+        """Whatever its rows say, and neither says `interrupted`. The target
+        that ended before the stop stays completed. gitleaks runs twice on a
+        repository with a commit: its files and its history."""
+        git = ["git", "-C", str(tmp_path / "z" / "other")]
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        # `-f`, as git has an ignore file of the user's without any setting.
+        for cmd in (
+            ["init", "-q"],
+            ["add", "-f", "README.md"],
+            [*who, "commit", "-qm", "r"],
+        ):
+            subprocess.run([*git, *cmd], check=True, capture_output=True, timeout=60)
+        argv = ("--targets", "x.txt", "--tools", "gitleaks")
+
+        assert scan(*argv, stop_at=2, stopping=stopping).rc == 130
+
+        other = env.results / "individual-repos" / "other" / "scan-timings.json"
+        (said,) = json.loads(other.read_bytes())["tools"]
+        assert (said["state"], said["reason"]) == row
+        assert _completed(env.results) == ["repo:app"]
+        got = scan(*argv, "--resume")
+        assert (got.rc, got.scanned) == (0, ["other"])
+
+    def test_a_gitlab_target_whose_clone_was_stopped_is_scanned_again(
+        self, env, scan, monkeypatch
+    ):
+        """Its rows say `target not scanned`, as for a clone that failed."""
+
+        def killed(cmd, **kwargs):
+            request_stop()
+            return subprocess.CompletedProcess(cmd, -15, b"", b"")
+
+        clone = "scripts.cli.scan_jobs.gitlab_scanner._git_clone"
+        monkeypatch.setattr(clone, killed)
+        argv = ("--url", A, *GITLAB, "--tools", "zap", "trivy")
+
+        assert scan(*argv).rc == 130
+
+        assert _completed(env.results) == [f"url:{A}"]
+        monkeypatch.setattr(clone, _clone_or_run)
+        got = scan(*argv, "--resume")
+        assert (got.rc, got.scanned) == (0, ["group_app"])
+
+    def test_a_stop_during_a_found_image_leaves_its_gitlab_target_to_scan(
+        self, env, scan, names_two_images
+    ):
+        """The repository's rows are `ran` by then, and only they were asked."""
+        assert scan(*self.ARGV, stop_at=4).rc == 130
+        assert _completed(env.results) == [f"url:{A}"]
+        assert not [k for k in _session(env.results)["targets"] if k.startswith("im")]
+
+        got = scan(*self.ARGV, "--resume")
+
+        assert (got.rc, got.scanned) == (0, ["group_app", *self.IMAGES, "ctx_default"])
+        meta = json.loads((env.results / ".scan_metadata.json").read_bytes())
+        assert not [r for r in meta["tool_runs"] if r["state"] == "failed"]
+        assert reconcile(env.results).ok
 
 
 class TestDiscoveryHandsEachJobWhatItCanScan:

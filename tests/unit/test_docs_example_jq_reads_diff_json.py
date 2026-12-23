@@ -94,7 +94,7 @@ PINS = {
     "examples/github-actions-diff.yml": "9e76b877805460cc8cfa1bb2e2f2859de5daa96c03dcc7eafd465e2b1c2fcce1",
     "examples/gitlab-ci-diff.yml": "b40ec2b1b72d2eff430be828c36b4095d8385e61057d4e97144082911c2c1ba2",
     "examples/diff-workflows.md": "e8120ba95086f6cfe3d4e90c9eee42ecaa81aea3a8f9815ebbeee77d6c9bc512",
-    "DIFF_GUIDE.md": "7d2f4c8c5b43f0d4f078b9a20d238faa000d655ce3a4d52b38fc10b0bc9a7fdf",
+    "DIFF_GUIDE.md": "5fdb5c6f407f73df789e69bc47ea6eed9f63e876dc2b386de482f65120494806",
 }
 CHECKLIST = "Checklist" + (__doc__ or "").partition("\nChecklist")[2]
 

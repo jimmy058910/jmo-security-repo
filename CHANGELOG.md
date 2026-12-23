@@ -2138,6 +2138,35 @@ All notable changes to JMo Security will be documented in this file.
   removed when the scan ended. It is now `.scan_session.json` inside the results
   directory. A checkpoint an interrupted earlier version left at the old path is not
   read, so that scan starts fresh.
+- **`jmo scan --resume` resumes only with the targets the scan was stopped with, and the
+  file that marks an unfinished scan is there from start to end (#2000).** A resumed scan
+  skipped a completed target by its name alone. Measured: two URLs on one host, stopped
+  after the first and resumed in the other order, left the second one's output in the first
+  one's folder, both recorded as scanned, exit 0. Another repository of the same folder
+  name was never scanned. When there is a completed target to skip, `--resume` now exits 2
+  if a target is missing, new, another one of the same name, or would get another results
+  folder, and says which. A scan is resumed only under the file-system encoding it was
+  stopped under, which the locale and Python's UTF-8 mode (`PYTHONUTF8`, `-X utf8`) set.
+  With the same configuration and a completed target, `--resume` exits 2 under another one,
+  before it looks at the results. Without `--resume` such a scan starts fresh, and at a
+  terminal it says why. Order alone is no difference. A results directory that the stopped
+  scan made inside `--repos-dir` is left out, unless it has the name that JMo gave to one
+  of that scan's repositories. A repository is known by the place its path leads to and by
+  the results folder JMo gives it, an IaC file by that place, its file name and the option
+  it was given with, and a local `--api-spec` file by its path as given, made absolute. An
+  error of the file system is no answer: a scan that cannot look at the stopped scan's
+  results, or at the place of a target, scans nothing and exits 2. This holds only where
+  the results directory has a stopped scan with the same configuration, the same
+  file-system encoding and at least one completed target, and `--no-resume` passes this
+  comparison by. A scan that cannot make its results directory exits 2 as well, and so does
+  a new one that cannot write `.scan_session.json` there. A new scan writes over the old
+  file, where it removed it first, and the file is written whole or not at all: a disk that
+  took only a part of it left a broken one. A finished scan that cannot remove the file
+  warns, which `--log-level ERROR` hides. A resumed scan scans a completed target with an
+  unreadable row again, and every target whose scan ended after Ctrl-C: a GitLab target
+  stopped during its clone, or while an image found in it was scanned, counted as
+  completed. A checkpoint of an earlier version is not resumed. What remains is in
+  `docs/KNOWN_LIMITATIONS.md`.
 - **EPSS keeps the scores it fetched when its cache cannot be written, and checks the
   cache on one connection (#1701, #1702).** With a read-only cache, a
   bulk lookup that fetched 99 scores returned none, and a single lookup returned none

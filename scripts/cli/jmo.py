@@ -3401,7 +3401,7 @@ def cmd_scan(args) -> int:
     # `jmo tools check`. The two cases are reported differently because they
     # are different mistakes.
     #
-    # 2 here and at the two exits below, as `jmo ci` gives: nothing was
+    # 2 here and at the six exits below, as `jmo ci` gives: nothing was
     # checked. 1 says a check ran and the answer is negative (#1703, decided
     # 2026-11-28; a scan that raised keeps its 1, decided 2026-11-27).
     if targets.is_empty():
@@ -3423,6 +3423,100 @@ def cmd_scan(args) -> int:
 
     # Log scan targets summary
     _log(args, "INFO", f"Scan targets: {targets.summary()}")
+
+    # --- What this scan can resume ---
+    # Decided before anything is installed, asked about a tool or written: a
+    # scan with other targets than the stopped one's is refused with the results
+    # directory as it was. It would skip a completed target by its name, and
+    # could give that target's folder to another (#2000). An error of the file
+    # system on the way is no answer: the scan ends, with or without `--resume`.
+    from scripts.cli.scan_orchestrator import identify_targets, without_new_results_dir
+    from scripts.cli.scan_session import (
+        SESSION_FILE,
+        ScanSession,
+        compute_config_hash,
+        delete_session,
+        format_differences,
+        format_session_summary,
+        load_session,
+        save_session,
+        validate_session_results,
+    )
+
+    session_path = results_dir / SESSION_FILE
+    config_hash = compute_config_hash(Path(getattr(args, "config", "jmo.yml")))
+    explicit_resume = getattr(args, "resume", False)
+    at_terminal = stream_is_tty(sys.stdin) and stream_is_tty(sys.stdout)
+    resumable: ScanSession | None = None
+    resumed_targets = targets
+    left_out: list[Path] = []
+    existing = None if getattr(args, "no_resume", False) else load_session(session_path)
+    results_there = False
+    differences: list[str] = []
+    unlike = "the targets are not those of the stopped scan"
+    remedy = "Give the same targets"
+    if (
+        existing is not None
+        and existing.config_hash == config_hash
+        and existing.completed_count > 0
+    ):
+        # First, and then alone: what is asked below goes by the stored names.
+        differences = existing.other_encoding()
+        if differences:
+            unlike = "a name can mean another file than in the stopped scan"
+            remedy = "Run it under the stopped scan's file-system encoding"
+    asked = "look at the stopped scan's results in"
+    try:
+        if (
+            existing is not None
+            and existing.config_hash == config_hash
+            and not differences
+        ):
+            results_there = validate_session_results(existing, results_dir)
+            if results_there and existing.completed_count > 0:
+                asked = "determine the place of"
+                resumed_targets, left_out = without_new_results_dir(
+                    targets, results_dir, existing
+                )
+                differences = existing.differences(
+                    identify_targets(resumed_targets, comparing=True)
+                )
+    except OSError as exc:
+        _log(
+            args,
+            "ERROR",
+            f"Could not {asked} {exc.filename or results_dir} "
+            f"({exc.strerror or type(exc).__name__}), so nothing was scanned. "
+            "Try again, or start afresh with --no-resume.",
+        )
+        return 2
+    if existing is None:
+        pass
+    elif existing.config_hash != config_hash:
+        _log(args, "WARN", "Config changed since last session, starting fresh scan.")
+    elif differences:
+        said = format_differences(differences, len(targets.rejected))
+        if explicit_resume:
+            _log(
+                args,
+                "ERROR",
+                f"--resume: {unlike}, so nothing was scanned. {remedy}, or start "
+                f"again with --no-resume. {said}",
+            )
+            return 2
+        if at_terminal:
+            _log(
+                args,
+                "WARN",
+                f"{unlike.capitalize()}, starting fresh scan. {said}",
+            )
+    elif not results_there:
+        _log(args, "WARN", "Previous session results missing, starting fresh scan.")
+    elif existing.completed_count > 0:
+        resumable = existing
+    if resumable is not None and explicit_resume:
+        # Here already, so that no tool is asked about for what is left out.
+        targets = resumed_targets
 
     # Startup asks only the requested tools some target here reads, so after
     # discovery: zap's `-version` alone was 25.9 s of a repository scan's 44.5 s
@@ -3477,17 +3571,17 @@ def cmd_scan(args) -> int:
                 f"will not run: {', '.join(missing_tools)}",
             )
 
-    total_targets = (
-        len(targets.repos)
-        + len(targets.images)
-        + len(targets.iac_files)
-        + len(targets.urls)
-        + len(targets.gitlab_repos)
-        + len(targets.k8s_resources)
-    )
-
     # Setup results directories for each target type
-    orchestrator.setup_results_directories(targets)
+    try:
+        orchestrator.setup_results_directories(targets)
+    except OSError as exc:
+        _log(
+            args,
+            "ERROR",
+            f"Could not make the results directory {exc.filename or results_dir} "
+            f"({exc.strerror or type(exc).__name__}), so nothing was scanned.",
+        )
+        return 2
 
     # Prepare per-tool config. A `--timeout` given here wins over a tool's
     # floor (#1486); `jmo.yml`'s does not.
@@ -3498,72 +3592,42 @@ def cmd_scan(args) -> int:
     )
 
     # --- Session checkpointing ---
-    from scripts.cli.scan_jobs.iac_scanner import iac_target_name
-    from scripts.cli.scan_session import (
-        SESSION_FILE,
-        ScanSession,
-        compute_config_hash,
-        delete_session,
-        format_session_summary,
-        load_session,
-        save_session,
-        validate_session_results,
-    )
-
-    session_path = results_dir / SESSION_FILE
-    config_path = Path(getattr(args, "config", "jmo.yml"))
-    config_hash = compute_config_hash(config_path)
     scan_session: ScanSession | None = None
+    if resumable is not None:
+        summary = format_session_summary(resumable)
+        if explicit_resume:
+            _log(args, "INFO", f"Resuming: {summary}")
+            scan_session = resumable
+        elif at_terminal:
+            # Interactive: prompt user
+            _log(args, "INFO", summary)
+            try:
+                answer = input("Resume previous scan? [Y/n] ").strip().lower()
+                if answer in ("", "y", "yes"):
+                    scan_session = resumable
+                    _log(
+                        args,
+                        "INFO",
+                        f"Resuming: skipping {resumable.completed_count} completed target(s)",
+                    )
+            except (EOFError, KeyboardInterrupt):
+                pass  # Starts fresh, Ctrl-C too (#1759).
+        # Non-interactive (CI): default to fresh
 
-    # Check for existing session
-    explicit_resume = getattr(args, "resume", False)
-    explicit_no_resume = getattr(args, "no_resume", False)
-
-    if not explicit_no_resume:
-        existing = load_session(session_path)
-        if existing is not None:
-            # Validate config hash matches
-            if existing.config_hash != config_hash:
-                _log(
-                    args,
-                    "WARN",
-                    "Config changed since last session, starting fresh scan.",
-                )
-                delete_session(session_path)
-            elif not validate_session_results(existing, results_dir):
-                _log(
-                    args,
-                    "WARN",
-                    "Previous session results missing, starting fresh scan.",
-                )
-                delete_session(session_path)
-            elif existing.completed_count > 0:
-                summary = format_session_summary(existing)
-                if explicit_resume:
-                    _log(args, "INFO", f"Resuming: {summary}")
-                    scan_session = existing
-                elif stream_is_tty(sys.stdin) and stream_is_tty(sys.stdout):
-                    # Interactive: prompt user
-                    _log(args, "INFO", summary)
-                    try:
-                        answer = input("Resume previous scan? [Y/n] ").strip().lower()
-                        if answer in ("", "y", "yes"):
-                            scan_session = existing
-                            _log(
-                                args,
-                                "INFO",
-                                f"Resuming: skipping {existing.completed_count} completed target(s)",
-                            )
-                        else:
-                            delete_session(session_path)
-                    except (EOFError, KeyboardInterrupt):
-                        delete_session(session_path)
-                else:
-                    # Non-interactive (CI): default to fresh
-                    delete_session(session_path)
-
-    # Create new session if not resuming
-    if scan_session is None:
+    if scan_session is not None:
+        targets = resumed_targets
+        if left_out:
+            _log(
+                args,
+                "INFO",
+                f"Not scanning {', '.join(str(repo) for repo in left_out)}: the "
+                "results directory is there, and it was no target of the stopped "
+                "scan",
+            )
+    else:
+        # A new session, written over the file of the scan before: from the
+        # first moment to the last one of the two says that a scan has not
+        # finished (#2000).
         import uuid
 
         scan_session = ScanSession(
@@ -3572,27 +3636,23 @@ def cmd_scan(args) -> int:
             started_at=time.time(),
             pid=os.getpid(),
         )
-        # Register all targets. A repository is keyed by its results folder,
-        # unique in the scan, not its folder name (#1303).
-        for repo_name in targets.repo_names:
-            scan_session.register_target("repo", repo_name, tools)
-        for image in targets.images:
-            scan_session.register_target("image", image, tools)
-        for iac_type, iac_path in targets.iac_files:
+        for t in identify_targets(targets):
             scan_session.register_target(
-                "iac", iac_target_name(iac_type, iac_path), tools
+                t.target_type, t.target_id, tools, source=t.source, folder=t.folder
             )
-        for url in targets.urls:
-            scan_session.register_target("url", url, tools)
-        for gl_info in targets.gitlab_repos:
-            scan_session.register_target(
-                "gitlab", gl_info.get("full_path", "unknown"), tools
+        if not save_session(scan_session, session_path):
+            # The scan writes its metadata there at its end, so it would
+            # normally fail then, after all its work.
+            _log(
+                args,
+                "ERROR",
+                f"Could not write {session_path}, the sign of a scan that has not "
+                "finished. Without it a stopped scan could not be told from a "
+                "finished one, so nothing was scanned.",
             )
-        for k8s_info in targets.k8s_resources:
-            ctx = k8s_info.get("context", "unknown")
-            ns = k8s_info.get("namespace", "unknown")
-            scan_session.register_target("k8s", f"{ctx}:{ns}", tools)
-        save_session(scan_session, session_path)
+            return 2
+
+    total_targets = targets.total_count()
 
     # Ctrl-C and SIGTERM stop the scan (v2.0.0 Phase 7, B4). The scanners run
     # in sessions of their own, so the signal never reaches them: measured, the
