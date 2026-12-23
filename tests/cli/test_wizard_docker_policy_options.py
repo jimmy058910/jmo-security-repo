@@ -13,6 +13,9 @@ The container evaluates what those variables and the jmo.yml in its own
 working folder, /scan, set, with JMo's built-in policies. For a repository
 target that jmo.yml is the target's own, mounted there; for an image or a URL
 nothing is mounted there, and it is the one the image was built with.
+
+JMO_DEDUP_THRESHOLD is no policy setting, so it goes into the container with
+`--skip-policies` too (#2044).
 """
 
 from __future__ import annotations
@@ -30,6 +33,8 @@ from scripts.cli.wizard_flows.command_builder import (
     build_command_parts,
 )
 from scripts.cli.wizard_flows.config_models import WizardConfig
+from scripts.cli.wizard_generators import JMO_DOCKER_IMAGE_FULL
+from tests.conftest import skip_on_windows
 
 EXPORTED = {
     "JMO_POLICY_ENABLED": "true",
@@ -58,6 +63,12 @@ def _wizard(repo: Path, **kwargs) -> int:
     )
 
 
+def _passed(argv: list[str]) -> list[str]:
+    """What each `-e` before the image passes into the container."""
+    image = argv.index(JMO_DOCKER_IMAGE_FULL)
+    return [argv[i + 1] for i in range(image) if argv[i] == "-e"]
+
+
 @pytest.mark.parametrize("skip", [True, False], ids=["skip-policies", "no-flag"])
 @patch("scripts.cli.wizard.execute_scan", return_value=0)
 @patch("scripts.cli.wizard.check_tools_for_matrix", return_value=(True, []))
@@ -79,6 +90,56 @@ def test_skip_policies_passes_no_policy_setting_into_the_container(
     ):
         for name in POLICY_ENV_VARS:
             assert (name in text) is not skip, (name, text)
+
+
+@patch("scripts.cli.wizard.execute_scan", return_value=0)
+@patch("scripts.cli.wizard.check_tools_for_matrix", return_value=(True, []))
+def test_skip_policies_still_passes_the_dedup_threshold_into_the_container(
+    _tools, mock_scan, project
+):
+    """`jmo wizard --docker --skip-policies` turns the policies off, not the
+    merging of findings: a threshold set for the scan still reaches it."""
+    assert _wizard(project, skip_policies=True) == 0
+
+    command = build_command_parts(mock_scan.call_args[0][0])
+    assert _passed(command).count("JMO_DEDUP_THRESHOLD") == 1
+
+
+@skip_on_windows  # a shell script cannot be started as `docker` there
+def test_the_docker_run_that_the_wizard_starts_is_given_the_dedup_threshold(
+    project, tmp_path, monkeypatch
+):
+    """The whole way, with a stand-in `docker` as the only program on PATH.
+
+    Docker reads the value of a bare `-e NAME` from its own environment. So
+    the container gets the threshold only when the name stands among Docker's
+    options, before the image, and the variable reaches the `docker` that the
+    wizard starts.
+    """
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    docker = programs / "docker"
+    docker.write_text(
+        "#!/bin/sh\n"
+        """printf '%s\\n' "$@" > "$0.argv"\n"""
+        """printf '%s' "$JMO_DEDUP_THRESHOLD" > "$0.threshold"\n""",
+        encoding="utf-8",
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", str(programs))
+    monkeypatch.setenv("JMO_DEDUP_THRESHOLD", "0.55")
+    config = WizardConfig()
+    config.use_docker = True
+    config.results_dir = str(tmp_path / "results")
+    config.target.type = "repo"
+    config.target.repo_mode = "repo"
+    config.target.repo_path = str(project)
+
+    assert wizard.execute_scan(config, yes=True, manager=MagicMock()) == 0
+
+    argv = (programs / "docker.argv").read_text(encoding="utf-8").splitlines()
+    assert _passed(argv).count("JMO_DEDUP_THRESHOLD") == 1
+    assert (programs / "docker.threshold").read_text(encoding="utf-8") == "0.55"
 
 
 @pytest.mark.parametrize(
