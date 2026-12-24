@@ -728,6 +728,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A finding that names a known malicious package is CRITICAL, whatever its scanner says
+  (#1984).** OSV marks such an advisory with an id that starts with `MAL-`. osv-scanner gives
+  it no score, so JMo rated it MEDIUM, and `jmo ci --fail-on HIGH` passed on a lockfile that
+  names known malware. JMo now goes by the id, as the finding's `ruleId` or among its aliases,
+  for every scanner. The message says that the package is known malware, and the remediation
+  starts with what to do: remove it, and replace every secret its machines held. `SUMMARY.md`
+  lists that first and no longer counts such a package among the dependencies to update.
+  - **After an upgrade, a gate at HIGH or CRITICAL that passed can fail.** A suppression by
+    `id`, `ruleId` or `path` still hides the finding; one by `severity: MEDIUM` does not.
+  - A comparison with an earlier scan shows the finding as changed to CRITICAL, from MEDIUM
+    for a result of osv-scanner. A scan that is already in the history keeps the severity it
+    was stored with.
+  - When two scanners report the package, the malware finding can now lead the merged one,
+    which takes its `id` and its `ruleId` from its lead. A suppression that names the old `id`
+    or the old `ruleId` then stops matching.
 - **`deduplication.similarity_threshold` in `jmo.yml` takes effect (#2003).** It was read
   and not used: a report merged the findings of different tools at the threshold in the
   environment variable `JMO_DEDUP_THRESHOLD`, or at 0.65. `jmo report`, `jmo scan` and
