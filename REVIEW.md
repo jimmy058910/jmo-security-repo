@@ -1,12 +1,13 @@
 # Code Review Guide
 
-Focused PR review checklist for JMo Security. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)
-for security boundaries and [CLAUDE.md](CLAUDE.md) for contributor guardrails.
+Focused PR review checklist for JMo Security. See [CLAUDE.md](CLAUDE.md) for contributor
+guardrails. Judge what the change adds or makes worse. Behaviour recorded in
+[docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md) is already known, so it is not a new finding.
 
 ## Important Findings (Block Merge)
 
 - **Subprocess injection (CWE-78):** any `shell=True`, shell-interpolated command string,
-  missing `timeout=` on `subprocess.run()`, or unguarded `& | ^ < > %` / UNC `cwd` reaching
+  a new `subprocess.run()` without `timeout=`, or unguarded `& | ^ < > %` / UNC `cwd` reaching
   a Windows `.bat`/`.cmd` shim ([python-safety.rules.md](.claude/rules/python-safety.rules.md),
   [windows-encoding.rules.md](.claude/rules/windows-encoding.rules.md)).
 - **Path or symlink traversal (CWE-22):** untrusted paths or archive extraction bypassing
@@ -23,8 +24,10 @@ for security boundaries and [CLAUDE.md](CLAUDE.md) for contributor guardrails.
   codec-name denylists instead of `harden_console_streams()`, or tests that pass only under
   `PYTHONUTF8=1`.
 - **Bypassed version or download pins:** hand-edited tool versions in `Dockerfile*` or
-  workflows bypassing `versions.yaml` (`update_versions.py --sync`), or downloads missing
-  `fetch_image_download.sh`, SHA-256 verification, or `curl -fsSL` retries.
+  workflows bypassing `versions.yaml` (`update_versions.py --sync`), a release program
+  downloaded in `Dockerfile` without `scripts/dev/fetch_image_download.sh` (which checks its
+  SHA-256), or any other download there without `curl -fsSL` and retries
+  ([docker.rules.md](.claude/rules/docker.rules.md)).
 - **Weakened tests or acceptance checks:** lowered coverage or Windows collection floors,
   broadened skips, deleted assertions, or weakened checks in `acceptance/**`,
   `scripts/dev/require_passed.py`, or `scripts/dev/check_skip_set.py`.

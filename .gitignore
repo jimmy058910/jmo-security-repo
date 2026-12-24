@@ -112,8 +112,8 @@ docs/COMPLETENESS_ANALYZER.md
 # Claude Code configuration: the public/private boundary
 # ---------------------------------------------------------------------------
 # What ships to a public clone is decided by AUDIENCE, deliberately:
-#   public  - what a CONTRIBUTOR uses: shared rules and allowlisted skills
-#             (see the per-skill allowlist below).
+#   public  - what a CONTRIBUTOR uses: shared rules and the read-only
+#             analysis agents (no skill is published at present).
 #   private - maintainer workflows (issue/PR triage, merging, releases) and
 #             marketing. These stay on the maintainer's disk, in place under
 #             .claude/skills/ so Claude Code still discovers them as slash
@@ -137,13 +137,13 @@ docs/COMPLETENESS_ANALYZER.md
 !.claude/rules/
 
 # Public: skills. Re-include the directory, re-exclude its contents, then
-# allowlist per skill - anything absent here stays private. The twelve older
-# contributor skills were retired in 2026-10; INDEX.md stays as the tooling
-# inventory, and `verify` is published for adversarial CLI verification.
+# allowlist per skill - anything absent here stays private. None is listed:
+# the twelve contributor skills were retired in 2026-10 (unused, and stale).
+# INDEX.md stays as the tooling inventory; add a `!.claude/skills/<name>/`
+# line here to publish a skill again.
 !.claude/skills/
 .claude/skills/*
 !.claude/skills/INDEX.md
-!.claude/skills/verify/
 
 # Test scan result directories (local testing artifacts)
 test-juice-results/

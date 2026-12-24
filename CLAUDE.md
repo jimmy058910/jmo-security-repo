@@ -17,7 +17,7 @@ JMo Security is a terminal-first security audit toolkit orchestrating 14 scanner
 3. **Conventional Commits:** `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`, `perf:`, `ci:`. **No AI-attribution markers** in commit messages or PR bodies: no `Co-Authored-By: Claude`, no `Generated with Claude Code`, no `Claude-Session:` link (decided 2026-09-11). Stated here because this repo is public and contributor/cloud/maintenance sessions do not read local user settings.
 4. **Git Configuration:** Ask before modifying identity (`user.*`), signing (`commit.gpgsign`, `gpg.*`), commit templates (`commit.template`), or merge/rebase behavior (`pull.rebase`, `merge.*`, `rebase.*`). **Permitted to unblock tooling:** routine repo-local unsets restoring default behavior (e.g. `git config --unset core.hooksPath` when pointing to `.git/hooks` so `pre-commit install` proceeds). When in doubt, ask first.
 
-Subprocess safety (never `shell=True`), path-traversal validation, and cross-platform test requirements are enforced in [python-safety.rules.md](.claude/rules/python-safety.rules.md) and [testing.cross-platform.rules.md](.claude/rules/testing.cross-platform.rules.md). Security boundaries: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md). Review checklist: [REVIEW.md](REVIEW.md).
+Subprocess safety (never `shell=True`), path-traversal validation, and cross-platform test requirements are enforced in [python-safety.rules.md](.claude/rules/python-safety.rules.md) and [testing.cross-platform.rules.md](.claude/rules/testing.cross-platform.rules.md). Review checklist: [REVIEW.md](REVIEW.md).
 
 ### Before Every Commit
 
@@ -83,7 +83,7 @@ Never hand-edit tool versions in Dockerfiles: `versions.yaml` is the single sour
 
 ## AI Tooling Ecosystem
 
-JMo Security ships an MCP server ([mcp.rules.md](.claude/rules/mcp.rules.md)), the adversarial CLI [verify](.claude/skills/verify/SKILL.md) skill, and path-scoped rules (no custom agents). Full index: [.claude/skills/INDEX.md](.claude/skills/INDEX.md).
+JMo Security ships an MCP server ([mcp.rules.md](.claude/rules/mcp.rules.md)) and path-scoped rules, and no custom agents or skills at present. Full index: [.claude/skills/INDEX.md](.claude/skills/INDEX.md).
 
 **Public/private boundary:** `.claude/` is scoped to contributors — shared rules and allowlisted skills are tracked, while maintainer workflows (triage, dependency sweeps, merges, releases, marketing) stay untracked under `.claude/skills/`. Enforced mechanically by `.gitignore`'s per-skill allowlist and `scripts/dev/check_doc_links.py` (fails CI and pre-commit on links to untracked paths). **Anything linked here must be tracked.**
 
@@ -124,7 +124,7 @@ Developer, CI, Docker, uv, SQLite, and Windows encoding quick lookup: [docs/TROU
 ## Documentation References
 
 - **Core:** [README.md](README.md) | [QUICKSTART.md](QUICKSTART.md) | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | [docs/CLI_REFERENCE.md](docs/CLI_REFERENCE.md) | [CONTRIBUTING.md](CONTRIBUTING.md) | [TEST.md](TEST.md)
-- **Security & Review:** [SECURITY.md](SECURITY.md) | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | [REVIEW.md](REVIEW.md) | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
+- **Security & Review:** [SECURITY.md](SECURITY.md) | [REVIEW.md](REVIEW.md) | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
 - **Features:** [docs/TOOLS.md](docs/TOOLS.md) | [docs/VERSION_MANAGEMENT.md](docs/VERSION_MANAGEMENT.md) | [docs/DOCKER_README.md](docs/DOCKER_README.md) | [docs/RESULTS_GUIDE.md](docs/RESULTS_GUIDE.md)
 - **Operations:** [docs/RELEASE.md](docs/RELEASE.md) | [docs/SCHEDULE_GUIDE.md](docs/SCHEDULE_GUIDE.md) | [docs/POLICY_AS_CODE.md](docs/POLICY_AS_CODE.md) | [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md)
 - **Internal (Dev-Only):** `dev-only/` — plans, archive, and internal documentation (not published)

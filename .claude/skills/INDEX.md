@@ -1,14 +1,15 @@
 # JMo Security - AI Tooling Ecosystem
 
-JMo Security ships an **MCP server** for AI-assisted security development, the
-**`verify`** skill for adversarial CLI checks, and no custom agents. Everything
-listed here is in the repository, so a fresh clone gets working tooling.
+JMo Security ships an **MCP server** for AI-assisted security development, and no
+custom agents or skills. Everything listed here is in the repository, so a fresh
+clone gets working tooling.
 
 ## What is here, and what is not
 
-This directory is scoped to **contributors**. The twelve older contributor
-skills were retired in 2026-10 because they were unused and out of date; their
-useful reference content moved to where it is read:
+This directory is scoped to **contributors**. It publishes no skills at present:
+the twelve contributor skills that used to ship here were retired in 2026-10.
+None was being used, and several described files and flags that no longer
+exist. What was still useful moved to where it is read:
 
 - adding an adapter: CONTRIBUTING.md's "Adding Tool Adapters" section and
   [adapters.rules.md](../rules/adapters.rules.md)
@@ -25,12 +26,6 @@ They live on the maintainer's machine under this same directory, untracked.
 The split is mechanical, not a matter of memory: `.gitignore` carries an explicit
 per-skill allowlist under `.claude/`, and `scripts/dev/check_doc_links.py` fails CI
 and pre-commit if any tracked file links to a path a clone does not receive.
-
-## Skills
-
-| Skill | File | Purpose |
-|-------|------|---------|
-| `verify` | [verify/SKILL.md](verify/SKILL.md) | Adversarial CLI verification against real fixtures, fail-closed exit codes, and Windows encoding hazards |
 
 ## MCP Server (Security Findings API)
 
@@ -100,9 +95,8 @@ procedure is [docs/RELEASE.md](../../docs/RELEASE.md).
 
 - [AGENTS.md](../../AGENTS.md) — Repo-root AI tooling summary
 - [CLAUDE.md](../../CLAUDE.md) — Full development guide
-- [docs/THREAT_MODEL.md](../../docs/THREAT_MODEL.md) — Trust boundaries and security invariants
 - [REVIEW.md](../../REVIEW.md) — Code review checklist
 
 ---
 
-**Skills:** 1 | **Agents:** 0 | **MCP Tools:** 5
+**Skills:** 0 | **Agents:** 0 | **MCP Tools:** 5
