@@ -62,6 +62,7 @@ from scripts.core.scan_timings import (
     read_scan_root,
     read_scan_timings,
 )
+from scripts.core.search_path import settle_search_paths
 from scripts.core.secret_output_redaction import (
     has_unfinished_pass,
     redact_secret_outputs,
@@ -1294,6 +1295,7 @@ def main() -> int:
     if refusal:
         print(refusal, file=sys.stderr)
         return 2
+    settle_search_paths()
 
     results_dir = Path(args.results_dir).resolve()
     out_dir = Path(args.out) if args.out else results_dir / "summaries"

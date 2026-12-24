@@ -775,6 +775,63 @@ All notable changes to JMo Security will be documented in this file.
   way. Before, JMo's own folders under `~/.jmo` were built from a path that is not
   absolute as it was, and a home folder that cannot be determined ended every command in a
   traceback.
+- **Entries of `PATH` that are not ordinary absolute folders are not searched.** An empty
+  entry, `.`, any other relative path and a path under `/proc` are left out, for `jmo` and
+  for what it starts, and one line on standard error names them: `jmo: PATH entries that are
+  not ordinary absolute folders are not searched: 'tools', ''`. On Windows an empty entry is
+  left out without being named. If a scanner of yours was found through an entry that is not
+  searched, put its absolute folder on `PATH`.
+  - On Linux and macOS, when `PATH` is not set, is empty or has no entry left, `jmo` and what
+    it starts search the system's default folders, `/bin` and `/usr/bin`. On Windows an
+    absolute folder has a drive or a network share, and a root (`C:\tools`, not `C:tools`),
+    and a `PATH` with no entry left is empty.
+  - The path that JMo finds for a program is absolute, also as `binary_path` in `jmo tools
+    check --json`. On Windows JMo also finds a program in a folder that `PATH` holds in double
+    quotes.
+  - A program whose path leads through `/proc`, itself or by a symbolic link, counts as not
+    there wherever JMo looks for one, and the next place is searched: on `PATH`, in `~/.jmo`,
+    beside JMo's own Python, in `~/.local/bin` and `/usr/local/bin`, and in ZAP's usual
+    folders.
+  - When JMo's own Python was started by a path that leads through `/proc`, JMo uses the
+    ordinary path of that Python for what it starts. If it has none, one line on standard
+    error says so, and jmo-native and yara-x do not run.
+  - A relative entry of `PYTHONPATH` counts from the folder `jmo` was started in, for
+    everything that `jmo` starts. An entry that is that folder itself (`.`), one under
+    `/proc`, and one whose absolute path holds the separator of `PYTHONPATH` are not handed
+    on, and one line on standard error names them.
+  - A home folder under `/proc`, or behind a symbolic link into it, is refused with exit
+    code 2, as one that is not absolute is.
+- **JMo starts every program by its absolute path.** `jmo` looks up each program that it
+  starts by name (`git`, `docker`, `kubectl`, `crontab` and others) in the ordinary absolute
+  folders of `PATH`, and starts it by its absolute path. A program that is a symbolic link
+  into `/proc` is passed over. When the entries of `PATH` are folders that the user may
+  enter, and hold nothing of that name, that is reported as before, unless the path of a
+  folder, with the name added, is too long for the system. If a program of yours is not
+  found, put its absolute folder on `PATH`.
+  - On Windows JMo looks in the system's own folders first (`System32` and the Windows
+    folder) and then on `PATH`, takes only an `.exe`, and does not look in the current
+    folder.
+  - A program counts as not found when no file of its name on `PATH` can be started as a
+    program: there is none, the only one may not be executed, the name is a folder or a link
+    that leads to no program that can be reached, or an entry of `PATH` is not a folder that
+    can be entered. Before, some of these were reported with another error, such as
+    "permission denied" or "not a directory".
+  - When the first program of the name on `PATH` that may be executed cannot be started, JMo
+    reports the error of that one. Before, the next folder was tried on Linux and macOS.
+  - When `BROWSER` is not set or empty, the wizard opens a report in the system's default
+    browser on Windows, and on Linux it starts `xdg-open` and tries no other browser.
+  - When `BROWSER` is set and not empty, JMo starts the command in it itself. A name such as
+    `firefox` is started as `firefox <address>`, without the options that Python added for
+    some names, such as `elinks`. The first command that can be started is used, and when
+    none can, no other browser is tried. The command has no terminal, so a browser that needs
+    one, such as `lynx`, shows nothing.
+  - When no browser could be started, the wizard prints one line that says so and where the
+    report is. On Linux that is when no `xdg-open` can be started or, with `BROWSER` set and
+    not empty, none of its commands. JMo does not wait for them, and does not know whether
+    the page was shown.
+  - A path that is too long for the system to check, by itself or through its symbolic
+    links, is treated as one under `/proc`: an entry of `PATH` or `PYTHONPATH` is left out, a
+    program is passed over, and a home folder is refused with exit code 2.
 - **A failed version lookup no longer passes for "up to date".** `update_versions.py
   --check-latest` and `--update-all` now exit 3 and name the tools when a latest version
   could not be looked up, where they exited 0 before. The release preparation stops on it;

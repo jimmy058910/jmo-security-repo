@@ -192,6 +192,8 @@ A machine can hold more than one copy of a tool. Scans and `jmo tools` use the f
 2. JMo's own copy in `~/.jmo/bin/` (the release binaries, ZAP and OPA)
 3. the first one on `PATH`
 
+An entry of `PATH` that is empty, relative (`.`, `tools`) or under `/proc` is not searched, and `jmo` names it on standard error: put the absolute folder on `PATH` instead. On Windows an empty entry is left out without being named. A copy whose own path leads through `/proc`, itself or by a symbolic link, counts as not there, on `PATH` and in every other folder that this section names.
+
 So a copy that `jmo tools install` made is used even when `PATH` holds another, older or newer. When JMo reads an older version than the pinned one from its copy, `jmo tools update` replaces it. `jmo tools check` shows such a scanner as outdated. For OPA it prints only the version in use: `jmo tools check opa` and `jmo tools check --json` say that it is outdated.
 
 On Linux and macOS, a file in `~/.jmo/bin/` without permission to run is passed over when `PATH` holds the tool. When `PATH` holds none, that file is still found, and `jmo tools check` reports a release binary as not ready. ZAP can still read as ready, because its version is read from a file. ZAP is an exception in one case: when `~/.jmo/bin/zap/zap.sh` has no permission to run and `PATH` holds ZAP only as `zap`, and not as `zap.sh`, a scan and `jmo tools` still take that script. On Windows, JMo's own copy is used when the file is there ([Known limitations](KNOWN_LIMITATIONS.md#on-windows-jmo-uses-its-own-copy-of-a-tool-even-when-you-may-not-run-it)).

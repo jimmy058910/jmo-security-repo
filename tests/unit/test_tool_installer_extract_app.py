@@ -240,17 +240,18 @@ def _break_a_look(
 
 
 def test_the_lookup_of_these_tests_finds_no_zap_on_path(tmp_path, monkeypatch):
-    """`PATH` leads to a ZAP here, as it can when the empty folder is two entries. It is
-    the working folder, by a name that has no `:` wherever this test runs."""
+    """`PATH` leads to a ZAP here, as it can when the empty folder is two entries."""
     name = "zap.bat" if IS_WINDOWS else "zap.sh"
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+    theirs = str(tmp_path / "theirs")
+    if os.pathsep in theirs:
+        pytest.skip(f"PATH cannot name this folder: {theirs}")
     _put(tmp_path / "theirs", {name: b"theirs"})
-    monkeypatch.chdir(tmp_path / "theirs")
-    monkeypatch.setenv("PATH", os.curdir)
+    monkeypatch.setenv("PATH", theirs)
     assert tool_utils.find_tool(name), "nothing would be found without the helper"
 
     _only_jmo_s_own_lookup(monkeypatch, tmp_path)
-    monkeypatch.setenv("PATH", os.curdir)
+    monkeypatch.setenv("PATH", theirs)
 
     assert ToolManager()._find_binary(name) is None
 

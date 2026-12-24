@@ -593,7 +593,9 @@ def test_export_trends_html_with_browser(tmp_path, mock_db):
             "scripts.core.trend_analyzer.TrendAnalyzer.analyze_trends"
         ) as mock_analyze,
         mock.patch("scripts.cli.trend_formatters.format_html_report") as mock_format,
-        mock.patch("webbrowser.open") as mock_browser,
+        mock.patch(
+            "scripts.cli.wizard_flows.trend_flow.open_in_browser"
+        ) as mock_browser,
     ):
         with mock.patch("builtins.print"):  # Suppress output
             mock_analyze.return_value = {}
@@ -603,6 +605,31 @@ def test_export_trends_html_with_browser(tmp_path, mock_db):
 
             # Verify browser was opened
             assert mock_browser.called
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_a_report_that_was_not_opened_is_named(tmp_path, mock_db, capsys, opened):
+    """In one line, with the path of the report."""
+    from scripts.cli.wizard import _export_trends_interactive
+
+    with (
+        mock.patch("builtins.input", side_effect=["html", "1", "y", ""]),
+        mock.patch(
+            "scripts.core.trend_analyzer.TrendAnalyzer.analyze_trends", return_value={}
+        ),
+        mock.patch(
+            "scripts.cli.trend_formatters.format_html_report", return_value="<html>"
+        ),
+        mock.patch(
+            "scripts.cli.wizard_flows.trend_flow.open_in_browser", return_value=opened
+        ),
+    ):
+        _export_trends_interactive(mock_db, str(tmp_path / "results"))
+
+    report = (tmp_path / "results" / "summaries" / "trend_report.html").resolve()
+    out = re.sub(r"\x1b\[[\d;]*m", "", capsys.readouterr().out)
+    line = f"The report was not opened. It is here: {report}"
+    assert (line in out.splitlines()) == (not opened)
 
 
 def test_export_trends_import_error(tmp_path, mock_db, capsys):
