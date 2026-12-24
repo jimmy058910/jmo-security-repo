@@ -2238,11 +2238,13 @@ class TestExclusiveRunsOneAtATime:
 
 def test_the_only_popen_in_the_product_is_the_bounded_runners() -> None:
     """The first-run lane's guard (#1285) requires `timeout=` on every
-    `subprocess.run`, `check_output` and `call`; it cannot see `Popen`. The one
-    `Popen` under `scripts/cli` and `scripts/core` is `_run_bounded`'s, bounded
-    by `communicate(timeout=)` and killed as a tree when that expires
-    (`TestTimeoutKillsTheProcessTree`), registered for Ctrl-C. A process
-    started anywhere else would be neither: start it through `run_bounded`."""
+    `subprocess.run`, `check_output` and `call`; it cannot see `Popen`, nor
+    `open_program`, which is `Popen` for a program known by its name. One of the
+    two calls of either under `scripts/cli` and `scripts/core` is `_run_bounded`'s,
+    bounded by `communicate(timeout=)` and killed as a tree when that expires
+    (`TestTimeoutKillsTheProcessTree`), registered for Ctrl-C. The other opens the
+    user's browser, which goes on when `jmo` ends. A process started anywhere else
+    would be neither: start it through `run_bounded`."""
     import ast
 
     scripts = TOOL_RUNNER_SOURCE.parents[1]
@@ -2260,10 +2262,14 @@ def test_the_only_popen_in_the_product_is_the_bounded_runners() -> None:
             for node in ast.walk(func):
                 callee = node.func if isinstance(node, ast.Call) else None
                 name = getattr(callee, "attr", None) or getattr(callee, "id", None)
-                if name == "Popen":
-                    found.append((path.relative_to(scripts).as_posix(), func.name))
+                if name in ("Popen", "open_program"):
+                    module = path.relative_to(scripts).as_posix()
+                    found.append((module, func.name, name))
     # Nested functions would count a call twice; the set is what is asserted.
-    assert sorted(set(found)) == [("core/tool_runner.py", "_run_bounded")], found
+    assert sorted(set(found)) == [
+        ("core/program_start.py", "open_in_browser", "open_program"),
+        ("core/tool_runner.py", "_run_bounded", "open_program"),
+    ], found
 
 
 class TestCtrlCReachesEveryRun:

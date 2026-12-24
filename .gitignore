@@ -68,9 +68,6 @@ scripts/dashboard/dist/*
 .DS_Store
 Thumbs.db
 
-# Review tracking artifacts
-REVIEW.md
-
 # Test results and temporary files
 /tmp/
 *.log

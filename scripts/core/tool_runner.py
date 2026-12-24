@@ -31,6 +31,8 @@ from typing import Any, Protocol
 from scripts.core.config import RetryConfig
 from scripts.core.exceptions import ToolExecutionException
 from scripts.core.paths import get_isolated_venv_bin
+from scripts.core.program_start import open_program, run_program
+from scripts.core.search_path import child_path
 from scripts.core.stat_probe import probe_exists
 
 # Configure logging
@@ -153,7 +155,7 @@ def _terminate_tree(proc: subprocess.Popen) -> None:
         # taskkill /T walks the tree by PID. There is no portable process-group
         # equivalent on Windows without a Job Object.
         try:
-            subprocess.run(
+            run_program(
                 ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                 capture_output=True,
                 # Explicit codec even though nothing reads this output: bare
@@ -475,7 +477,7 @@ def _run_bounded(
     Raises ``subprocess.TimeoutExpired`` after the tree is dead, so the caller's
     existing timeout handling is unchanged.
     """
-    proc = subprocess.Popen(
+    proc = open_program(
         command,
         env=env,
         stdout=stdout,
@@ -846,14 +848,12 @@ class ToolRunner:
         # wrote nothing. Adding trivy's directory to PATH produced 88 records
         # (13 FAIL) from the identical command.
         #
-        # os.pathsep, not ":" - the hardcoded colon is what corrupted the
-        # version probe's PATH on Windows, fusing the prepended entries and the
-        # first real one into a single unusable element.
+        # child_path joins with os.pathsep, not ":" - a hardcoded colon is what
+        # corrupted the version probe's PATH on Windows, fusing the prepended
+        # entries and the first real one into a single unusable element.
         jmo_bin = Path.home() / ".jmo" / "bin"
         if jmo_bin.is_dir():
-            child_env["PATH"] = os.pathsep.join(
-                [str(jmo_bin), child_env.get("PATH", "")]
-            )
+            child_env["PATH"] = child_path([jmo_bin], child_env.get("PATH"))
 
         # A tool installed into an isolated venv must be run with that venv's
         # bin directory FIRST on PATH, because a pip console script resolves
@@ -873,9 +873,7 @@ class ToolRunner:
         # supply the interpreter the console script needs.
         venv_bin = get_isolated_venv_bin(tool.command[0]) if tool.command else None
         if venv_bin is not None:
-            child_env["PATH"] = os.pathsep.join(
-                [str(venv_bin), child_env.get("PATH", "")]
-            )
+            child_env["PATH"] = child_path([venv_bin], child_env.get("PATH"))
             # The venv must supply its own interpreter and site-packages. An
             # inherited PYTHONHOME/PYTHONPATH points the console script back at
             # the environment JMo isolated it away from, which is the failure

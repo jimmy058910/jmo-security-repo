@@ -54,6 +54,8 @@ Setup: [docs/MCP_SETUP.md](docs/MCP_SETUP.md)
 ## Documentation
 
 - [CLAUDE.md](CLAUDE.md) — Full development guide
+- [REVIEW.md](REVIEW.md) — Code review checklist
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — User, developer, and CI troubleshooting
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Contribution workflow
 - [TEST.md](TEST.md) — Testing guide
 - [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — User documentation

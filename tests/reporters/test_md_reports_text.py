@@ -880,6 +880,53 @@ def test_the_reports_of_plain_values(tmp_path: Path):
     assert _policy_report(tmp_path, _plain) == PLAIN_POLICY_REPORT
 
 
+REMOVE_ONE = (
+    "1. **Remove 1 known malicious package** → Remove it and replace every secret its "
+    "machines held"
+)
+MALWARE = {"ruleId": "MAL-2024-1", "severity": "CRITICAL", "tags": ["vulnerability"]}
+VULNERABLE = {"ruleId": "CVE-1", "severity": "HIGH", "tags": ["vulnerability"]}
+
+
+def _priorities(*findings: dict[str, Any]) -> list[str]:
+    """The lines of the summary's list of what to do first."""
+    summary = to_markdown_summary([*findings])
+    section = summary.partition("## Remediation Priorities\n\n")[2]
+    return section.partition("\n\n")[0].split("\n")
+
+
+def test_a_malicious_package_is_to_be_removed_and_not_updated():
+    """Also when only an alias says that it is one (#1984)."""
+    assert _priorities(MALWARE) == [REMOVE_ONE]
+    by_alias = VULNERABLE | {"dependency": {"aliases": ["MAL-2024-1"]}}
+    assert _priorities(by_alias) == [REMOVE_ONE]
+
+
+def test_a_vulnerable_package_beside_a_malicious_one_is_still_to_be_updated():
+    assert _priorities(VULNERABLE, MALWARE) == [
+        REMOVE_ONE,
+        "2. **Update vulnerable dependencies** (1 CRITICAL/HIGH CVE) → Run package "
+        "updates",
+    ]
+
+
+def test_two_malicious_packages_are_counted():
+    assert _priorities(MALWARE, MALWARE | {"ruleId": "MAL-2024-2"}) == [
+        "1. **Remove 2 known malicious packages** → Remove them and replace every "
+        "secret their machines held"
+    ]
+
+
+def test_a_malicious_package_comes_first_in_a_full_list():
+    """The last of the five lines makes room, and no other."""
+    tags = ["secret", "docker", "terraform", "sast", "vulnerability"]
+    others = [{"ruleId": t, "severity": "HIGH", "tags": [t]} for t in tags]
+    before = _priorities(*others)
+    assert len(before) == 5
+    kept = [f"{n}{line[1:]}" for n, line in enumerate(before[:4], start=2)]
+    assert _priorities(*others, MALWARE) == [REMOVE_ONE, *kept]
+
+
 @pytest.mark.parametrize("severity", ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"])
 def test_each_of_the_five_severities_is_plain(severity: str):
     finding = _findings(_plain)[-1] | {"severity": severity}

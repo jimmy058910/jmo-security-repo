@@ -34,7 +34,14 @@ from scripts.core.adapters.common import (
     scan_root_pattern,
     strip_scan_roots,
 )
-from scripts.core.common_finding import fingerprint, package_of, target_id
+from scripts.core.common_finding import (
+    Severity,
+    fingerprint,
+    malicious_package_id,
+    named_advisories,
+    package_of,
+    target_id,
+)
 from scripts.core.compliance_mapper import enrich_findings_with_compliance
 from scripts.core.config import dedup_threshold_from_env
 from scripts.core.cwe_extraction import backfill_risk_cwe
@@ -55,6 +62,7 @@ from scripts.core.scan_timings import (
     read_scan_root,
     read_scan_timings,
 )
+from scripts.core.search_path import settle_search_paths
 from scripts.core.secret_output_redaction import (
     has_unfinished_pass,
     redact_secret_outputs,
@@ -78,6 +86,16 @@ PROFILE_TIMINGS: dict[str, Any] = {
 #: `raw` may name the scanning machine's directories (J5, #1007). The dashboard
 #: redacts it on its way out; `findings.json` and `findings.yaml` keep it.
 _VERBATIM_KEYS = frozenset({"raw"})
+
+
+#: What a finding that names a known malicious package says first (#1984).
+_MALWARE_ADVICE = (
+    "This package is known malware. Remove it from the project and from every "
+    "machine where it was installed. An upgrade alone is not enough. Replace every "
+    "secret those machines held (passwords, tokens, API keys, SSH keys), because "
+    "the malware may have read them. If you still need the package, use only a "
+    "version that no advisory names as malware."
+)
 
 
 def deduplicate_findings_memory_efficient(
@@ -779,6 +797,11 @@ def gather_results(
     # This avoids double memory storage (dict + list copy)
     deduped = deduplicate_findings_memory_efficient(findings)
 
+    # After the ids are final, since an id hashes the message; before the priority
+    # and the merging of several tools' findings, which read the severity. Not
+    # best-effort like the stages below: a failure must not leave malware at MEDIUM.
+    _rate_malicious_packages(deduped)
+
     # The three enrichment stages below are best-effort by design: a failure must
     # not block the report. But each catches every exception around a call that
     # enriches the WHOLE list, so a single failure costs every finding its
@@ -869,6 +892,45 @@ def gather_results(
         )
 
     return deduped
+
+
+def _rate_malicious_packages(findings: list[dict[str, Any]]) -> None:
+    """Make each finding that names a known malicious package CRITICAL, and say
+    in its message and its remediation what that means (#1984).
+
+    Whatever the scanner made of it: osv-scanner writes such a result as a
+    `warning` with no score, which is MEDIUM, and `--fail-on HIGH` passed. Its
+    message calls the package vulnerable and its help text advises an upgrade.
+    `cvss` and `raw` keep what the scanner gave.
+
+    Args:
+        findings: Findings whose ids are final (modified in-place)
+    """
+    for finding in findings:
+        malware_id = malicious_package_id(finding)
+        if malware_id is None:
+            continue
+        finding["severity"] = Severity.CRITICAL.value
+
+        package = package_of(finding.get("dependency"))
+        # Every id stays in the message: the priority step reads CVE ids there.
+        others = [f"'{i}'" for i in named_advisories(finding) if i != malware_id]
+        message = (
+            (f"Package '{package}'" if package else "A package")
+            + f" is known malware: '{malware_id}'"
+            + (f" (also known as {', '.join(others)})" if others else "")
+            + ". Remove the package, and replace every secret held on any machine "
+            "where it was installed."
+        )
+        said = finding.get("message")
+        if not package and isinstance(said, str) and said:
+            message += f" The scanner says: {said}"
+        finding["message"] = message
+
+        remediation = finding.get("remediation")
+        finding["remediation"] = _MALWARE_ADVICE
+        if isinstance(remediation, str) and remediation.strip():
+            finding["remediation"] += f"\n\nWhat the scanner says:\n\n{remediation}"
 
 
 def _safe_load_plugin(
@@ -1248,6 +1310,7 @@ def main() -> int:
     if refusal:
         print(refusal, file=sys.stderr)
         return 2
+    settle_search_paths()
 
     results_dir = Path(args.results_dir).resolve()
     out_dir = Path(args.out) if args.out else results_dir / "summaries"
