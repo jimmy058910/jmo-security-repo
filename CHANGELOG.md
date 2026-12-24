@@ -2252,6 +2252,26 @@ All notable changes to JMo Security will be documented in this file.
   the lost commit, and a fallback would go on hiding a vanished upstream after the key
   changes. `scripts/dev/generate_release_notes.py` now takes the previous release
   from `v*` tags only, so that tag cannot cut short the next release's contributor list.
+- **A dependency installed from git no longer fails osv-scanner's row, and the scan names it
+  (#1985).** osv-scanner looks such a dependency up in OSV's `GIT` database, which JMo does
+  not download. When no other package of the lockfile had an advisory, the row read
+  `failed:unaccepted exit code`, and `jmo ci` with osv-scanner alone exited 1 with "every
+  tool failed". When another one had, the row read `ran`, and nothing said that the git
+  dependency had not been checked. The row is now `ran` in both cases, and the findings of
+  the other packages are as before.
+  - The scan names each git dependency in a warning, with its version, its lockfile and its
+    source, and `SUMMARY.md` lists it under "Files that could not be analysed". A user name,
+    a password or a token in the address is not shown. It is not a finding: `--fail-on` does
+    not count it.
+  - The names come from `package-lock.json` and `npm-shrinkwrap.json`. For another kind of
+    lockfile, the scan names the lockfile that may hold such a dependency
+    ([Known limitations](docs/KNOWN_LIMITATIONS.md#a-dependency-installed-from-git-is-not-checked-for-known-vulnerabilities)).
+  - Every other failure of osv-scanner still fails the row, also one beside a git dependency.
+    The lockfiles whose own run worked keep their notes.
+  - The row's new field `left_out` holds the same in `scan-timings.json`, which is now at
+    `schema_version` 6, and in `.scan_metadata.json`.
+  - The report's warning about what could not be analysed counts "item(s)", as `SUMMARY.md`
+    does, where it said "file(s)".
 - **A scan with several targets no longer loses Trivy rows to Trivy's own cache (#1717).**
   Every Trivy run uses one cache directory. An image or Kubernetes run holds a lock on its
   `fanal/`, and a run that waited on that lock for about 5 s exited 1 with no output

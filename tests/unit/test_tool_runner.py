@@ -318,6 +318,41 @@ class TestToolRunner:
         assert result.is_success() is False
         assert result.attempts == 2  # Initial + 1 retry
 
+    @pytest.mark.parametrize(
+        ("code", "stderr", "wrote", "status"),
+        [
+            (127, "known", True, "success"),
+            # From here on it is judged as a run with an accepted code is.
+            (127, "known", False, "no_output"),
+            (127, "other", True, "error"),
+            (128, "known", True, "error"),
+        ],
+    )
+    def test_a_code_that_is_not_accepted_can_be_with_its_stderr(
+        self, tmp_path, monkeypatch, code, stderr, wrote, status
+    ):
+        """osv-scanner exits 127 for every error, and one kind is a run that finished
+        (#1985). The result keeps the code."""
+        output = tmp_path / "out.json"
+        if wrote:
+            output.write_bytes(b"{}")
+        monkeypatch.setattr(
+            "scripts.core.tool_runner._run_bounded",
+            lambda command, **kwargs: subprocess.CompletedProcess(
+                command, code, None, stderr
+            ),
+        )
+        tool = ToolDefinition(
+            name="scanner",
+            command=["scanner"],
+            output_file=output,
+            accepts=lambda code, stderr: (code, stderr) == (127, "known"),
+        )
+
+        result = ToolRunner([tool]).run_tool(tool)
+
+        assert (result.status, result.returncode) == (status, code)
+
     def test_run_all_parallel(self):
         """Test running multiple tools in parallel"""
         tools = [

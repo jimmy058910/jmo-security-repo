@@ -35,26 +35,31 @@ they run offline and download nothing.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import shutil
+import socket
+import sqlite3
+import subprocess
 import sys
 import time
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from scripts.cli.scan_jobs import tool_loop
 from scripts.cli.tool_installer import ToolInstaller
-from scripts.core import osv_database
+from scripts.core import osv_database, tool_runner
 from scripts.core.normalize_and_report import tool_of_output
 from scripts.core.osv_database import LOCKFILE_ECOSYSTEMS, database_path
 from scripts.core.scan_timings import FAIL_REASONS, SKIP_REASONS, Reason, State
 from scripts.core.tool_descriptors import DESCRIPTORS, VENDORED_DIRS, ExclusionStyle
 from scripts.core.tool_registry import ToolInfo
-from scripts.core.tool_runner import ToolResult
+from scripts.core.tool_runner import ToolResult, ToolRunner
 
 ROOT = Path(__file__).resolve().parents[2]
 FROZEN_DB = ROOT / "tests" / "fixtures" / "osv-db"
@@ -1126,6 +1131,605 @@ def test_osv_scanners_row_reads_no_lockfile_before_the_run() -> None:
     assert DESCRIPTORS["osv-scanner"].partly_read is None
 
 
+# --- a dependency installed from git (#1985) ------------------------------------
+#
+# osv-scanner looks one up in OSV's `GIT` database, which JMo does not download. What
+# it then does was recorded with 2.7.1 (tests/fixtures/osv_scanner_git): with no other
+# package vulnerable it exits 127, which read `failed:unaccepted exit code`, and beside
+# a vulnerable one it exits 1, and nothing was said of the dependency it had not checked.
+
+RECORDED = ROOT / "tests" / "fixtures" / "osv_scanner_git"
+GIT_ERROR = (
+    "could not load db for GIT ecosystem: unable to fetch OSV database: "
+    "no offline version of the OSV database is available"
+)
+NPM_ERROR = GIT_ERROR.replace("GIT", "npm")
+WHY = "it was installed from git, and JMo has no vulnerability database for git dependencies"
+LIBSIGNAL = (
+    "libsignal@6.0.0",
+    f"{WHY} (source: git+ssh://github.com/whiskeysockets/libsignal-node.git"
+    "#bcea72df9ec34d9d9140ab30619cf479c7c144c7)",
+)
+UNNAMED = (
+    "a git dependency",
+    "osv-scanner reported a dependency installed from git, for which JMo has no "
+    "vulnerability database; it does not say which, and this lockfile may hold it",
+)
+
+
+def _recorded(run: str, name: str) -> str:
+    return (RECORDED / run / name).read_text(encoding="utf-8")
+
+
+GIT_LOCK = _recorded("a", "package-lock.json").encode()
+
+
+def _standing_in(monkeypatch, respond) -> list[list[str]]:
+    """osv-scanner replaced below the real `ToolRunner`, which judges the exit code.
+    `respond` is given a run's lockfiles and returns its exit code, its stderr and its
+    report, or None for no report. Returns the lockfiles of every run."""
+    runs: list[list[str]] = []
+
+    def run(command, *, cwd, **kwargs):
+        lockfiles = _lockfiles(SimpleNamespace(command=command))
+        runs.append(lockfiles)
+        code, stderr, report = respond(lockfiles)
+        if report is not None:
+            here = report.replace("file:///work/app", cwd.as_uri())
+            output = Path(command[command.index("--output-file") + 1])
+            output.write_bytes(here.replace("/work/app", cwd.as_posix()).encode())
+        stderr = stderr.replace("/work/app", cwd.as_posix())
+        return subprocess.CompletedProcess(command, code, None, stderr)
+
+    monkeypatch.setattr(tool_runner, "_run_bounded", run)
+    return runs
+
+
+def _as_recorded(run: str, stderr=None, code=None, report=None):
+    """The recorded run, with what a test changes in it: such a run is built from the
+    recording and was never seen."""
+    said = _recorded(run, "stderr.txt")
+    return (
+        {"a": 127, "b": 1}[run] if code is None else code,
+        said if stderr is None else stderr(said),
+        _recorded(run, "osv-scanner.json") if report is None else report,
+    )
+
+
+def _git_scan(tmp_path, monkeypatch, files: dict[str, bytes], runner=ToolRunner):
+    _cache(tmp_path, monkeypatch, "npm")
+    repo, out = tmp_path / "repo", tmp_path / "out"
+    out.mkdir()
+    for rel, data in files.items():
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_bytes(data)
+    return _run(repo, out, runner)["osv-scanner"], out
+
+
+def _not_checked(caplog) -> list[str]:
+    said = (r.getMessage() for r in caplog.records if r.levelname == "WARNING")
+    return [line for line in said if "was NOT checked" in line]
+
+
+def _line(item: str, file: str, reason: str) -> str:
+    return f"osv-scanner: {item} in {file} was NOT checked: {reason}"
+
+
+@pytest.mark.parametrize(
+    ("run", "code", "found"), [("a", 127, []), ("b", 1, ["JMO-TEST-2026-0001"])]
+)
+def test_a_git_dependency_is_named_and_the_rest_was_checked(
+    tmp_path, monkeypatch, caplog, run, code, found
+) -> None:
+    """The two recorded runs. The first was a failed row, and `jmo ci` exited 1."""
+    runs = _standing_in(monkeypatch, lambda lockfiles: _as_recorded(run))
+    lock = _recorded(run, "package-lock.json").encode()
+
+    row, out = _git_scan(tmp_path, monkeypatch, {"package-lock.json": lock})
+
+    assert runs == [["package-lock.json"]]
+    assert (row.label, row.exit_code, row.detail) == ("ran", code, None)
+    assert _rule_ids(out / "osv-scanner.json") == found
+    item, why = LIBSIGNAL
+    assert _not_checked(caplog) == [_line(item, "package-lock.json", why)]
+    assert row.left_out == ((item, "package-lock.json", why),)
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        lambda said: said.replace("\n", "\r\n"),
+        # The first four lines are known by their form: a folder can have any name.
+        lambda said: said.replace("/work/app/", "/work/app/errors: failed/"),
+        lambda said: said.replace("/work/app/", "/work/app/a\u2028error/"),
+        lambda said: said.replace("/work/db/", "/cannot/"),
+        lambda said: said.replace("for root: /", "for root: /invalid"),
+        lambda said: said.replace("End status:", "End status: 0 errors,"),
+        lambda said: said.replace("app/package-lock.json", "error/x").replace(
+            "found 2 packages", "found 1 package"
+        ),
+        lambda said: said + "\n  \nSkipped a lockfile with no packages\n",
+        # Each of the two `GIT` lines without the other.
+        lambda said: said.replace(f"\n{GIT_ERROR}\n", "\n"),
+        lambda said: said[: said.index("Error during extraction")],
+    ],
+    ids=[
+        *("crlf", "errors", "line-separator", "cannot", "root", "status", "one"),
+        *("other-line", "long-only", "short-only"),
+    ],
+)
+def test_a_run_that_says_nothing_worse_is_accepted(
+    tmp_path, monkeypatch, stderr
+) -> None:
+    changed = stderr(_recorded("a", "stderr.txt"))
+    assert changed != _recorded("a", "stderr.txt")
+    _standing_in(monkeypatch, lambda lockfiles: _as_recorded("a", stderr))
+
+    row, _ = _git_scan(tmp_path, monkeypatch, {"package-lock.json": GIT_LOCK})
+
+    assert (row.label, row.exit_code) == ("ran", 127)
+    assert [entry.item for entry in row.left_out] == ["libsignal@6.0.0"]
+
+
+def _adding(line: str):
+    return lambda said: f"{said}{line}\n"
+
+
+# Each alone on a line keeps the failure, in any letter case.
+TROUBLE = (
+    *("Error", "Failed", "Failure", "Could not", "Cannot", "Unable", "Invalid"),
+    *("PANIC", "FATAL", "No offline version"),
+)
+NO_RESULTS = json.loads(_recorded("a", "osv-scanner.json"))
+del NO_RESULTS["runs"][0]["results"]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"stderr": lambda said: said.replace("GIT", "npm")},
+        {"stderr": _adding(NPM_ERROR)},
+        *({"stderr": _adding(f"yarn.lock: {word}!")} for word in TROUBLE),
+        {"stderr": _adding("Scanned /x/yarn.lock file and failed to read it")},
+        {"stderr": _adding("Scanned x file and found 2 packages, and failed on 1")},
+        # More on the line than the message that is known.
+        {"stderr": lambda said: said.replace(GIT_ERROR, f"{GIT_ERROR}; {NPM_ERROR}")},
+        {"stderr": lambda said: said.replace(GIT_ERROR, f"{GIT_ERROR}; {MARKER}")},
+        # And beside the two that are known.
+        {"stderr": _adding(f"{GIT_ERROR}; {NPM_ERROR}")},
+        {"stderr": _adding(f"{GIT_ERROR}; {MARKER}")},
+        {"stderr": lambda said: ""},
+        {"stderr": lambda said: said[: said.index("could not load")]},
+        {"code": 128},
+        {"report": "not a report"},
+        {"report": "[" * 100_000},
+        {"report": "[]"},
+        {"report": '{"runs": []}'},
+        {"report": json.dumps(NO_RESULTS)},
+        {"report": json.dumps({"runs": [{"results": []}, *NO_RESULTS["runs"]]})},
+        {"report": None},
+    ],
+    ids=[
+        *("npm", "git-and-npm", *TROUBLE, "scanned-and-failed", "found-and-failed"),
+        *("npm-appended", "marker-appended", "npm-beside", "marker-beside"),
+        *("no-stderr", "no-git-line", "128"),
+        *("not-json", "deep", "a-list", "no-runs", "no-results", "one-without"),
+        "no-output-file",
+    ],
+)
+def test_any_other_failure_stays_the_failure_it_was(
+    tmp_path, monkeypatch, caplog, changed
+) -> None:
+    """Built from the recorded run, not recorded. All of these pass without the fix
+    too: they are what accepting one kind of exit 127 must not take in."""
+
+    def respond(lockfiles):
+        code, stderr, report = _as_recorded("a", **changed)
+        return code, stderr, None if changed == {"report": None} else report
+
+    runs = _standing_in(monkeypatch, respond)
+
+    row, out = _git_scan(tmp_path, monkeypatch, {"package-lock.json": GIT_LOCK})
+
+    code = changed.get("code", 127)
+    assert (row.label, row.exit_code) == ("failed:unaccepted exit code", code)
+    assert row.detail.startswith(
+        f"package-lock.json: Return code {code} not in (0, 1)"
+    ), row.detail
+    assert row.kept_findings is None
+    assert len(runs) == 1
+    assert _not_checked(caplog) == []
+    assert (out / "osv-scanner.json").exists() is (changed != {"report": None})
+
+
+class LastFirst(ToolRunner):
+    """The runs one after another, and their results from the last to the first: a
+    scan's come in the order in which they end."""
+
+    def run_all_parallel(self):
+        return self.run_all_serial()[::-1]
+
+
+def test_one_run_for_two_lockfiles_names_the_one_that_holds_it(
+    tmp_path, monkeypatch
+) -> None:
+    runs = _standing_in(monkeypatch, lambda lockfiles: _as_recorded("a"))
+    files = {"api/package-lock.json": NPM_LOCK, "web/npm-shrinkwrap.json": GIT_LOCK}
+
+    row, _ = _git_scan(tmp_path, monkeypatch, files)
+
+    assert [sorted(run) for run in runs] == [sorted(files)]
+    assert row.label == "ran"
+    item, why = LIBSIGNAL
+    assert row.left_out == ((item, "web/npm-shrinkwrap.json", why),)
+
+
+def test_a_row_that_fails_for_another_lockfile_keeps_the_notes(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    """The truncated lockfile splits the run, and only its own run fails. Each other
+    run is asked about its own lockfile, once, in the order of the lockfiles."""
+    files = {
+        "a/package-lock.json": GIT_LOCK,
+        "b/package-lock.json": GIT_LOCK[:90],
+        "c/package-lock.json": GIT_LOCK,
+    }
+
+    def respond(lockfiles):
+        if "b/package-lock.json" in lockfiles:
+            # The combined run names the git dependency too, and is not asked.
+            return 127, _recorded("a", "stderr.txt") + EXTRACTION_ERROR, None
+        return _as_recorded("a")
+
+    runs = _standing_in(monkeypatch, respond)
+
+    row, _ = _git_scan(tmp_path, monkeypatch, files, LastFirst)
+
+    assert runs == [list(files), *([name] for name in files)]
+    assert row.label == "failed:unaccepted exit code"
+    assert row.detail.startswith("b/package-lock.json: Return code 127")
+    assert "a/package-lock.json" not in row.detail
+    assert row.kept_findings == 0
+    item, why = LIBSIGNAL
+    named = ("a/package-lock.json", "c/package-lock.json")
+    assert row.left_out == tuple((item, name, why) for name in named)
+    assert _not_checked(caplog) == [_line(item, name, why) for name in named]
+
+
+def test_a_lockfile_with_no_database_does_not_hide_the_note(
+    tmp_path, monkeypatch
+) -> None:
+    """That row has failed before the run, which worked."""
+    _standing_in(monkeypatch, lambda lockfiles: _as_recorded("a"))
+    files = {"Cargo.lock": b"version = 3\n", "package-lock.json": GIT_LOCK}
+
+    row, _ = _git_scan(tmp_path, monkeypatch, files)
+
+    assert row.label == "failed:offline database missing"
+    assert [entry.item for entry in row.left_out] == ["libsignal@6.0.0"]
+
+
+@pytest.mark.parametrize("lock", [NPM_LOCK, GIT_LOCK], ids=["none", "not-reported"])
+def test_nothing_is_noted_unless_the_scanner_says_so(
+    tmp_path, monkeypatch, caplog, lock
+) -> None:
+    """A lockfile with no git dependency, and one whose git dependency the scanner
+    did not complain of: a later version may check it."""
+    said = _recorded("a", "stderr.txt")
+    clean = 0, said[: said.index("could not load")], _recorded("a", "osv-scanner.json")
+    _standing_in(monkeypatch, lambda lockfiles: clean)
+
+    row, _ = _git_scan(tmp_path, monkeypatch, {"package-lock.json": lock})
+
+    assert (row.label, row.exit_code, row.left_out) == ("ran", 0, None)
+    assert _not_checked(caplog) == []
+
+
+@pytest.mark.parametrize(
+    ("files", "named"),
+    [
+        ({"yarn.lock": b"x"}, ["yarn.lock"]),
+        # JMo reads the names of the first, and there is no git dependency in it.
+        ({"package-lock.json": NPM_LOCK, "yarn.lock": b"x"}, ["yarn.lock"]),
+        ({"package-lock.json": NPM_LOCK, "npm-shrinkwrap.json": b"{"}, ["npm-s"]),
+        ({"package-lock.json": b'{"packages": []}'}, ["package-lock.json"]),
+        # Every lockfile can be read, and none holds one that JMo knows as one.
+        ({"a/package-lock.json": NPM_LOCK, "b/package-lock.json": NPM_LOCK}, "ab"),
+        # The gap that docs/KNOWN_LIMITATIONS.md names: only the npm one is.
+        ({"package-lock.json": GIT_LOCK, "yarn.lock": b"x"}, None),
+    ],
+    ids=["yarn", "beside-npm", "broken", "other-shape", "none-found", "gap"],
+)
+def test_a_lockfile_whose_names_jmo_cannot_read_is_named_itself(
+    tmp_path, monkeypatch, files, named
+) -> None:
+    _standing_in(monkeypatch, lambda lockfiles: _as_recorded("a"))
+
+    row, _ = _git_scan(tmp_path, monkeypatch, files)
+
+    if named is None:
+        expected = [(LIBSIGNAL[0], "package-lock.json", LIBSIGNAL[1])]
+    else:
+        those = [f for f in files if f.startswith(tuple(named))]
+        assert len(those) == len(named)
+        expected = [(UNNAMED[0], f, UNNAMED[1]) for f in those]
+    assert sorted(row.left_out) == sorted(expected)
+
+
+def test_only_osv_scanner_has_such_notes() -> None:
+    assert [name for name, d in DESCRIPTORS.items() if d.left_out] == ["osv-scanner"]
+
+
+COMMIT = "bcea72df9ec34d9d9140ab30619cf479c7c144c7"
+GIT = {"version": "1.2.3", "resolved": f"git+https://h/x.git#{COMMIT}"}
+SHOWN = f"git+https://h/x.git#{COMMIT}"
+
+
+def _nested_v1(levels: int) -> bytes:
+    """A version 1 lockfile whose git dependencies are nested `levels` deep."""
+    opening = b'{"a":{"version":"git://h/a","dependencies":'
+    return b'{"dependencies":' + opening * levels + b"{}" + b"}}" * levels + b"}"
+
+
+def _npm(packages) -> bytes:
+    return json.dumps({"lockfileVersion": 3, "packages": packages}).encode()
+
+
+@pytest.mark.parametrize(
+    ("lock", "found"),
+    [
+        (_npm({"node_modules/x": GIT}), [("x@1.2.3", SHOWN)]),
+        (_npm({"node_modules/@s/x": GIT}), [("@s/x@1.2.3", SHOWN)]),
+        (_npm({"node_modules/x": GIT | {"name": "real"}}), [("real@1.2.3", SHOWN)]),
+        (_npm({"node_modules/p/node_modules/x": GIT}), [("x@1.2.3", SHOWN)]),
+        (_npm({"libs/x": GIT}), [("libs/x@1.2.3", SHOWN)]),
+        (
+            _npm({"node_modules/x": GIT, "node_modules/p/node_modules/x": GIT}),
+            [("x@1.2.3", SHOWN)],
+        ),
+        (
+            _npm(
+                {
+                    "node_modules/x": GIT,
+                    "node_modules/p/node_modules/x": GIT | {"resolved": "git://h/y"},
+                }
+            ),
+            [("x@1.2.3", SHOWN), ("x@1.2.3", "git://h/y")],
+        ),
+        (_npm({"node_modules/x": {"resolved": "git://h/x"}}), [("x", "git://h/x")]),
+        (
+            _npm({"node_modules/x\n1": {"resolved": "git://h/x", "version": "1\r2"}}),
+            [("x 1@1 2", "git://h/x")],
+        ),
+        # Entries of the wrong type, beside one that is right.
+        (
+            _npm(
+                {
+                    "node_modules/a": 7,
+                    "node_modules/b": {"resolved": ["git+https://h/b"]},
+                    "node_modules/": {"resolved": "git://h/nameless"},
+                    "node_modules/x": GIT | {"name": 7, "version": 7},
+                }
+            ),
+            [("x", SHOWN)],
+        ),
+        # Not from git. `github:` is what version 1 writes.
+        (_npm({"node_modules/x": {"resolved": REGISTRY}}), []),
+        (_npm({"node_modules/x": {"resolved": "github:u/x"}}), []),
+        (b"{}", []),
+        # Version 1, whose `version` is the address.
+        (
+            _lock(
+                v1={
+                    "a": {"version": f"git+ssh://git@h/a.git#{COMMIT}"},
+                    "p": PARENT
+                    | {"dependencies": {"b": {"version": "github:u/b"}, "c": 7}},
+                    "d": {"version": "git://h/d", "dependencies": []},
+                    "e": 7,
+                }
+            ),
+            [
+                ("a", f"git+ssh://h/a.git#{COMMIT}"),
+                ("b", "github:u/b"),
+                ("d", "git://h/d"),
+            ],
+        ),
+        # Version 2 has both, and its `packages` counts.
+        (
+            json.dumps(
+                {
+                    "packages": {"node_modules/x": GIT},
+                    "dependencies": {"y": {"version": "git://h/y"}},
+                }
+            ).encode(),
+            [("x@1.2.3", SHOWN)],
+        ),
+        # What JMo cannot read.
+        (b"{", None),
+        (b"\xff\xfe\xff", None),
+        (b"[]", None),
+        (b'{"packages": []}', None),
+        (b'{"dependencies": []}', None),
+        # Nested deeper than Python calls, and deeper than its JSON reader goes.
+        (_nested_v1(2_000), None),
+        (_nested_v1(100_000), None),
+    ],
+    ids=[
+        *("plain", "scoped", "alias", "nested", "outside-node-modules", "twice"),
+        *("two-sources", "no-version", "line-breaks", "wrong-types", "registry"),
+        *("github-in-packages", "empty", "version-1", "version-2", "not-json"),
+        *("not-text", "a-list", "packages-a-list", "dependencies-a-list"),
+        *("deep", "deeper"),
+    ],
+)
+def test_the_git_dependencies_of_an_npm_lockfile(tmp_path, lock, found) -> None:
+    path = tmp_path / "package-lock.json"
+    path.write_bytes(lock)
+
+    try:
+        got = osv_database.git_dependencies(path)
+    except RecursionError:  # pytest would take minutes to print it.
+        got = "RecursionError"
+
+    assert got == (None if found is None else tuple(found))
+
+
+def test_the_names_of_another_lockfile_are_not_read(tmp_path) -> None:
+    (tmp_path / "yarn.lock").write_bytes(GIT_LOCK)
+    assert osv_database.git_dependencies(tmp_path / "yarn.lock") is None
+    # One that is not there.
+    assert osv_database.git_dependencies(tmp_path / "package-lock.json") is None
+
+
+# An address with a secret in it, and how it is shown.
+ADDRESSES = {
+    "user": (f"git+ssh://S3CR3T@h/x.git#{COMMIT}", f"git+ssh://h/x.git#{COMMIT}"),
+    "password": ("git+https://u:S3CR3T@h/x.git", "git+https://h/x.git"),
+    "token": ("git+https://S3CR3T@h/x.git#abcdef1", "git+https://h/x.git#abcdef1"),
+    "at": ("git+https://u:S3C@R3T@h/x.git", "git+https://h/x.git"),
+    "hash": ("git+https://u:S3CR3T#?S3CR3T@h/x.git", "git+https://h/x.git"),
+    "slash": ("git+https://u:S3CR3T/a?b#c@h/x.git", ""),
+    "slash-at": ("git+https://u:S3CR3T@a/S3CR3T@h/x.git", ""),
+    "query": (f"git+https://h/x?token=S3CR3T#{COMMIT}", f"git+https://h/x#{COMMIT}"),
+    "fragment": ("git+https://h/x.git#S3CR3T", "git+https://h/x.git"),
+    "hex-and-more": ("git+https://h/x.git#abcdef1?t=S3CR3T", "git+https://h/x.git"),
+    "no-scheme": ("git+u:S3CR3T@h:x/y.git", "h:x/y.git"),
+    "line-break": (
+        "git+https://u:S3CR3T\n@h/x\n\u2028\ud800.git",
+        "git+https://h/x   .git",
+    ),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(ADDRESSES))
+def test_a_source_is_shown_without_a_secret(shape) -> None:
+    address, shown = ADDRESSES[shape]
+    assert osv_database.git_source(address) == shown
+
+
+@pytest.mark.parametrize(
+    ("fragment", "kept"),
+    [
+        *(("abcdef", False), ("abcdef1", True), ("ABCDEF1", True)),
+        *(("a" * 64, True), ("a" * 65, False), ("semver:^1.0", False), ("", False)),
+        ("abcdef1\n", False),
+    ],
+)
+def test_a_fragment_is_shown_when_it_is_a_commit(fragment, kept) -> None:
+    shown = "git+https://h/x.git" + (f"#{fragment}" if kept else "")
+    assert osv_database.git_source(f"git+https://h/x.git#{fragment}") == shown
+
+
+@pytest.fixture
+def ci(tmp_path, monkeypatch, capsys, caplog):
+    """`jmo ci --tools osv-scanner --fail-on INFO` on one lockfile, with the recorded
+    run in the scanner's place and no way to the network. Returns the exit code, the
+    results directory and all that was logged and printed."""
+    from scripts.cli import jmo
+
+    dialled = []
+
+    def refuse(self, address):
+        dialled.append(address)
+        raise OSError("no network in this test")
+
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
+    monkeypatch.setattr(jmo, "_check_scan_tools", lambda args, tools: (tools, []))
+    monkeypatch.setattr(
+        "scripts.cli.tool_manager.ToolManager._find_binary", lambda *a, **k: None
+    )
+    monkeypatch.setattr(tool_loop, "find_tool", lambda name: f"/bin/{name}")
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.chdir(tmp_path)
+    _cache(tmp_path, monkeypatch, "npm")
+    (tmp_path / "jmo.yml").write_bytes(b"outputs: [json, md]\n")
+    repo = tmp_path / "app"
+    repo.mkdir()
+
+    def scan(run: str, name: str, lock: bytes | None = None):
+        _standing_in(monkeypatch, lambda lockfiles: _as_recorded(run))
+        (repo / "package-lock.json").write_bytes(
+            lock or _recorded(run, "package-lock.json").encode()
+        )
+        argv = ["ci", "--repo", str(repo), "--tools", "osv-scanner"]
+        argv += ["--results-dir", str(tmp_path / name), "--fail-on", "INFO"]
+        argv += ["--config", "jmo.yml", "--history-db", str(tmp_path / f"{name}.db")]
+        code = jmo.cmd_ci(jmo.build_parser().parse_args(argv))
+        printed = capsys.readouterr()
+        return code, tmp_path / name, caplog.text + printed.out + printed.err
+
+    yield scan
+    assert dialled == []
+
+
+def test_jmo_ci_passes_and_the_report_names_the_git_dependency(ci, tmp_path) -> None:
+    """The issue's lockfile. It exited 1 with "every tool failed", on a scan that had
+    checked the one package that can be checked."""
+    code, results, printed = ci("a", "results")
+
+    assert code == 0, printed
+    summary = (results / "summaries" / "SUMMARY.md").read_text(encoding="utf-8")
+    item, why = LIBSIGNAL
+    assert f"| `osv-scanner` | `package-lock.json: {item}` | `{why}` |" in summary
+    assert "1 item(s) could not be analysed, reported by osv-scanner" in printed
+    findings = json.loads((results / "summaries" / "findings.json").read_bytes())
+    assert findings["findings"] == []
+    entry = {"item": item, "file": "package-lock.json", "reason": why}
+    timings = results / "individual-repos" / "app" / "scan-timings.json"
+    for record, key in (
+        (timings, "tools"),
+        (results / ".scan_metadata.json", "tool_runs"),
+    ):
+        (row,) = json.loads(record.read_bytes())[key]
+        assert (row["state"], row["left_out"]) == ("ran", [entry]), record.name
+    # The history has no column for it, and keeps the row.
+    with contextlib.closing(sqlite3.connect(tmp_path / "results.db")) as db:
+        assert db.execute("SELECT tool, state FROM scan_tool_runs").fetchall() == [
+            ("osv-scanner", "ran")
+        ]
+
+
+def test_no_part_of_a_secret_leaves_the_lockfile(ci) -> None:
+    lock = _npm(
+        {
+            f"node_modules/{shape}": {"version": "1.0.0", "resolved": address}
+            for shape, (address, _) in ADDRESSES.items()
+        }
+    )
+
+    code, results, printed = ci("a", "results", lock)
+
+    assert code == 0, printed
+    summary = (results / "summaries" / "SUMMARY.md").read_text(encoding="utf-8")
+    for shape in ADDRESSES:
+        assert f"{shape}@1.0.0" in summary and f"{shape}@1.0.0" in printed
+    # No source is shown for this one, and the reason ends without it.
+    assert f"| `package-lock.json: slash@1.0.0` | `{WHY}` |" in summary
+    written = [p for p in results.rglob("*") if p.is_file()]
+    assert len(written) >= 4
+    for text in (printed, *(p.read_text(encoding="utf-8") for p in written)):
+        assert "S3C" not in text and "R3T" not in text, text
+
+
+def test_two_scans_with_the_note_compare_as_checked(ci) -> None:
+    """The note is no finding, and the row that has it counts as checked: when the
+    vulnerable package is gone, its finding is resolved."""
+    from scripts.core.diff_engine import DiffEngine
+
+    (code, first, _), (_, second, _) = ci("b", "first"), ci("b", "second")
+    assert code == 1, "--fail-on INFO and one finding"
+    _, third, _ = ci("a", "third")
+
+    def compared(one: Path, other: Path) -> list[int]:
+        diff = DiffEngine().compare_directories(one, other)
+        parts = (diff.new, diff.resolved, diff.unchecked, diff.modified, diff.unchanged)
+        return [len(part) for part in parts]
+
+    assert compared(first, second) == [0, 0, 0, 0, 1]
+    assert compared(second, third) == [0, 1, 0, 0, 0]
+
+
 # --- the frozen database and the real binary ----------------------------------
 
 
@@ -1152,8 +1756,6 @@ def test_the_frozen_database_is_three_synthetic_advisories() -> None:
 def _real_scan(tmp_path, monkeypatch, files: dict[str, bytes], *, db: Path = FROZEN_DB):
     """The real binary through the scan loop, against the frozen database `db`,
     with every proxy pointed at a closed port: a network call is an error."""
-    from scripts.core.tool_runner import ToolRunner
-
     if shutil.which("osv-scanner") is None:
         pytest.skip("osv-scanner is not on PATH")
     monkeypatch.setattr(osv_database, "cache_dir", lambda: db)
@@ -1373,3 +1975,39 @@ def test_real_osv_scanner_checks_a_package_another_copy_resolves(
     assert row.state is State.RAN, row
     assert _rule_ids(out / "osv-scanner.json") == ["JMO-TEST-2026-0001"]
     assert row.detail is None
+
+
+@pytest.mark.requires_tools
+def test_real_osv_scanner_leaves_a_git_dependency_unchecked(
+    tmp_path, monkeypatch, caplog
+) -> None:
+    """The first recorded run (tests/fixtures/osv_scanner_git), with the binary."""
+    row, out, (result,) = _real_scan(
+        tmp_path, monkeypatch, {"package-lock.json": GIT_LOCK}
+    )
+
+    assert (row.label, row.exit_code) == ("ran", 127), result.stderr
+    assert _rule_ids(out / "osv-scanner.json") == []
+    item, why = LIBSIGNAL
+    assert row.left_out == ((item, "package-lock.json", why),)
+    assert _not_checked(caplog) == [_line(item, "package-lock.json", why)]
+
+
+@pytest.mark.requires_tools
+@pytest.mark.parametrize("order", [1, -1], ids=["git-first", "git-last"])
+def test_real_osv_scanner_checks_the_packages_beside_a_git_dependency(
+    tmp_path, monkeypatch, order
+) -> None:
+    """The second recorded run, and the same with the two packages the other way
+    round: the missing database does not end the check of what follows."""
+    lock = json.loads(_recorded("b", "package-lock.json"))
+    root, *packages = lock["packages"].items()
+    lock["packages"] = dict([root, *packages[::order]])
+
+    row, out, (result,) = _real_scan(
+        tmp_path, monkeypatch, {"package-lock.json": json.dumps(lock).encode()}
+    )
+
+    assert (row.label, row.exit_code) == ("ran", 1), result.stderr
+    assert _rule_ids(out / "osv-scanner.json") == ["JMO-TEST-2026-0001"]
+    assert [entry.item for entry in row.left_out] == ["libsignal@6.0.0"]
