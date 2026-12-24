@@ -134,13 +134,18 @@ def _stops(run: dict) -> bool:
     )
 
 
-def _jobs_that_start(run: dict, pre_release_check: str = "success") -> set[str]:
-    """The jobs GitHub starts, when each succeeds but for a stopped pypi-publish
-    and a pre-release-check with the result given."""
+def _jobs_that_start(
+    run: dict, pre_release_check: str = "success", ends: dict[str, str] | None = None
+) -> set[str]:
+    """The jobs GitHub starts, when each succeeds but for a stopped pypi-publish,
+    a pre-release-check with the result given and the jobs whose result `ends` names."""
     jobs = _jobs()
+    ends = ends or {}
+    assert set(ends) <= set(jobs), f"no such job: {set(ends) - set(jobs)}"
     outcome = {
         "pre-release-check": pre_release_check,
         "pypi-publish": "failure" if _stops(run) else "success",
+        **ends,
     }
     results: dict[str, str] = {}
 

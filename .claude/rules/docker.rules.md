@@ -190,7 +190,7 @@ When setting size thresholds in tests (`tests/e2e/test_docker_workflows.py::IMAG
   ARG TARGETARCH
   ```
 - arm64 builds use **native** `ubuntu-24.04-arm` runners (not QEMU).
-- If the arm64 build fails, the merge job creates an **amd64-only manifest** (graceful degradation).
+- If either build fails, the merge job is skipped: no image tag is made or moved, and no GitHub release follows (#2045). [docs/RELEASE.md](../../docs/RELEASE.md#when-an-image-build-or-a-copy-fails) says how to repair it.
 
 ### Testing arm64 Locally
 
