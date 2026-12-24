@@ -287,8 +287,8 @@ class TestRegressionTests:
         )
         content = wizard_path.read_text(encoding="utf-8")
 
-        # subprocess.run with shell=False is safe (no B602/B603 HIGH findings)
-        assert "subprocess.run(" in content
+        # A start with shell=False is safe (no B602/B603 HIGH findings)
+        assert "run_program(" in content
         assert "shell=False" in content
 
 

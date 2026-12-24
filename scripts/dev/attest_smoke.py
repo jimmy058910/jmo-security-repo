@@ -44,6 +44,7 @@ if __package__ in (None, ""):  # pragma: no cover - only on direct execution
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.core.home_folder import home_folder_refusal
+from scripts.core.search_path import settle_search_paths
 
 # `python -m scripts.cli.jmo` rather than the `jmo` console script, matching
 # release.yml's `jmo validate` invocation: it does not depend on the venv's
@@ -90,6 +91,7 @@ def main() -> int:
     if refusal:
         print(refusal, file=sys.stderr)
         return 2
+    settle_search_paths()
 
     tmp = Path(tempfile.mkdtemp(prefix="jmo-attest-smoke-"))
     failures: list[str] = []

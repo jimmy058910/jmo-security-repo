@@ -12,8 +12,7 @@ import importlib.util
 import logging
 import os
 import shutil
-import sys
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from scripts.core.install_config import (
     BINARY_URLS,
@@ -21,6 +20,13 @@ from scripts.core.install_config import (
     ISOLATED_TOOLS,
 )
 from scripts.core.paths import get_isolated_tool_path
+from scripts.core.search_path import (
+    absolute,
+    ordinary_path,
+    own_interpreter,
+    quoted_folders,
+    searched_folders,
+)
 from scripts.core.tool_registry import BUILTIN_TOOLS, DEPENDENCY_MISSING
 
 # Module-level warning tracker for deduplication (Fix 1.3 - Issue #3)
@@ -89,10 +95,12 @@ def _platform_launcher(directory: Path, stem: str) -> Path | None:
     `.sh`. `unresolved` is an accounted state the reconciler understands; a
     launcher the platform cannot execute is a run-time failure that, before
     this branch, `--allow-missing-tools` laundered into a recorded success.
+
+    One whose path leads through /proc is passed over.
     """
     for suffix in _WINDOWS_LAUNCHERS if _is_windows() else _POSIX_LAUNCHERS:
         candidate = directory / f"{stem}{suffix}"
-        if candidate.is_file():
+        if candidate.is_file() and ordinary_path(candidate):
             return candidate
     return None
 
@@ -132,7 +140,8 @@ def _jmo_bin() -> Path:
 
 
 def _own_copy(tool_name: str) -> str | None:
-    """JMo's own copy of a tool, the first of `own_copy_places` that can be run.
+    """JMo's own copy of a tool, the first of `own_copy_places` that can be run and
+    whose path does not lead through /proc.
 
     On Linux and macOS a file this user may not execute is passed over here, so a
     broken one does not hide a working tool on PATH; `find_tool` still finds it
@@ -143,8 +152,39 @@ def _own_copy(tool_name: str) -> str | None:
     3.12 and 3.13, and PATH may still hold the tool.
     """
     for place in own_copy_places(tool_name, _jmo_bin()):
-        if os.path.isfile(place) and os.access(place, os.X_OK):
+        can_be_run = os.path.isfile(place) and os.access(place, os.X_OK)
+        if can_be_run and ordinary_path(place):
             return str(place)
+    return None
+
+
+def find_program(name: str) -> str | None:
+    """Where the program with this name is: an absolute path, or None.
+
+    A name is looked for in the ordinary absolute folders of PATH, in their order.
+    Passed over are an empty or relative entry, the working folder, which
+    `shutil.which` looks in first on Windows, and a program whose path leads through
+    /proc, itself or by a symbolic link. The first answer of `shutil.which` is the right one unless it is
+    one of those: then each folder is asked for by its own path.
+
+    On Windows an entry of PATH can be in double quotes, and `shutil.which` finds
+    nothing in such a folder. It is asked for by its own path when the name alone has
+    no answer. So a program in a folder without quotes can be found before one in an
+    earlier folder with them.
+
+    A name with a folder in it is not looked for on PATH. It is found as
+    `shutil.which` finds it, and counted from the working folder.
+    """
+    found = shutil.which(name)
+    if os.path.dirname(name):
+        return absolute(found) if found else None
+    if found and PurePath(found).is_absolute() and ordinary_path(found):
+        return found
+    folders = searched_folders if found else quoted_folders
+    for folder in folders(os.environ.get("PATH", "")):
+        found = shutil.which(os.path.join(folder, name))
+        if found and ordinary_path(found):
+            return found
     return None
 
 
@@ -158,15 +198,28 @@ def find_tool(tool_name: str) -> str | None:
     1. JMo's isolated virtual environment for the tool (checkov)
     2. JMo's own copy in ~/.jmo/bin, for a tool its installer puts there
     3. PATH
-    4. beside the interpreter, for a pip-installed tool
+    4. beside the interpreter (`own_interpreter`), for a pip-installed tool
     5. ~/.jmo/bin for any name, and for a file there that cannot be run
+
+    At each step a file whose path leads through /proc, itself or by a symbolic link,
+    counts as not there, and the next place is asked. A name with a folder in it is the
+    path that the caller gave, and is not judged where it is found by that path.
+
+    A tool that runs on JMo's own Python (jmo-native, yara-x) is that Python, and is
+    not found when it has no ordinary path.
 
     Args:
         tool_name: Name of the security tool to find (e.g., 'trivy', 'zap-baseline.py')
 
     Returns:
-        Full path to the tool binary if found, None otherwise
+        Absolute path to the tool binary if found, None otherwise
     """
+    found = _look_up(tool_name)
+    return absolute(found) if found else None
+
+
+def _look_up(tool_name: str) -> str | None:
+    """The steps of `find_tool`, each with the path as that step gives it."""
     # `trivy.exe` is trivy, and `checkov.exe` checkov. Only for JMo's own tools:
     # any other name, a path among them, is looked for as it was given.
     stem = tool_name.removesuffix(".exe")
@@ -176,7 +229,7 @@ def find_tool(tool_name: str) -> str | None:
     # A tool that ships inside JMo runs on this interpreter, wherever it
     # lives: there is no executable of its own to look for.
     if tool_name in BUILTIN_TOOLS:
-        return sys.executable
+        return own_interpreter()
 
     # JMo-managed isolated venvs win over everything, PATH included (#1101).
     #
@@ -214,7 +267,7 @@ def find_tool(tool_name: str) -> str | None:
         return own
 
     # Then standard PATH
-    path = shutil.which(tool_name)
+    path = find_program(tool_name)
     if path:
         return path
 
@@ -233,13 +286,13 @@ def find_tool(tool_name: str) -> str | None:
     # Only for a pip-installed tool (#1288). For any other name this answered
     # whatever sat beside the interpreter: under a system Python in /usr/bin,
     # `find_tool("docker")` found /usr/bin/docker whatever PATH said.
-    if tool_name in ISOLATED_TOOLS:
-        scripts_dir = Path(sys.executable).parent
+    if tool_name in ISOLATED_TOOLS and (interpreter := own_interpreter()):
+        scripts_dir = Path(interpreter).parent
         for candidate in (
             scripts_dir / tool_name,
             scripts_dir / f"{tool_name}.exe",
         ):
-            if candidate.is_file():
+            if candidate.is_file() and ordinary_path(candidate):
                 return str(candidate)
 
     # Then ~/.jmo/bin for the names `_own_copy` does not answer for, and for a
@@ -250,7 +303,7 @@ def find_tool(tool_name: str) -> str | None:
     # ZAP baseline script is inside the extracted ZAP directory
     if tool_name == "zap-baseline.py":
         zap_baseline = jmo_bin / "zap" / "zap-baseline.py"
-        if zap_baseline.exists():
+        if zap_baseline.exists() and ordinary_path(zap_baseline):
             return str(zap_baseline)
 
     # ZAP main launcher. The name is spelled "zap.sh" at every call site, but
@@ -278,22 +331,24 @@ def find_tool(tool_name: str) -> str | None:
     # Falls through rather than returning None, so a genuine native yara binary
     # under ~/.jmo/bin is still found by the generic checks below.
     if tool_name == "yara-x" and importlib.util.find_spec("yara_x") is not None:
-        return sys.executable
+        return own_interpreter()
 
     # Generic check for tools in ~/.jmo/bin/{tool}/
     tool_in_subdir = jmo_bin / tool_name / tool_name
-    if tool_in_subdir.exists():
+    if tool_in_subdir.exists() and ordinary_path(tool_in_subdir):
         return str(tool_in_subdir)
 
     # Direct binary in ~/.jmo/bin/
     direct_binary = jmo_bin / tool_name
-    if direct_binary.exists() and direct_binary.is_file():
+    is_there = direct_binary.exists() and direct_binary.is_file()
+    if is_there and ordinary_path(direct_binary):
         return str(direct_binary)
 
     # Windows: Check for .exe extension (tools like hadolint.exe, shellcheck.exe)
     if _is_windows():
         exe_binary = jmo_bin / f"{tool_name}.exe"
-        if exe_binary.exists() and exe_binary.is_file():
+        is_there = exe_binary.exists() and exe_binary.is_file()
+        if is_there and ordinary_path(exe_binary):
             return str(exe_binary)
 
     return None

@@ -7,9 +7,10 @@ interpreter it is given.
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 import sys
+
+from scripts.core.tool_utils import find_program
 
 
 def python_command(*args: str, interpreter: str | None = None) -> list[str]:
@@ -42,7 +43,8 @@ def pip_install_command(packages: list[str]) -> list[str]:
     if _interpreter_has_pip(sys.executable):
         return python_command("-m", "pip", "install", "--quiet", *packages)
 
-    uv = shutil.which("uv")
+    # Given an empty `--python`, uv takes an environment that it finds by itself.
+    uv = find_program("uv") if sys.executable else None
     if uv:
         return [uv, "pip", "install", "--python", sys.executable, "--quiet", *packages]
 

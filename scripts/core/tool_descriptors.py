@@ -27,7 +27,6 @@ import logging
 import re
 import ssl
 import subprocess
-import sys
 import tomllib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -41,7 +40,9 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 import yaml
 
 from scripts.core import osv_database, rule_bundle
+from scripts.core.program_start import run_program
 from scripts.core.scan_timings import Reason
+from scripts.core.search_path import import_path_entries, own_interpreter
 from scripts.core.stat_probe import probe_exists
 
 logger = logging.getLogger(__name__)
@@ -341,7 +342,7 @@ def read_history(root: Path) -> tuple[bool, str]:
     except OSError as exc:
         return False, f"its .git could not be checked: {exc}"
     try:
-        result = subprocess.run(
+        result = run_program(
             ["git", "-C", str(root), "rev-parse", "--is-shallow-repository"],
             capture_output=True,
             text=True,
@@ -1755,51 +1756,24 @@ def own_interpreter_env() -> dict[str, str]:
 
     PYTHONSAFEPATH leaves PYTHONPATH alone. So each entry of the PYTHONPATH
     JMo inherits is handed on as Python made it when JMo started, after JMo's
-    root where it goes first: an absolute entry as it is, and a relative one
-    made absolute against the working folder, so a scan by hand started with
-    `PYTHONPATH=../scanner-libs` keeps that folder. Three kinds are left off:
-    - an empty entry, which is the working folder itself, the folder
-      PYTHONSAFEPATH is there to leave out;
-    - an entry whose absolute form is the working folder (`.`, `./`,
-      `src/..`): the same folder by another name;
-    - an entry whose absolute form holds the path separator, as `../libs`
-      from `/srv/T10:30/proj` is `/srv/T10:30/libs`: PYTHONPATH cannot quote
-      the separator, so the child's Python would split it into `/srv/T10`
-      and the relative `30/libs`, which it looks for in the working folder.
-      An inherited absolute entry cannot hold it, for the same reason.
-    JMo's root is left off for that last reason too when it holds the
-    separator. Then the children import `scripts` from a JMo installed on
-    this interpreter, if it has one, and otherwise do not start. The root
-    and the last two kinds are named in a warning, once per process. With
-    nothing left, PYTHONPATH is set empty, which Python reads as unset, so
-    the inherited value does not reach the child as it is.
+    root where it goes first, so a scan by hand started with
+    `PYTHONPATH=../scanner-libs` keeps that folder. `import_path_entries`
+    (scripts/core/search_path.py) says which are left off. A `jmo` command has
+    asked it already, for every child, and has named those entries: here it
+    then leaves off none.
+    JMo's root is left off too when it holds the path separator, which
+    PYTHONPATH cannot quote. Then the children import `scripts` from a JMo
+    installed on this interpreter, if it has one, and otherwise do not start.
+    The root and each entry left off that is not empty are named in a warning,
+    once per process. With nothing left, PYTHONPATH is set empty, which Python
+    reads as unset, so the inherited value does not reach the child as it is.
     """
     import os
     import site
 
     global _left_off_said
     said: list[str] = []
-    left_off: list[str] = []
-    kept: list[str] = []
-    for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep):
-        if not entry:
-            continue
-        if os.path.isabs(entry):
-            kept.append(entry)
-            continue
-        # os.path.abspath, which the cron line does not use for the launcher
-        # (it takes `..` away as text, and so can name another file): here it
-        # is what Python itself does to each PYTHONPATH entry when it starts
-        # (site.py's makepath), so the child gets the folder this JMo
-        # already imports from. The children have no working folder of their
-        # own: theirs is this process's.
-        absolute = os.path.abspath(entry)
-        if os.path.normcase(absolute) == os.path.normcase(os.getcwd()):
-            left_off.append(f"{entry!r}, which is the working folder")
-        elif os.pathsep in absolute:
-            left_off.append(f"{entry!r}, which is {absolute} and holds {os.pathsep!r}")
-        else:
-            kept.append(absolute)
+    kept, left_off = import_path_entries(os.environ.get("PYTHONPATH", ""))
     # The folder the running JMo imported `scripts` from, as it imported it.
     root = Path(__file__).absolute().parents[2]
     sites = (*site.getsitepackages(), site.getusersitepackages())
@@ -2696,7 +2670,7 @@ DESCRIPTORS: dict[str, ToolDescriptor] = {
             version_probe=VersionProbe(
                 re.compile(r"jmo-native\s+v?(\d+\.\d+\.\d+)"),
                 command=[
-                    sys.executable,
+                    own_interpreter(),
                     "-m",
                     "scripts.core.native_checks",
                     "--version",
@@ -2724,7 +2698,7 @@ DESCRIPTORS: dict[str, ToolDescriptor] = {
                 # yara-x, a dependency of JMo: import it, then read its version
                 # from the installed distribution (the module carries none).
                 command=[
-                    sys.executable,
+                    own_interpreter(),
                     "-c",
                     "import yara_x, importlib.metadata as m; print(m.version('yara-x'))",
                 ],

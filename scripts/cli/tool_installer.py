@@ -79,7 +79,10 @@ from scripts.core.paths import (
     get_isolated_venv_path,
     get_yara_rules_dir,
     get_yara_rules_install_dir,
+    isolated_venv_python,
 )
+from scripts.core.program_start import run_program
+from scripts.core.search_path import child_path, ordinary_path
 from scripts.core.secure_temp import remove_tree, secure_temp_dir
 from scripts.core.tool_registry import (
     BUILTIN_TOOLS,
@@ -122,7 +125,7 @@ def _is_package_manager_available(pkg_manager: str) -> bool:
         return False
 
     try:
-        result = subprocess.run(
+        result = run_program(
             check_commands[pkg_manager],
             capture_output=True,
             timeout=10,
@@ -188,11 +191,11 @@ def install_dependency(
             update_cmd = ["apt-get", "update"]
             if not is_root and sudo_available:
                 update_cmd = ["sudo"] + update_cmd
-            subprocess.run(update_cmd, capture_output=True, timeout=120)
+            run_program(update_cmd, capture_output=True, timeout=120)
 
         try:
             _print(f"[*] Installing {dep_name} via {pkg_manager}...")
-            result = subprocess.run(
+            result = run_program(
                 actual_command,
                 capture_output=True,
                 text=True,
@@ -207,7 +210,7 @@ def install_dependency(
                 verify_cmd = DEPENDENCY_VERIFY_COMMANDS.get(dep_name)
                 if verify_cmd:
                     # On Windows, PATH may not update immediately after install
-                    verify_result = subprocess.run(
+                    verify_result = run_program(
                         verify_cmd,
                         capture_output=True,
                         timeout=10,
@@ -268,7 +271,8 @@ PINNED_INSTALL_METHODS: frozenset[str] = frozenset(
 
 def _venv_reusable(venv_dir: Path) -> bool:
     """Whether an existing isolated venv can take another install: it has pip,
-    and its pyvenv.cfg records the major.minor Python JMo runs on.
+    the path of its Python does not lead through /proc, and its pyvenv.cfg records
+    the major.minor Python JMo runs on.
 
     CPython's venv writes `version = 3.13.5` to pyvenv.cfg and uv's writes
     `version_info = 3.15`. A venv with neither, no readable pyvenv.cfg, or no
@@ -276,7 +280,7 @@ def _venv_reusable(venv_dir: Path) -> bool:
     reusable.
     """
     pip = venv_dir / ("Scripts/pip.exe" if sys.platform == "win32" else "bin/pip")
-    if not pip.exists():
+    if not pip.exists() or not ordinary_path(isolated_venv_python(venv_dir)):
         return False
     try:
         text = (venv_dir / "pyvenv.cfg").read_text(encoding="utf-8")
@@ -1288,6 +1292,15 @@ class ToolInstaller:
                     duration_seconds=time.time() - start_time,
                 )
 
+            if not ordinary_path(python_path):
+                return InstallResult(
+                    tool_name=tool_name,
+                    success=False,
+                    method="isolated_venv",
+                    message=f"Python not found in venv at {python_path}",
+                    duration_seconds=time.time() - start_time,
+                )
+
             # Step 3: Upgrade pip in venv (helps with dependency resolution)
             # Use explicit Python to ensure we're using venv's Python
             subprocess.run(
@@ -1340,9 +1353,7 @@ class ToolInstaller:
                 try:
                     # Create clean env with venv's bin dir first in PATH
                     clean_env = os.environ.copy()
-                    clean_env["PATH"] = (
-                        str(bin_dir) + os.pathsep + clean_env.get("PATH", "")
-                    )
+                    clean_env["PATH"] = child_path([bin_dir], clean_env.get("PATH"))
                     clean_env.pop("PYTHONPATH", None)
                     clean_env.pop("PYTHONHOME", None)
 
@@ -2676,7 +2687,7 @@ class ToolInstaller:
             return None
 
         def attempt() -> subprocess.CompletedProcess[str]:
-            return subprocess.run(
+            return run_program(
                 command,
                 capture_output=True,
                 text=True,
