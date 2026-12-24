@@ -99,10 +99,10 @@ else:
 def open_in_browser(url: str) -> bool:
     """Open this address in the user's browser, and say whether one could be started.
 
-    When BROWSER is set, it holds commands with `os.pathsep` between them. The first
-    that can be started is used, and when none can, no other browser is tried. In a
-    command with `%s` the address takes the place of each `%s`, and a last word `&` is
-    dropped. Any other is one program, which is given the address.
+    When BROWSER is set and not empty, it holds commands with `os.pathsep` between them.
+    The first that can be started is used, and when none can, no other browser is tried.
+    In a command with `%s` the address takes the place of each `%s`, and a last word `&`
+    is dropped. Any other is one program, which is given the address.
 
     When BROWSER is not set or empty:
     - on Windows it is the system's default browser;

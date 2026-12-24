@@ -805,15 +805,15 @@ All notable changes to JMo Security will be documented in this file.
     reports the error of that one. Before, the next folder was tried on Linux and macOS.
   - When `BROWSER` is not set or empty, the wizard opens a report in the system's default
     browser on Windows, and on Linux it starts `xdg-open` and tries no other browser.
-  - When `BROWSER` is set, JMo starts the command in it itself. A name such as `firefox` is
-    started as `firefox <address>`, without the options that Python added for some names,
-    such as `elinks`. The first command that can be started is used, and when none can, no
-    other browser is tried. The command has no terminal, so a browser that needs one, such as
-    `lynx`, shows nothing.
+  - When `BROWSER` is set and not empty, JMo starts the command in it itself. A name such as
+    `firefox` is started as `firefox <address>`, without the options that Python added for
+    some names, such as `elinks`. The first command that can be started is used, and when
+    none can, no other browser is tried. The command has no terminal, so a browser that needs
+    one, such as `lynx`, shows nothing.
   - When no browser could be started, the wizard prints one line that says so and where the
-    report is. On Linux that is when no `xdg-open` can be started or, with `BROWSER` set,
-    none of its commands. JMo does not wait for them, and does not know whether the page was
-    shown.
+    report is. On Linux that is when no `xdg-open` can be started or, with `BROWSER` set and
+    not empty, none of its commands. JMo does not wait for them, and does not know whether
+    the page was shown.
   - A path that is too long for the system to check, by itself or through its symbolic
     links, is treated as one under `/proc`: an entry of `PATH` or `PYTHONPATH` is left out, a
     program is passed over, and a home folder is refused with exit code 2.
