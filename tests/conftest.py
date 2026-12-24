@@ -945,6 +945,24 @@ def real_url_probe():
     """The real `tool_descriptors.url_redirect`, for the tests of it."""
 
 
+# The `_guard_real_*` fixtures below look at real files again after each test, and
+# `monkeypatch` is undone only after that: pytest sets up autouse fixtures by name,
+# and the `_guard_no_unmarked_*` ones ask for it first. So whatever a guard looks up
+# then can be a test's stand-in. A test that made `Path.exists` answer no had its
+# guard report a config file that nothing had touched as written. These are bound
+# here, before any test can patch them.
+_real_stat = os.stat
+_real_open = open
+
+
+def _stat_or_none(path: Path) -> os.stat_result | None:
+    """The file's real stat, whatever a test has patched. None if it is absent."""
+    try:
+        return _real_stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+
+
 @pytest.fixture(autouse=True)
 def _guard_real_zap_home(request):
     """Fail the test that created the real `~/.jmo/zap-home`.
@@ -960,11 +978,11 @@ def _guard_real_zap_home(request):
     from pathlib import Path
 
     home = Path.home() / ".jmo" / "zap-home"
-    existed = home.exists()
+    existed = _stat_or_none(home) is not None
 
     yield
 
-    if not existed and home.exists():
+    if not existed and _stat_or_none(home) is not None:
         pytest.fail(
             f"{request.node.nodeid} created the real ZAP home {home}.\n"
             "A zap run through the scan loop readies it under Path.home(). "
@@ -1040,12 +1058,11 @@ _jmo_config_state: dict[str, object] = {}
 def _history_db_probe(real_db: Path) -> tuple[int, int, int, int] | None:
     """Cheap fingerprint of the real DB: (size, mtime_ns) of the main file
     and its -wal sidecar. None if the main file does not exist."""
-    if not real_db.exists():
+    db_stat = _stat_or_none(real_db)
+    if db_stat is None:
         return None
-    db_stat = real_db.stat()
-    wal = real_db.with_name(real_db.name + "-wal")
-    if wal.exists():
-        wal_stat = wal.stat()
+    wal_stat = _stat_or_none(real_db.with_name(real_db.name + "-wal"))
+    if wal_stat is not None:
         wal_size, wal_mtime = wal_stat.st_size, wal_stat.st_mtime_ns
     else:
         wal_size, wal_mtime = 0, 0
@@ -1136,7 +1153,11 @@ _KOFI_WRITE_HINT = (
 
 
 def _read_jmo_config_bytes() -> bytes | None:
-    return _REAL_JMO_CONFIG.read_bytes() if _REAL_JMO_CONFIG.exists() else None
+    try:
+        with _real_open(_REAL_JMO_CONFIG, "rb") as config:
+            return config.read()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
 
 
 @pytest.fixture(autouse=True)
