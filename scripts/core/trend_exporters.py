@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from scripts.core.history_db import SEVERITIES
 from scripts.core.trend_analyzer import normalize_insight
 
 
@@ -255,7 +256,7 @@ def export_to_grafana(analysis: dict[str, Any], output_path: Path) -> None:
         - Remediation rate stat
         - Net remediation stat
         - Not checked stat
-        - Rule effectiveness bar gauge
+        - Top rules bar gauge
     """
     dashboard = {
         "dashboard": {
@@ -279,15 +280,17 @@ def export_to_grafana(analysis: dict[str, Any], output_path: Path) -> None:
                     "fieldConfig": {
                         "defaults": {
                             "min": 0,
-                            "max": 10,
+                            "max": 100,
+                            # The bounds of the grades F, D, C, B and A in
+                            # TrendAnalyzer._calculate_security_score.
                             "thresholds": {
                                 "mode": "absolute",
                                 "steps": [
                                     {"value": 0, "color": "red"},
-                                    {"value": 3, "color": "orange"},
-                                    {"value": 5, "color": "yellow"},
-                                    {"value": 7, "color": "green"},
-                                    {"value": 9, "color": "dark-green"},
+                                    {"value": 60, "color": "orange"},
+                                    {"value": 70, "color": "yellow"},
+                                    {"value": 80, "color": "green"},
+                                    {"value": 90, "color": "dark-green"},
                                 ],
                             },
                         }
@@ -431,14 +434,14 @@ def export_to_grafana(analysis: dict[str, Any], output_path: Path) -> None:
                 },
                 {
                     "id": 5,
-                    "title": "Tool Effectiveness",
+                    "title": "Top Rules",
                     "type": "bargauge",
                     "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
                     "targets": [
                         {
-                            "expr": "jmo_tool_findings",
+                            "expr": "jmo_rule_findings",
                             "refId": "A",
-                            "legendFormat": "{{tool}}",
+                            "legendFormat": "{{rule}}",
                         }
                     ],
                     "options": {"orientation": "horizontal", "displayMode": "gradient"},
@@ -505,10 +508,8 @@ def export_for_dashboard(analysis: dict[str, Any], output_path: Path) -> None:
         "regressions": [
             {
                 "severity": r.get("severity", ""),
-                "category": r.get("category", ""),
-                "message": r.get("message", ""),
-                "current_value": r.get("current_value", 0),
-                "previous_value": r.get("previous_value", 0),
+                "current_value": r.get("current_count", 0),
+                "previous_value": r.get("previous_count", 0),
             }
             for r in regressions
         ],
@@ -520,8 +521,11 @@ def export_for_dashboard(analysis: dict[str, Any], output_path: Path) -> None:
             "introduced": improvement.get("introduced", 0),
             "unchecked": improvement.get("unchecked", 0),
             "unchecked_reasons": improvement.get("unchecked_reasons", []),
-            "percent_change": improvement.get("percent_change", 0.0),
-            "by_severity": improvement.get("by_severity", {}),
+            "percent_change": improvement.get("percentage_change", 0.0),
+            "by_severity": {
+                severity: improvement.get(f"{severity.lower()}_change", 0)
+                for severity in SEVERITIES
+            },
         },
         "top_rules": analysis.get("top_rules", [])[:10],  # Top 10 rules
     }

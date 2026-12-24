@@ -261,18 +261,16 @@ OWN_VALUES = {
         "stats['total_modified']": COUNT,
         "stats['net_change']": COUNT,
         "unchecked": COUNT,
-        "count": COUNT,
+        "len(findings)": COUNT,
         "net_sign": WORD,
         "trend_emoji": WORD,
         "stats['trend'].capitalize()": WORD,
         "emoji": WORD,
-        "sev": "one of SEVERITY_ORDER",
     },
     "_write_new_findings": {
         "stats['total_new']": COUNT,
         "len(findings)": COUNT,
         "emoji": WORD,
-        "severity": "one of SEVERITY_ORDER",
     },
     "_write_unchecked_findings": {
         "len(diff.unchecked)": COUNT,
@@ -283,7 +281,6 @@ OWN_VALUES = {
         "stats['total_resolved']": COUNT,
         "len(findings)": COUNT,
         "emoji": WORD,
-        "severity": "one of SEVERITY_ORDER",
     },
     "_write_modified_findings": {
         "stats['total_modified']": COUNT,
@@ -295,7 +292,9 @@ OWN_VALUES = {
         "new_pri:.1f": SCORE,
         "old:.1f": SCORE,
         "new:.1f": SCORE,
-        "mod.risk_delta": WORD,
+        "heading": WORD,
+        "sign": WORD,
+        "direction": WORD,
     },
     "_write_finding_details": {
         "html_code(message[:100]) or '(no message)'": CODE,
@@ -305,6 +304,13 @@ OWN_VALUES = {
     },
     "_write_footer": {"get_jmo_version()": "JMo's own version"},
 }
+
+
+# The one call that writes the document to its file.
+THE_WRITE = (
+    "atomic_write_text(out_path, md.getvalue()"
+    ".encode('utf-8', 'backslashreplace').decode('utf-8'))"
+)
 
 
 def _is_one_call(part: ast.AST) -> bool:
@@ -350,8 +356,8 @@ def _other_values(source: str) -> Iterator[tuple[int, str, str]]:
                 written.update(node.args[:1])
             elif called.endswith((".write", ".writelines", "print")):
                 yield node.lineno, name, ast.unparse(node)
-            elif ast.unparse(node) == "atomic_write_text(out_path, md.getvalue())":
-                written.add(node.args[1].func.value)
+            elif ast.unparse(node) == THE_WRITE:
+                written.update(x for x in ast.walk(node) if isinstance(x, ast.Name))
         for node in ast.walk(function):
             is_md = isinstance(node, ast.Name) and node.id == "md"
             if is_md and isinstance(node.ctx, ast.Load) and node not in written:
@@ -411,7 +417,8 @@ def test_the_reader_of_the_source_names_a_value_written_another_way(statement: s
 
 def _comparison(value: Callable[[str], str]) -> DiffResult:
     """A comparison that has every section, with `value(name)` for each value that
-    the report shows as code, and for the severities that it can show as code."""
+    the report shows as code, and for the severities of the finding that was not
+    checked and of the changed one, which it can show as code."""
 
     def place(kind: str) -> dict[str, Any]:
         path, line = value(f"{kind}-path"), value(f"{kind}-line")
@@ -427,7 +434,7 @@ def _comparison(value: Callable[[str], str]) -> DiffResult:
     new["remediation"] = value("new-remediation")
     new["compliance"] = {
         "owaspTop10_2021": [value("new-owasp-1"), value("new-owasp-2")],
-        "cweTop25_2024": [{"cweId": value("new-cwe"), "rank": value("new-rank")}],
+        "cweTop25_2024": [{"id": value("new-cwe"), "rank": value("new-rank")}],
     }
 
     def source(kind: str) -> DiffSource:
@@ -632,7 +639,7 @@ STARTS = (
         "- ✅ `",
     ),
     *("**Rule:** `", "**File:** `", "**Tool:** `", "    "),
-    *("- OWASP Top 10 2021: `", "- CWE Top 25 2024: `", "### ⚠️ Severity Upgraded: `"),
+    *("- OWASP Top 10 2021: `", "- CWE Top 25 2024: `", "### 🔄 Severity Changed: `"),
     *("- **Severity:** `", "- **CWE:** `"),
 )
 
@@ -650,6 +657,48 @@ def test_every_line_of_a_value_stands_after_text_of_the_report(
         if "MARK" in line
     }
     assert starts == set(STARTS)
+
+
+@pytest.mark.parametrize("text", MARKUP.values(), ids=MARKUP)
+def test_markup_in_an_unknown_severity_of_a_listed_finding_is_shown_as_text(
+    tmp_path: Path, text: str
+):
+    """In the summary, and in the heading of its group in both sections."""
+
+    def shown(severity: str) -> tuple[list[tuple[Any, ...]], list[Shown]]:
+        diff = _comparison(lambda name: name)
+        diff.new[0]["severity"] = diff.resolved[0]["severity"] = severity
+        tokens = list(_all(MARKDOWN.parse(_report(tmp_path, diff))))
+        return _shape(tokens), _shown(tokens)
+
+    span = ("span", _on_one_line(text))
+    expected = _expected(lambda name: name)
+    gone = expected.index(("span", "gone-message"))
+    expected[gone:gone] = [span]
+    expected[4:4] = [span, span]
+    assert shown(text) == (shown("unknown")[0], expected)
+
+
+@pytest.mark.parametrize("text", MARKUP.values(), ids=MARKUP)
+def test_markup_in_a_part_of_a_remediation_is_shown_as_text(tmp_path: Path, text: str):
+    """All parts stand in one block, and nothing of them outside it."""
+
+    def tokens(part: str) -> list[Token]:
+        diff = _comparison(lambda name: name)
+        lists = {"steps": [part, part], "references": [part, part]}
+        diff.new[0]["remediation"] = {"summary": part, "fix": part} | lists
+        diff.new[0]["remediation"][f"{part} key"] = part
+        return list(_all(MARKDOWN.parse(_report(tmp_path, diff))))
+
+    written = [
+        *(text, f"Fix:\n{text}", f"Steps:\n1. {text}\n2. {text}"),
+        *(f"References:\n{text}\n{text}", f"{text} key: {text}"),
+    ]
+    expected = _expected(lambda name: name)
+    remediation = expected.index(("block", "new-remediation\n"))
+    expected[remediation] = ("block", _on_lines("\n\n".join(written)))
+    assert _shown(tokens(text)) == expected
+    assert _shape(tokens(text)) == _shape(tokens("part"))
 
 
 @pytest.mark.parametrize("character", SEPARATORS, ids=ascii)
@@ -766,13 +815,13 @@ reported them did not check their target again, so they are not counted as resol
 
 ## 🔄 Modified Findings (1)
 
-### ⚠️ Severity Upgraded: MEDIUM → MEDIUM
+### 🔄 Severity Changed: MEDIUM → MEDIUM
 
 **Rule:** `mod-rule`
 **File:** `mod-path:mod-line`
 
 **What changed:**
-- **Severity:** MEDIUM → **MEDIUM** (⚠️ worsened)
+- **Severity:** MEDIUM → **MEDIUM**
 - **Priority:** 45.2 → 78.9 (⚠️ worsened)
 - **CWE:** `['mod-old-cwe']` → `mod-new-cwe`
 - **Message:** Changed (3 → 5 chars)
@@ -812,8 +861,8 @@ def test_the_five_severities_and_unknown_severity_are_plain_and_any_other_is_cod
     (item,) = re.findall(r"^- \S+ (.*) `open-message` in ", text, re.MULTILINE)
     assert item == shown
     if severity:
-        assert f"### ⚠️ Severity Upgraded: {shown} → {shown}\n" in text
-        assert f"- **Severity:** {shown} → **{shown}** (⚠️ worsened)\n" in text
+        assert f"### 🔄 Severity Changed: {shown} → {shown}\n" in text
+        assert f"- **Severity:** {shown} → **{shown}**\n" in text
 
 
 @pytest.mark.parametrize("missing", [False, True])

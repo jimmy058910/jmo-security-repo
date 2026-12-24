@@ -783,6 +783,25 @@ All notable changes to JMo Security will be documented in this file.
     stands for a missing one in the list of findings not checked. Any other severity is
     written as code.
   - A new finding whose message is empty or missing has the title `(no message)`.
+- **`jmo diff --format md` says which way a severity went, and lists every new and resolved
+  finding that it counts (#2038).** A severity that fell was headed "Severity Upgraded", with a
+  warning sign. The heading is now "Severity Upgraded" or "Severity Downgraded", and the lines
+  below it say "worsened" or "improved" for the severity and for the priority, each by its own
+  two values. When either of the two severities is not one of the five that JMo knows, the
+  heading is "Severity Changed" and neither line has such a word. The heading "Priority
+  Changed" has the warning sign only when the priority rose.
+  - A new or resolved finding whose severity is null, or a text that is not one of the five,
+    was counted and not listed. Such findings now stand in groups of their own after the five,
+    and new ones are in the summary by severity too.
+  - The line with a new finding's place in the CWE Top 25 appears. The report looked for the
+    CWE under a name that JMo does not write, so no finding of JMo's own had the line.
+  - A remediation with several parts, such as an opengrep finding's fix and its steps, is
+    written as text, with a label before each part but the summary. It was printed as a Python
+    dictionary.
+  - A location that is null no longer ends the report with an error, and neither does a
+    message that is null, a number, `true`, `false` or an object in a new or resolved finding.
+  - A character that UTF-8 cannot encode, in a remediation or any other value, no longer ends
+    the report either: it is written as its escape, such as `\udcff`.
 - **`SUMMARY.md` and `POLICY_REPORT.md` write outside values as text.** The two reports wrote
   most values of a finding, of a file that could not be analysed and of a policy as markup.
   They now write each of them as code. In `SUMMARY.md` a path, a rule, a tool, the due date
@@ -965,8 +984,35 @@ All notable changes to JMo Security will be documented in this file.
   - The rows that are left out are reported with the reason, and so is a table that the
     repair does not copy, such as `attestations`, except SQLite's own. `--json` has them in
     `left_out`. The exit code does not change for them.
-  - The prompt says what is carried over, and that an earlier backup is replaced. See
+  - The prompt says what is carried over, and that no earlier backup is replaced. See
     [Known limitations](docs/KNOWN_LIMITATIONS.md#a-repaired-history-database-can-lack-the-record-of-a-scans-scanners).
+- **The history is read in a folder with `#`, `?` or `%` in its name (#2040).** A scan was
+  stored in a folder such as `C#`, and then `jmo history list`, `jmo trends show` and the
+  other commands that only read the history, except `jmo history query` and
+  `jmo history verify`, failed with "no such table: scans", and left an empty file `C`
+  beside the folder. In a folder such as `a%20b` they failed with "unable to open database
+  file". A `#`, a `?` or a `%` in the folder's name no longer stops them, and they leave no
+  such file; one that they left before is empty and can be deleted. `jmo history query` did
+  read such a folder, by an address of its own. SQLite refuses that one for a database on a
+  Windows network share ("invalid uri authority"), so the command now uses the same address
+  as the others.
+- **`jmo history repair` keeps every backup and puts back the right counts (#2035, #2036).**
+  When a repair failed after it had deleted the old database, a second one copied the new,
+  empty database over the backup, and no file held the scans any more. Each repair now makes
+  a backup of its own, under the first free name of `history.db.backup`,
+  `history.db.backup.2` and so on, and writes to no file that is there already. **Backups
+  now add up:** each is as large as the database, so delete one when you have checked the
+  repaired history.
+  - The backup holds the database's files as they are on disk. The changes that SQLite still
+    had in `history.db-wal` were missing from it. When another process changes the database
+    while it is copied, the repair stops before it changes anything.
+  - The counts of each scan, which `jmo history list`, `jmo history show`, the trends and the
+    security score read, are again the numbers of its findings. A repair added the findings
+    to the counts that were there: 13 read as 26 after one repair and as 39 after two. One
+    more repair corrects a database with such counts.
+  - A repair that fails says whether the old database was replaced, and names the files of
+    its backup. When the new database is empty or incomplete, it prints the steps to put the
+    backup back. `--json` gains `backup_files` and `database_replaced`.
 - **`jmo diff --tool` and `jmo diff --format md` work when a finding names no scanner
   (#1979).** A `tool` that is null in `findings.json` ended either with `'NoneType' object
   has no attribute 'get'`. Such a finding matches no `--tool`, and the Markdown report
@@ -981,6 +1027,16 @@ All notable changes to JMo Security will be documented in this file.
   image or a URL has none, and the document gave such a finding line 0 or null, which SARIF
   2.1.0 does not allow: a consumer that checks could refuse the whole file. The finding now
   has no `region`.
+- **The Jenkins example compares a pull request with its target branch. If you copied
+  `docs/examples/Jenkinsfile`, copy it again:** its stage `Security Diff` asked for the
+  target branch's results in a way that could not find them, logged "Skipping diff
+  analysis" and went on, so no pull request was compared (#2041). A pull request's build
+  now scans twice in that stage, first the target branch and then the pull request, and
+  takes longer for it. It needs no plugin to copy results and no earlier build. When the
+  target branch cannot be fetched or scanned, the build fails and the log says why.
+  - Both scans read fresh clones, so files that Git does not track and submodules are not
+    compared. A private repository needs its credentials for the clone of the target
+    branch; a comment in the example shows where they go.
 - **The Jenkins example's gate counts new findings. If you copied
   `docs/examples/Jenkinsfile`, copy it again:** its gate never reported a new finding. It
   read the counts from `statistics.new`, which `jmo diff` does not write, so it counted 0
@@ -1002,6 +1058,36 @@ All notable changes to JMo Security will be documented in this file.
     printed `null` for each. They now print the ids. The query for long-term metrics there
     opened a database and named a column that JMo does not make; it is now a
     `jmo history query`. The pytest example named `semgrep` too.
+- **The Grafana dashboard and the dashboard export of `jmo trends analyze` read what JMo
+  writes, and several guides are corrected (#2039).**
+  - **A Grafana dashboard that you already imported does not change by itself:** export it
+    again and import the new file over it; the uid is the same. The gauge "Security Score"
+    ended at 10, while the score goes from 0 to 100, so every score of 9 or more was dark
+    green. It now ends at 100 and changes its colour where the grade changes. The panel
+    "Tool Effectiveness" asked for a metric that `--export-prometheus` does not write, so it
+    showed nothing from that file. It is now "Top Rules" and shows up to 10 rules. A finding
+    counts there once for each analyzed scan that has it.
+  - `jmo trends analyze --export-dashboard` wrote 0 as `percent_change`, `{}` as
+    `by_severity`, and 0 as the `current_value` and `previous_value` of each regression. A
+    program that reads the file now finds the real numbers there. It no longer finds
+    `category` and `message` in a regression; both were always empty.
+  - **If you copied a `jq` filter from `docs/RESULTS_GUIDE.md` or
+    `docs/RESULTS_QUICK_REFERENCE.md`, copy it again.** The 26 that read `findings.json`
+    took it for a list. Most ended with an error, and "Find Exploitable CVEs" printed an
+    empty list whatever the scan had found. The filters for secrets now find those of
+    TruffleHog and Gitleaks as well as Trivy's.
+  - **If you copied the FAQ's example that fails CI on new findings, copy it again.** It
+    relied on `jmo diff` to exit with 1. `jmo diff` exits 0 whatever it finds, so the
+    example let every new finding pass. It now counts the new CRITICAL and HIGH findings.
+  - These named what JMo does not have, and are corrected: `jmo trends compare latest
+    previous` and its `--format` in `docs/TRENDS_GUIDE.md`; the calls of
+    `validate_trend_significance` with two numbers, the Prometheus queries, the panels and
+    the JSON of the dashboard export in `docs/API_REFERENCE.md`; and three keys in the
+    samples of `get_scan_diff_for_ai` and `get_recurring_findings` in
+    `docs/HISTORY_GUIDE.md`.
+  - `docs/USER_GUIDE.md` now says that Ctrl-C stops the running scanners, and `UPGRADE.md`
+    that `scan-timings.json` is at version 5. `docs/DIFF_GUIDE.md` lists every option of
+    `jmo diff` except `--help`.
 - **The four example policies in `docs/examples/custom-policy-examples.md` now do what
   the guide says. If you copied one, copy it again:** a file you already have does not
   change, and the corrected ones say `"version": "1.1.0"`. **The container gate allowed
@@ -1237,8 +1323,8 @@ All notable changes to JMo Security will be documented in this file.
   floor to `>=2.2.0`. `jmo tools outdated --json` prints `[]` with exit 0 when all tools
   are up to date. `jmo history optimize|migrate|verify|repair --json` route progress and
   prompts to stderr so stdout carries pure JSON (or stays empty when repair is cancelled),
-  and `jmo history repair` now writes its backup to `<name>.backup` (e.g.
-  `history.db.backup`) to match its confirmation prompt.
+  and `jmo history repair` now writes its first backup to `<name>.backup` (e.g.
+  `history.db.backup`), a name that its confirmation prompt gives.
 
 - **`jmo attest --sign` finishes, writes the signing certificate as PEM, and can sign
   the same file again.** With sigstore 4.6.0, the version `uv.lock` pins, every

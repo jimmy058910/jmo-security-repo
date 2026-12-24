@@ -818,7 +818,7 @@ docker run --rm \
 **Features:**
 
 - Interactive Chart.js visualizations
-- Finding velocity charts
+- A chart of the findings by severity over time
 - Security score gauges
 - Remediation rate sparklines
 
@@ -855,7 +855,7 @@ docker run --rm \
 **Metrics exposed:**
 
 - `jmo_security_score` (0-100)
-- `jmo_findings_total` (by severity)
+- `jmo_security_findings` (by severity)
 - `jmo_remediation_rate` (findings resolved per step from one scan of the window to the next)
 - `jmo_introduction_rate` (findings introduced per step from one scan of the window to the next)
 - `jmo_findings_unchecked` (findings of the first scan that the last did not check)

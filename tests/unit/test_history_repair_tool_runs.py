@@ -10,9 +10,8 @@ comparison's own reader.
 What every test here holds is the measure: a repair never adds a "resolved".
 
 The damage here is written with SQL or by a stand-in for the connection. No test
-shows what a disk does to a database. The counts in `scans` (`total_findings` and
-the severities) are another matter, with an issue of its own: no test here
-compares them.
+shows what a disk does to a database. The backups, and the counts in `scans`
+(`total_findings` and the severities), are in `test_history_repair_backups.py`.
 """
 
 from __future__ import annotations
@@ -146,7 +145,7 @@ def repair(caplog):
             assert entry["table"] in entry["reason"]
             assert all(scan_id in entry["reason"] for scan_id in entry["scans"])
         shown = "\n".join([*said, json.dumps(left_out)])
-        backup = db.with_name(f"{db.name}.backup")
+        backup = Path(result["backup_path"])
         assert [text for text in stored_texts(backup) if text in shown] == []
         assert SECRET not in shown
         return left_out, said
@@ -1268,7 +1267,7 @@ def test_the_command_says_what_was_left_out_and_exits_0(scans, capsys, tear, as_
     assert SECRET not in said.out + said.err
 
 
-def test_the_prompt_says_what_is_carried_and_what_is_replaced(
+def test_the_prompt_says_what_is_carried_and_that_no_backup_is_replaced(
     scans, capsys, monkeypatch
 ):
     before = scans.database.read_bytes()
@@ -1277,7 +1276,9 @@ def test_the_prompt_says_what_is_carried_and_what_is_replaced(
     assert scans.jmo("history", "repair", "--history-db", str(scans.database)) == 0
 
     said = " ".join(capsys.readouterr().out.split())
-    assert "An earlier backup at that path is replaced" in said
+    name = f"{scans.database}.backup"
+    assert f"under the first free name of {name}, {name}.2, ..." in said
+    assert "No earlier backup is replaced" in said and "at that path" not in said
     assert "the record of the scanners, the metadata and the schema versions" in said
     assert "any other table but SQLite's own, is left out and reported" in said
     assert "record of a scan's scanners is carried over whole or not at all" in said

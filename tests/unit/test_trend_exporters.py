@@ -7,12 +7,18 @@ Phase 5: Export & Integration testing (25 tests total)
 
 from __future__ import annotations
 
+import ast
+import contextlib
 import csv
+import io
 import json
+import re
+from pathlib import Path
 
 import pytest
 
 from scripts.cli.trend_formatters import format_html_report
+from scripts.core.trend_analyzer import TrendAnalyzer, validate_trend_significance
 from scripts.core.trend_exporters import (
     export_for_dashboard,
     export_to_csv,
@@ -55,14 +61,14 @@ def sample_analysis():
             "net_change": -47,
             "resolved": 65,
             "introduced": 18,
-            "percent_change": -49.5,
-            "by_severity": {
-                "CRITICAL": -9,
-                "HIGH": -14,
-                "MEDIUM": -14,
-                "LOW": 0,
-                "INFO": 0,
-            },
+            # Five different numbers, none of them 0, so that a swapped or a
+            # missing one shows.
+            "percentage_change": -49.5,
+            "critical_change": -9,
+            "high_change": -14,
+            "medium_change": -13,
+            "low_change": 2,
+            "info_change": 1,
         },
         "security_score": {
             "current_score": 85.0,
@@ -72,11 +78,12 @@ def sample_analysis():
         },
         "regressions": [
             {
+                "scan_id": "scan-4",
+                "timestamp": "2025-01-04T00:00:00Z",
                 "severity": "HIGH",
-                "category": "secrets",
-                "message": "Increased secret detections",
-                "current_value": 15,
-                "previous_value": 10,
+                "previous_count": 10,
+                "current_count": 15,
+                "increase": 5,
             },
         ],
         "insights": [
@@ -354,7 +361,7 @@ def test_grafana_panel_configuration(sample_analysis, tmp_path):
     assert "gauge" in panel_types  # Security score gauge
     assert "timeseries" in panel_types  # Severity timeline
     assert "stat" in panel_types  # Remediation/net stats
-    assert "bargauge" in panel_types  # Tool effectiveness
+    assert "bargauge" in panel_types  # Top rules
 
 
 def test_grafana_threshold_configuration(sample_analysis, tmp_path):
@@ -376,6 +383,42 @@ def test_grafana_threshold_configuration(sample_analysis, tmp_path):
     assert len(thresholds) == 5
     assert any(t["color"] == "red" for t in thresholds)
     assert any(t["color"] == "green" for t in thresholds)
+
+
+def test_grafana_gauge_has_the_scale_and_the_grades_of_the_score(
+    sample_analysis, tmp_path
+):
+    """The score goes from 0 to 100. The gauge ended at 10 and was dark green from 9 on,
+    so a score of 9, which is an F, looked like the best there is (#2039)."""
+    output_path = tmp_path / "dashboard.json"
+    export_to_grafana(sample_analysis, output_path)
+    panels = json.loads(output_path.read_text(encoding="utf-8"))["dashboard"]["panels"]
+    (gauge,) = [panel for panel in panels if panel["title"] == "Security Score"]
+    defaults = gauge["fieldConfig"]["defaults"]
+
+    def scored(points: int) -> dict:
+        """What the analyzer makes of a scan that loses the points to 100."""
+        scan = {"critical_count": 0, "high_count": 0, "medium_count": 100 - points}
+        return TrendAnalyzer(tmp_path / "none.db")._calculate_security_score([scan])
+
+    assert scored(100)["current_score"] == defaults["max"] == 100
+    assert scored(0)["current_score"] == defaults["min"] == 0
+
+    steps = defaults["thresholds"]["steps"]
+    # The same grade on both sides of a bound would be a step that says nothing.
+    sides = [
+        (scored(step["value"] - 1)["grade"], scored(step["value"])["grade"])
+        for step in steps[1:]
+    ]
+    assert sides == [("F", "D"), ("D", "C"), ("C", "B"), ("B", "A")]
+    assert [step["color"] for step in steps] == [
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "dark-green",
+    ]
+    assert steps[0]["value"] == 0
 
 
 def test_grafana_json_valid(sample_analysis, tmp_path):
@@ -445,7 +488,18 @@ def test_dashboard_statistical_data(sample_analysis, tmp_path):
     assert "net_change" in improvement
     assert "resolved" in improvement
     assert "introduced" in improvement
-    assert "by_severity" in improvement
+    assert improvement["percent_change"] == -49.5
+    assert improvement["by_severity"] == {
+        "CRITICAL": -9,
+        "HIGH": -14,
+        "MEDIUM": -13,
+        "LOW": 2,
+        "INFO": 1,
+    }
+
+    assert data["regressions"] == [
+        {"severity": "HIGH", "current_value": 15, "previous_value": 10}
+    ]
 
 
 def test_dashboard_export_accepts_the_shape_the_analyzer_emits(
@@ -707,3 +761,67 @@ def test_all_exports_handle_empty_data(empty_analysis, tmp_path):
     assert prom_path.exists()
     assert grafana_path.exists()
     assert dashboard_path.exists()
+
+
+# ============================================================================
+# The examples of docs/API_REFERENCE.md
+# ============================================================================
+
+
+def _blocks(heading: str, start: str) -> list[str]:
+    """The Python blocks of one section that start with these characters."""
+    docs = Path(__file__).resolve().parents[2] / "docs"
+    text = (docs / "API_REFERENCE.md").read_text(encoding="utf-8")
+    section = text.partition(f"\n{heading}\n")[2]
+    section = re.split(r"^(?:#{2,4} |---$)", section, maxsplit=1, flags=re.MULTILINE)[0]
+    blocks = re.findall(r"^```python\n(.*?)^```$", section, re.MULTILINE | re.DOTALL)
+    return [block for block in blocks if block.startswith(start)]
+
+
+def _printed(example: str) -> list[str]:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        exec(
+            compile(example, "docs/API_REFERENCE.md", "exec"), {"__name__": "__main__"}
+        )
+    return out.getvalue().splitlines()
+
+
+@pytest.mark.parametrize(
+    "heading", ["#### `mann_kendall_test()`", "#### `validate_trend_significance()`"]
+)
+def test_the_trend_test_examples_print_what_their_comments_say(heading):
+    """The second called the function with `tau` and `p_value`, which it does not take,
+    and read a `strength` that it does not return (#2039)."""
+    (example,) = _blocks(heading, "from scripts.")
+    said = re.findall(r"^print\(.*\) +# (.*)$", example, re.MULTILINE)
+    printed = [line.rpartition(": ")[2] for line in _printed(example)]
+    assert len(said) == len(printed) >= 4
+    for comment, value in zip(said, printed, strict=True):
+        if re.fullmatch(r"-?[\d.]+", comment):
+            assert float(value) == float(comment)
+        else:
+            assert value == comment.strip('"')
+
+
+def test_the_guide_shows_what_validate_trend_significance_returns():
+    """A second block showed another shape, with a `strength` (#2039)."""
+    (shown,) = _blocks("#### `validate_trend_significance()`", "{")
+    # `{...}` stands for an entry that is left out.
+    entry = ast.literal_eval(shown.replace("{...}", "None"))["CRITICAL"]
+    returned = validate_trend_significance({"CRITICAL": [3, 2, 1]})["CRITICAL"]
+    assert set(entry) == set(returned)
+
+
+def test_the_statistical_validation_example_runs():
+    (example,) = _blocks("### Example 4: Statistical Validation", "from scripts.")
+    imported = example.partition("\n")[0].partition(" import ")[2].split(", ")
+    assert [name for name in imported if example.count(name) == 1] == [], "unused"
+    assert _printed(example) == [
+        "Metric: API Security Score",
+        "  Trend: increasing",
+        "  Kendall's Tau: 1.000",
+        "  p-value: 0.0001",
+        "  Significant: True",
+        "  Confidence: high",
+    ]

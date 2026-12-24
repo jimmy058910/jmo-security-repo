@@ -32,8 +32,9 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
+from urllib.parse import quote
 
 from scripts.core.adapters.opengrep_adapter import (
     raw_without_code,
@@ -302,18 +303,30 @@ CREATE_VIEWS = [
 ]
 
 
-def read_only_uri(db_path: Path) -> str:
-    """Return a `file:...?mode=ro` URI for `db_path`.
+def _read_only_uri_text(path: PurePath) -> str:
+    """Write the absolute `path` as the address SQLite opens read-only.
 
-    Windows needs forward slashes and an extra leading slash before the drive
-    letter, so `C:\\x\\y.db` becomes `file:///C:/x/y.db`. Factored out of
-    `query_findings` (the first read-only connection in this file) so
-    `get_connection` spells it the same way.
+    SQLite ends the path at a `#` or a `?` and decodes `%XX` in it, so each byte
+    that could be read as something else is escaped. On POSIX the bytes are the
+    ones the path has on disk, because a name there need not be valid UTF-8.
+
+    The path follows an empty host, `file://`, and starts with a slash:
+    `C:\\x\\y.db` becomes `file:///C:/x/y.db`. A Windows network path keeps both
+    of its own, `file:////server/share/y.db`: SQLite refuses the usual
+    `file://server/share/y.db`, where the server is the host.
     """
-    uri_path = Path(db_path).resolve().as_posix()
+    uri_path = path.as_posix()
     if not uri_path.startswith("/"):
         uri_path = "/" + uri_path
-    return f"file://{uri_path}?mode=ro"
+    return f"file://{quote(os.fsencode(uri_path), safe='/:')}?mode=ro"
+
+
+def read_only_uri(db_path: Path) -> str:
+    """Return the `file:...?mode=ro` URI that opens `db_path` read-only.
+
+    Every read-only connection to the history takes its address from here.
+    """
+    return _read_only_uri_text(Path(db_path).resolve())
 
 
 def get_connection(

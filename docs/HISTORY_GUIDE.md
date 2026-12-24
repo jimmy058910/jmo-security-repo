@@ -1174,11 +1174,15 @@ diff = get_scan_diff_for_ai(conn, "scan1", "scan2")
 
 # Returns:
 {
-    "new_findings": [...],  # With priority scoring (1-10)
+    "new_findings": [...],  # Each with a "priority_score" (1-10), the highest first
     "resolved_findings": [...],  # With "likely_fix" heuristics
     "unchecked_findings": [...],  # Gone, but not looked for again: with "not_checked"
-    "unchanged_findings_count": 42,
-    "priority_sorted": True  # Sorted by priority DESC
+    "context": {
+        "scan_1": {...},  # The stored record of each scan
+        "scan_2": {...},
+        "commit_diff": "abc1234 → def5678",
+        "time_delta_days": 7
+    }
 }
 
 # Priority scoring formula:
@@ -1211,11 +1215,13 @@ recurring = get_recurring_findings(conn, branch="main", min_occurrences=3)
     {
         "fingerprint": "abc123",
         "rule_id": "hardcoded-secret",
+        "path": "src/config.py",
+        "severity": "HIGH",
         "occurrence_count": 5,
         "first_seen": "2025-09-01 10:30:15",
         "last_seen": "2025-11-01 14:20:03",
         "avg_days_between_fixes": 12.5,
-        "finding": {...}  # Full CommonFinding
+        "message": "Hardcoded secret in source code"
     },
     ...
 ]
