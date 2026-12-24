@@ -90,9 +90,13 @@ Pre-Release Validation → PyPI Publish → Docker Build (2 parallel: amd64 + ar
                                       → Homebrew (existence check, skip if not in homebrew-core)
                                       → WinGet (existence check via GitHub API, skip if not in winget-pkgs)
                                       → Badge Verify
-                         Docker Build → Docker Merge (create the multi-arch manifest)
-                         Docker Merge → Docker Scan + Benchmarks + Docker Hub README
-          PyPI Publish + Docker Merge → Smoke tests of the published package (`released-package-smoke`: it only reports)
+                         Docker Build → Docker Merge (create the multi-arch manifest on GHCR; needs both builds)
+                         Docker Merge → Docker Scan + Benchmarks
+           Docker Merge + Docker Scan → Docker Replicate (copy to Docker Hub, then to ECR Public)
+                     Docker Replicate → Docker Hub README
+          PyPI Publish + Docker Merge → GitHub Release (only when both succeeded)
+          PyPI Publish + Docker Merge → Smoke tests of the published package (`released-package-smoke`: it only reports,
+                                        also when Docker Merge failed or was skipped)
 ```
 
 ### Multi-Arch Docker Builds (CRITICAL Details)
@@ -101,9 +105,10 @@ Pre-Release Validation → PyPI Publish → Docker Build (2 parallel: amd64 + ar
 
 - `docker-build-amd64`: `runs-on: ubuntu-latest` (native x86_64).
 - `docker-build-arm64`: `runs-on: ubuntu-24.04-arm` (native ARM).
-- `docker-merge`: downloads both digests, creates GHCR manifest via `imagetools create`, replicates to Docker Hub/ECR via `crane copy`.
+- `docker-merge`: runs only when both builds succeeded. Downloads both digests, creates the GHCR manifest via `imagetools create`, then checks its attestations and tests the image.
+- `docker-replicate`: runs only when `docker-merge` and `docker-scan` succeeded, and never in a dry run. Copies to Docker Hub, then to ECR Public, via `crane copy`.
 
-**GHCR is the primary registry.** `imagetools create` targets GHCR only (cross-registry blob copy doesn't work). Docker Hub and ECR are replicated via `crane copy --platform all` with `continue-on-error: true`.
+**GHCR is the primary registry.** `imagetools create` targets GHCR only (cross-registry blob copy doesn't work). Docker Hub and ECR are replicated via `crane copy --platform all`. A copy that fails, fails the job and the run (#2045): until then `|| true` and `continue-on-error: true` let a registry keep the old `:latest` under a green release. [docs/RELEASE.md](../../docs/RELEASE.md#when-an-image-build-or-a-copy-fails) says what each registry then has, and how to repair it.
 
 ## Release Troubleshooting
 

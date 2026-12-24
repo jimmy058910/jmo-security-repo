@@ -1097,22 +1097,26 @@ def _condition(job: str) -> str:
 TAG, BRANCH = "refs/tags/v2.0.0", "refs/heads/main"
 
 
-def _context(event, ref, pre, merge, dry_run) -> dict:
+def _context(event, ref, pre, copies, dry_run) -> dict:
     return {
         "github.event_name": event,
         "github.ref": ref,
         "inputs.dry_run": dry_run,
         "needs.pre-release-check.result": pre,
-        "needs.docker-merge.result": merge,
+        "needs.docker-replicate.result": copies,
     }
 
 
 @pytest.mark.parametrize(
-    ("event", "ref", "pre", "merge", "dry_run", "runs"),
+    ("event", "ref", "pre", "copies", "dry_run", "runs"),
     [
         pytest.param("push", TAG, "success", "success", None, True, id="tag-green"),
         pytest.param(
             "push", TAG, "failure", "skipped", None, False, id="tag-check-failed"
+        ),
+        # The page describes the image, so it waits for the copies (#2045).
+        pytest.param(
+            "push", TAG, "success", "failure", None, False, id="tag-copies-failed"
         ),
         pytest.param(
             "workflow_dispatch",
@@ -1120,9 +1124,12 @@ def _context(event, ref, pre, merge, dry_run) -> dict:
             "skipped",
             "skipped",
             False,
-            True,
+            False,
             id="version-bump",
         ),
+        # A real dry run skips the copies. Here they succeed, for the page's own
+        # !inputs.dry_run: with `skipped`, these three would pass without it. (The third
+        # does anyway, since pre-release-check failed.)
         pytest.param(
             "workflow_dispatch",
             BRANCH,
@@ -1153,8 +1160,8 @@ def _context(event, ref, pre, merge, dry_run) -> dict:
         pytest.param(
             "push", TAG, "cancelled", "skipped", None, False, id="tag-cancelled"
         ),
-        # A manual run without dry_run, from a v* tag: pre-release-check runs,
-        # and docker-merge follows pypi-publish, which needs its success.
+        # A manual run without dry_run, from a v* tag: pre-release-check runs, and
+        # the copies follow pypi-publish, which needs its success.
         pytest.param(
             "workflow_dispatch",
             TAG,
@@ -1176,14 +1183,14 @@ def _context(event, ref, pre, merge, dry_run) -> dict:
     ],
 )
 def test_docker_hub_readme_stays_away_from_a_refused_release(
-    event, ref, pre, merge, dry_run, runs
+    event, ref, pre, copies, dry_run, runs
 ) -> None:
     job = _jobs()["docker-hub-readme"]
     needs = job["needs"] if isinstance(job["needs"], list) else [job["needs"]]
     assert "pre-release-check" in needs
     condition = _condition("docker-hub-readme")
     assert (
-        _truthy(evaluate(condition, _context(event, ref, pre, merge, dry_run))) is runs
+        _truthy(evaluate(condition, _context(event, ref, pre, copies, dry_run))) is runs
     )
 
 
