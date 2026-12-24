@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from scripts.core.program_start import run_program
 from scripts.core.search_path import child_path, ordinary_path, own_interpreter
 from scripts.core.tool_descriptors import (
     DESCRIPTORS,
@@ -983,7 +984,7 @@ class ToolManager:
             # If no version file found, we'll try the command but it's slow
 
         try:
-            result = subprocess.run(
+            result = run_program(
                 cmd,
                 capture_output=True,
                 text=True,

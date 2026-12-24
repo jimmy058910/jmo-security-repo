@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from scripts.core.program_start import run_program
 from scripts.core.validators import (
     CategoryResult,
     CheckResult,
@@ -213,6 +214,8 @@ _SUBPROCESS_CALLS = {
     "subprocess.Popen",
     "subprocess.check_call",
     "subprocess.check_output",
+    "run_program",
+    "open_program",
 }
 
 
@@ -861,7 +864,7 @@ def _check_signal_handling() -> CheckResult | None:
 def _check_docker_accessible() -> CheckResult | None:
     """Docker daemon accessible (docker info)."""
     try:
-        result = subprocess.run(
+        result = run_program(
             ["docker", "info"],
             capture_output=True,
             timeout=15,
@@ -894,7 +897,7 @@ def _check_docker_volume_mount() -> CheckResult | None:
         with tempfile.TemporaryDirectory() as td:
             probe = Path(td) / "probe.txt"
             probe.write_text("hello", encoding="utf-8")
-            result = subprocess.run(
+            result = run_program(
                 [
                     "docker",
                     "run",
@@ -933,7 +936,7 @@ def _check_docker_volume_mount() -> CheckResult | None:
 def _check_docker_jmo_version() -> CheckResult | None:
     """Container jmo --help returns successfully."""
     try:
-        result = subprocess.run(
+        result = run_program(
             [
                 "docker",
                 "run",

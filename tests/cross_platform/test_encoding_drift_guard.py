@@ -172,11 +172,27 @@ def _capturing_subprocess_calls(tree: ast.AST):
             "subprocess.run",
             "subprocess.Popen",
             "subprocess.check_output",
+            "run_program",
+            "open_program",
         }:
             continue
         kwargs = {kw.arg for kw in node.keywords if kw.arg}
         if kwargs & {"capture_output", "stdout", "stderr"}:
             yield node.lineno, kwargs
+
+
+def test_the_guards_see_a_program_that_is_started_by_its_name() -> None:
+    """`run_program` and `open_program` (scripts/core/program_start.py) take what
+    `subprocess.run` and `subprocess.Popen` take. A call that is not seen passes."""
+    source = """run_program(["git", "status"], capture_output=True, text=True)
+open_program(command, stdout=PIPE)
+run_program(["docker", "push", image], timeout=5)
+"""
+
+    assert list(_capturing_subprocess_calls(ast.parse(source))) == [
+        (1, {"capture_output", "text"}),
+        (2, {"stdout"}),
+    ]
 
 
 def test_data_path_subprocesses_decode_explicitly() -> None:

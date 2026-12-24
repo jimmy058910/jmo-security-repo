@@ -81,6 +81,7 @@ from scripts.core.paths import (
     get_yara_rules_install_dir,
     isolated_venv_python,
 )
+from scripts.core.program_start import run_program
 from scripts.core.search_path import child_path, ordinary_path
 from scripts.core.secure_temp import remove_tree, secure_temp_dir
 from scripts.core.tool_registry import (
@@ -124,7 +125,7 @@ def _is_package_manager_available(pkg_manager: str) -> bool:
         return False
 
     try:
-        result = subprocess.run(
+        result = run_program(
             check_commands[pkg_manager],
             capture_output=True,
             timeout=10,
@@ -190,11 +191,11 @@ def install_dependency(
             update_cmd = ["apt-get", "update"]
             if not is_root and sudo_available:
                 update_cmd = ["sudo"] + update_cmd
-            subprocess.run(update_cmd, capture_output=True, timeout=120)
+            run_program(update_cmd, capture_output=True, timeout=120)
 
         try:
             _print(f"[*] Installing {dep_name} via {pkg_manager}...")
-            result = subprocess.run(
+            result = run_program(
                 actual_command,
                 capture_output=True,
                 text=True,
@@ -209,7 +210,7 @@ def install_dependency(
                 verify_cmd = DEPENDENCY_VERIFY_COMMANDS.get(dep_name)
                 if verify_cmd:
                     # On Windows, PATH may not update immediately after install
-                    verify_result = subprocess.run(
+                    verify_result = run_program(
                         verify_cmd,
                         capture_output=True,
                         timeout=10,
@@ -2686,7 +2687,7 @@ class ToolInstaller:
             return None
 
         def attempt() -> subprocess.CompletedProcess[str]:
-            return subprocess.run(
+            return run_program(
                 command,
                 capture_output=True,
                 text=True,

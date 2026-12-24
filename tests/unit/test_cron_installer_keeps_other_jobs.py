@@ -30,6 +30,7 @@ import pytest
 from scripts.core.cron_installer import (
     CronInstaller,
     CronInstallError,
+    CronNotAvailableError,
     CronValidationError,
 )
 from scripts.core.schedule_manager import (
@@ -275,9 +276,17 @@ def test_a_failed_read_is_not_a_list_with_no_schedules(crontab):
 
 
 def test_a_crontab_that_cannot_be_started_is_a_failed_read(crontab):
+    """With no `#!` line the system does not know how to run it."""
+    crontab.program.write_bytes(b"not a program\n")
+
+    with pytest.raises(CronInstallError, match="could not be started.*'crontab'"):
+        CronInstaller().install(_schedule())
+
+
+def test_a_crontab_that_may_not_be_executed_is_not_found(crontab):
     crontab.program.chmod(0o644)
 
-    with pytest.raises(CronInstallError, match="could not be started"):
+    with pytest.raises(CronNotAvailableError, match="crontab command not found"):
         CronInstaller().install(_schedule())
 
 

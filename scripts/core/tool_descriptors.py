@@ -40,6 +40,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 import yaml
 
 from scripts.core import osv_database, rule_bundle
+from scripts.core.program_start import run_program
 from scripts.core.scan_timings import Reason
 from scripts.core.search_path import import_path_entries, own_interpreter
 from scripts.core.stat_probe import probe_exists
@@ -341,7 +342,7 @@ def read_history(root: Path) -> tuple[bool, str]:
     except OSError as exc:
         return False, f"its .git could not be checked: {exc}"
     try:
-        result = subprocess.run(
+        result = run_program(
             ["git", "-C", str(root), "rev-parse", "--is-shallow-repository"],
             capture_output=True,
             text=True,

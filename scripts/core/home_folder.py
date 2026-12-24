@@ -12,15 +12,16 @@ import os
 import sys
 from pathlib import Path
 
-from scripts.core.search_path import UNDER_PROC, folder_problem
+from scripts.core.search_path import TOO_LONG, UNDER_PROC, folder_problem
 
 
 def home_folder_refusal() -> str | None:
     """Why JMo does not run with this home folder, or None when it does.
 
     The home folder must be an absolute path. A relative one is refused, not
-    resolved against the working folder. So is one that Python cannot determine, and
-    one whose path leads through /proc, itself or by a symbolic link.
+    resolved against the working folder. So is one that Python cannot determine, one
+    whose path leads through /proc, itself or by a symbolic link, and one that is too
+    long to be checked.
 
     The message names what `Path.home()` reads: HOME, or on Windows USERPROFILE,
     and HOMEDRIVE with HOMEPATH when that is not set.
@@ -47,7 +48,7 @@ def home_folder_refusal() -> str | None:
         else f"{name} is not set"
         for name in names
     )
-    needed = (
-        "an ordinary absolute path" if problem == UNDER_PROC else "an absolute path"
-    )
+    needed = "an absolute path"
+    if problem in (UNDER_PROC, TOO_LONG):
+        needed = "an ordinary absolute path"
     return f"jmo: the home folder {problem}: {values}. It must be {needed}."

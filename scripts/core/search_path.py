@@ -9,6 +9,7 @@ before it looks up or starts anything. This module imports only the standard lib
 
 from __future__ import annotations
 
+import errno
 import os
 import sys
 from collections.abc import Iterable
@@ -16,6 +17,7 @@ from pathlib import Path, PurePath, PurePosixPath
 
 NOT_ABSOLUTE = "is not an absolute path"
 UNDER_PROC = "is under /proc"
+TOO_LONG = "is too long to be checked"
 
 # As many symbolic links as Linux follows in one path. A longer chain is a loop.
 _MOST_LINKS = 40
@@ -31,21 +33,23 @@ def folder_problem(folder: PurePath) -> str | None:
     for the path of a program (`ordinary_path`). None of them need exist. On Windows
     an absolute path has a drive or a network share, and a root: `C:tools` and
     `\\tools` have only one of the two. Elsewhere a path under /proc is not an
-    ordinary one.
+    ordinary one, and neither is one with a step whose name is too long to be read.
     """
     if not folder.is_absolute():
         return NOT_ABSOLUTE
-    if isinstance(folder, PurePosixPath) and _leads_through_proc(str(folder)):
-        return UNDER_PROC
+    if isinstance(folder, PurePosixPath):
+        return _problem_on_the_way(str(folder))
     return None
 
 
-def _leads_through_proc(path: str) -> bool:
-    """Whether /proc, or a path under it, is a step on the way along this path.
+def _problem_on_the_way(path: str) -> str | None:
+    """UNDER_PROC when /proc, or a path under it, is a step on the way along this
+    path, TOO_LONG when the system says that of the name of a step, and else None.
 
     Each symbolic link is followed when it is reached, one at a time, and `..` is
-    the parent of the folder that the links before it lead to. A link that cannot be
-    read is taken as an ordinary name, and a loop ends the walk.
+    the parent of the folder that the links before it lead to. So the name of a step
+    can be longer than the path. A link that cannot be read for another reason is
+    taken as an ordinary name, and a loop ends the walk.
     """
     here = "/"
     links = 0
@@ -59,17 +63,19 @@ def _leads_through_proc(path: str) -> bool:
             continue
         here = os.path.join(here, name)
         if here == "/proc":
-            return True
+            return UNDER_PROC
         try:
             target = os.readlink(here)
-        except OSError:
+        except OSError as error:
+            if error.errno == errno.ENAMETOOLONG:
+                return TOO_LONG
             continue
         links += 1
         if links > _MOST_LINKS:
-            return False
+            return None
         here = "/" if target.startswith("/") else os.path.dirname(here)
         ahead.extend(target.split("/")[::-1])
-    return False
+    return None
 
 
 def absolute(path: str) -> str:
@@ -94,11 +100,16 @@ def own_interpreter() -> str:
     known, and when it has no such path.
 
     A relative `sys.executable` is counted from the working folder. One that leads
-    through /proc is named by where that leads now.
+    through /proc is named by where that leads now. One that is too long to be checked
+    has no other name.
     """
     if not sys.executable:
         return ""
-    return ordinary_path(sys.executable) or _led_out_of_proc(absolute(sys.executable))
+    path = absolute(sys.executable)
+    problem = folder_problem(PurePath(path))
+    if problem is None:
+        return path
+    return _led_out_of_proc(path) if problem == UNDER_PROC else ""
 
 
 def _led_out_of_proc(path: str) -> str:
@@ -193,7 +204,7 @@ def import_path_entries(value: str) -> tuple[list[str], list[str]]:
       `/srv/T10:30/proj` is `/srv/T10:30/libs`: PYTHONPATH cannot quote the
       separator, so Python would split it in two. An inherited absolute entry
       cannot hold it, for the same reason;
-    - an entry under /proc.
+    - an entry under /proc, or one that is too long to be checked.
     """
     kept: list[str] = []
     left_off: list[str] = []
@@ -235,10 +246,12 @@ def settle_search_paths() -> None:
     interpreter = own_interpreter()
     if sys.executable and interpreter != sys.executable:
         if not interpreter:
+            what = "JMo's own Python is reached only through /proc, as"
+            if folder_problem(PurePath(absolute(sys.executable))) == TOO_LONG:
+                what = f"the path of JMo's own Python {TOO_LONG}: it is"
             _say_once(
                 "sys.executable",
-                f"JMo's own Python is reached only through /proc, as "
-                f"{sys.executable!r}, so JMo starts nothing by it",
+                f"{what} {sys.executable!r}, so JMo starts nothing by it",
             )
         sys.executable = interpreter
 

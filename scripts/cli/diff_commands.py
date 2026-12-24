@@ -15,6 +15,7 @@ from scripts.core.diff_engine import (
     UncheckedFinding,
 )
 from scripts.core.history_db import DEFAULT_DB_PATH
+from scripts.core.program_start import run_program
 from scripts.core.reporters import (
     diff_html_reporter,
     diff_json_reporter,
@@ -55,7 +56,7 @@ def detect_git_context() -> dict[str, Any] | None:
     """
     try:
         # Check if in git repo
-        subprocess.run(
+        run_program(
             ["git", "rev-parse", "--git-dir"],
             capture_output=True,
             check=True,
@@ -63,7 +64,7 @@ def detect_git_context() -> dict[str, Any] | None:
         )
 
         # Get current branch
-        result = subprocess.run(
+        result = run_program(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],
             capture_output=True,
             text=True,
@@ -90,7 +91,7 @@ def detect_git_context() -> dict[str, Any] | None:
             pr_target = os.getenv("CI_MERGE_REQUEST_TARGET_BRANCH_NAME", "main")
 
         # Detect remote URL for format suggestion
-        result = subprocess.run(
+        result = run_program(
             ["git", "config", "--get", "remote.origin.url"],
             capture_output=True,
             text=True,

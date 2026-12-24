@@ -1041,6 +1041,113 @@ def test_with_no_known_python_nothing_beside_it_is_found(
     assert not tool_utils.find_tool("jmo-native")
 
 
+# --- A path that is too long to be checked -------------------------------------
+
+TOO_LONG = "is too long to be checked"
+
+
+def _through_long_names(top: Path) -> Path:
+    """A folder with a short path, `s1/s2`. Each of the two is a link to a folder 18
+    levels further down, so the name of a step on the way is longer than the system
+    reads. In it, `here` and `hadolint` are links into the working folder."""
+    step = "d" * 200
+    top.mkdir()
+    folders = [os.open(top, os.O_RDONLY)]
+    for link in ("s1", "s2"):
+        os.symlink("/".join([step] * 18), link, dir_fd=folders[-1])
+        for _ in range(18):
+            os.mkdir(step, dir_fd=folders[-1])
+            folders.append(os.open(step, os.O_RDONLY, dir_fd=folders[-1]))
+    os.symlink("/proc/self/cwd", "here", dir_fd=folders[-1])
+    os.symlink("/proc/self/cwd/hadolint", "hadolint", dir_fd=folders[-1])
+    for folder in folders:
+        os.close(folder)
+    return top / "s1" / "s2"
+
+
+@linux_only
+@pytest.mark.parametrize("place", ["entry", "folder", "program", "own"])
+def test_a_program_behind_a_path_that_is_too_long_is_passed_over(
+    start: Start, monkeypatch: Patch, place: str
+) -> None:
+    """By the lookup with nothing settled, and in a scan: through an entry of PATH, in
+    a folder on PATH, by a link in an ordinary folder there, and as JMo's own copy."""
+    _both_places(start, ".")
+    far = _through_long_names(start.home / "far")
+    links = start.home / (".jmo/bin" if place == "own" else "links")
+    links.mkdir(parents=True)
+    (links / "hadolint").symlink_to(far / "hadolint")
+    first = {"entry": far / "here", "folder": far}.get(place, links)
+    path = f"{first}:{start.tools}:{start.later}"
+    if place == "own":
+        path = f"{start.tools}:{start.later}"
+    monkeypatch.chdir(start.folder)
+    monkeypatch.setenv("PATH", path)
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: start.home))
+    assert os.access(first / "hadolint", os.X_OK)
+
+    assert tool_utils.find_program("hadolint") == str(start.tools / "hadolint")
+    assert tool_utils.find_tool("hadolint") == str(start.tools / "hadolint")
+
+    done = start.scan(path=path)
+
+    assert done.returncode == 0, done.stderr
+    assert set(start.lines()) == {"the hadolint in tools", "the git in later"}
+    named = f"{LEFT_OUT}{str(first)!r}\n"
+    assert (named in done.stderr) == (place in ("entry", "folder"))
+    assert scanner_states(start.folder / "scan") == {"hadolint": "ran"}
+
+
+@unix_only
+@pytest.mark.parametrize("path", ["/" + "/".join(["d" * 200] * 30), "/" + "d" * 300])
+def test_a_path_that_is_itself_too_long_is_refused_and_raises_nothing(
+    monkeypatch: Patch, path: str
+) -> None:
+    assert search_path.folder_problem(PurePosixPath(path)) == TOO_LONG
+    assert search_path.ordinary_path(path) is None
+    assert search_path.child_path([Path(path)], path) == os.defpath
+    monkeypatch.setenv("PATH", path)
+    assert tool_utils.find_program("hadolint") is None
+    monkeypatch.setattr(sys, "executable", path)
+    assert search_path.own_interpreter() == ""
+
+
+@linux_only
+@pytest.mark.parametrize("up", ["", "/.." * 38])
+def test_the_lines_say_that_a_path_is_too_long(
+    project: Path, tmp_path: Path, monkeypatch: Patch, capsys: Capsys, up: str
+) -> None:
+    """The one about JMo's own Python, which then has no other name, and the one about
+    PYTHONPATH."""
+    here = f"{_through_long_names(tmp_path / 'far')}/here"
+    python = f"{here}{up}/py/bin/python"
+    monkeypatch.setattr(sys, "executable", python)
+    monkeypatch.setenv("PYTHONPATH", f"{here}/libs:/a")
+
+    search_path.settle_search_paths()
+
+    assert sys.executable == ""
+    assert os.environ["PYTHONPATH"] == "/a"
+    assert capsys.readouterr().err.splitlines() == [
+        f"jmo: the path of JMo's own Python {TOO_LONG}: it is {python!r}, so JMo "
+        "starts nothing by it",
+        f"{NOT_HANDED}{here + '/libs'!r}, which {TOO_LONG}",
+    ]
+
+
+@linux_only
+def test_a_home_folder_that_is_too_long_is_refused_for_that(start: Start) -> None:
+    home = str(_through_long_names(start.home / "far"))
+
+    done = start.run(
+        *("-m", "scripts.cli.jmo", "tools", "check"), path=str(start.tools), HOME=home
+    )
+
+    said = f"jmo: the home folder {TOO_LONG}: HOME is {home!r}. "
+    assert done.stderr == f"{said}It must be an ordinary absolute path.\n"
+    assert (done.returncode, done.stdout, start.lines()) == (2, "", [])
+
+
 # --- JMo's own interpreter ---------------------------------------------------
 
 

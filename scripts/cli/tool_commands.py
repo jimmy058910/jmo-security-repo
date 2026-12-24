@@ -24,6 +24,7 @@ from scripts.cli.tool_manager import (
 )
 from scripts.core.install_config import ISOLATED_TOOLS
 from scripts.core.paths import clean_isolated_venvs
+from scripts.core.program_start import run_program
 from scripts.core.secure_temp import remove_tree
 from scripts.core.tool_descriptors import REMOVED_TOOLS, removed_tools_message
 from scripts.core.tool_registry import (
@@ -382,7 +383,7 @@ def cmd_tools_debug(args: argparse.Namespace) -> int:
             print(f"Binary path: {colorize(binary_path, 'green')}")
             # Show file type (helps diagnose architecture mismatches)
             try:
-                file_result = subprocess.run(
+                file_result = run_program(
                     ["file", binary_path],
                     capture_output=True,
                     text=True,
@@ -444,7 +445,7 @@ def cmd_tools_debug(args: argparse.Namespace) -> int:
         # Run version command
         print("\n--- Running version command ---")
         try:
-            result = subprocess.run(
+            result = run_program(
                 cmd,
                 capture_output=True,
                 text=True,

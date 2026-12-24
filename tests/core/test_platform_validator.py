@@ -755,6 +755,14 @@ class TestASTHelpers:
         assert len(violations) == 1
         assert violations[0][0] == "shell_true"
 
+    def test_scan_ast_tree_program_start(self):
+        """The two functions that start a program by its name are seen too."""
+        code = "run_program('ls', shell=True)\nopen_program(f'{x}')\n"
+
+        violations = _scan_ast_tree(ast.parse(code))
+
+        assert [v[:2] for v in violations] == [("shell_true", 1), ("fstring_cmd", 2)]
+
     def test_scan_ast_tree_check_call(self):
         """shell=True in check_call is detected."""
         code = "import subprocess\nsubprocess.check_call('ls', shell=True)\n"

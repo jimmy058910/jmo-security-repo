@@ -20,6 +20,7 @@ from typing import Any
 
 import yaml
 
+from scripts.core.program_start import run_program
 from scripts.core.tool_registry import (
     BUILTIN_TOOLS,
     DEPENDENCY_TOOLS,
@@ -73,7 +74,7 @@ def _get_jmo_version() -> str:
 
 def _run_cmd(cmd: list[str], timeout: int = 60) -> subprocess.CompletedProcess[str]:
     """Run a subprocess command safely (never shell=True)."""
-    return subprocess.run(
+    return run_program(
         cmd,
         capture_output=True,
         text=True,

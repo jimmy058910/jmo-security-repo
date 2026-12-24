@@ -13,7 +13,6 @@ Phase 4 of wizard.py refactoring.
 from __future__ import annotations
 
 import logging
-import webbrowser
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -25,6 +24,7 @@ from scripts.cli.wizard_flows.ui_helpers import (
     safe_print,
     select_mode,
 )
+from scripts.core.program_start import open_in_browser
 
 if TYPE_CHECKING:
     pass
@@ -409,7 +409,10 @@ def run_diff_wizard_impl(
             # Auto-open HTML reports
             if output_format == "html" and Path(output_file).exists():
                 if _prompt_yes_no("\nOpen report in browser?", default=True):
-                    webbrowser.open(f"file://{Path(output_file).resolve()}")
+                    report = Path(output_file).resolve()
+                    if not open_in_browser(f"file://{report}"):
+                        said = f"  The report was not opened. It is here: {report}"
+                        safe_print(_colorize(said, "yellow"))
         else:
             safe_print(_colorize("\n  Diff generation failed", "red"))
 

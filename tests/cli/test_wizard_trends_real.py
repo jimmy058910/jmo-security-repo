@@ -242,7 +242,7 @@ def test_export_of_a_range_without_scans(
     answers = chain([fmt, choice], repeat(""))
     with (
         mock.patch("builtins.input", side_effect=answers) as asked,
-        mock.patch("webbrowser.open") as opened,
+        mock.patch("scripts.cli.wizard_flows.trend_flow.open_in_browser") as opened,
     ):
         _export_trends_interactive(old_history.db, str(tmp_path / "results"))
 
@@ -400,7 +400,9 @@ def test_every_menu_entry_runs_and_the_menu_has_no_gap(history, tmp_path, capsys
     for number, label in entries[:-1]:
         with (
             mock.patch("builtins.input", side_effect=_answers(len(entries), number)),
-            mock.patch("webbrowser.open") as browser,
+            mock.patch(
+                "scripts.cli.wizard_flows.trend_flow.open_in_browser"
+            ) as browser,
         ):
             explore_trends_interactive(history.db, str(results))
         browser.assert_not_called()

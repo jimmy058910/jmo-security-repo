@@ -526,7 +526,10 @@ def test_a_file_without_the_check_is_what_its_group_says() -> None:
         r"\.home\(|expanduser|getuserbase|[\"'](HOME|USERPROFILE)[\"']"
         r"|find_tool|tool_exists|get_isolated"
     )
-    starts = re.compile(r"subprocess\.(run|Popen)|webbrowser\.open")
+    starts = re.compile(
+        r"subprocess\.(run|Popen)|webbrowser\.open"
+        r"|run_program|open_program|open_in_browser"
+    )
     for file in (*STARTS_NOTHING, *STARTS_PROGRAMS, *STARTS_THE_REST):
         source = (ROOT / file).read_text(encoding="utf-8")
         assert not uses.search(source), file

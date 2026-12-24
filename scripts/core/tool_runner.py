@@ -31,6 +31,7 @@ from typing import Any, Protocol
 from scripts.core.config import RetryConfig
 from scripts.core.exceptions import ToolExecutionException
 from scripts.core.paths import get_isolated_venv_bin
+from scripts.core.program_start import open_program, run_program
 from scripts.core.search_path import child_path
 from scripts.core.stat_probe import probe_exists
 
@@ -151,7 +152,7 @@ def _terminate_tree(proc: subprocess.Popen) -> None:
         # taskkill /T walks the tree by PID. There is no portable process-group
         # equivalent on Windows without a Job Object.
         try:
-            subprocess.run(
+            run_program(
                 ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                 capture_output=True,
                 # Explicit codec even though nothing reads this output: bare
@@ -473,7 +474,7 @@ def _run_bounded(
     Raises ``subprocess.TimeoutExpired`` after the tree is dead, so the caller's
     existing timeout handling is unchanged.
     """
-    proc = subprocess.Popen(
+    proc = open_program(
         command,
         env=env,
         stdout=stdout,

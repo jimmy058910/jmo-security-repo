@@ -41,6 +41,7 @@ from scripts.core.adapters.opengrep_adapter import (
     remediation_without_fix,
 )
 from scripts.core.jmo_version import get_jmo_version
+from scripts.core.program_start import run_program
 from scripts.core.scan_timings import ToolRun, scan_unfinished
 
 # Configure logging
@@ -707,7 +708,7 @@ def get_git_context(repo_path: Path) -> dict[str, Any]:
     try:
         # Batched call: Get commit hash and branch name in one subprocess
         # Using rev-parse with multiple arguments returns multiple lines
-        result = subprocess.run(
+        result = run_program(
             ["git", "rev-parse", "HEAD", "--abbrev-ref", "HEAD"],
             cwd=repo_path,
             capture_output=True,
@@ -725,7 +726,7 @@ def get_git_context(repo_path: Path) -> dict[str, Any]:
         commit_short = commit_hash[:7] if commit_hash else ""
 
         # Tag (if on tagged commit) - still needs separate call
-        result = subprocess.run(
+        result = run_program(
             ["git", "describe", "--tags", "--exact-match"],
             cwd=repo_path,
             capture_output=True,
@@ -740,7 +741,7 @@ def get_git_context(repo_path: Path) -> dict[str, Any]:
         # the index, and writes the index back when its stat data is stale:
         # the scan wrote in the repository it read, and a git command run
         # there meanwhile failed on the lock (#1582).
-        result = subprocess.run(
+        result = run_program(
             ["git", "--no-optional-locks", "status", "--porcelain"],
             cwd=repo_path,
             capture_output=True,
