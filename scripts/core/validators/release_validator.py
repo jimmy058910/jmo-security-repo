@@ -744,6 +744,22 @@ def _check_no_secrets() -> CheckResult:
     return None  # type: ignore[return-value]
 
 
+def _python_files(root: Path) -> list[Path]:
+    """The `*.py` files below `root`, without entering a `node_modules` folder.
+
+    `rglob` enters every folder, whatever is filtered out afterwards, and `npm ci`
+    in `scripts/dashboard` puts a great many there that are not JMo's own.
+    Only names below `root` count: JMo itself may lie under a `node_modules`.
+    The folders are listed first to keep `rglob`'s order on Python 3.12, because
+    the checks print only the first five places they find.
+    """
+    folders = [root]
+    for folder, names, _ in root.walk():
+        names[:] = [n for n in names if n != "node_modules"]
+        folders += [folder / n for n in names]
+    return [p for f in folders for p in f.glob("*.py")]
+
+
 def _check_no_shell_true() -> CheckResult:
     """Detect shell=True in subprocess calls within scripts/."""
     # Only match shell=True that looks like an actual keyword argument:
@@ -758,7 +774,7 @@ def _check_no_shell_true() -> CheckResult:
             message="scripts/ directory not found",
         )
 
-    for py_file in scripts_dir.rglob("*.py"):
+    for py_file in _python_files(scripts_dir):
         try:
             content = py_file.read_text(encoding="utf-8", errors="replace")
             for i, line in enumerate(content.split("\n"), 1):
@@ -929,7 +945,7 @@ def _check_no_path_traversal() -> CheckResult:
             message="scripts/cli/ directory not found",
         )
 
-    for py_file in cli_dir.rglob("*.py"):
+    for py_file in _python_files(cli_dir):
         try:
             tree = ast.parse(py_file.read_text(encoding="utf-8", errors="replace"))
         except (SyntaxError, UnicodeDecodeError, OSError):
@@ -1041,7 +1057,7 @@ def _check_import_direction() -> CheckResult:
     violations: list[str] = []
     import_pattern = re.compile(r"^\s*(?:from|import)\s+scripts\.cli\b", re.MULTILINE)
 
-    for py_file in core_dir.rglob("*.py"):
+    for py_file in _python_files(core_dir):
         try:
             content = py_file.read_text(encoding="utf-8", errors="replace")
             if import_pattern.search(content):
@@ -1070,7 +1086,7 @@ def _check_no_circular_imports() -> CheckResult:
     core_dir = _ROOT / "scripts" / "core"
 
     if cli_dir.is_dir():
-        for py_file in cli_dir.rglob("*.py"):
+        for py_file in _python_files(cli_dir):
             try:
                 content = py_file.read_text(encoding="utf-8", errors="replace")
                 if re.search(
@@ -1082,7 +1098,7 @@ def _check_no_circular_imports() -> CheckResult:
                 continue
 
     if core_dir.is_dir():
-        for py_file in core_dir.rglob("*.py"):
+        for py_file in _python_files(core_dir):
             try:
                 content = py_file.read_text(encoding="utf-8", errors="replace")
                 if re.search(
@@ -1289,7 +1305,7 @@ def _check_no_skip_without_reason() -> CheckResult:
     # Match @pytest.mark.skip that doesn't have reason=
     skip_pattern = re.compile(r"@pytest\.mark\.skip\b(?!\s*\(.*reason)")
 
-    for py_file in tests_dir.rglob("*.py"):
+    for py_file in _python_files(tests_dir):
         try:
             content = py_file.read_text(encoding="utf-8", errors="replace")
             for i, line in enumerate(content.split("\n"), 1):
@@ -1346,7 +1362,7 @@ def _check_no_sleep_in_tests() -> CheckResult:
 
     sleeps: list[str] = []
 
-    for py_file in tests_dir.rglob("*.py"):
+    for py_file in _python_files(tests_dir):
         rel = py_file.relative_to(_ROOT).as_posix()
         if rel in _SLEEP_ALLOWED_FILES:
             continue

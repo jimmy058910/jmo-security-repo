@@ -2507,6 +2507,12 @@ All notable changes to JMo Security will be documented in this file.
   sums its layers (2156.3 MiB for v1.1.1's linux/amd64, 1964.8 MiB for linux/arm64), the
   same measurement the Docker E2E suite judges `IMAGE_SIZE_RANGE` on, and it fails
   rather than print a size it cannot read.
+- **The Release Artifacts checks of `jmo validate` stay out of `node_modules` when they read
+  JMo's own Python files (#1289).** In a checkout with the dashboard's packages installed
+  (`npm ci` in `scripts/dashboard`), `no-shell-true` went through every folder of those
+  packages, and a package's Python file with `shell=True` in it made the check fail, although
+  the file is not JMo's. These checks now leave out every folder named `node_modules`: they
+  open fewer folders, and a package's Python file can no longer fail `no-shell-true`.
 - **The scheduled tests report a failure where it happened, and only for the default
   branch.** A task dispatched on a feature branch no longer files a nightly-failure issue
   (#1559). A job that hits its time limit ends cancelled, not failed, so a hung nightly
