@@ -58,8 +58,9 @@ TARGET_FOLDERS: dict[str, str] = {
 # `tool/state/reason/seconds/...` rather than ToolRunner's result fields.
 # Version 4: a row's `kept_findings` (#1369), null unless a run of a failed row
 # worked. Version 5: a row's `own_config` (#1430), null unless the tool read a
-# configuration file of the target's own.
-SCAN_TIMINGS_SCHEMA_VERSION = 5
+# configuration file of the target's own. Version 6: a row's `left_out` (#1985),
+# null unless the tool said that it left something of the target unchecked.
+SCAN_TIMINGS_SCHEMA_VERSION = 6
 
 # `outcome` values: did the target get as far as running tools at all.
 OUTCOME_COMPLETED = "completed"
@@ -172,6 +173,16 @@ class OwnConfig(NamedTuple):
     detail: str
 
 
+class LeftOut(NamedTuple):
+    """One thing in a file that a tool read and did not check, and why (#1985):
+    a dependency installed from git, for which osv-scanner had no database.
+    `file` is relative to the target, never a host path, as `OwnConfig.file` is."""
+
+    item: str
+    file: str
+    reason: str
+
+
 @dataclass(frozen=True)
 class ToolRun:
     """One tool on one target. The accounting record (#722).
@@ -203,6 +214,10 @@ class ToolRun:
     what each suppresses, which JMo reads itself from the file: a report with
     fewer findings then says the target asked for it (#1430). None when the
     tool read none.
+
+    `left_out` names what the tool said it did not check in the files it read
+    (#1985), whatever the row's state: a `ran` row then does not pass for one
+    that checked everything. None when it said nothing of the kind.
     """
 
     tool: str
@@ -215,6 +230,7 @@ class ToolRun:
     detail: str | None = None
     kept_findings: int | None = None
     own_config: tuple[OwnConfig, ...] | None = None
+    left_out: tuple[LeftOut, ...] | None = None
 
     def __post_init__(self) -> None:
         if self.state is State.RAN:
@@ -249,6 +265,9 @@ class ToolRun:
             "own_config": None
             if self.own_config is None
             else [c._asdict() for c in self.own_config],
+            "left_out": None
+            if self.left_out is None
+            else [entry._asdict() for entry in self.left_out],
         }
 
     @classmethod
@@ -260,6 +279,7 @@ class ToolRun:
         reason = data.get("reason")
         kept = data.get("kept_findings")
         own = data.get("own_config")
+        left_out = data.get("left_out")
         return cls(
             tool=tool,
             state=State(data["state"]),
@@ -273,6 +293,12 @@ class ToolRun:
             own_config=None
             if own is None
             else tuple(OwnConfig(str(c["file"]), str(c["detail"])) for c in own),
+            left_out=None
+            if left_out is None
+            else tuple(
+                LeftOut(str(e["item"]), str(e["file"]), str(e["reason"]))
+                for e in left_out
+            ),
         )
 
 

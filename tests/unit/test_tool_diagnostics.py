@@ -142,13 +142,14 @@ def test_unreadable_or_odd_output_never_raises(tmp_path: Path, payload: str):
 
 
 def test_summarize_names_the_tools_and_counts_files():
+    """As items, SUMMARY.md's word: a dependency in a lockfile is not a file (#1985)."""
     found = [
         ToolDiagnostic("bandit", "syntax error", "a.py"),
         ToolDiagnostic("bandit", "syntax error", "b.py"),
         ToolDiagnostic("opengrep", "timeout", "a.py"),
     ]
     text = summarize(found)
-    assert "2 file(s)" in text, text
+    assert "2 item(s)" in text, text
     assert "bandit" in text and "opengrep" in text, text
 
 
@@ -190,6 +191,49 @@ def test_every_target_type_is_walked_for_diagnostics(tmp_path: Path):
     assert {p.name for p in nr._target_dirs(results)} == {
         f"individual-{k}" for k in kinds
     }
+
+
+def test_what_a_row_left_out_reaches_the_report(tmp_path: Path, caplog):
+    """osv-scanner names a dependency it could not check on stderr alone, so it is
+    read from the row (#1985), also from one that failed for another lockfile. A
+    folder whose name is not UTF-8 has a lone surrogate in it, which cannot be
+    written to SUMMARY.md: it must not end the report."""
+    from scripts.core.scan_timings import (
+        LeftOut,
+        Reason,
+        State,
+        ToolRun,
+        write_scan_timings,
+    )
+
+    def scanned(folder: str, row: ToolRun) -> None:
+        target = tmp_path / "individual-repos" / folder
+        target.mkdir(parents=True)
+        write_scan_timings(
+            target, {row.tool: row}, target=folder, target_type="repo", wall_seconds=1.0
+        )
+
+    ran = (LeftOut("x@1", "package-lock.json", "from git"), LeftOut("y", "a", "why"))
+    scanned("r1", ToolRun("osv-scanner", State.RAN, left_out=ran))
+    odd = (LeftOut("z@2", "d\udcff/package-lock.json", "from git"),)
+    scanned("r2", ToolRun("osv-scanner", State.FAILED, Reason.EXIT_CODE, left_out=odd))
+    scanned("r3", ToolRun("osv-scanner", State.RAN))
+    _write(
+        tmp_path / "individual-repos" / "r4" / "scan-timings.json",
+        {"schema_version": 6, "tools": [{"tool": "osv-scanner"}]},
+    )
+
+    found = nr.collect_tool_diagnostics(tmp_path)
+
+    assert found == [
+        ToolDiagnostic("osv-scanner", "from git", "package-lock.json: x@1"),
+        ToolDiagnostic("osv-scanner", "why", "a: y"),
+        ToolDiagnostic("osv-scanner", "from git", "d\\udcff/package-lock.json: z@2"),
+    ]
+    assert caplog.records == [], "`gather_results` warns of r4"
+    out = tmp_path / "SUMMARY.md"
+    write_markdown([], out, unanalysed=[(d.tool, d.path, d.reason) for d in found])
+    assert "3 item(s)" in out.read_text(encoding="utf-8")
 
 
 def test_summary_markdown_lists_the_unanalysed_files(tmp_path: Path):

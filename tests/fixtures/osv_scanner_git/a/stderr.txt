@@ -1,0 +1,6 @@
+Starting filesystem walk for root: /
+Scanned /work/app/package-lock.json file and found 2 packages
+End status: 0 dirs visited, 1 inodes visited, 1 Extract calls, 378.031µs elapsed, 378.107µs wall time
+Loaded npm local db from /work/db/osv-scalibr/npm/all.zip
+could not load db for GIT ecosystem: unable to fetch OSV database: no offline version of the OSV database is available
+Error during extraction: (extracting as vulnmatch/osvlocal) could not load db for GIT ecosystem: unable to fetch OSV database: no offline version of the OSV database is available

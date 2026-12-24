@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -83,6 +83,8 @@ class ToolDefinition:
         timeout: Maximum execution time in seconds (default: 600)
         retries: Number of retry attempts on failure (default: 0)
         ok_return_codes: Tuple of acceptable return codes (default: (0, 1))
+        accepts: Whether a run with another return code finished too, from that
+            code and its stderr (default: None, no other code is acceptable)
         capture_stdout: Whether to capture stdout (default: False, writes to file)
     """
 
@@ -92,6 +94,7 @@ class ToolDefinition:
     timeout: int = 600
     retries: int | RetryConfig = 0
     ok_return_codes: tuple[int, ...] = (0, 1)
+    accepts: Callable[[int, str], bool] | None = None
     capture_stdout: bool = False
     # zap.bat finds its jar relative to the working directory (measured:
     # "Unable to access jarfile zap-2.17.0.jar" from anywhere else).
@@ -914,7 +917,10 @@ class ToolRunner:
                 )
 
                 # Check if return code is acceptable
-                if result.returncode in tool.ok_return_codes:
+                if result.returncode in tool.ok_return_codes or (
+                    tool.accepts is not None
+                    and tool.accepts(result.returncode, result.stderr or "")
+                ):
                     # An acceptable return code is necessary but NOT sufficient.
                     # A tool told exactly where to write (every capture_stdout=False
                     # site passes -o/--output/-out=) can exit acceptably and write

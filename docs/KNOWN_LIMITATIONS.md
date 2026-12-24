@@ -581,6 +581,36 @@ database, so JMo does not hand OSV-Scanner a `conan.lock` (the lockfiles it does
 are listed in [TOOLS.md](TOOLS.md#when-each-tool-runs)); a repository whose only
 lockfile is a Conan one reads `skipped:no lockfile`.
 
+### A dependency installed from git is not checked for known vulnerabilities
+
+OSV-Scanner looks up a dependency that was installed from git, and not from a registry, in
+OSV's `GIT` database. JMo does not download that database, so a scan cannot say whether
+such a dependency has a known vulnerability. The other packages of the lockfile are checked,
+and the `osv-scanner` row stays `ran`.
+
+The scan names each one, with its version, its lockfile and its source: in a warning, in
+`SUMMARY.md` under "Files that could not be analysed", and on the row as `left_out`
+([What a scan records](TOOLS.md#what-a-scan-records)). It is not a finding, so `--fail-on`
+does not count it. Of an address that can hold a password or a token, only a part without
+one is shown, or nothing.
+
+OSV-Scanner says that there is such a dependency, and not which. JMo takes the names from
+the lockfile, and that has limits:
+
+- **Names are read only from npm's `package-lock.json` and `npm-shrinkwrap.json`,** and
+  only for an address that starts with `git+` or `git:` or, in a version 1 lockfile, with
+  `github:`. When no name is found, the lockfiles whose names JMo cannot read are named
+  themselves, as ones that may hold such a dependency. When there are none, every lockfile
+  of the run is.
+- **A git dependency in another lockfile beside one that was named is not mentioned.** With
+  one named in a `package-lock.json`, nothing is said of one in a `yarn.lock` that was read
+  in the same run.
+
+**What to do:** use a release from the registry where there is one. Otherwise look at the
+security advisories of the dependency's own repository, or run OSV-Scanner yourself without
+`--offline-vulnerabilities`, which asks OSV over the network; what that finds for a git
+dependency has not been measured here.
+
 ### Checkov cannot install on Python 3.15
 
 `jmo tools install` builds Checkov's own venv from the Python JMo runs on.
@@ -803,6 +833,10 @@ it reads. In these cases it had not read, or JMo did not report, everything:
   scan logs a warning that names how many were left out.
 - zizmor could not read one of the workflows it was handed, or zap read a target only in
   part.
+- osv-scanner did not check a dependency installed from git
+  ([above](#a-dependency-installed-from-git-is-not-checked-for-known-vulnerabilities)). A
+  package that moved from the registry to git can lose its finding, which then reads as
+  resolved.
 - The tool's output could not be parsed, so the report holds none of its findings.
 - The target's own configuration for the scanner (`.hadolint.yaml`, `.gitleaks.toml`,
   `osv-scanner.toml`) now hides the finding.

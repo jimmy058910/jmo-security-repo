@@ -400,12 +400,18 @@ def _scope_ids_to_targets(findings: list[dict[str, Any]]) -> None:
 
 
 def collect_tool_diagnostics(results_dir: Path) -> list[ToolDiagnostic]:
-    """Files the tools said they could not analyse (#837).
+    """What the tools said they could not analyse: files (#837), and what a tool
+    left out of a file that it read (#1985).
 
     Walks the same tree as :func:`gather_results` but answers a different
     question, so it is a separate pass rather than a second return value: the
-    adapters' contract stays `list[Finding]`, and only the five tools with a
-    known error channel pay an extra parse.
+    adapters' contract stays `list[Finding]`, and only a tool with a known error
+    channel pays an extra parse.
+
+    A file comes from the tool's own output. What was left out of one comes from
+    the tool's row in the target's `scan-timings.json` (`ToolRun.left_out`), since
+    osv-scanner says it only on stderr. A failed row is read too: its other runs
+    worked. The path is then `<file>: <item>`.
 
     A file a tool could not read is not "clean" - it was never looked at - and
     before this nothing in the report distinguished the two. Measured: bandit
@@ -425,6 +431,15 @@ def collect_tool_diagnostics(results_dir: Path) -> list[ToolDiagnostic]:
             for tool_output in _outputs_of_this_scan(target, logger.debug):
                 adapter_name = loader._tool_to_adapter_name(tool_of_output(tool_output))
                 out.extend(extract_tool_diagnostics(adapter_name, tool_output, roots))
+            timings = read_scan_timings(target, logger.debug)
+            for row in (timings.rows if timings else None) or ():
+                for entry in row.left_out or ():
+                    # A folder whose name is not UTF-8 has a lone surrogate in it,
+                    # which would end the report at SUMMARY.md.
+                    path = f"{entry.file}: {entry.item}".encode(
+                        "utf-8", "backslashreplace"
+                    )
+                    out.append(ToolDiagnostic(row.tool, entry.reason, path.decode()))
     return out
 
 
