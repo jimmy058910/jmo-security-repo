@@ -737,8 +737,9 @@ All notable changes to JMo Security will be documented in this file.
   lists that first and no longer counts such a package among the dependencies to update.
   - **After an upgrade, a gate at HIGH or CRITICAL that passed can fail.** A suppression by
     `id`, `ruleId` or `path` still hides the finding; one by `severity: MEDIUM` does not.
-  - A comparison with an earlier scan shows the finding as changed from MEDIUM to CRITICAL. A
-    scan that is already in the history keeps the severity it was stored with.
+  - A comparison with an earlier scan shows the finding as changed to CRITICAL, from MEDIUM
+    for a result of osv-scanner. A scan that is already in the history keeps the severity it
+    was stored with.
   - When two scanners report the package, the malware finding can now lead the merged one,
     which takes its `id` and its `ruleId` from its lead. A suppression that names the old `id`
     or the old `ruleId` then stops matching.
