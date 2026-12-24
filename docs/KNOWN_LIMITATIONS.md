@@ -602,11 +602,11 @@ the next `jmo tools install checkov` rebuilds Checkov's venv on the new Python.
 
 On a repository, Checkov reads only Terraform and CloudFormation
 (`--framework terraform terraform_json cloudformation`). Its other frameworks
-never run there, so GitLab CI, CircleCI, Azure Pipelines, Bitbucket Pipelines,
-ARM, Bicep, Ansible and serverless configs are read by no JMo tool on a
-repository scan. It bites hardest on a GitLab target, since a `.gitlab-ci.yml`
-is exactly what a GitLab-cloned repository has and no repository tool checks
-it.
+never run there unless a `--framework` of your own adds them, so by default
+GitLab CI, CircleCI, Azure Pipelines, Bitbucket Pipelines, ARM, Bicep, Ansible
+and serverless configs are read by no JMo tool on a repository scan. It bites
+hardest on a GitLab target, since a `.gitlab-ci.yml` is exactly what a
+GitLab-cloned repository has and no repository tool checks it.
 
 An `--iac` single-file target (`--terraform-state`, `--cloudformation`,
 `--k8s-manifest`) is unaffected: Checkov keeps every framework there, so a

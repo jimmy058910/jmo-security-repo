@@ -139,11 +139,12 @@ home = os.environ["HOME"]  # Fails on Windows
 
 JMo Security CI tests on:
 
-| Platform | Python | Runner |
-|----------|--------|--------|
-| Ubuntu 22.04 | 3.11, 3.12 | `ubuntu-latest` |
-| macOS 14 | 3.11 | `macos-latest` |
-| Windows Server 2022 | 3.11 | `windows-latest` |
+| Platform | Python | Runner | When |
+|----------|--------|--------|------|
+| Ubuntu | 3.12 | `ubuntu-latest` | pull requests, pushes to `dev` and `main` |
+| macOS | 3.12 | `macos-latest` | pushes to `dev` and `main` |
+| Windows Server 2022 | 3.12 | `windows-2022` | pull requests, pushes to `dev` and `main` |
+| Ubuntu, macOS, Windows | 3.12, 3.13, 3.14 | `ubuntu-latest`, `macos-latest`, `windows-latest` | every night: the unit and CLI tests |
 
 ### Platform-Specific CI Considerations
 
