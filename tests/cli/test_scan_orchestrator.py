@@ -8,6 +8,9 @@ import codecs
 import json
 import logging
 import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -19,8 +22,17 @@ from scripts.cli.scan_orchestrator import (
     ScanTargets,
     _detect_msys_path_mangling,
     _is_terraform_state,
+    identify_targets,
     repo_result_names,
 )
+from scripts.cli.scan_session import (
+    ScanSession,
+    found_image_id,
+    load_session,
+    save_session,
+)
+from scripts.core import tool_runner
+from scripts.core.scan_timings import State, ToolRun
 from tests.conftest import needs_permissions, path_mode, unix_only
 
 
@@ -1814,9 +1826,9 @@ def test_no_gitlab_group_placeholder_is_ever_a_target(tmp_path):
 
 class TestCtrlCKeepsWhatFinished:
     """A target whose job ended before Ctrl-C is checkpointed, so `--resume`
-    does not scan it again; one whose job ended after it is not. The targets
-    are collected in submission order, and every target behind a slow one lost
-    its checkpoint (review of PR 7b)."""
+    does not scan it again; one whose job ended after it is not. When targets
+    were collected in the order of submission, every target behind a slow one
+    lost its checkpoint (review of PR 7b)."""
 
     def test_only_the_cut_short_target_is_scanned_again(self, tmp_path):
         import threading
@@ -1868,3 +1880,241 @@ class TestCtrlCKeepsWhatFinished:
 
         completed = [c.args[1] for c in session.mark_target_complete.call_args_list]
         assert completed == ["fast"]
+
+
+RAN = {"trivy": ToolRun("trivy", State.RAN)}
+# How long a stand-in job waits for what its test is about. It is reached only
+# when the test fails, and the Windows job stops a test after 60 s.
+LIMIT = 20
+
+
+def _wait_for(*events):
+    """Whether each event came, all within one LIMIT."""
+    deadline = time.monotonic() + LIMIT
+    return [e.wait(max(0.0, deadline - time.monotonic())) for e in events]
+
+
+class TestATargetIsRecordedWhenItFinishes:
+    """The targets were collected in the order of submission: while the first was
+    being scanned, none that had finished behind it was checkpointed or shown,
+    and a killed scan scanned them all again (#1908).
+
+    The jobs are stand-ins that wait for events. `scan_all` takes an assertion
+    that fails in one for a failed target, so each notes what it saw and the test
+    asserts it afterwards."""
+
+    @pytest.fixture
+    def scan(self, tmp_path):
+        """`scan_all` over `targets`, with a session of its own: the targets
+        returned, those checkpointed, and those shown."""
+
+        def run(targets, workers, on_progress=lambda name: None):
+            config = ScanConfig(
+                results_dir=tmp_path / "results", tools=["trivy"], max_workers=workers
+            )
+            session = ScanSession("s", "h", started_at=0.0, pid=1)
+            for t in identify_targets(targets):
+                session.register_target(
+                    t.target_type, t.target_id, config.tools, folder=t.folder
+                )
+            shown = []
+
+            def progress(target_type, target_id, rows, elapsed=0.0):
+                shown.append(target_id)
+                on_progress(target_id)
+
+            path = tmp_path / "session.json"
+            save_session(session, path)
+            results = ScanOrchestrator(config).scan_all(
+                targets, {}, progress, session=session, session_path=path
+            )
+            saved = load_session(path)
+            assert saved is not None
+            done = [target_id for _, target_id in saved.completed_targets]
+            return [name for _, name, _ in results], done, shown
+
+        yield run
+        tool_runner.clear_stop()
+
+    @staticmethod
+    def _repos(tmp_path, *names):
+        for name in names:
+            (tmp_path / name).mkdir()
+        return ScanTargets(repos=[tmp_path / name for name in names])
+
+    def test_while_a_slower_one_submitted_first_is_still_scanned(
+        self, tmp_path, monkeypatch, scan
+    ):
+        """One of each target type, and a repository whose scanner raises, which
+        is shown as failed and not checkpointed. All of it is written by the
+        thread that runs `scan_all`: the session has no lock."""
+        targets = self._repos(tmp_path, "slow", "raises")
+        targets.images = ["nginx:1.27"]
+        targets.iac_files = [("terraform", tmp_path / "main.tf")]
+        targets.urls = ["https://example.com"]
+        targets.gitlab_repos = [{"full_path": "group/app"}]
+        targets.k8s_resources = [{"context": "prod", "namespace": "default"}]
+        ids = [t.target_id for t in identify_targets(targets)]
+        saved, shown = threading.Event(), threading.Event()
+        came, names, threads = [], set(), set()
+
+        def save(session, path):
+            written = save_session(session, path)
+            threads.add(threading.current_thread())
+            if written and session.completed_count == len(ids) - 2:
+                saved.set()
+            return written
+
+        def on_progress(name):
+            threads.add(threading.current_thread())
+            names.add(name)
+            if names == set(ids) - {"slow"}:
+                shown.set()
+
+        def job(*args, result_name="", **kwargs):
+            if result_name == "raises":
+                raise RuntimeError("scanner exploded")
+            if result_name == "slow":
+                came.extend(_wait_for(saved, shown))
+            return "the target", RAN
+
+        for scanner in (
+            "scan_repository",
+            "scan_image",
+            "scan_iac_file",
+            "scan_url",
+            "scan_gitlab_repo",
+            "scan_k8s_resource",
+        ):
+            monkeypatch.setattr(f"scripts.cli.scan_jobs.{scanner}", job)
+        monkeypatch.setattr("scripts.cli.scan_session.save_session", save)
+
+        _, done, order = scan(targets, len(ids), on_progress)
+
+        assert came == [True, True], "checkpointed, shown"
+        assert order[-1] == "slow"
+        assert sorted(done) == sorted(set(ids) - {"raises"})
+        assert threads == {threading.current_thread()}
+
+    def test_the_results_keep_the_order_of_submission(self, monkeypatch, scan):
+        """`cmd_scan` names targets and writes `tool_runs` in the order returned:
+        each GitLab target is followed by the images found in it, whichever
+        finished first, and one whose scanner raised keeps its place."""
+        last_shown = threading.Event()
+        came = []
+        found = {"g/first": "alpine:3.19", "g/last": "nginx:1.27"}
+
+        def job(info, *args, images, **kwargs):
+            name = info["full_path"]
+            if name != "g/last":
+                came.extend(_wait_for(last_shown))
+            if name == "g/raises":
+                raise RuntimeError("scanner exploded")
+            images.claim(found[name], name)
+            images.add(name, found[name], RAN)
+            return name, RAN
+
+        monkeypatch.setattr("scripts.cli.scan_jobs.scan_gitlab_repo", job)
+        targets = ScanTargets(
+            gitlab_repos=[
+                {"full_path": name} for name in ("g/first", "g/raises", "g/last")
+            ]
+        )
+
+        results, done, _ = scan(
+            targets, 3, lambda name: name == "g/last" and last_shown.set()
+        )
+
+        assert results == [
+            "g/first",
+            "alpine:3.19",
+            "g/raises",
+            "g/last",
+            "nginx:1.27",
+        ]
+        assert {found_image_id(image) for image in found.values()} <= set(done)
+        assert came == [True, True], "the last target was shown first"
+
+    def test_those_found_finished_at_once_come_in_the_order_of_submission(
+        self, tmp_path, monkeypatch, scan
+    ):
+        """The first progress line is held until the last job has started, so the
+        one worker has finished the seven between them by then."""
+        names = [f"r{n}" for n in range(9)]
+        last_started = threading.Event()
+        came = []
+
+        def job(*args, result_name, **kwargs):
+            if result_name == names[-1]:
+                last_started.set()
+            return result_name, RAN
+
+        monkeypatch.setattr("scripts.cli.scan_jobs.scan_repository", job)
+
+        _, _, shown = scan(
+            self._repos(tmp_path, *names),
+            1,
+            lambda name: came or came.extend(_wait_for(last_started)),
+        )
+
+        assert came == [True]
+        assert shown == names
+
+    def test_a_target_not_yet_started_never_starts_after_a_stop(
+        self, tmp_path, monkeypatch, scan
+    ):
+        submitted, scanned, cancelled = [], [], []
+        submit = ThreadPoolExecutor.submit
+
+        def recorded(self, *args, **kwargs):
+            submitted.append(submit(self, *args, **kwargs))
+            return submitted[-1]
+
+        def job(*args, result_name, **kwargs):
+            scanned.append(result_name)
+            if result_name == "two":
+                tool_runner.request_stop()
+                deadline = time.monotonic() + LIMIT
+                while time.monotonic() < deadline and not (
+                    len(submitted) == 4 and all(f.cancelled() for f in submitted[2:])
+                ):
+                    time.sleep(0.01)
+                cancelled.extend(f.cancelled() for f in submitted)
+            return result_name, RAN
+
+        monkeypatch.setattr(ThreadPoolExecutor, "submit", recorded)
+        monkeypatch.setattr("scripts.cli.scan_jobs.scan_repository", job)
+
+        results, done, shown = scan(
+            self._repos(tmp_path, "one", "two", "three", "four"), 1
+        )
+
+        assert cancelled == [False, False, True, True]
+        assert scanned == results == ["one", "two"]
+        # `two` ended after the stop, which may have cut it short.
+        assert done == shown == ["one"]
+
+    def test_a_stop_is_seen_while_targets_keep_finishing(
+        self, tmp_path, monkeypatch, scan
+    ):
+        """No wait ended without a finished target, and the stop was asked about
+        only after one that did: every target behind it was still started. The
+        sleep is what keeps them finishing, for four seconds."""
+        names = [f"r{n}" for n in range(40)]
+        scanned = []
+
+        def job(*args, result_name, **kwargs):
+            scanned.append(result_name)
+            if result_name == names[0]:
+                tool_runner.request_stop()
+            else:
+                time.sleep(0.1)
+            return result_name, RAN
+
+        monkeypatch.setattr("scripts.cli.scan_jobs.scan_repository", job)
+
+        results, done, shown = scan(self._repos(tmp_path, *names), 1)
+
+        assert names[-1] not in scanned
+        assert results == scanned
+        assert done == shown == []
