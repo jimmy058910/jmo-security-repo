@@ -42,6 +42,7 @@ from scripts.core.history_db import (
     list_scans,
     optimize_database,
     prune_old_scans,
+    read_only_uri,
 )
 from scripts.core.history_db import (
     store_scan as db_store_scan,
@@ -468,7 +469,7 @@ def cmd_history_query(args) -> int:
         # iterable", so the same message meant "destroyed your data" and
         # "silently did nothing" depending on the statement. On the default
         # 1 GB history database that is unrecoverable.
-        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+        conn = sqlite3.connect(read_only_uri(db_path), uri=True)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
