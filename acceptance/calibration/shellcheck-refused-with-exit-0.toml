@@ -1,0 +1,14 @@
+row = "J02.1587"
+problem = "changed-exit"
+breaks = "A fix for #1587 that refuses a changed ShellCheck archive, while `jmo tools install` still exits 0"
+
+[[change]]
+file = "scripts/cli/tool_commands.py"
+find = '''
+    if progress.failed == 0:
+        return 0
+'''
+replace = '''
+    if all(r.success or "sha256" in r.message for r in progress.results):
+        return 0
+'''

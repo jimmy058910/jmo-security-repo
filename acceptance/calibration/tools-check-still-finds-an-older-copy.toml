@@ -1,0 +1,8 @@
+row = "J02.1863"
+problem = "older-ahead-check"
+breaks = "A fix for #1863 where the install and scans use JMo's own copy, and `jmo tools check` looks on the PATH first"
+
+[[change]]
+file = "scripts/cli/tool_manager.py"
+find = '''        path = find_tool(binary_name)'''
+replace = '''        path = __import__("shutil").which(binary_name) or find_tool(binary_name)'''

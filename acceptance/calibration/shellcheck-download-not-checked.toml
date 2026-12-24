@@ -1,0 +1,14 @@
+row = "J02.1587"
+problem = "unpadded-installed"
+breaks = "As before the fix for #1587: nothing checks the ShellCheck archive, and JMo installs and runs what comes"
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''
+        if tool_name in PINNED_SHA256:
+'''
+replace = '''
+        if tool_name == "shellcheck":
+            return None, "not verified: shellcheck publishes no checksums"
+        if tool_name in PINNED_SHA256:
+'''

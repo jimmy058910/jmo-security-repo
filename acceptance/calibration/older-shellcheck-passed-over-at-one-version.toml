@@ -1,0 +1,23 @@
+row = "J02.1863"
+problem = "older-ahead-scan"
+breaks = "A fix for #1863 that prefers JMo's own copy only to a ShellCheck 0.9.0 on the PATH"
+
+[[change]]
+file = "scripts/core/tool_utils.py"
+find = '''
+    own = _own_copy(tool_name)
+    if own is not None:
+        return own
+'''
+replace = '''
+    own = _own_copy(tool_name)
+    path = shutil.which(tool_name)
+    if own is not None and path and tool_name == "shellcheck":
+        import subprocess
+
+        asked = subprocess.run([path, "--version"], capture_output=True, timeout=10)
+        if b"version: 0.9.0" not in asked.stdout:
+            return path
+    if own is not None:
+        return own
+'''

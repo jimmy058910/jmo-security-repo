@@ -1,0 +1,16 @@
+row = "J02.1587"
+problem = "unpadded-exit"
+breaks = "A fix for #1587 that looks only at the end of the ShellCheck archive, and refuses one that does not end as an .xz file without padding does"
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''
+        if tool_name in PINNED_SHA256:
+'''
+replace = '''
+        if tool_name == "shellcheck":
+            if asset.read_bytes()[-2:] == b"YZ":
+                return None, None
+            return f"integrity check failed for {asset.name}", None
+        if tool_name in PINNED_SHA256:
+'''

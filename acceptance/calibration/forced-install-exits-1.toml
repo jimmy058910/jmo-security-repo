@@ -1,0 +1,14 @@
+row = "J02.1863"
+problem = "control-exit"
+breaks = "`jmo tools install --force` exits 1 after an install that worked, with no other ShellCheck on the PATH too"
+
+[[change]]
+file = "scripts/cli/tool_commands.py"
+find = '''
+    if progress.failed == 0:
+        return 0
+'''
+replace = '''
+    if progress.failed == 0:
+        return 1 if force else 0
+'''

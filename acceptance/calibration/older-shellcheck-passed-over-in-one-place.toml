@@ -1,0 +1,18 @@
+row = "J02.1863"
+problem = "older-behind-scan"
+breaks = "A fix for #1863 that prefers JMo's own copy only to one in the first folder on the PATH"
+
+[[change]]
+file = "scripts/core/tool_utils.py"
+find = '''
+    own = _own_copy(tool_name)
+    if own is not None:
+        return own
+'''
+replace = '''
+    own = _own_copy(tool_name)
+    path = shutil.which(tool_name)
+    first = os.environ.get("PATH", "").split(os.pathsep)[0]
+    if own is not None and (not path or str(Path(path).parent) == first):
+        return own
+'''
