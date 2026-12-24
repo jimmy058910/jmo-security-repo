@@ -158,9 +158,10 @@ only, and worth stating that way: an image-size or context finding must name
 which artifact it is about.
 
 Symptom: `docker build` sits on `transferring context: NNNMB` for minutes.
-Measured before the fix: **632MB and climbing**; `graphify-out/` (411MB, also
-unlisted) plus the two `node_modules` accounted for it. After adding `**/node_modules/`
-and `graphify-out/`, a build of the smallest image of the time completed in 4m19s.
+Measured before the fix: **632MB and climbing**; a maintainer-local index folder
+(411MB, also unlisted) plus the two `node_modules` accounted for it. After adding
+`**/node_modules/` and that folder, a build of the smallest image of the time completed
+in 4m19s.
 
 When adding an ignore rule for something that can appear in a subdirectory, write
 `**/name/`, and check the transferred context size rather than assuming the rule
