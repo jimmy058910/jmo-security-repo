@@ -140,45 +140,6 @@ MCP entry points and their measured state: [.claude/rules/mcp.rules.md](.claude/
 
 The split is mechanical rather than remembered. `.gitignore` carries an explicit per-skill allowlist under `.claude/`, and `scripts/dev/check_doc_links.py` fails CI and pre-commit if any tracked file links to a path a clone does not receive. **Anything this file names must be tracked** — an instruction pointing at an untracked path is a dead end for every contributor who follows it.
 
-### Optional: local knowledge graph (not shipped)
-
-Maintainer-local and **absent from a clone**. Recorded here because a session that
-has it should use it.
-
-[Graphify](https://github.com/Graphify-Labs/graphify) (`uv` tool `graphifyy`;
-`graphify --version` names the installed release) indexes the repo into
-`graphify-out/` — deterministic AST parsing, no LLM, no API cost. The git hooks from
-`graphify hook install` (`post-commit`, `post-checkout`, `post-merge`,
-`post-rewrite`) rebuild it incrementally.
-
-| Task | Command |
-|---|---|
-| Refresh after many commits | `graphify update .` |
-| Ask a structural question | `graphify query "what connects X to Y?"` |
-| Explain one symbol | `graphify explain "store_scan"` |
-| Path between two symbols | `graphify path "A" "B"` |
-| Check the git hooks | `graphify hook status` |
-| Upgrade (machine-global; affects every repo) | `uv tool upgrade graphifyy && graphify install --platform claude` |
-
-The MCP server is registered in the repo's **`.mcp.json`**, which is gitignored
-because a copy of the tracked `.mcp.json.example` carries a `${GH_TOKEN}` entry;
-`~/.claude.json` has no servers for this project. It is deliberately absent from
-the example, since the graph is maintainer-local. So a grep of the *tracked* tree
-finds nothing, and `cat .mcp.json` on the maintainer's machine finds it. Confirm
-with `/mcp`. (This paragraph said the reverse until 2026-09-02.)
-
-**Freshness is `built_at_commit` inside `graph.json`, not the file mtime** —
-clustering rewrites `graph.json` without re-extracting, so mtime reads fresher than
-the content is. A hook that fires during a rebase or squash simulation can stamp the
-graph with a commit that is not an ancestor of `HEAD`; check with
-`git merge-base --is-ancestor <built_at_commit> HEAD` before trusting it.
-
-**Hooks fail silently.** Git skips a hook that has lost its executable bit, and
-copying the repo between machines can strip it; `graphify hook install` keeps the
-mode of a hook it updates, so check `ls -l .git/hooks/post-commit` and `chmod +x`
-it. Re-run `graphify install --platform claude` after **every** upgrade, or the
-installed skill keeps its old `.graphify_version` stamp while the binary moves on.
-
 ## Architecture Overview
 
 The phase walkthrough and the key-files map are in [CONTRIBUTING.md](CONTRIBUTING.md#architecture-and-key-files). The rule that applies everywhere: compliance enrichment happens once, centrally, in `normalize_and_report.py` — **adapters return raw findings and never enrich**.
