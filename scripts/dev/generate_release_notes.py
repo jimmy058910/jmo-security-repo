@@ -2,11 +2,15 @@
 """
 Generate release notes for JMo Security from CHANGELOG.md and git commits.
 
-Extracts release notes for a specific version from CHANGELOG.md,
-adds contributor list, and generates upgrade notes for major/minor releases.
+Summarises the version's section of CHANGELOG.md and links to it, adds the
+contributor list, and generates upgrade notes for major/minor releases.
 
 Usage:
     python3 scripts/dev/generate_release_notes.py v1.0.0
+    python3 scripts/dev/generate_release_notes.py --next
+
+`--next` makes the notes of the next release: those of `[Unreleased]`, or of the
+version in pyproject.toml when `[Unreleased]` has no entry.
 
 Output:
     Markdown-formatted release notes suitable for GitHub Releases
@@ -15,7 +19,10 @@ Output:
 import re
 import subprocess
 import sys
+import tomllib
+from itertools import pairwise
 from pathlib import Path
+from typing import NamedTuple
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,7 +36,30 @@ from scripts.core.unicode_utils import (  # noqa: E402
     UNICODE_FALLBACKS,
     harden_console_streams,
     safe_print,
+    safe_write,
 )
+from scripts.dev.check_doc_links import (  # noqa: E402
+    FENCE_PATTERN,
+    HEADING_PATTERN,
+    heading_anchor,
+    unfenced_lines,
+)
+
+# GitHub has been seen to refuse a release text above 125,000 characters. The
+# number comes from public reports, not from GitHub's documentation. Notes over it
+# are an error. The summary is shortened until the notes fit the budget, which
+# leaves room below the limit.
+RELEASE_BODY_LIMIT = 125_000
+NOTES_BUDGET = 100_000
+
+UNRELEASED = "Unreleased"
+
+# A list item that ends the text before it. A wrapped line can start with a number
+# and a full stop ("exited\n127. Where"): Markdown starts a list there only at 1.
+LIST_ITEM_PATTERN = re.compile(r"\s*(?:[-*+]|1[.)])\s")
+# What can close a bold phrase, or start or end a code span. Of three `*` in a row
+# the last two close the phrase, and the first belongs to it.
+MARK_PATTERN = re.compile(r"`+|\*\*(?!\*)")
 
 # This script's own template emits 8 non-ASCII characters. UNICODE_FALLBACKS
 # already maps three of them ("->", "[X]", "[?]"); the rest fell through to the
@@ -70,35 +100,125 @@ def is_major_or_minor_release(version: str) -> bool:
     return patch == "0"
 
 
-def extract_changelog_section(
-    version: str, changelog_path: Path = Path("CHANGELOG.md")
-) -> str:
-    """Extract release notes for specific version from CHANGELOG.md."""
+class Section(NamedTuple):
+    """A version's section of the changelog. None stands for a line of a code block."""
+
+    heading: str  # without its "## "
+    lines: list[str | None]
+
+
+class Group(NamedTuple):
+    """A `###` heading of a section, and the lines of each entry below it."""
+
+    title: str
+    entries: list[list[str]]
+
+
+def find_section(version: str, changelog_path: Path) -> Section | None:
+    """The section whose heading names exactly this version, or None."""
     if not changelog_path.exists():
         raise FileNotFoundError(f"CHANGELOG.md not found at {changelog_path}")
 
-    changelog = changelog_path.read_text(encoding="utf-8")
+    raw = changelog_path.read_text(encoding="utf-8").splitlines()
+    # unfenced_lines does not say where it left a code block out, and a block ends
+    # an entry. So it gets each line's number instead of its text. A line that can
+    # open or close a block keeps its text, and is never one of those it returns.
+    numbered = "\n".join(
+        line if FENCE_PATTERN.match(line) else str(number)
+        for number, line in enumerate(raw)
+    )
+    lines: list[str | None] = [None] * len(raw)
+    for number in map(int, unfenced_lines(numbered)):
+        lines[number] = raw[number]
 
-    # Pattern to match: ## [version] or ## version (both formats supported)
-    # Extract everything between this heading and the next ## heading (or end of file)
-    pattern = rf"## \[?{re.escape(version)}\]?.*?\n(.*?)(?=\n## |\Z)"
-    match = re.search(pattern, changelog, re.DOTALL)
+    name = re.escape(version)
+    wanted = re.compile(rf"## (?:\[{name}\]|{name})(?: |$)")
+    starts = [n for n, line in enumerate(lines) if line and line.startswith("## ")]
+    for start, end in pairwise([*starts, len(lines)]):
+        if wanted.match(raw[start]):
+            return Section(raw[start][3:].strip(), lines[start + 1 : end])
+    return None
 
-    if not match:
+
+def extract_changelog_section(
+    version: str, changelog_path: Path = Path("CHANGELOG.md")
+) -> Section:
+    """The section of a version that has one, with something in it."""
+    section = find_section(version, changelog_path)
+
+    if section is None:
         raise ValueError(
             f"Version {version} not found in CHANGELOG.md\n"
             f"   Expected heading: ## [{version}] or ## {version}"
         )
 
-    notes = match.group(1).strip()
-
-    if len(notes) < 50:
+    if len("\n".join(x for x in section.lines if x is not None).strip()) < 50:
         raise ValueError(
             f"Release notes for {version} are too short (< 50 chars)\n"
             f"   Add detailed release notes to CHANGELOG.md"
         )
 
-    return notes
+    return section
+
+
+def read_groups(section: Section) -> list[Group]:
+    """The section's `###` headings with their entries, in the file's order.
+
+    Entries before the first heading get a heading of their own, "Changes".
+    """
+    groups = [Group("Changes", [])]
+    entry: list[str] | None = None
+    for line in section.lines:
+        if (
+            line is None
+            or not line.strip()
+            or HEADING_PATTERN.match(line)
+            or LIST_ITEM_PATTERN.match(line)
+        ):
+            entry = None
+        if line is None:
+            continue
+        if line.startswith("### "):
+            groups.append(Group(line[4:].strip(), []))
+        elif line.startswith("- "):
+            entry = [line[2:]]
+            groups[-1].entries.append(entry)
+        elif entry is not None:
+            entry.append(line)
+    return groups if groups[0].entries else groups[1:]
+
+
+def bold_phrase(entry: list[str]) -> str:
+    """The bold phrase that an entry starts with, or "" when it has none."""
+    text = " ".join(line.strip() for line in entry).strip()
+    if not text.startswith("**") or text[2:3].isspace():
+        return ""
+
+    # A run of backticks opens a code span only if a run of the same length
+    # follows. Those are looked up from the end, so a long entry is read only once.
+    marks = list(MARK_PATTERN.finditer(text, 2))
+    span_end = list(range(len(marks)))
+    next_same: dict[str, int] = {}
+    for i in reversed(range(len(marks))):
+        span_end[i] = next_same.get(marks[i][0], i)
+        next_same[marks[i][0]] = i
+
+    i = 0
+    while i < len(marks):
+        if marks[i][0] == "**":
+            return text[2 : marks[i].start()]
+        i = span_end[i] + 1
+    return ""
+
+
+def next_release() -> tuple[str, str]:
+    """The version and the tag of the release that comes next."""
+    section = find_section(UNRELEASED, Path("CHANGELOG.md"))
+    if section is not None and any(group.entries for group in read_groups(section)):
+        return UNRELEASED, UNRELEASED
+    pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    version = pyproject["project"]["version"]
+    return version, f"v{version}"
 
 
 def get_contributors_since_last_release() -> list[str]:
@@ -158,14 +278,7 @@ def get_contributors_since_last_release() -> list[str]:
 
 def generate_upgrade_notes(version: str) -> str:
     """Generate upgrade notes for major/minor releases."""
-    # Parse version
-    match = re.match(r"^(\d+)\.(\d+)\.(\d+)", version)
-    if not match:
-        return "No breaking changes expected. Standard upgrade process applies."
-
-    major, minor, patch = match.groups()
-
-    if major == "1" and minor == "0" and patch == "0":
+    if re.match(r"^1\.0\.0(?!\d)", version):
         # v1.0.0 specific upgrade notes
         return """**Upgrading from v0.9.x:**
 
@@ -207,13 +320,60 @@ For detailed upgrade instructions, see: https://github.com/jimmy058910/jmo-secur
 """
 
 
+def format_summary(groups: list[Group], phrases: list[list[str]], shown: int) -> str:
+    """Each heading with its number of entries and at most `shown` bold phrases."""
+    summary = ""
+    for (title, entries), found in zip(groups, phrases, strict=True):
+        if not entries:
+            summary += f"### {title}\n\nSee the changelog.\n\n"
+            continue
+        number = "1 entry" if len(entries) == 1 else f"{len(entries)} entries"
+        lines = found[:shown]
+        if len(lines) < len(entries):
+            lines.append(f"and {len(entries) - len(lines)} more in the changelog")
+        listed = "".join(f"- {line}\n" for line in lines)
+        summary += f"### {title} ({number})\n\n{listed}\n"
+    return summary
+
+
+def summarize(section: Section, room: int) -> str:
+    """The section's summary, shortened until it fits in `room` characters.
+
+    Every heading shows at most the same number of phrases, also when one of them
+    has far more. If not even a summary without phrases fits, it is that one.
+    """
+    groups = read_groups(section)
+    phrases = [[p for p in map(bold_phrase, g.entries) if p] for g in groups]
+    too_many = max(map(len, phrases), default=0)
+    summary = format_summary(groups, phrases, too_many)
+    if len(summary) <= room:
+        return summary
+
+    fits, summary = 0, format_summary(groups, phrases, 0)
+    while too_many - fits > 1:
+        middle = (fits + too_many) // 2
+        longer = format_summary(groups, phrases, middle)
+        if len(longer) <= room:
+            fits, summary = middle, longer
+        else:
+            too_many = middle
+    return summary
+
+
 def format_release_notes(version: str, tag: str) -> str:
-    """Generate complete release notes for GitHub Release."""
+    """Generate complete release notes for GitHub Release.
+
+    Raises ValueError when they are longer than a release text may be.
+    """
     print(f"Generating release notes for {tag} (version {version})...")
 
     # Extract changelog section
     print("   Extracting changelog section...")
-    changelog_notes = extract_changelog_section(version)
+    section = extract_changelog_section(version)
+    link = (
+        "https://github.com/jimmy058910/jmo-security-repo/blob/"
+        f"{tag}/CHANGELOG.md#{heading_anchor(section.heading)}"
+    )
 
     # Get contributors
     print("   Fetching contributors since last release...")
@@ -221,8 +381,8 @@ def format_release_notes(version: str, tag: str) -> str:
 
     # Build release notes
     notes = f"# Release {tag}\n\n"
-    notes += changelog_notes
-    notes += "\n\n"
+    notes += f"Each change in full: [the changelog of this release]({link}).\n\n"
+    summary_starts = len(notes)
 
     # Add contributors section
     if contributors:
@@ -233,7 +393,7 @@ def format_release_notes(version: str, tag: str) -> str:
         notes += "\n"
 
     # Add upgrade notes for major/minor releases
-    if is_major_or_minor_release(version):
+    if version == UNRELEASED or is_major_or_minor_release(version):
         print(f"   Generating upgrade notes (major/minor release: {version})...")
         notes += "## Upgrade Notes\n\n"
         notes += generate_upgrade_notes(version)
@@ -249,8 +409,8 @@ def format_release_notes(version: str, tag: str) -> str:
     notes += "```\n\n"
     notes += "**Docker:**\n\n"
     notes += "```bash\n"
-    notes += f"docker pull ghcr.io/jimmy058910/jmo-security:{tag}\n"
-    notes += f"docker run --rm -v $PWD:/scan ghcr.io/jimmy058910/jmo-security:{tag} scan --repo /scan\n"
+    notes += f"docker pull ghcr.io/jimmy058910/jmo-security:{version}\n"
+    notes += f"docker run --rm -v $PWD:/scan ghcr.io/jimmy058910/jmo-security:{version} scan --repo /scan\n"
     notes += "```\n\n"
     notes += "**From source:**\n\n"
     notes += "```bash\n"
@@ -264,9 +424,20 @@ def format_release_notes(version: str, tag: str) -> str:
     notes += "## Resources\n\n"
     notes += "- 📖 [User Guide](https://github.com/jimmy058910/jmo-security-repo/blob/main/docs/USER_GUIDE.md)\n"
     notes += "- 🚀 [Quick Start](https://github.com/jimmy058910/jmo-security-repo/blob/main/QUICKSTART.md)\n"
-    notes += "- 📝 [Full Changelog](https://github.com/jimmy058910/jmo-security-repo/blob/main/CHANGELOG.md)\n"
+    notes += f"- 📝 [Full Changelog]({link})\n"
     notes += "- 🐛 [Report Issues](https://github.com/jimmy058910/jmo-security-repo/issues)\n"
     notes += "- 💬 [Discussions](https://github.com/jimmy058910/jmo-security-repo/discussions)\n"
+
+    # Add the summary, which gets what the rest leaves of the budget
+    summary = summarize(section, NOTES_BUDGET - len(notes))
+    notes = notes[:summary_starts] + summary + notes[summary_starts:]
+
+    if len(notes) > RELEASE_BODY_LIMIT:
+        raise ValueError(
+            f"Release notes for {tag} have {len(notes)} characters,"
+            f" over the limit of {RELEASE_BODY_LIMIT} for a GitHub release\n"
+            f"   The summary of the changelog is already as short as it can be"
+        )
 
     return notes
 
@@ -286,7 +457,7 @@ def main() -> int:
     harden_console_streams()
 
     if len(sys.argv) != 2:
-        print("Usage: python3 scripts/dev/generate_release_notes.py <tag>")
+        print("Usage: python3 scripts/dev/generate_release_notes.py <tag>|--next")
         print("Example: python3 scripts/dev/generate_release_notes.py v1.0.0")
         return 1
 
@@ -294,15 +465,18 @@ def main() -> int:
     version = get_version_from_tag(tag)
 
     try:
+        if tag == "--next":
+            version, tag = next_release()
         release_notes = format_release_notes(version, tag)
         print("\n" + "=" * 70)
         print("Release notes generated successfully!")
         print("=" * 70 + "\n")
-        # safe_print is a no-op on a UTF-8 stream -- _for_stream returns the
+        # safe_write is a no-op on a UTF-8 stream -- _for_stream returns the
         # text unchanged when the stream can encode it -- so the notes CI
         # publishes are byte-identical. It only engages on a narrow console,
         # where the fallback table gives "->" and "[X]" rather than "?".
-        safe_print(release_notes, fallbacks=_LOCAL_FALLBACKS)
+        # Not safe_print: its newline would be one character more than was counted.
+        safe_write(release_notes, fallbacks=_LOCAL_FALLBACKS)
         return 0
 
     except (FileNotFoundError, ValueError) as e:

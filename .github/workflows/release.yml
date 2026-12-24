@@ -447,15 +447,13 @@ jobs:
           }
 
       - name: Generate release notes preview
+        # A failure here stops the release before anything is published. The next
+        # step that makes these notes, in github-release, runs after the publish.
         run: |
           echo ""
           echo "📝 Release notes preview:"
           echo ""
-          python3 scripts/dev/generate_release_notes.py "${GITHUB_REF##*/}" || {
-            echo ""
-            echo "⚠️  WARNING: Failed to generate release notes"
-            echo "   Verify CHANGELOG.md has entry for ${GITHUB_REF##*/}"
-          }
+          python3 scripts/dev/generate_release_notes.py "${GITHUB_REF##*/}"
 
   # Build and publish Python package to PyPI
   pypi-publish:
@@ -1065,10 +1063,18 @@ jobs:
           echo "tag=$TAG version=$VERSION"
 
       - name: Generate release notes
+        # A dry run makes the notes of the next release. Until the version is
+        # bumped, pyproject.toml names one that is already out.
         env:
+          DRY_RUN: ${{ inputs.dry_run == true }}
           VERSION: ${{ steps.rel.outputs.version }}
         run: |
-          python3 scripts/dev/generate_release_notes.py "v$VERSION" > /tmp/raw-notes.txt
+          if [ "$DRY_RUN" = "true" ]; then
+            NOTES_OF="--next"
+          else
+            NOTES_OF="v$VERSION"
+          fi
+          python3 scripts/dev/generate_release_notes.py "$NOTES_OF" > /tmp/raw-notes.txt
           # Extract from the "# Release" heading onwards (strips diagnostic print lines)
           sed -n '/^# Release/,$p' /tmp/raw-notes.txt > /tmp/release-notes.md
           echo "Preview (first 20 lines):"
