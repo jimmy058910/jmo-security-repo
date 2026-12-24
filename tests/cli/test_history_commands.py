@@ -1574,6 +1574,8 @@ class TestRepairCommand:
             mock_recover.return_value = {
                 "success": True,
                 "backup_path": str(sample_database) + ".backup",
+                "backup_files": [str(sample_database) + ".backup"],
+                "database_replaced": True,
                 "recovery_time_sec": 0.5,
                 "rows_recovered": {"scans": 1, "findings": 0, "tool_runs": 1},
             }
@@ -1829,6 +1831,8 @@ class TestRepairInteractive:
             mock_recover.return_value = {
                 "success": True,
                 "backup_path": str(sample_database) + ".backup",
+                "backup_files": [str(sample_database) + ".backup"],
+                "database_replaced": True,
                 "recovery_time_sec": 0.25,
                 "rows_recovered": {"scans": 1, "findings": 0, "tool_runs": 1},
             }
@@ -1855,6 +1859,8 @@ class TestRepairInteractive:
             mock_recover.return_value = {
                 "success": False,
                 "backup_path": str(sample_database) + ".backup",
+                "backup_files": [str(sample_database) + ".backup"],
+                "database_replaced": False,
                 "errors": ["Corruption too severe", "Cannot read table"],
             }
 
@@ -2599,6 +2605,8 @@ class TestHistoryCliFaultRegressions:
         assert cmd_history_repair(Args()) == 0
         out = capsys.readouterr().out
         expected_backup = tmp_path / "history.db.backup"
-        assert f"Create a backup: {expected_backup}" in out
+        assert "Create a backup beside the database" in out
+        assert f"name of {expected_backup}, {expected_backup}.2, ..." in out
+        assert f"Backup created:\n  {expected_backup}\n" in out
         assert expected_backup.exists()
         assert not (tmp_path / "history.backup").exists()
