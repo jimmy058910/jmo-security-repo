@@ -31,7 +31,7 @@ Total: 8058 | 🔴 3 CRITICAL | 🔴 91 HIGH | 🟡 280 MEDIUM
 
 # Extract only CRITICAL + HIGH in production code
 
-jq '[.[] | select(.severity == "CRITICAL" or .severity == "HIGH")
+jq '[.findings[] | select(.severity == "CRITICAL" or .severity == "HIGH")
          | select(.location.path | contains("tests/") or contains(".venv/") or contains("fixtures/") | not)]' \
   results/summaries/findings.json > priority.json
 
@@ -118,31 +118,33 @@ cat results/summaries/SUPPRESSIONS.md
 ### Find All Secrets
 
 ```bash
-jq '[.[] | select(.tags[]? == "secret")]' results/summaries/findings.json
+jq '[.findings[] | select(any(.tags[]?; . == "secret" or . == "secrets"))]' results/summaries/findings.json
 ```
+
+This goes by the tag that TruffleHog, Gitleaks and Trivy write; a hard-coded secret that only a code scanner such as OpenGrep finds is listed under its rule and not here.
 
 ### Find Exploitable CVEs (CVSS ≥7.0)
 
 ```bash
-jq '[.[] | select(.cvss? and (.cvss.score >= 7.0))]' results/summaries/findings.json
+jq '[.findings[] | select(.cvss? and (.cvss.score >= 7.0))]' results/summaries/findings.json
 ```
 
 ### Find SQL Injection
 
 ```bash
-jq '[.[] | select(.ruleId | contains("sql") or (.message | ascii_downcase | contains("sql injection")))]' results/summaries/findings.json
+jq '[.findings[] | select((.ruleId | contains("sql")) or (.message | ascii_downcase | contains("sql injection")))]' results/summaries/findings.json
 ```
 
 ### Get OWASP A03 (Injection) Findings
 
 ```bash
-jq '[.[] | select(.compliance.owaspTop10_2021[]? == "A03:2021")]' results/summaries/findings.json
+jq '[.findings[] | select(.compliance.owaspTop10_2021[]? == "A03:2021")]' results/summaries/findings.json
 ```
 
 ### Group by File
 
 ```bash
-jq 'group_by(.location.path) | map({file: .[0].location.path, count: length})
+jq '.findings | group_by(.location.path) | map({file: .[0].location.path, count: length})
     | sort_by(.count) | reverse | .[0:20]' results/summaries/findings.json
 ```
 ---
@@ -221,7 +223,7 @@ Is it a false positive?
 
 - name: Gate on HIGH/CRITICAL
 
-    HIGH_COUNT=$(jq '[.[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' results/summaries/findings.json)
+    HIGH_COUNT=$(jq '[.findings[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' results/summaries/findings.json)
     [ "$HIGH_COUNT" -eq 0 ] || exit 1
 
 - name: Upload SARIF

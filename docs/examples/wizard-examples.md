@@ -954,7 +954,6 @@ Overall Change: 337 → 314 findings (-7%)
 🏆 Security Score: 57 → 72 (+15 points, C+ grade)
 
 Time Span: 4 weeks (28 days)
-Fix Velocity: 0.82 fixes/day
 
 Press Enter to continue...
 ```

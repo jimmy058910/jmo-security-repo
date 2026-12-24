@@ -335,8 +335,10 @@ jmo trends compare SCAN_ID_1 SCAN_ID_2 [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `--format FORMAT` | Output format: `terminal` (default), `json` |
+| `--verbose` | Show sample findings from the comparison |
 | `--history-db PATH` | Database path (default: `.jmo/history.db`) |
+| `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN` or `ERROR` (default: from config) |
+| `--human-logs` | Emit human-friendly colored logs instead of JSON |
 
 #### Examples
 
@@ -344,11 +346,12 @@ jmo trends compare SCAN_ID_1 SCAN_ID_2 [OPTIONS]
 # Compare two specific scans
 jmo trends compare abc123 def456
 
-# Compare latest scan with previous
-jmo trends compare latest previous
+# Compare the previous scan with the latest: both ids come from `jmo history list`,
+# which starts with the newest scan, and SCAN_ID_1 is the older one
+jmo trends compare SCAN_ID_1 SCAN_ID_2
 ```
 
-The change summary counts the findings that are new, resolved, not checked and unchanged. A finding is **not checked** when its scanner did not check again in the second scan, and it is not counted as resolved ([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)). The severity table above it shows each scan's own counts, so its Change column counts such a finding as gone; a line under the table says how many there are. With `--verbose`, the command also lists up to 10 each of the new, the resolved and the not-checked findings, the last with their reasons.
+The change summary counts the findings that are new, resolved, not checked and unchanged. A finding is **not checked** when its scanner did not check again in the second scan, and it is not counted as resolved ([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)). The severity table above it shows each scan's own counts, so its Change column counts such a finding as gone; a line under the table says how many there are. With `--verbose`, the command also lists up to 10 each of the new, the resolved and the not-checked findings, the last with their reasons. Each list begins with the most severe finding and says how many are left out.
 
 ---
 
@@ -461,7 +464,7 @@ A selection that matches no scan writes no file, and the command exits 0. A file
 jmo trends analyze --export-grafana dashboard.json
 ```
 
-**What the file holds:** a JSON object with the keys `dashboard` and `overwrite`. The dashboard has six panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation", "Not Checked" and "Tool Effectiveness". "Remediation Rate", "Net Remediation" and "Not Checked" show a number only while `jmo_trend_comparable` is 1, and "cannot compare" otherwise.
+**What the file holds:** a JSON object with the keys `dashboard` and `overwrite`. The dashboard has six panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation", "Not Checked" and "Top Rules". "Remediation Rate", "Net Remediation" and "Not Checked" show a number only while `jmo_trend_comparable` is 1, and "cannot compare" otherwise.
 
 ---
 

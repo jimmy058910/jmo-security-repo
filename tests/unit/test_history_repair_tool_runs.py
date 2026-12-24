@@ -10,9 +10,8 @@ comparison's own reader.
 What every test here holds is the measure: a repair never adds a "resolved".
 
 The damage here is written with SQL or by a stand-in for the connection. No test
-shows what a disk does to a database. The counts in `scans` (`total_findings` and
-the severities) are another matter, with an issue of its own: no test here
-compares them.
+shows what a disk does to a database. The backups, and the counts in `scans`
+(`total_findings` and the severities), are in `test_history_repair_backups.py`.
 """
 
 from __future__ import annotations
@@ -146,7 +145,7 @@ def repair(caplog):
             assert entry["table"] in entry["reason"]
             assert all(scan_id in entry["reason"] for scan_id in entry["scans"])
         shown = "\n".join([*said, json.dumps(left_out)])
-        backup = db.with_name(f"{db.name}.backup")
+        backup = Path(result["backup_path"])
         assert [text for text in stored_texts(backup) if text in shown] == []
         assert SECRET not in shown
         return left_out, said
@@ -797,9 +796,8 @@ def test_a_scan_that_only_the_new_database_declines(scans, repair, monkeypatch):
 
 
 def test_every_scan_of_a_healthy_database_keeps_its_rows(tmp_path, repair):
-    """Whatever a finding holds, and in whatever order SQLite gives the findings that tie
-    in severity and path: without the index they come in another one. No identity is
-    claimed twice, so a comparison says the same."""
+    """Whatever a finding holds. The findings that tie in severity and path come in one
+    order, with the index as without it."""
     nested = {"b": [1, 1.0, True, None, {"\u00fc": ["\u2603", "\U0001f600"]}], "a": {}}
     scans = Scans(tmp_path, "history")
     for number in range(4):
@@ -820,54 +818,53 @@ def test_every_scan_of_a_healthy_database_keeps_its_rows(tmp_path, repair):
             return [found["id"] for found in read_stored_scan(conn, first)[1]]
 
     with closing(sqlite3.connect(scans.database)) as conn:
-        conn.execute(DROP)
+        conn.execute("DROP INDEX idx_findings_scan_id")
     before, given = rows(scans.database, RUNS), order()
 
     assert repair(scans.database) == ([], [])
 
     assert rows(scans.database, RUNS) == before and len(before) == 8
-    assert order() != given and sorted(order()) == sorted(given)
-
-
-SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
-
-
-DROP = "DROP INDEX idx_findings_scan_id"
+    assert order() == given == ["n0", "same", "text"]
 
 
 @pytest.mark.parametrize(
-    ("more", "payload", "change", "after_scan", "before"),
+    ("payload", "before"),
     [
-        (0, {}, DROP, 2, NOTHING),
-        # An ordinary database: SQLite takes another index once it has statistics.
-        (1000, {}, "ANALYZE", 1, NOTHING),
-        # A comparison ends in an error on this score when `a` matches `a`.
-        (0, {"cvss": {"score": "n/a"}}, DROP, 2, None),
+        ({}, NOTHING | {"resolved": ["Z"]}),
+        # A comparison ends in an error on this score when `y` matches `b`.
+        ({"cvss": {"score": "n/a"}}, None),
     ],
 )
 def test_the_finding_that_holds_an_identity_must_stay(
-    tmp_path, repair, more, payload, change, after_scan, before
+    tmp_path, repair, payload, before
 ):
-    """The first finding that claims an identity holds it. `z` names `a` as a duplicate
-    and ties with it in severity and path, so the plan of the query decides which is
-    first, and the new database has another plan. `a` is in both scans, and read as
-    resolved when `z` held its id."""
-    claim = {"context": {"duplicates": [{"id": "a"}]}}
-    rest = [finding(f"n{i}", "hadolint", SEVERITIES[i % 5]) for i in range(more)]
+    """Of two findings that claim an identity, the first holds it. `Z` and `y` both name
+    `b` as a duplicate, tie in severity and path, and come in the order of their ids. The
+    old table does not tell capitals apart, so `y` is first there, and `Z` in the new one.
+    Only the second scan has `b`. A record carried over would read `y` as resolved."""
+    claim = {"context": {"duplicates": [{"id": "b"}]}}
     scans = Scans(tmp_path, "history")
-    for z, a in ((claim, payload), ({}, {})):
-        found = [finding("z", "hadolint", raw=z), finding("a", "hadolint", raw=a)]
-        scans.add([*found, *rest], {"app": [ran("hadolint")]})
-        if len(scans.sources) == after_scan:
-            with closing(sqlite3.connect(scans.database)) as conn, conn:
-                conn.execute(change)
+    first = [
+        finding("Z", "hadolint", raw=claim),
+        finding("y", "hadolint", raw=claim | payload),
+    ]
+    for found in (first, [finding("b", "hadolint")]):
+        scans.add(found, {"app": [ran("hadolint")]})
+    old = "fingerprint TEXT NOT NULL"
+    table = CREATE_FINDINGS_TABLE.replace(old, f"{old} COLLATE NOCASE")
+    assert table != CREATE_FINDINGS_TABLE
+    with closing(sqlite3.connect(scans.database)) as conn:
+        conn.executescript(
+            "CREATE TABLE copied AS SELECT * FROM findings; DROP TABLE findings; "
+            f"{table} INSERT INTO findings SELECT * FROM copied; DROP TABLE copied"
+        )
     assert compared(scans) == before
 
     (entry,), (line,) = repair(scans.database)
 
     assert (entry["rows"], entry["scans"]) == (1, scans.sources[:1])
     assert "does not read back the same" in line
-    assert compared(scans) == NOTHING | {"unchecked": ["a"]}
+    assert compared(scans) == NOTHING | {"unchecked": ["y"]}
 
 
 def _with_extra_before(column: str, value: str) -> str:
@@ -1270,7 +1267,7 @@ def test_the_command_says_what_was_left_out_and_exits_0(scans, capsys, tear, as_
     assert SECRET not in said.out + said.err
 
 
-def test_the_prompt_says_what_is_carried_and_what_is_replaced(
+def test_the_prompt_says_what_is_carried_and_that_no_backup_is_replaced(
     scans, capsys, monkeypatch
 ):
     before = scans.database.read_bytes()
@@ -1279,7 +1276,9 @@ def test_the_prompt_says_what_is_carried_and_what_is_replaced(
     assert scans.jmo("history", "repair", "--history-db", str(scans.database)) == 0
 
     said = " ".join(capsys.readouterr().out.split())
-    assert "An earlier backup at that path is replaced" in said
+    name = f"{scans.database}.backup"
+    assert f"under the first free name of {name}, {name}.2, ..." in said
+    assert "No earlier backup is replaced" in said and "at that path" not in said
     assert "the record of the scanners, the metadata and the schema versions" in said
     assert "any other table but SQLite's own, is left out and reported" in said
     assert "record of a scan's scanners is carried over whole or not at all" in said

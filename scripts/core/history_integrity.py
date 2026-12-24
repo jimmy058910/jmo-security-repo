@@ -23,23 +23,24 @@ Usage:
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import logging
 import os
-import shutil
 import sqlite3
 import stat
 import string
-import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
 from functools import partial
 from pathlib import Path
-from typing import Any
+from shutil import SpecialFileError, copyfileobj
+from typing import Any, BinaryIO
 
 from scripts.core.diff_engine import read_stored_scan
 from scripts.core.history_db import (
+    SEVERITIES,
     _enforce_database_permissions,
     get_connection,
     init_database,
@@ -212,6 +213,9 @@ _COPIED_TABLES = (
     "scan_tool_runs",
     "scan_metadata",
 )
+
+# What the trigger `update_scan_counts_on_insert` adds to, in the scan of a new finding.
+_COUNTS = {"total_findings", *(f"{severity.lower()}_count" for severity in SEVERITIES)}
 
 _TO_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
@@ -550,13 +554,95 @@ def _copy_table(
     return inserted
 
 
+def _seen(source: str) -> dict[str, tuple[int, int, int] | None]:
+    """The size, the modification time and the inode of the database and of the two files
+    that SQLite reads with it, by what is added to its name. None for an absent one."""
+    seen: dict[str, tuple[int, int, int] | None] = {}
+    for suffix in ("", "-wal", "-journal"):
+        try:
+            found = os.stat(source + suffix)
+        except FileNotFoundError:
+            seen[suffix] = None
+        else:
+            seen[suffix] = (found.st_size, found.st_mtime_ns, found.st_ino)
+    return seen
+
+
+def _create_private(path: Path) -> BinaryIO:
+    """A new file, of mode 0600 from its first instant. Whatever has the name already,
+    also a link that leads nowhere, is a `FileExistsError`."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    return open(os.open(path, flags, 0o600), "wb")
+
+
+def _free_names(db_path: Path) -> Iterator[Path]:
+    """`<name>.backup`, `<name>.backup.2`, `<name>.backup.3` and so on, where nothing is.
+
+    A `-wal` that an earlier backup left beside such a name counts too: SQLite would read
+    it as part of the new one.
+    """
+    for number in itertools.count(1):
+        name = f"{db_path.name}.backup" + (f".{number}" if number > 1 else "")
+        path = db_path.with_name(name)
+        beside = ("", "-wal", "-journal", "-shm")
+        if not any(os.path.lexists(f"{path}{suffix}") for suffix in beside):
+            yield path
+
+
+def _back_up(db_path: Path) -> list[Path]:
+    """Copy the files of the database, byte for byte, to the first free name, and return
+    the copies: the main file, then its `-wal` and its `-journal` where they hold anything.
+
+    Call it before anything opens the database: closing a connection moves the changes in
+    the `-wal` into the main file. The copy is not left to SQLite, which refuses a database
+    that it cannot read, and that one is to be kept too. An error or Ctrl-C leaves no file
+    of this backup behind. No other file is written to or removed.
+    """
+    if not stat.S_ISREG(os.stat(db_path).st_mode):
+        raise SpecialFileError(f"{db_path} is not a regular file")
+    # SQLite follows a link, and has the `-wal` beside the file that the link leads to.
+    source = os.path.realpath(db_path)
+    before = _seen(source)
+    side_files = [
+        suffix for suffix, seen in before.items() if suffix and seen and seen[0]
+    ]
+    names = _free_names(db_path)
+    while True:
+        backup = next(names)
+        made: list[Path] = []
+        try:
+            for suffix in (*side_files, ""):
+                path = Path(f"{backup}{suffix}")
+                with (
+                    open(source + suffix, "rb") as original,
+                    _create_private(path) as copy,
+                ):
+                    made.append(path)
+                    copyfileobj(original, copy)
+            if _seen(source) != before:
+                raise RuntimeError("the database changed while it was copied")
+            _enforce_database_permissions(backup)  # Of its side files too.
+            return [backup, *made[:-1]]
+        except BaseException as exc:
+            for path in made:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as error:
+                    logger.warning(f"Unfinished backup {path} not removed: {error}")
+            # Another process can take the name after it was looked at.
+            if not isinstance(exc, FileExistsError):
+                raise
+
+
 def recover_database(db_path: Path) -> dict[str, Any]:
     """
     Recover corrupted database by dump/reimport.
 
     This function:
-    1. Creates a backup of the corrupted database (<name>.backup, beside it),
-       in place of an earlier one
+    1. Creates a backup of the corrupted database beside it, under the first
+       free name of <name>.backup, <name>.backup.2 and so on. It holds the
+       files as they are on disk, the -wal and the -journal too. No earlier
+       backup is replaced
     2. Reads the scans, their findings, the record of the scanners
        (`scan_tool_runs`), the metadata and the schema versions
     3. Creates a fresh database with init_database()
@@ -572,7 +658,10 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     Returns:
         Dict with recovery results:
         - success: bool (True if recovery succeeded)
-        - backup_path: Path to backup file
+        - backup_path: Path to the main file of the backup (None if none was made)
+        - backup_files: List of the paths of every file of the backup: the main file,
+          then its -wal and its -journal if the database had them
+        - database_replaced: bool (True from the moment the old database is deleted)
         - errors: List of error messages (empty if success)
         - rows_recovered: Dict of table → count of the rows inserted
         - left_out: List with one entry for each warning about rows or a table
@@ -593,55 +682,31 @@ def recover_database(db_path: Path) -> dict[str, Any]:
 
     logger.info(f"Starting database recovery: {db_path}")
 
+    backup_files: list[Path] = []
+    replaced = False
+
+    def outcome(rows_recovered: dict[str, int]) -> dict[str, Any]:
+        return {
+            "success": not errors,
+            "backup_path": str(backup_files[0]) if backup_files else None,
+            "backup_files": [str(path) for path in backup_files],
+            "database_replaced": replaced,
+            "errors": errors,
+            "rows_recovered": rows_recovered,
+            "left_out": left_out,
+            "recovery_time_sec": time.time() - start_time,
+        }
+
     # 1. Create backup
-    backup_path = db_path.with_name(db_path.name + ".backup")
     try:
-        if os.name == "nt":
-            shutil.copy2(db_path, backup_path)
-        else:
-            src_st = os.stat(db_path)
-            if not stat.S_ISREG(src_st.st_mode):
-                raise shutil.SpecialFileError(f"{db_path} is not a regular file")
-            with db_path.open("rb") as src:
-                if backup_path.exists() and os.path.samefile(db_path, backup_path):
-                    raise shutil.SameFileError(
-                        f"{db_path} and {backup_path} are the same file"
-                    )
-                tmp_path: str | None = None
-                try:
-                    with tempfile.NamedTemporaryFile(
-                        mode="wb",
-                        dir=backup_path.parent,
-                        prefix=f".{backup_path.name}.",
-                        suffix=".tmp",
-                        delete=False,
-                    ) as dst:
-                        tmp_path = dst.name
-                        os.fchmod(dst.fileno(), 0o600)
-                        shutil.copyfileobj(src, dst)
-                    os.replace(tmp_path, backup_path)
-                    tmp_path = None
-                finally:
-                    if tmp_path is not None:
-                        try:
-                            Path(tmp_path).unlink(missing_ok=True)
-                        except OSError:
-                            pass
-        _enforce_database_permissions(backup_path)
-        logger.info(f"Created backup: {backup_path}")
+        backup_files = _back_up(db_path)
+        logger.info(f"Created backup: {backup_files[0]}")
     except (
         Exception
     ) as e:  # Acceptable: backup failure is fatal for recovery — return early
         errors.append(f"Backup failed: {e}")
         logger.error(f"Backup creation failed: {e}")
-        return {
-            "success": False,
-            "backup_path": None,
-            "errors": errors,
-            "rows_recovered": {},
-            "left_out": left_out,
-            "recovery_time_sec": time.time() - start_time,
-        }
+        return outcome({})
 
     # 2. Dump data from corrupted database
     conn_old: sqlite3.Connection | None = None
@@ -673,14 +738,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     ) as e:  # Acceptable: dump failure is fatal for recovery — return early
         errors.append(f"Data dump failed: {e}")
         logger.error(f"Data dump failed: {e}")
-        return {
-            "success": False,
-            "backup_path": str(backup_path),
-            "errors": errors,
-            "rows_recovered": {},
-            "left_out": left_out,
-            "recovery_time_sec": time.time() - start_time,
-        }
+        return outcome({})
     finally:
         # Close connection before file operations (required on Windows)
         if conn_old is not None:
@@ -689,6 +747,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     # 3. Create fresh database (delete old one first)
     try:
         db_path.unlink()  # Delete corrupted database
+        replaced = True
         init_database(db_path)  # Create fresh schema
         _enforce_database_permissions(db_path)
         logger.info(f"Created fresh database: {db_path}")
@@ -697,14 +756,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     ) as e:  # Acceptable: fresh DB creation failure is fatal — return early
         errors.append(f"Fresh database creation failed: {e}")
         logger.error(f"Fresh database creation failed: {e}")
-        return {
-            "success": False,
-            "backup_path": str(backup_path),
-            "errors": errors,
-            "rows_recovered": {},
-            "left_out": left_out,
-            "recovery_time_sec": time.time() - start_time,
-        }
+        return outcome({})
 
     # 4. Reimport data
     conn_new: sqlite3.Connection | None = None
@@ -734,6 +786,16 @@ def recover_database(db_path: Path) -> dict[str, Any]:
                 "Repair: not in the current schema, so not carried over: %s",
                 ", ".join(left),
             )
+
+        # The trigger on `findings` adds one to these for each finding that goes back,
+        # so with the counts that a scan had it ended with twice its findings.
+        scans = [
+            tuple(
+                0 if column in _COUNTS else value
+                for column, value in zip(scans_columns, row, strict=True)
+            )
+            for row in scans
+        ]
 
         # Import scans
         # Security: scans_columns from PRAGMA table_info (internal schema metadata),
@@ -778,14 +840,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     ) as e:  # Acceptable: import failure is fatal for recovery — return early
         errors.append(f"Data import failed: {e}")
         logger.error(f"Data import failed: {e}")
-        return {
-            "success": False,
-            "backup_path": str(backup_path),
-            "errors": errors,
-            "rows_recovered": {},
-            "left_out": left_out,
-            "recovery_time_sec": time.time() - start_time,
-        }
+        return outcome({})
     finally:
         if conn_new is not None:
             conn_new.close()
@@ -837,11 +892,4 @@ def recover_database(db_path: Path) -> dict[str, Any]:
             f"⚠️  Database recovery completed with warnings in {recovery_time:.2f}s"
         )
 
-    return {
-        "success": len(errors) == 0,
-        "backup_path": str(backup_path),
-        "errors": errors,
-        "rows_recovered": rows_recovered,
-        "left_out": left_out,
-        "recovery_time_sec": recovery_time,
-    }
+    return outcome(rows_recovered)

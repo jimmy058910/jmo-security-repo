@@ -185,6 +185,14 @@ jmo diff [OPTIONS] [BASELINE] [CURRENT]
 | `--only CATEGORY` | `new`, `resolved`, `modified`. Each leaves the not-checked findings out |
 | `--no-modifications` | Skip modification detection (faster) |
 
+### Other Options
+
+| Option | Description |
+|--------|-------------|
+| `--auto` | Find the two results directories by name in the current folder: the first of `baseline-results/`, `results-baseline/`, `baseline/` and `main-results/`, and the first of `current-results/`, `results-current/`, `current/` and `results/`, that holds `summaries/findings.json`. Without `--format`, the Git context picks the format |
+| `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN` or `ERROR` (default: from config) |
+| `--human-logs` | Emit human-friendly colored logs instead of JSON |
+
 ---
 
 ## Output Formats

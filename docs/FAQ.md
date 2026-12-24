@@ -103,7 +103,7 @@ A name that is not a JMo tool stops the scan with exit code 2 and names it, so a
 
 ### Why does my scan fail with "tool not found"?
 
-The scanner binary isn't on your `PATH`. Run `jmo tools check` to see which tools are installed, then `jmo tools install <tool>` to add missing ones. Docker users shouldn't hit this — all scanners are baked in.
+JMo found the scanner neither in its own folders nor on your `PATH` ([which copy JMo runs](TOOLS.md#which-copy-jmo-runs)). Run `jmo tools check` to see which tools are installed, then `jmo tools install <tool>` to add missing ones. Docker users shouldn't hit this — all scanners are baked in.
 
 ### Does JMo Security send data anywhere?
 
@@ -174,8 +174,12 @@ Yes — use `jmo diff`:
 jmo scan --repo . --results-dir results-baseline
 # later, on PR:
 jmo scan --repo . --results-dir results-current
-jmo diff results-baseline/ results-current/ --format md > diff.md
-# exit code 1 if regressions detected
+jmo diff results-baseline/ results-current/ --format json --output diff.json
+# jmo diff exits 0 whatever it finds, so count the new CRITICAL and HIGH findings
+NEW_COUNT=$(jq '(.statistics.new_by_severity.CRITICAL // 0) + (.statistics.new_by_severity.HIGH // 0)' diff.json)
+if [ "$NEW_COUNT" -gt 0 ]; then
+  exit 1
+fi
 ```
 
 ### How do I block a PR on policy violations?
