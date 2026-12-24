@@ -24,9 +24,11 @@ import json
 import logging
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from scripts.core import secret_output_redaction
 from scripts.core.adapters.trivy_adapter import TrivyAdapter
 from scripts.core.normalize_and_report import gather_results
 from scripts.core.secret_output_redaction import redact_secret_outputs
@@ -1876,6 +1878,19 @@ def _nested(depth: int) -> str:
     return "[" * depth + "1" + "]" * depth
 
 
+def _writes_again(text: str) -> bool:
+    """Whether this Python can write `text`, once read, with an indent."""
+    try:
+        json.dumps(json.loads(text), indent=2)
+    except RecursionError:
+        return False
+    return True
+
+
+def _gives_up(*args: object, **kwargs: object) -> str:
+    raise RecursionError("maximum recursion depth exceeded")
+
+
 @pytest.mark.parametrize(
     ("place", "depth"),
     [
@@ -1885,14 +1900,22 @@ def _nested(depth: int) -> str:
     ],
 )
 def test_a_report_nested_too_deep_to_clean_is_named_and_left_as_it_is(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, place: str, depth: int
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    place: str,
+    depth: int,
 ) -> None:
     """A report this deep parses, and its cleaning goes deeper than Python
     allows: under the `Results` of an image output (`trivy image`) or of a
     cluster's entry holding a secret, or, for an entry the rules never walk
     beside one that holds a secret, when the cleaned report is written again
     with an indent. It is named at WARNING and left as trivy wrote it; the
-    report goes on."""
+    report goes on.
+
+    Python 3.12 gives up on that last one by itself. 3.13 and later write it
+    (measured on 3.13.5, 3.14.10 and 3.15.2, to 9,000 levels), so there a
+    writer that gives up stands in for it."""
     secret = json.dumps(_layered())
     image = json.dumps(_built("web", APP, (BASE_ID, LAYER_ID), _layered()))
     if place == "image-results":
@@ -1906,6 +1929,9 @@ def test_a_report_nested_too_deep_to_clean_is_named_and_left_as_it_is(
     else:
         deep = f'{{"Kind": "ConfigMap", "Name": "deep", "Results": {_nested(depth)}}}'
         text = f'{{"ClusterName": "kind-probe", "Resources": [{image}, {deep}]}}'
+        if _writes_again(text):
+            stand_in = SimpleNamespace(loads=json.loads, dumps=_gives_up)
+            monkeypatch.setattr(secret_output_redaction, "json", stand_in)
     folder = tmp_path / "individual-k8s" / "kind-probe_all"
     folder.mkdir(parents=True)
     out = folder / "trivy.json"
