@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -56,7 +57,14 @@ from typing import Any
 import pytest
 
 from scripts.core.trend_analyzer import TrendAnalyzer
+from scripts.core.trend_exporters import (
+    export_for_dashboard,
+    export_to_grafana,
+    export_to_prometheus,
+)
 from tests.scan_records import record_tool_runs
+
+DOCS = Path(__file__).resolve().parents[2] / "docs"
 
 CONSUMERS = {
     "trend_exporters": Path("scripts/core/trend_exporters.py"),
@@ -353,3 +361,142 @@ def test_scan_ids_are_not_read_from_metadata(payload: dict[str, Any]) -> None:
     assert "scan_ids" not in payload["metadata"]
     assert payload["scans"], "fixture must produce scans"
     assert all(s.get("id") for s in payload["scans"])
+
+
+# --- the exports, and the guides that name what is in them (#2039) -------------------
+
+
+@pytest.fixture(scope="module")
+def dashboard(payload: dict[str, Any], tmp_path_factory) -> dict[str, Any]:
+    path = tmp_path_factory.mktemp("dashboard") / "trends.json"
+    export_for_dashboard(payload, path)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def panels(payload: dict[str, Any], tmp_path_factory) -> list[dict[str, Any]]:
+    path = tmp_path_factory.mktemp("grafana") / "grafana.json"
+    export_to_grafana(payload, path)
+    return json.loads(path.read_text(encoding="utf-8"))["dashboard"]["panels"]
+
+
+@pytest.fixture(scope="module")
+def exported_metrics(payload: dict[str, Any], tmp_path_factory) -> dict[str, set[str]]:
+    """Each metric of the Prometheus export with its labels."""
+    path = tmp_path_factory.mktemp("prometheus") / "metrics.prom"
+    export_to_prometheus(payload, path)
+    metrics = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line and line[0] != "#":
+            series = line.rpartition(" ")[0]
+            metrics[series.partition("{")[0]] = set(re.findall(r'(\w+)="', series))
+    assert "jmo_rule_findings" in metrics, "the fixture must have findings"
+    return metrics
+
+
+def test_dashboard_export_carries_the_analyzers_numbers(
+    payload: dict[str, Any], dashboard: dict[str, Any]
+) -> None:
+    """`percent_change` was 0.0, `by_severity` was {} and a regression went from 0 to 0
+    in every dashboard export, because it read keys that the analyzer does not write.
+    `_traced_reads` does not see such a read: no name is bound to it."""
+    analyzed = payload["improvement_metrics"]
+    exported = dashboard["improvement_metrics"]
+    assert exported["percent_change"] == analyzed["percentage_change"] != 0
+    # Read without a default: in this window only LOW changes, and a key that is
+    # missing or misspelled would pass for one of the other four.
+    assert exported["by_severity"] == {
+        "CRITICAL": analyzed["critical_change"],
+        "HIGH": analyzed["high_change"],
+        "MEDIUM": analyzed["medium_change"],
+        "LOW": analyzed["low_change"],
+        "INFO": analyzed["info_change"],
+    }
+    assert exported["by_severity"]["LOW"] != 0
+
+    assert len(payload["regressions"]) == 2
+    assert dashboard["regressions"] == [
+        {
+            "severity": regression["severity"],
+            "current_value": regression["current_count"],
+            "previous_value": regression["previous_count"],
+        }
+        for regression in payload["regressions"]
+    ]
+
+
+def test_every_grafana_panel_reads_an_exported_metric(
+    panels: list[dict[str, Any]], exported_metrics: dict[str, set[str]]
+) -> None:
+    for panel in panels:
+        for target in panel["targets"]:
+            metrics = set(re.findall(r"\bjmo_\w+", target["expr"]))
+            assert metrics, f"{panel['title']!r} reads no metric: {target['expr']}"
+            assert metrics <= set(exported_metrics), panel["title"]
+            shown = set(re.findall(r"{{(\w+)}}", target.get("legendFormat", "")))
+            labels = set().union(*(exported_metrics[metric] for metric in metrics))
+            assert shown <= labels, f"{panel['title']!r}: a label the metric lacks"
+
+
+@pytest.mark.parametrize(
+    "guide", ["API_REFERENCE.md", "DOCKER_README.md", "TRENDS_GUIDE.md"]
+)
+def test_the_guide_names_only_exported_metrics(
+    guide: str, exported_metrics: dict[str, set[str]]
+) -> None:
+    """A metric is a whole word `jmo_...` in a code span or in a block of Prometheus
+    text or queries. A part of a dotted name or of a path is a module, not a metric.
+    Other guides use such names for other things and are not read."""
+    text = (DOCS / guide).read_text(encoding="utf-8")
+    blocks = re.findall(r"^```(\w*)\n(.*?)^```$", text, re.MULTILINE | re.DOTALL)
+    code = [body for language, body in blocks if language in ("promql", "prometheus")]
+    prose = re.sub(r"^```.*?^```$", "", text, flags=re.MULTILINE | re.DOTALL)
+    code += re.findall(r"`([^`\n]+)`", prose)
+    named = {
+        name
+        for part in code
+        for name in re.findall(r"(?<![\w./])jmo_[a-z_]+(?![\w./])", part)
+    }
+    assert named, f"docs/{guide}: no metric found, and a check of nothing passes"
+    assert named <= set(exported_metrics), (
+        f"docs/{guide} names metrics that the trends export does not write: "
+        f"{sorted(named - set(exported_metrics))}"
+    )
+
+
+@pytest.mark.parametrize(
+    "guide", ["API_REFERENCE.md", "TRENDS_GUIDE.md", "examples/ci-cd-trends.md"]
+)
+def test_the_guide_names_the_panels_of_the_dashboard(
+    guide: str, panels: list[dict[str, Any]]
+) -> None:
+    text = (DOCS / guide).read_text(encoding="utf-8")
+    sentences = re.findall(r"The dashboard has six panels, titled (.*?)\.", text)
+    assert len(sentences) == 1, f"docs/{guide}: {len(sentences)} lists of the panels"
+    titles = [panel["title"] for panel in panels]
+    assert re.findall(r'"([^"]+)"', sentences[0]) == titles
+    assert len(titles) == 6
+
+
+def _keys(value: Any) -> Any:
+    """The keys of a JSON value at every level. A list has those of its items, each
+    kind of item once, so a shortened list equals the whole one."""
+    if isinstance(value, dict):
+        return {key: _keys(item) for key, item in value.items()}
+    if isinstance(value, list):
+        kinds: list[Any] = []
+        for item in map(_keys, value):
+            if item is not None and item not in kinds:
+                kinds.append(item)
+        return kinds
+    return None
+
+
+def test_the_dashboard_sample_has_the_keys_of_the_export(
+    dashboard: dict[str, Any],
+) -> None:
+    text = (DOCS / "API_REFERENCE.md").read_text(encoding="utf-8")
+    section = text.partition("#### `export_for_dashboard()`")[2]
+    sample = re.search(r"^```json\n(.*?)^```$", section, re.MULTILINE | re.DOTALL)
+    assert sample
+    assert _keys(json.loads(sample[1])) == _keys(dashboard)

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import fields
 from pathlib import Path
 
@@ -116,6 +117,26 @@ def test_schema_version_is_pinned_to_a_literal() -> None:
     assert SCAN_TIMINGS_SCHEMA_VERSION == 5
     assert len(EXPECTED_TOP_LEVEL_KEYS) == 8
     assert len(EXPECTED_ROW_KEYS) == 10
+
+
+def test_the_upgrade_guide_names_the_version() -> None:
+    """Its heading, its sentence and its table said 4 after the version was 5, and the
+    field that version 5 added was not in the table (#2039)."""
+    guide = Path(__file__).resolve().parents[2] / "UPGRADE.md"
+    text = guide.read_text(encoding="utf-8")
+    section = re.search(
+        r"^### Every tool gets a row: `scan-timings\.json` v(\d+)$(.*?)^### ",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert section
+    sentence = re.search(r"is at `schema_version` (\d+)\.", section[2])
+    head = re.search(r"^\| v2 \| v(\d+) \|$", section[2], re.MULTILINE)
+    assert sentence and head
+    named = {int(version) for version in (section[1], sentence[1], head[1])}
+    assert named == {SCAN_TIMINGS_SCHEMA_VERSION}
+    added = set(re.findall(r"^\| \(none\) \| `(\w+)`", section[2], re.MULTILINE))
+    assert added == {"kept_findings", "own_config"} <= EXPECTED_ROW_KEYS
 
 
 def test_a_row_round_trips(tmp_path: Path) -> None:

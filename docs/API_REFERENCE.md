@@ -235,8 +235,8 @@ critical_counts = [6, 5, 4, 4, 3, 2, 2, 1]
 
 trend, tau, p_value = mann_kendall_test(critical_counts)
 
-print(f"Trend: {trend}")               # "improving"
-print(f"Kendall's Tau: {tau:.3f}")     # -0.714
+print(f"Trend: {trend}")               # "decreasing"
+print(f"Kendall's Tau: {tau:.3f}")     # -0.929
 print(f"p-value: {p_value:.4f}")       # 0.002
 print(f"Significant: {p_value < 0.05}") # True
 ```
@@ -273,27 +273,20 @@ def validate_trend_significance(
 }
 ```
 
-**Returns:**
-
-```python
-{
-    "significant": True,  # p_value < alpha
-    "trend": "improving",  # "improving" | "stable" | "degrading"
-    "confidence": 0.95,    # 1 - p_value (capped at 0.99)
-    "strength": "strong"   # "weak" | "moderate" | "strong" based on |τ|
-}
-```
-
 **Example:**
 
 ```python
 from scripts.core.trend_analyzer import validate_trend_significance
 
-validation = validate_trend_significance(tau=-0.682, p_value=0.001)
-print(validation["trend"])       # "improving"
-print(validation["significant"]) # True
-print(validation["confidence"])  # 0.999
-print(validation["strength"])    # "strong"
+# Historical CRITICAL finding counts (newest last)
+results = validate_trend_significance({"CRITICAL": [6, 5, 4, 4, 3, 2, 2, 1]})
+
+critical = results["CRITICAL"]
+print(critical["trend"])        # "decreasing"
+print(critical["tau"])          # -0.929
+print(critical["p_value"])      # 0.002
+print(critical["significant"])  # True
+print(critical["confidence"])   # "high"
 ```
 
 ---
@@ -396,10 +389,10 @@ with TrendAnalyzer() as analyzer:
 
 ```promql
 # Show CRITICAL findings over time
-jmo_scan_findings_total{severity="critical"}
+jmo_security_findings{severity="critical"}
 
 # Alert on regressions
-increase(jmo_scan_findings_total{severity="critical"}[1h]) > 0
+delta(jmo_security_findings{severity="critical"}[1h]) > 0
 ```
 
 #### `export_to_grafana()`
@@ -415,13 +408,7 @@ def export_to_grafana(analysis: Dict[str, Any], output_path: Path) -> None
 - `analysis` (Dict): Output from `TrendAnalyzer.analyze_trends()`
 - `output_path` (Path): Path to write Grafana dashboard JSON
 
-**Dashboard Features:**
-
-- Time-series line charts (severity trends)
-- Stat panels (current score, grade)
-- Bar charts (findings by tool)
-- Heatmap (findings by day of week)
-- Pre-configured alerts for regressions
+The dashboard has six panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation", "Not Checked" and "Top Rules".
 
 **Import to Grafana:**
 
@@ -455,34 +442,66 @@ def export_for_dashboard(analysis: Dict[str, Any], output_path: Path) -> None
 
 > **Do not name this file `dashboard-data.json` inside a results directory.** That name is already taken: `html_reporter.py` writes the HTML dashboard's **findings** there in external mode, and the dashboard fetches it expecting `{meta, findings}` or a bare array. This function emits a trend object, so writing it to that path replaces the dashboard's data with a shape it cannot read. The examples here use `trend-dashboard.json`.
 
-**JSON Structure:**
+**JSON Structure** (a real file, shortened to one insight and two rules):
 
 ```json
 {
-  "summary": {
-    "scan_count": 12,
-    "date_range": ["2025-10-01", "2025-11-05"],
-    "branch": "main"
+  "version": "1.0.0",
+  "generated_at": "2026-12-23T21:58:28.971095+00:00",
+  "security_score": 74,
+  "score_trend": "improving",
+  "score_grade": "C",
+  "metadata": {
+    "branch": "main",
+    "scan_count": 3,
+    "date_range": {
+      "start": "2026-12-08T21:58:28+00:00",
+      "end": "2026-12-22T21:58:28+00:00"
+    }
   },
-  "current_scan": {
-    "scan_id": "abc123",
-    "timestamp": "2025-11-05T14:30:15",
-    "critical": 2,
-    "high": 10,
-    "score": 78,
-    "grade": "C"
+  "severity_trends": {
+    "by_severity": {
+      "CRITICAL": [2, 1, 2],
+      "HIGH": [4, 2, 1],
+      "MEDIUM": [6, 5, 3],
+      "LOW": [3, 3, 4],
+      "INFO": [0, 0, 0]
+    },
+    "total": [15, 11, 10],
+    "timestamps": ["2026-12-08T21:58:28+00:00", "2026-12-15T21:58:28+00:00", "2026-12-22T21:58:28+00:00"]
   },
-  "timeline": [
-    {"date": "2025-11-01", "critical": 3, "high": 12, "score": 65},
-    {"date": "2025-11-05", "critical": 2, "high": 10, "score": 78}
+  "insights": [
+    {
+      "category": "",
+      "severity": "",
+      "priority": "",
+      "icon": "",
+      "message": "\u26d4 1 CRITICAL regression(s) detected",
+      "details": "",
+      "recommended_action": ""
+    }
   ],
-  "trends": {
-    "critical": {"trend": "improving", "tau": -0.682, "p_value": 0.001}
+  "regressions": [
+    {"severity": "CRITICAL", "current_value": 2, "previous_value": 1}
+  ],
+  "improvement_metrics": {
+    "trend": "improving",
+    "net_change": -5,
+    "resolved": 6,
+    "introduced": 1,
+    "unchecked": 0,
+    "unchecked_reasons": [],
+    "percent_change": -33.33,
+    "by_severity": {"CRITICAL": 0, "HIGH": -3, "MEDIUM": -3, "LOW": 1, "INFO": 0}
   },
-  "regressions": {...},
-  "top_rules": [...]
+  "top_rules": [
+    {"rule_id": "DL3006", "severity": "MEDIUM", "tool": "hadolint", "count": 14},
+    {"rule_id": "SC2086", "severity": "LOW", "tool": "shellcheck", "count": 9}
+  ]
 }
 ```
+
+`improvement_metrics` also has a `message` when `trend` is `insufficient_data`, and `counted`, which is `false`, when `resolved` and `introduced` [were not counted](TRENDS_GUIDE.md#findings-that-were-not-checked).
 
 **Example:**
 
@@ -833,22 +852,19 @@ if __name__ == "__main__":
 ### Example 4: Statistical Validation
 
 ```python
-from scripts.core.trend_analyzer import mann_kendall_test, validate_trend_significance
+from scripts.core.trend_analyzer import validate_trend_significance
 
 def analyze_custom_metric(data: list[float], metric_name: str):
     """Analyze custom security metric using Mann-Kendall test."""
-    # Perform trend test
-    trend, tau, p_value = mann_kendall_test(data)
-
-    # Validate significance
-    validation = validate_trend_significance(tau, p_value)
+    # Perform the trend test; the result has one entry for each name
+    validation = validate_trend_significance({metric_name: data})[metric_name]
 
     print(f"Metric: {metric_name}")
-    print(f"  Trend: {trend} ({validation['strength']})")
-    print(f"  Kendall's Tau: {tau:.3f}")
-    print(f"  p-value: {p_value:.4f}")
+    print(f"  Trend: {validation['trend']}")
+    print(f"  Kendall's Tau: {validation['tau']:.3f}")
+    print(f"  p-value: {validation['p_value']:.4f}")
     print(f"  Significant: {validation['significant']}")
-    print(f"  Confidence: {validation['confidence']:.1%}")
+    print(f"  Confidence: {validation['confidence']}")
 
 if __name__ == "__main__":
     # Example: Track custom metric (API security score)

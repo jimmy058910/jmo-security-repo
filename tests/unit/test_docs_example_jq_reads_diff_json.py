@@ -93,8 +93,8 @@ PINS = {
     "examples/Jenkinsfile": "adec4d74b521a199c074986a1de00ee9d06a41562613b3ac1cc17fd9110f3c9d",
     "examples/github-actions-diff.yml": "9e76b877805460cc8cfa1bb2e2f2859de5daa96c03dcc7eafd465e2b1c2fcce1",
     "examples/gitlab-ci-diff.yml": "b40ec2b1b72d2eff430be828c36b4095d8385e61057d4e97144082911c2c1ba2",
-    "examples/diff-workflows.md": "e8120ba95086f6cfe3d4e90c9eee42ecaa81aea3a8f9815ebbeee77d6c9bc512",
-    "DIFF_GUIDE.md": "5fdb5c6f407f73df789e69bc47ea6eed9f63e876dc2b386de482f65120494806",
+    "examples/diff-workflows.md": "3edee905036ec90501cd161d6aa7d7414768c5803998636569aa221213cb7360",
+    "DIFF_GUIDE.md": "8303e1d236883f7139dbae2e2a3c82f0cdd9dbb6e6fd2e192766b0f32d91d167",
 }
 CHECKLIST = "Checklist" + (__doc__ or "").partition("\nChecklist")[2]
 

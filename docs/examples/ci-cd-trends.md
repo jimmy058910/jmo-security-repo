@@ -1046,7 +1046,7 @@ docker run --rm \
   trends analyze --export-grafana /dashboards/jmo.json
 ```
 
-The file is a JSON object with the keys `dashboard` and `overwrite`. The dashboard has six panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation", "Not Checked" and "Tool Effectiveness".
+The file is a JSON object with the keys `dashboard` and `overwrite`. The dashboard has six panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation", "Not Checked" and "Top Rules".
 
 ---
 
