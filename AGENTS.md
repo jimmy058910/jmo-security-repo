@@ -23,11 +23,13 @@ their ground.
 
 ## Skills
 
-No skills ship with the repository at present: the twelve contributor skills were
-retired in 2026-10, and maintainer-only workflows (triage, merges, releases,
-marketing) are deliberately not published. See
-[.claude/skills/INDEX.md](.claude/skills/INDEX.md) for the boundary, how it is
-enforced, and where the retired skills' useful content moved.
+| Skill | Purpose |
+|-------|---------|
+| [verify](.claude/skills/verify/SKILL.md) | Adversarial CLI verification against real fixtures, fail-closed exit codes, and Windows encoding hazards |
+
+Maintainer-only workflows (triage, merges, releases, marketing) are deliberately
+not published. See [.claude/skills/INDEX.md](.claude/skills/INDEX.md) for the
+public/private boundary and tooling inventory.
 
 ## MCP Server
 
@@ -54,6 +56,9 @@ Setup: [docs/MCP_SETUP.md](docs/MCP_SETUP.md)
 ## Documentation
 
 - [CLAUDE.md](CLAUDE.md) — Full development guide
+- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) — Trust boundaries and security invariants
+- [REVIEW.md](REVIEW.md) — Code review checklist
+- [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) — User, developer, and CI troubleshooting
 - [CONTRIBUTING.md](CONTRIBUTING.md) — Contribution workflow
 - [TEST.md](TEST.md) — Testing guide
 - [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — User documentation
