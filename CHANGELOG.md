@@ -1086,7 +1086,7 @@ All notable changes to JMo Security will be documented in this file.
     samples of `get_scan_diff_for_ai` and `get_recurring_findings` in
     `docs/HISTORY_GUIDE.md`.
   - `docs/USER_GUIDE.md` now says that Ctrl-C stops the running scanners, and `UPGRADE.md`
-    that `scan-timings.json` is at version 5. `docs/DIFF_GUIDE.md` lists every option of
+    gives the version of `scan-timings.json`. `docs/DIFF_GUIDE.md` lists every option of
     `jmo diff` except `--help`.
 - **The four example policies in `docs/examples/custom-policy-examples.md` now do what
   the guide says. If you copied one, copy it again:** a file you already have does not
