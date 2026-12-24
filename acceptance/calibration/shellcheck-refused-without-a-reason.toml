@@ -1,0 +1,16 @@
+row = "J02.1587"
+problem = "changed-unexplained"
+breaks = "A wrong fix for #1587: a changed ShellCheck archive is refused in time, and nothing says what is wrong with it. The sha256 is that of 0.11.0 for Linux x86_64"
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''
+        if tool_name in PINNED_SHA256:
+'''
+replace = '''
+        if tool_name == "shellcheck" and file_sha256(asset) != (
+            "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"
+        ):
+            return "the install failed", None
+        if tool_name in PINNED_SHA256:
+'''

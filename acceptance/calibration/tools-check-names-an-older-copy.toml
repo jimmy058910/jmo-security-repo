@@ -1,0 +1,8 @@
+row = "J02.1863"
+problem = "older-ahead-check-path"
+breaks = "A fix for #1863 where everything uses JMo's own copy, and `jmo tools check` gives its version with the path of the older one"
+
+[[change]]
+file = "scripts/cli/tool_commands.py"
+find = '''        "binary_path": status.binary_path,'''
+replace = '''        "binary_path": __import__("shutil").which(status.name) or status.binary_path,'''

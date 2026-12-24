@@ -1,0 +1,9 @@
+row = "J02.1863"
+problem = "older-ahead-scan"
+breaks = "A fix for #1863 where `jmo tools install` and `jmo tools check` look in ~/.jmo/bin first, and a scan has an order of its own, with the PATH first"
+
+[[change]]
+file = "scripts/cli/scan_jobs/tool_loop.py"
+find = '''    find = find_tool_func or find_tool'''
+replace = '''    which = __import__("shutil").which
+    find = find_tool_func or (lambda name: which(name) or find_tool(name))'''

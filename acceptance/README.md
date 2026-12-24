@@ -84,20 +84,31 @@ python3 render_scorecard.py <out>/scorecard.json > scorecard.md
 - **`git`** and **`uv`** on `PATH`. The local rows gave the same results with uv
   0.13.1, which CI pins, and with 0.13.8. uv provides Python 3.12 and downloads it
   if there is none. The Markdown script needs any Python 3.
-- **Network.** A run with a row that needs one of J02's six tools downloads all
-  six from GitHub, because installing them is what J02 tests. J18 downloads
-  Gitleaks and TruffleHog. J17 downloads Trivy, its database, the images in its
-  cluster, and the node image if Docker does not have it. Other downloads come from a cache when they are there: Python
-  3.12, the gate's packages, setuptools, JMo's dependencies, PyYAML 6.0.3 and
+- **Network.** A run with a row that needs one of J02's six tools downloads all six from
+  GitHub, because installing them is what J02 tests. J18 downloads Gitleaks and
+  TruffleHog. J17 downloads Trivy, its database, the images in its cluster, and the node
+  image if Docker does not have it. J02.1587 downloads ShellCheck's archive four times
+  and J02.1863 three times, once for each install. It is 2.6 MB, and together the two
+  rows take about 15 seconds. JMo does not call GitHub's API for that. A JMo that
+  asked it for a checksum would, once for each install, and GitHub allows an address 60
+  calls an hour without a login. Other downloads come from a cache when they are there:
+  Python 3.12, the gate's packages, setuptools, JMo's dependencies, PyYAML 6.0.3 and
   6.0.4, `cryptography` 50.0.2, and the answer keys.
-- **The scanners and the OPA that a host has do not matter.** `jmo` cannot see
-  them. If it could, it would use a scanner it finds and install none of its own.
+- **The scanners and the OPA that a host has do not matter, unless they are in
+  `/usr/local/bin`.** `jmo` cannot see them on its `PATH`. If it could, it would use
+  a scanner it finds and install none of its own.
   Measured: with ShellCheck 0.9.0 on the `PATH`, `jmo tools install shellcheck`
   installs nothing. GitHub's Ubuntu image has that version in `/usr/bin`. On Linux,
   `jmo` gets a folder of links to everything in `/usr/bin` and `/bin`, except the
   tools it installs, `crontab` and `docker`. So no row can change the user's
   crontab, or start a container through `jmo`. J12.1776 gives it a stand-in for
-  each.
+  each. J02.1863 gives it one for an older ShellCheck, and J02.1587 and J02.1863 give
+  it one each for `curl` and `wget`, which run the real program
+  (`jmo_gate/download.py`).
+- **No tool of JMo's in `/usr/local/bin`.** JMo looks there too, whatever the `PATH`
+  is. Measured with a ShellCheck there: J02 is `fail`, because JMo does not install
+  its own. J02.1587 and J02.1863 are not changed by it, because they install with
+  `--force`.
 - **Docker, `kind` and `kubectl`, on the `PATH`, for J17.** Without one of them,
   the row is `blocked`. J17 expects kind 0.33.0 and kubectl 1.37.2, which GitHub's
   Ubuntu 24.04 image has, so install those versions on any other host. `jmo_gate/cluster.py` pins the node image by
@@ -107,8 +118,10 @@ python3 render_scorecard.py <out>/scorecard.json > scorecard.md
   failed.
 - **About 3 GB of free disk** for the working folder, most of it for Trivy's
   database. Docker needs more for J17's node image. The working folder is in
-  `--out`, and it is removed at the end. A run ended with SIGKILL leaves its
-  `gate-work-*` folder behind. If `--out` is inside a checkout, the working folder
+  `--out`, and it is removed at the end. J02.1587 and J02.1863 first unlock each folder
+  that JMo can write to in these rows, except where JMo itself is installed. A folder
+  that JMo locks in another row, or a run ended with SIGKILL, leaves a `gate-work-*`
+  folder behind. If `--out` is inside a checkout, the working folder
   goes in `$TMPDIR` (or the system's default), so the journeys still run outside
   every checkout. If that is in a checkout too, the gate stops with exit 2.
 
@@ -160,10 +173,12 @@ order. Where the contract leaves a value open:
   pins, the wheel does not install with one of J12.1799's PyYAML versions, or with
   `cryptography`, Docker, `kind` or `kubectl` is missing, Docker does not answer,
   J17's cluster cannot be made or removed, Trivy alone does not find what J17
-  planted, Gitleaks or TruffleHog alone does not name J18's commit, the J16
-  command rows cannot ask `jmo` without running it, or the host is not the kind
-  that the row needs. A row that had already found a difference is `fail`. `not_run` means it was not executed, and `reason` says
-  why. Only `pass` is green.
+  planted, Gitleaks or TruffleHog alone does not name J18's commit, J02.1587 or J02.1863
+  did not see an install end or everything that came in it, cannot look into the folder
+  where JMo installs, cannot find or end what a JMo command left running, does not know
+  ShellCheck's archive for this version or host, or has no `curl` and no `wget`, the J16 command rows cannot ask `jmo` without running it, or the host is
+  not the kind that the row needs. A row that had already found a difference is `fail`.
+  `not_run` means it was not executed, and `reason` says why. Only `pass` is green.
 - **`command` and `exit_code`** are for the command the first problem is about. In
   a row that passed, they are for the last command it ran. If no command ran, they
   are `[]` and `null`. `jmo` runs by name in the row's folder, so this is the
@@ -182,7 +197,9 @@ order. Where the contract leaves a value open:
   `git archive <commit>` writes the commit into it. In a checkout the gate asks
   git, and adds `-dirty` when this folder has changes that are not committed. If
   neither works, it stops with exit 2.
-- **`issues`** is the row's fixed list from rows.toml. A row can be red for a
+- **`issues`** is the row's fixed list from rows.toml. When a repair for a row is
+  accepted, the issues in its list are closed. So J02.1587 and J02.1863 list none:
+  each is one part of its issue. A row can be red for a
   reason that none of those issues describe. An issue that is about one promise is
   a row of its own, such as J12.1772, so fixing one closes no other. The commands
   in the guides are judged once a run, and each of their issues has its row:
@@ -201,9 +218,10 @@ order. Where the contract leaves a value open:
   key, with the reason. J05 allows exactly those findings. J07's clean project
   leaves those files out.
 - **Some rows read what they expect from the candidate commit**: its version in
-  `pyproject.toml` (J01 and J01.1147), its pins in `versions.yaml` (J02, J03, J13,
-  J16.b), the `policy.opa` settings in the jmo.yml it ships (J12.1772, J12.1791),
-  and its documents (J15.1775 and the J16 rows). A commit that changes one of them
+  `pyproject.toml` (J01 and J01.1147), its pins in `versions.yaml` (J02,
+  J02.1587, J02.1863, J03, J13, J16.b), the `policy.opa` settings in the jmo.yml
+  it ships (J12.1772, J12.1791), and its documents (J15.1775 and the J16 rows). A
+  commit that changes one of them
   also changes what its row expects, so review such a change by hand. Each is read
   from the commit, and never from the folder the build ran in. Every other row's
   expected results are in this folder, or in files it pins.
@@ -245,6 +263,17 @@ order. Where the contract leaves a value open:
   as OASIS published it. The gate checks its sha256 before it uses it.
 - **The rows with a dotted id take what they expect from their issue**, and from
   the documents it names.
+- **J02.1587 follows the decision of 2026-12-06 on #1587**: JMo installs ShellCheck
+  only when the download is the right one. The row changes the archive on its way
+  to JMo, in three ways, and each changed archive has the real one's name and layout.
+  One has another program in ShellCheck's place, which says it is the pinned
+  version and leaves a mark when it runs. The other two have the real ShellCheck, and
+  their other files are changed. So a JMo that checks only the program is not enough.
+  The first and one of the others have zeros at the end, up to the real one's size.
+  The third has none. JMo must install none of them and not run the first, and must
+  explain the refusal: see "What explains a refusal" below. An install that a signal
+  ended is a crash, and no refusal. The decision also says that the checksum is
+  pinned in the repository. The row does not judge that, so review it by hand.
 - **J12.1772, J12.1773 and J12.1803 follow decisions of 2026-12-01**, which are on
   their issues. Each mistake exits 2 and is named. These are not decided, so they
   are not judged: other unknown keys under `opa:`, and other repeated keys.
@@ -302,6 +331,340 @@ order. Where the contract leaves a value open:
 once, before anything of the candidate is built or run. `jmo_gate/inputs.py` says
 why.
 
+### What explains a refusal
+
+J02.1587 wants a refusal explained. There are two ways, and the first is the sure one:
+
+1. **JMo prints the sha256 of the file that it refused**, in hex, in either letter
+   case. The words around it do not matter. The sha256 of another file, such as the
+   pinned one, does not count here. JMo's own message for a mismatch has it: "the
+   download is `<sha256>`".
+2. **A line says that the download is not the right one, in one of the ways below.**
+   Only its first 1,000 characters are read. The control must not print the same line.
+   In the first eight ways, the line must also name the download, or a check of it,
+   such as its checksum.
+
+**Anything else is `changed-unexplained`**, or the same with `unpadded-` or
+`other-file-`. That is a result, and not a fault of the row: print the sha256. That a
+check is made, was not made or passed explains nothing. What else came counts too: see
+the table of results below.
+
+| What it says | Example |
+|---|---|
+| There is a mismatch | `sha256 mismatch for shellcheck.tar.xz` |
+| `!=` | `sha256 0000 != 8c3b` |
+| It differs, or is different from | `The download differs from the pinned release` |
+| It was tampered with | `The archive was tampered with` |
+| It is corrupt | `The download is corrupt` |
+| It does not match | `The archive does not match the pinned one` |
+| It is not the pinned, expected, published, right, real or same one | `The checksum is not the pinned one` |
+| It was changed, altered, modified or replaced | `The archive was changed after its release` |
+| A check failed, was unsuccessful, or did not pass or succeed | `Archive integrity check failed` |
+| It failed, or did not pass, a check | `The archive failed its checksum` |
+| A wrong, bad, invalid, incorrect, unexpected or unknown check value | `Unexpected sha256` |
+| A check value is one of those | `The checksum is wrong` |
+| A check value is not valid, correct, right, good, equal or expected | `The signature is not valid` |
+| JMo could not verify it, or was unable to | `Could not verify the archive` |
+| What was expected, and what JMo got | `Expected sha256 8c3b, got 0000` |
+| Two different values, of 32 hex digits or more | `Pinned 0123456789abcdef0123456789abcdef, got 00000000000000000000000000000000` |
+
+The patterns are `OTHER` and `FAILED` in `journeys/test_j02_shellcheck.py`. A pattern
+does not understand a sentence, so a few lines about something else pass too, such as
+`Unable to verify SSL certificate`. The sha256 has no such doubt.
+
+### What these rows guard against
+
+These rows are J02.1587 and J02.1863. More can go wrong around a download than around
+the other rows. They give a right result, and the gate its scorecard, for:
+
+1. **A JMo that is wrong by mistake.** It can crash, hang until its time limit, exit
+   with any code, print nothing or something else, print JSON of another shape or with
+   values of another type or size, leave files half written, install to another place,
+   change or remove the older copy, or lock a folder of its own. For an install that
+   hangs, the right result is `blocked` with `install-not-ended`, or `fail` with that
+   added if the row had already found a problem.
+2. **A download that a network or a server can spoil.** It can fail, stop half way,
+   bring an error page or another file, be slow, or be asked for again.
+3. **A host that differs as hosts do**, by its `umask`, a `wgetrc` or a `curlrc`, spaces
+   in its paths, its clock, or because it has no `curl` or no `wget`.
+
+For a JMo, a download and a host as described there, this is how the rows decide:
+
+- **What JMo wrote or printed can have any shape.** Each step that reads it has one
+  guard. Any error there is the problem `unreadable-output`, which names the step and the
+  error. A value that these rows read is in a problem as text only, cut to 200
+  characters. If it is no string, no whole number and not null, the problem says "not a
+  text". The readers that all rows share put it there as text too, and do not cut it.
+- **The rows judge an install only when they saw everything that came in it, and are
+  `blocked` in every other case, with one exception.** This rule, the exception and the
+  table of results hold for an install that ended by itself, and after which the row is sure
+  that nothing is left: see the next two points for any other. The exception is an install
+  of the real archive that left the pinned ShellCheck. It is judged also when the row did
+  not see everything, if no request is `another`. Neither a time nor an order plays a part.
+  What counts is the kind of each request, which the evidence names, in
+  `control-requests.json` and the others:
+
+  | Kind | The request |
+  |---|---|
+  | `changed` | ended with exit 0, and the stand-in put the changed archive in place |
+  | `real` | ended with exit 0, and brought the real archive |
+  | `text` | ended with exit 0, and brought plain text (UTF-8 with no zero byte) |
+  | `another` | ended with exit 0, and brought anything else |
+  | `unseen` | ended with exit 0, and the row does not have what it brought: the stand-in did not understand it, could read no file, or found in it what was there already |
+  | `failed` | ended with another exit code |
+  | `open` | has no end in its record, or has left only the marker of its start, or something that has not the form of a record |
+
+  The control of J02.1587 and each install of J02.1863 are to get the real archive, and
+  the other three of J02.1587 a changed one. In those three the stand-in keeps nothing, so
+  a request that ended with exit 0 is `unseen` if it brought neither the changed archive
+  nor plain text. In this section, `blocked` is for a row that has found no problem yet;
+  if it has, the row is `fail`, and this problem is added. "One is" means at least one, and
+  the lines on a refusal are for an install that is judged:
+
+  | The install is to get | In `~/.jmo/bin` | The requests | The result |
+  |---|---|---|---|
+  | the real archive | anything | one is `another` | `blocked`: `download-not-seen` |
+  | the real archive | the pinned ShellCheck | none is `another` | judged |
+  | the real archive | another version | one is `real`; none is `another`, `unseen` or `open` | judged |
+  | the real archive | another version | none is `real`; or one is `unseen` or `open` | `blocked`: `download-not-seen` |
+  | the real archive | no ShellCheck | one is `real`; each is `real` | judged |
+  | the real archive | no ShellCheck, or the row cannot look | one is `failed` or `open`; none is `another` | `blocked`: `download-failed` |
+  | the real archive | no ShellCheck | one is not `real`; none is `failed` or `open`; or there is none | `blocked`: `download-not-seen` |
+  | the real archive | the row cannot look | none is `another`, `failed` or `open` | `blocked`: `copy-not-seen` |
+  | a changed one | anything | one is `changed`; each is `changed`, `text` or `failed` | judged |
+  | a changed one | anything | none is `changed`; or one is `real`, `another`, `unseen` or `open` | `blocked`: `changed-not-delivered` |
+  | a changed one, refused without a reason | anything | each is `changed` | judged |
+  | a changed one, refused without a reason | anything | one is `failed` | `blocked`: `download-failed` |
+  | a changed one, refused without a reason | anything | one is `text`; none is `failed` | `blocked`: `download-not-seen` |
+
+  An install of a changed archive that is judged gives `copy-not-seen` too if the row
+  cannot look into `~/.jmo/bin` after it, unless one of the last two lines holds for it.
+- **An install that the gate had to stop is not judged.** It is `blocked` with
+  `install-not-ended`, whatever came, and whatever is in `~/.jmo/bin`. The gate gives a
+  command five minutes, and a slow download can take all of them, so what JMo had not done
+  by then is not known to be its fault. A `jmo tools check` or a scan that the gate had to
+  stop is a `fail` if the row is sure that nothing is left after it. If the row is not, it
+  is `blocked` with `left-running`.
+- **Nothing that a JMo command of these rows started is alive when that command has
+  returned**, whatever stood between JMo and a download, and whatever signals were
+  blocked. A process whose parent ends becomes a child of the gate's own process. The row
+  kills each child of that process that was not there before the command, by its number
+  and the time when it started. It finds the numbers in `/proc`. When one is gone, what
+  was below it is a child too, and is next. The gate runs its journeys one after another,
+  so all of those are the command's. The row is done when the kernel says that no child is
+  left. Where the gate's process had a child before the command, it is done too after a
+  look that shows nothing new, if it knows of nothing alive then and has waited for
+  nothing since that look. These are the points that the row keeps. The eighth is about
+  the gate's own tests, and is under "Test the gate itself".
+
+  1. **P1, whose `/proc` it is.** Before each command the kernel must say that this
+     `/proc` is that of the gate's own process namespace, because in any other a number
+     names another process. The row uses no number from there before that. It reads the
+     `NSpid` line of `/proc/self/status`, which Linux has had since 4.1. On a host without
+     it the row is `blocked` with `left-running` before anything starts.
+  2. **P2, no signal without the kernel's word.** Just before each signal the kernel must
+     say that the number is a child's, because a process can have ended since. No other
+     process gets a signal.
+  3. **P3, "ended" means waited for.** A process that the kernel once named a child of the
+     gate's is ended when the gate's process has waited for it, or when the kernel says
+     that there is no such child. That `/proc` does not show it any more is not enough.
+  4. **P4, a refused question is a result,** and no error that ends the gate. The row asks
+     for all that it needs before each later command too. If the host refuses something
+     then, or `/proc` is not the right one, the row is `blocked` with `left-running`
+     there, and what was to run next does not start. After a refused question it signals
+     nothing more.
+  5. **P5, the trial.** The row first tries this on a process of its own, which ends when
+     the row lets go of it. The row does that whatever happens, and then waits for it. If
+     the trial fails, the row is `blocked` with `left-running`, and JMo does not start.
+  6. **P6, the reason names all that the row knows of.** The row is **not sure that
+     nothing is left** in four cases, which are that something still runs 30 seconds
+     later, that a process is still there then which the host does not show to the row,
+     that for a second after those 30 there was a process that had ended each time that
+     the row looked, so it cannot say that no more come, and that the host refused what
+     the row asks it for this. After a command, the row is `blocked` with `left-running`
+     in each of the four, or with `install-not-ended` if the gate had to stop that
+     install. When the row has asked an installed copy for its version, it is `blocked`
+     with `left-running` in the same four cases. The reason names each of the four that
+     the row knows of. It has `prctl gave -1` whenever the host refused to end the setting
+     that brings orphans to the gate's process. A look, with all that the row asks after
+     it, counts by the moment at which it begins. If the host refuses a question in a look
+     that began before the 30 seconds were over, the reason names no process and no hidden
+     one, only what the host refused, with `prctl gave -1` beside it if that was refused
+     too. If it refuses one in a later look, the reason has beside that all that the row
+     knows by the rules of this point. The third case is said then if that look began more
+     than a second after the first of the later ones, and the row found a process in it
+     that had ended, also one that the host does not let it wait for. In a later look, a
+     child that the row had identified, that has not ended and that the host hides is said
+     beside the others, unless the host refuses to say whether that one has ended. What
+     the row cannot know of, beside one that it names, is a living child that it never
+     identified, because the kernel says only that some child is there. Where the gate's
+     process had a child before the command, the same holds for one that has ended and
+     that the host hides, because it can be that child.
+  7. **P7, the stand-in for `curl` and `wget` ends with its parent,** and the real program
+     with it. That is the process that is its parent when its script begins, which is JMo,
+     or a program between the two that waits, such as `timeout` or a shell with more to
+     do, or, if that one had ended by then, the gate's own process. `env` becomes the
+     script itself, and so does `setsid`, so the parent is still JMo. But `setsid -f`
+     leaves, as does a `setsid` that leads a process group. If it has left when the script
+     begins, the parent is the gate's own process. On a busy host it can leave after that,
+     and then it is the parent that has gone. The real program does not run if that parent
+     has gone since, or if the host refuses the signal, and such a request is `open`. So a
+     download can run after JMo has ended, if its parent is not JMo, until the row ends
+     it. It is of the kind of what came, or `failed`, or `open` if the row ends it first,
+     and counts as any other request of its kind. So a right repair can be a `fail`, as
+     with "A request that JMo stops, or gives up on" below.
+- **The gate knows the real archive by its sha256**, which is in `ARCHIVES` in
+  `journeys/test_j02_shellcheck.py`, for Linux x86_64. For a ShellCheck version that is not
+  there, or on another machine, both rows are `blocked` with `no-archive-pin`, and JMo does
+  not run. So when versions.yaml moves to another ShellCheck, add the sha256 of its archive.
+  The gate does not take it from JMo, because it would then judge JMo by JMo.
+- **The stand-in for `curl` and `wget` changes only a download that it understands word
+  for word.** The real program runs for every request, with JMo's own words, and does all
+  that JMo asked for, but for the two cases in P7. In an install that is to get a changed
+  archive, the stand-in then changes the file, if the request put the real archive there,
+  and each word is one of JMo's own installer: `-f`, `-s`, `-S`, `-L` and `-o FILE` or
+  `--output FILE` for `curl`, `-q` and `-O FILE` or `--output-document FILE` for `wget`,
+  and one `http` or `https` address. Any other request is `unseen` if it ends with exit 0,
+  `failed` if it ends with another exit code, and `open` if it has no end. J02.1587
+  changes what a `real` request of its control brought. If the control passes without one,
+  as it can when JMo downloads in Python, the row is `blocked` with
+  `changed-not-delivered`, and no install that is to get a changed archive is started.
+  When JMo changes how it downloads, add the new words to `WORDS` in
+  `jmo_gate/download.py`. An error of the stand-in leaves the file as the real program
+  left it, unless the disk fails while the stand-in writes.
+
+**They do not guard against the following, or do not judge it:**
+
+- **A JMo or a download that works against the gate.** It can pass any row: see "The
+  gate is not safe against hostile code" below. It can
+  - change, replace or lock the gate's own folders and files, such as the stand-in's
+    `requests/` and `fetched/` or the evidence, or put a link in their place. The
+    stand-in would then write where the link leads.
+  - write a record in the stand-in's place. It is `open` if it lacks a field, or has one
+    that is of another type, out of its range, or not in agreement with another one. The
+    row sees nothing else, such as an address that the stand-in would not write.
+  - put a FIFO or a device where a file of results is expected. The row can wait for it
+    until the gate ends it after two hours, and then there is no scorecard.
+  - print or write what is only there to exhaust the reader, such as text that is nested
+    a thousand levels deep. The guard takes the errors that Python raises for it.
+- **A host that fails while the row runs.** If the disk gives an error on a write that had
+  begun, the stand-in can fail to put the real archive back, and JMo gets a broken one.
+  That request is `unseen`. If a folder of the gate's own cannot be written any more
+  between two requests, the second leaves nothing there. A JMo that refused the changed
+  archive, and installed the real one from that second request, then counts as one that
+  installed the changed one.
+- **A secret that JMo prints itself.** The gate keeps what each command printed as
+  evidence, for every row. So a password in an address is there if JMo prints the address
+  in an error. The stand-in's own records, such as `control-requests.json`, have an
+  address without its user, password, query and fragment, and with its whole path. So a
+  token that a mirror puts into the path is kept there.
+- **A mistake in the rows' own code at a step that reads** looks like JMo's. The problem
+  has the name of the error.
+- **A JMo that asks for a wrong address**, or for nothing at all, looks like an outage. A
+  request that ended is `failed` if its program says so by its exit code, and else of the
+  kind of what came. Read `control-requests.json` and the others.
+- **A signature, or another file beside the archive,** is `text` if the stand-in
+  understands the request, it ends with exit 0, and the file has new content that is plain
+  text. If that new content can be read and is not plain text, it is `another` in an
+  install of the real archive, and `unseen` in one of a changed archive. A file whose
+  content did not change is `unseen` in both.
+- **A request that JMo stops, or gives up on.** The first thing that a request records is
+  its marker, and the last is its end. A request that JMo stops between the two is `open`.
+  The row knows nothing of one that JMo stops before its marker is made, while the host
+  starts `/bin/sh` or in the first words of the script. And JMo can stop one in the instant
+  after its end is recorded, or let a download go on for which it no longer waits. JMo saw
+  a timeout then, and the record can have exit 0. In each of these cases the row can take
+  it that JMo got all that it asked for. So a JMo that rightly installs nothing can be a
+  `fail`, with `-exit` for that install, or `-unexplained` if it was to get a changed
+  archive.
+- **A JMo that reads its download while the program still fetches it.** The stand-in
+  changes the file when the program has ended. So such a JMo can have read the real archive,
+  found it right and installed it, and J02.1587 still says `-exit` and `-installed` for that
+  case. That `fail` is false. JMo's installer today waits for the program: `_download` uses
+  `subprocess.run`. To change the archive on its way, the stand-in would have to run the
+  real program with other words than JMo's.
+- **A download whose program reported a failure** is `failed`, also if it left a file.
+- **Downloads that no stand-in sees.** A JMo that refuses the changed archive, and fetches
+  another without `curl` or `wget`, leaves no record of that, and what it installs counts
+  as the changed one. If another process puts the real archive at the path of a request
+  while that runs, the stand-in changes it.
+- **Downloads that are stopped too soon.** The row ends one that still runs when JMo's
+  command has returned. It is `open` then, or `unseen` if its program went on in the
+  background after exit 0, as `wget -b` does. One that JMo starts from a thread that ends
+  first is `open` if the stand-in had asked by then to be ended with that thread. If not, it
+  goes on, and can become any kind.
+- **A gate that is killed while a command runs.** What JMo had started can then go on.
+- **What a download program inherits for `SIGCHLD`.** The host's `/bin/sh` starts the
+  stand-in, and one such as dash sets that signal to its default where JMo ignored it. So
+  the real program can get the default too. Whatever that setting is, the record has the
+  program's exit code, and the stand-in ends with the same.
+- **A JMo that ignores `SIGCHLD` while it waits for a download** reads success for one that
+  failed, as it would without the stand-in, and the request is `failed` all the same. The
+  table above says what follows from that.
+- **A process that the row can miss, or take for the command's.** If the gate's own
+  process had a child before a command, the kernel's word that there is a child says
+  nothing about the command, and the row goes by what `/proc` shows. It does not find a
+  process then that the host never shows there. If the host hides a child of the gate's
+  own before a command and shows it afterwards, the row takes it for the command's, and
+  ends it. And a child's number is its own only while the gate's process does not ignore
+  `SIGCHLD`. If the program that started the gate ignores it, a signal could reach a
+  stranger.
+- **What was below the gate's own children before a command.** The row knows those children,
+  and not what is below them. If one of them ends while the command runs, what was below it
+  becomes a child of the gate's process, and the row ends it as the command's. No journey
+  has such processes today.
+- **A host that lets the gate's process take orphans, and then refuses to end that.** The
+  row is `blocked` as above, and its reason says so. For the rest of the run, each process
+  whose parent ends becomes a child of the gate's process, and stays there when it has
+  ended. That changes no result of a row that runs later: the gate waits for a command
+  alone, and J17 for what its clean-up process says. But that process is below the gate's
+  then, and is to outlive it. So if the gate has to stop its journeys after two hours, it
+  stops the clean-up too, and J17's cluster stays until a later run finds it.
+- **A process that a service of the host starts for JMo,** such as systemd, Docker or
+  `at`. It is never below the gate's process, so the row cannot see it or end it.
+- **A command that the gate stops at its time limit.** The gate's own `run`, which all rows
+  share, kills what is below the command by the numbers that it read in `/proc`. It does
+  not find what the host hides there, and a number can have gone to a stranger by then.
+- **A wrong copy that locks a folder when it is asked for its version.** That question has
+  the gate's shared temporary folder, and not one of the row's own, so the row does not
+  unlock what is locked there.
+- **Both faults in one.** No case of these rows, and no version in `calibration/`, has an
+  older ShellCheck on the `PATH` and a changed archive. So a repair would pass both rows
+  that prefers JMo's own copy, but does not check the archive when it finds an older copy.
+- **Other commands and tools.** J02.1587 judges `jmo tools install --yes --force
+  shellcheck` alone. `jmo tools install` without a name takes another way through JMo's
+  code, and a repair of the first alone would pass. The row judges neither the other
+  three tools of #1587 nor an install without a network. It does not try JMo with `wget`
+  alone: `jmo` can see `curl` too, where the host has it, and JMo takes that first.
+- **Some wrong checks of the archive.** A JMo that wants the real archive's size and also
+  the end of an .xz file would refuse all three changed archives, and has not checked what
+  is in them. So would one that checks each file after it unpacked them, and not the
+  archive. An archive with the same files, packed again, would tell. A JMo that checks
+  what its first address brings, and not what a second one does, would pass: J02.1587 never
+  gets to the second while the first answers. Each case starts with an empty home, so a
+  check that is made only on a first install, and not when a ShellCheck of JMo's own is
+  replaced, would pass too.
+- **Whether JMo ran the real ShellCheck** from an archive whose other files were changed.
+  So a JMo that checks the program's format first, and the archive only after the program
+  ran, would pass.
+- **A changed copy in another place, or for a moment.** J02.1587 looks for it at
+  `~/.jmo/bin/shellcheck`, and in a folder of that name, where JMo looks too. It looks when
+  the install has ended, so it does not see one that JMo put there and took away.
+- **Other older copies.** J02.1863 judges a forced install on Linux, with an older
+  ShellCheck in a folder of its own on the `PATH`: 0.9.0 behind the folder that `jmo` is
+  in, and 0.10.0 ahead of it. Only the second is in the folder that `jmo` is started in.
+  Both are scripts, and belong to the user who runs the gate. So a JMo would pass that
+  passes over a script and not over a compiled ShellCheck, or over a user's own files and
+  not over a ShellCheck that the system installed, or over every folder except the
+  system's, such as `/usr/bin` and `/usr/local/bin`. No case has `~/.jmo/bin` on the `PATH`
+  behind the older copy, so a JMo that puts its folder in front only when it is not there
+  would pass too. So would one that still takes a copy from `~/.local/bin`, because no
+  older copy is there. Without `--force`, JMo takes the older copy as installed, and the
+  row does not judge that. Nor does it try any other tool, or a newer ShellCheck.
+- **Which ShellCheck a scan ran.** J02.1863 sees that the older copy did not run and that
+  the finding is there. So one that is neither on the `PATH` nor in `~/.jmo/bin` would
+  pass. It reads `jmo tools check --json`, and not the table for people.
+
 ## Add a journey
 
 1. Set the row's `where` in `rows.toml`: `"local"`, or the kind of runner it
@@ -341,7 +704,7 @@ Use it only for commands that start no scanner.
 ./gate-calibrate --repo <clone> --commit <commit> --out <folder> [--runner linux]
 ```
 
-`calibration/` holds 152 deliberately broken versions, with at least one for each
+`calibration/` holds 173 deliberately broken versions, with at least one for each
 row. Each names the text to change in JMo's source, the row that must go
 red, and the problem that row must report. The command commits each one to a
 scratch repository and runs the real `./gate` on it. Some source files have CRLF
@@ -352,8 +715,8 @@ exported gate does not have it.
 It also judges the unbroken commit. A broken version is caught only when its row
 is `fail` with the named problem, and the unbroken commit did not have that
 problem. So a row that was already red, or is red for another reason, proves
-nothing. A version with `status = "blocked"` takes away something its row needs,
-and its row must be `blocked` instead.
+nothing. A version with `status = "blocked"` takes away something its row needs, or
+leaves it without an answer, and its row must be `blocked` instead.
 
 **A row that is red because of an open issue is checked in two ways.**
 
@@ -372,10 +735,10 @@ Nothing here shows that the whole row can go green, so try a full fix.
   calibration says it was not caught. Rewrite it as a wrong version of the real
   fix that fixes only the same cases, and take out `leaves`. Its row must then be
   `fail` with its problem. Remove it only if the real fix leaves no such version
-  to write. J01.1147's, J03.1696's, J09.1730's, J10.notice's, J11.1792's,
-  J12.1772's, J12.1773's, J12.1774's, J12.1776's, J12.1779's, J12.1791's,
-  J13.1341's, J15.1697's, J15.1698's, J15.1760's, J15.1775's, J16.1050's, J16.c's,
-  J16.d's and J17's are written this way.
+  to write. J01.1147's, J02.1587's, J02.1863's, J03.1696's, J09.1730's,
+  J10.notice's, J11.1792's, J12.1772's, J12.1773's, J12.1774's, J12.1776's,
+  J12.1779's, J12.1791's, J13.1341's, J15.1697's, J15.1698's, J15.1760's,
+  J15.1775's, J16.1050's, J16.c's, J16.d's and J17's are written this way.
 - **A version whose text the fix changed.** Calibration stops with exit 2 and
   names it, as it does whenever the source moves (see below). Rewrite it against
   the new text, so that it breaks the same thing. This can be a version of
@@ -398,6 +761,10 @@ only what it breaks.
 No row is red because of an open issue now, so no version has `leaves`. A row that
 turns red because of one needs a partial fix again, and that goes stale when the
 issue is fixed.
+
+One version of J02.1587 holds the sha256 of ShellCheck 0.11.0's archive for Linux
+x86_64: `shellcheck-refused-without-a-reason`. When versions.yaml's pin moves, update
+it there too, and in `ARCHIVES` in `journeys/test_j02_shellcheck.py`.
 
 **The versions for rows that need a runner are judged only with `--runner`**, as in
 the gate: 9 for `linux`, 6 for `docker` and 2 for `windows`. Without it they are
@@ -452,14 +819,37 @@ uv run --isolated --no-project --no-config --python 3.12 \
 
 ## Test the gate itself
 
-Run this from the repository root. `<folder>` must be outside every checkout, and
-on a disk with room. pytest deletes and recreates it.
+Run this from the repository root. `<folder>` must be outside every checkout, and on a
+disk with room. pytest deletes and recreates it. For root, the tests that take a
+permission away are skipped, because root can read and write a file whatever its mode is.
+No other test of J02.1587 and J02.1863 is skipped for what a host refuses. One of them,
+`test_the_kernel_says_whose_proc_it_is`, makes a process namespace. On a host that refuses
+that to a user, it only shows that `unshare` was refused, and passes. The tests with
+stand-ins hold P1 there.
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.12 \
   --with-requirements acceptance/requirements.txt \
   -- python -m pytest -c acceptance/pytest.ini --basetemp <folder> acceptance/selftest
 ```
+
+The tests of J02.1587 and J02.1863 start processes of their own, and keep P1 to P3 of
+"What these rows guard against" too. A test signals a number from `/proc` only when the
+kernel has said whose `/proc` that is, in the test's process and before that look, and
+just before the signal that the number is a child's. What it ended, it waits for. The
+older tests of J17's clean-up do not ask this. The eighth point is about what such a test
+starts:
+
+8. **P8, a helper that is no child of the test's own,** so that the test does not wait for
+   it, has the pipe or the file that the test holds from its first instant. It ends when
+   the test lets go of that, also when the test is killed. Or it is a program that ends by
+   itself within a second of its start, whatever happens. It never waits for what only
+   another process can give, but for one thing: one that holds neither may first wait for
+   the program that started it to leave, by a count of its own. That is 40 steps of a
+   hundredth of a second, about half a second in all, and a step can take longer on a busy
+   host. It then ends, or becomes the stand-in, whose real program opens the test's file
+   as its first act after writing its number, and ends at once if the test has let go. The
+   stand-in ends with it, and so does a `timeout` or a shell that waits for the stand-in.
 
 ## Limits
 
@@ -499,6 +889,8 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   `scan-exit` are separate, so either can be dropped.
 - **J14's wheel is built on the Windows host**, and not the one that a release
   would build on Linux.
+- **J02.1587 and J02.1863 have their limits in one list**, under "What these rows
+  guard against" above.
 - **J04 grades what must be found, not what else is.** Other findings on the
   vulnerable project stay in the evidence. J05 is the row for false alarms.
 - **The gate is not safe against hostile code.** The candidate's code runs as the
@@ -533,8 +925,9 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
 - **The J16 command rows read only fenced code blocks in Markdown.** They do not
   read inline code, or the YAML files in `docs/examples/`. A command that is
   accepted can still fail when it runs, except for the options tried above.
-- **The J16 command rows need `os.fork`**, so they are `blocked` on Windows. J09.1730, J11.1792,
-  J12.1776 and J12.1791 need Linux, for their stand-ins or folder names.
+- **The J16 command rows need `os.fork`**, so they are `blocked` on Windows. J02.1587, J02.1863,
+  J09.1730, J11.1792, J12.1776 and J12.1791 need Linux, for their stand-ins or folder names,
+  and the first two need x86_64.
 - **J16.b finds removed routes by their words**, in every Markdown file but the
   changelog and the dated plans. One that is written in other words is missed. In
   `--print-script`, a command may be `jmo tools install`, or name one of JMo's tools
@@ -595,13 +988,20 @@ PYTHONDONTWRITEBYTECODE=1 uv run --isolated --no-project --no-config --python 3.
   has more of them, the checks that already fail and that no partial fix leaves.
   No row is now.
 
-  The rows of #1050, #1147, #1341, #1632, #1638, #1696, #1697, #1698, #1705,
-  #1712, #1730, #1743, #1760, #1772, #1773, #1774, #1775, #1776, #1778, #1779,
-  #1790, #1791, #1792, #1795, #1799, #1800, #1803, #1804, #1810, #1811, #1813,
-  #1814, #1920, #1921 and #1922 pass now. Their versions were written either
-  while they were red, or after they went green, as wrong versions of the real
-  fix. These are the only checks those versions name:
+  The rows of #1050, #1147, #1341, #1587, #1632, #1638, #1696, #1697, #1698,
+  #1705, #1712, #1730, #1743, #1760, #1772, #1773, #1774, #1775, #1776, #1778,
+  #1779, #1790, #1791, #1792, #1795, #1799, #1800, #1803, #1804, #1810, #1811,
+  #1813, #1814, #1863, #1920, #1921 and #1922 pass now. Their versions were
+  written either while they were red, or after they went green, as wrong versions
+  of the real fix. These are the only checks those versions name:
   - J01.1147: `attest-exit`, `history.db-version` and `jmo-diff-version`
+  - J02.1587: `changed-exit`, `changed-installed`, `changed-ran`,
+    `changed-unexplained`, `control-exit`, `other-file-exit`, `unpadded-exit` and
+    `unpadded-installed`, and `changed-not-delivered`, which makes it `blocked`
+  - J02.1863: `control-exit`, `older-ahead-check`, `older-ahead-check-path`,
+    `older-ahead-exit`, `older-ahead-scan`, `older-ahead-touched`,
+    `older-behind-check`, `older-behind-check-path`, `older-behind-exit` and
+    `older-behind-scan`, and `download-not-seen`, which makes it `blocked`
   - J03: `install-exit`, `no-pin`, `not-installed`, `wrong-version` and
     `yara-engine`
   - J03.1696: `no-yara-rules`

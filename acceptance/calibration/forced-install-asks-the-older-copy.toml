@@ -1,0 +1,9 @@
+row = "J02.1863"
+problem = "older-behind-exit"
+breaks = "A fix for #1863 whose install asks the ShellCheck on the PATH for its version, and not the one it downloaded. So with an older one there, a forced install fails and installs nothing"
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''                    version, _ = self.manager._get_tool_version(tool_name, str(program))'''
+replace = '''                    asked = shutil.which(tool_name) or str(program)
+                    version, _ = self.manager._get_tool_version(tool_name, asked)'''

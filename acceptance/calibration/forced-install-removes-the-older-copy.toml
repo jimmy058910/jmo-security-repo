@@ -1,0 +1,15 @@
+row = "J02.1863"
+problem = "older-ahead-touched"
+breaks = "A wrong fix for #1863: `jmo tools install` deletes the ShellCheck that it finds on the PATH, which is not JMo's"
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''
+                    self._put_in_place(program, staged, dest)
+'''
+replace = '''
+                    self._put_in_place(program, staged, dest)
+                    other = shutil.which(tool_name)
+                    if other and Path(other) != dest:
+                        Path(other).unlink()
+'''

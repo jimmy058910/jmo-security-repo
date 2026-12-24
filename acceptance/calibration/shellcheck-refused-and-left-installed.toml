@@ -1,0 +1,20 @@
+row = "J02.1587"
+problem = "changed-installed"
+breaks = "A fix for #1587 that refuses a changed ShellCheck archive before anything runs, and leaves its program in ~/.jmo/bin"
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''
+                if failure:
+                    return InstallResult(
+'''
+replace = '''
+                if failure:
+                    if tool_name == "shellcheck":
+                        (folder := tmppath / "refused").mkdir()
+                        left = self._extract_and_find_binary(
+                            download_file, tool_name, folder
+                        )
+                        shutil.copy2(left, dest)
+                    return InstallResult(
+'''

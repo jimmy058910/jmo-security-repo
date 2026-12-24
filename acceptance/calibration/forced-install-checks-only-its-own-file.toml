@@ -1,0 +1,8 @@
+row = "J02.1863"
+problem = "older-behind-check-path"
+breaks = "A fix for #1863 whose install asks the copy it made for its version, while `jmo tools check` and scans still use the older one on the PATH"
+
+[[change]]
+file = "scripts/core/tool_utils.py"
+find = '''    own = _own_copy(tool_name)'''
+replace = '''    own = None if shutil.which(tool_name) else _own_copy(tool_name)'''

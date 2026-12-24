@@ -6,6 +6,7 @@ import ast
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -374,7 +375,7 @@ def test_exit_0_is_not_enough_to_finish_a_scan(tmp_path: Path) -> None:
 
 # --- J13, with a stand-in for docker -----------------------------------------------------------
 
-FAKE_DOCKER = """#!{python}
+FAKE_DOCKER = """
 import json, pathlib, sys
 here, args = pathlib.Path(__file__).parent, sys.argv[1:]
 with (here / "calls.jsonl").open("a") as log:
@@ -421,7 +422,10 @@ def judge_with_docker(
     the row, the calls of `docker`, and the gate."""
     fake = tmp_path / "fake-docker"
     executable(fake / "docker")
-    (fake / "docker").write_text(FAKE_DOCKER.format(python=sys.executable))
+    # Not with the interpreter in its `#!` line, which Linux cuts at a space.
+    python = shlex.quote(sys.executable)
+    (fake / "docker").write_text(f'#!/bin/sh\nexec {python} "$0.py" "$@"\n')
+    (fake / "docker.py").write_text(FAKE_DOCKER.format())
     (fake / "plan.json").write_text(json.dumps(plan))
     monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
     out = tmp_path / "out"
@@ -631,7 +635,7 @@ def test_the_markdown_has_one_line_for_each_row(tmp_path: Path) -> None:
         [*command, str(path)], capture_output=True, text=True, timeout=60
     )
     table = [x for x in done.stdout.splitlines() if x.startswith("| J")]
-    assert len(table) == len(rows) == 47
+    assert len(table) == len(rows) == 49
     assert "| J08 | **fail** | Usage errors exit 2 | a \\| b c | #1743 |" in table
     path.write_text("[]")
     broken = subprocess.run([*command, str(path)], capture_output=True, timeout=60)
@@ -700,7 +704,7 @@ def test_the_gates_inputs_load_and_a_broken_one_is_a_fault(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     given = inputs.load()
-    assert len(given.rows) == 47 and given.exceptions
+    assert len(given.rows) == 49 and given.exceptions
     assert {"vibeproof", "zizmor"} <= set(given.pins)
     assert given.sarif_schema["title"].endswith("Version 2.1.0 JSON Schema")
     (tmp_path / "schemas").mkdir()

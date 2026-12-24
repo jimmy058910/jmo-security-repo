@@ -1,0 +1,30 @@
+row = "J02.1587"
+problem = "changed-ran"
+breaks = "A fix for #1587 that refuses a changed ShellCheck archive only after it ran the program in it for its version"
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''
+                if failure:
+                    return InstallResult(
+'''
+replace = '''
+                if failure and tool_name != "shellcheck":
+                    return InstallResult(
+'''
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''
+                    if not installed.success:
+                        return installed
+                    self._put_in_place(program, staged, dest)
+'''
+replace = '''
+                    if failure:
+                        installed.success = False
+                        installed.message = f"{failure}. Nothing was installed."
+                    if not installed.success:
+                        return installed
+                    self._put_in_place(program, staged, dest)
+'''

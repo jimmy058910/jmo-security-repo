@@ -1,0 +1,14 @@
+row = "J02.1863"
+problem = "older-ahead-exit"
+breaks = "As before the fix for #1863: JMo takes the ShellCheck on the PATH before its own, and a forced install fails when that is what JMo runs. `jmo tools check` and scans use the older one"
+
+[[change]]
+file = "scripts/core/tool_utils.py"
+find = '''    own = _own_copy(tool_name)'''
+replace = '''    own = None if shutil.which(tool_name) else _own_copy(tool_name)'''
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''        result.message += f", but JMo runs {used}"'''
+replace = '''        result.success = False
+        result.message += f", but JMo runs {used}"'''
