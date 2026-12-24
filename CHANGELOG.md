@@ -2112,6 +2112,22 @@ All notable changes to JMo Security will be documented in this file.
   on 3.12 is not lost when JMo itself has moved to 3.15. Measured in a clean
   `debian:13-slim` after the recovery steps: Checkov installs and a scan of a
   Terraform file reports 53 findings, where `dev` read `failed:not installed`.
+- **The guides install JMo on a Python it accepts, and name its Ubuntu and OPA (#2042).**
+  JMo needs Python 3.12 or newer. The GitLab examples in `docs/POLICY_AS_CODE.md` and
+  `docs/examples/policy-workflows.md` ran on `python:3.11`, where pip cannot install a
+  current JMo and can pick an old one that has no `--policy`. They now run on
+  `python:3.12`. **If you copied one of them, change its `image:` line.**
+  - The policy guides downloaded OPA 1.10.0 by hand. They now run `jmo tools install opa`
+    after they install JMo. It installs the version that JMo pins, checks it against the
+    sha256 that the release publishes, and needs no `sudo`.
+  - `docs/MANUAL_INSTALLATION.md` installs JMo with uv on macOS, WSL and Linux, as the
+    README does. It installed Python 3.11 on Linux and WSL, and then called a `pip3` that a
+    current Ubuntu or Debian does not let install anything. For WSL it recommends Ubuntu
+    24.04, and for a Python 3.12 to 3.14 of your own it names pipx. The `Scripts` folder
+    on Windows is the one of Python 3.12, which the guide installs.
+  - `SECURITY.md` and `docs/VERSION_MANAGEMENT.md` say that the Docker image is built on
+    Ubuntu 24.04. `docs/PLATFORM_NOTES.md` lists the systems and the Python versions that
+    CI tests JMo on, and when.
 - **BenchProctor's answer keys can be fetched again (#1722).** Upstream rewrote its
   history on 2026-11-22, so the commit `scripts/dev/fetch_answer_keys.py` pinned,
   `ad70ff85`, no longer exists and both quicktest zips answered 404. The scheduled

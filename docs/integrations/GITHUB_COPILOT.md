@@ -583,7 +583,7 @@ jmo ci --repo . --allow-missing-tools
 3. Use absolute path in `.vscode/mcp.json`:
 
    ```json
-   "command": "C:\\Users\\<username>\\AppData\\Local\\Programs\\Python\\Python311\\Scripts\\jmo.exe"
+   "command": "C:\\Users\\<username>\\AppData\\Local\\Programs\\Python\\Python312\\Scripts\\jmo.exe"
    ```
 
 ---

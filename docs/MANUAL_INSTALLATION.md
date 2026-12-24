@@ -300,7 +300,9 @@ java -version
 brew install python@3.12
 
 # Install JMo Security
-pip3 install jmo-security
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+uv tool install --python 3.12 "jmo-security[yara]"
 jmo setup
 ```
 
@@ -345,7 +347,7 @@ jmo setup
 **PATH Configuration:**
 
 Add to Environment Variables:
-`C:\Users\<username>\AppData\Local\Programs\Python\Python311\Scripts`
+`C:\Users\<username>\AppData\Local\Programs\Python\Python312\Scripts`
 
 **Execution Policy:**
 
@@ -358,7 +360,7 @@ Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
 Security tools may be flagged as false positives. Add exclusion:
 
 ```powershell
-Add-MpPreference -ExclusionPath "$env:USERPROFILE\AppData\Local\Programs\Python\Python311\Scripts"
+Add-MpPreference -ExclusionPath "$env:USERPROFILE\AppData\Local\Programs\Python\Python312\Scripts"
 ```
 
 **Note:** Every tool in the [tool matrix](TOOLS.md#the-tool-matrix) installs natively on Windows. ZAP additionally needs Java 17+ (see [Java for ZAP](#java-for-zap)).
@@ -369,18 +371,21 @@ Add-MpPreference -ExclusionPath "$env:USERPROFILE\AppData\Local\Programs\Python\
 
 - Windows 10 version 2004+ or Windows 11
 - WSL2 enabled
-- Ubuntu 22.04 LTS recommended
+- Ubuntu 24.04 LTS recommended
 
 **Installation:**
 
 ```bash
 # Install WSL2 (from PowerShell as Administrator)
-wsl --install -d Ubuntu-22.04
+wsl --install -d Ubuntu-24.04
 
 # From WSL Ubuntu terminal
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y python3.11 python3-pip git
-pip3 install jmo-security
+# JMo needs python3-venv to build Checkov's environment when uv uses the system's Python 3.12
+sudo apt install -y python3-venv git curl
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+uv tool install --python 3.12 "jmo-security[yara]"
 jmo setup
 ```
 
@@ -415,8 +420,11 @@ processors=2
 
 ```bash
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y python3.11 python3-pip git curl
-pip3 install jmo-security
+# JMo needs python3-venv to build Checkov's environment when uv uses the system's Python 3.12
+sudo apt install -y python3-venv git curl
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+uv tool install --python 3.12 "jmo-security[yara]"
 jmo setup
 ```
 
@@ -424,8 +432,10 @@ jmo setup
 
 ```bash
 sudo dnf update -y
-sudo dnf install -y python3.11 python3-pip git curl
-pip3 install jmo-security
+sudo dnf install -y git curl
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+uv tool install --python 3.12 "jmo-security[yara]"
 jmo setup
 ```
 
@@ -433,15 +443,19 @@ jmo setup
 
 ```bash
 apk update && apk upgrade
-apk add python3 py3-pip git curl bash
-pip3 install jmo-security
+apk add git curl bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+uv tool install --python 3.12 jmo-security  # without [yara]: YARA-X has no build for Alpine
 ```
 
 **User vs System Installation:**
 
+With a Python 3.12 to 3.14 of your own, you can install JMo without uv:
+
 ```bash
 # User installation (recommended)
-pip3 install --user jmo-security
+pipx install "jmo-security[yara]"
 export PATH="$HOME/.local/bin:$PATH"
 
 # Virtual environment

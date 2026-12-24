@@ -125,7 +125,7 @@ python3 scripts/dev/update_versions.py --report
 Tracks:
 
 - ✅ Python packages (via `pip` ecosystem)
-- ✅ Docker base images (`ubuntu:22.04`)
+- ✅ Docker base images (`ubuntu:24.04`)
 - ✅ GitHub Actions versions
 
 **Does NOT track:**
@@ -366,7 +366,7 @@ special_tools:
 
 # Docker base images
 docker_images:
-  ubuntu: { version: "22.04", registry: "docker.io", image: "ubuntu" }
+  ubuntu: { version: "24.04", registry: "docker.io", image: "ubuntu" }
 
 # Update policies
 update_policies:
@@ -564,7 +564,7 @@ This ensures scans use exactly the versions specified in `versions.yaml`.
     day: "monday"
 ```
 
-**Tracks:** `ubuntu:22.04` in FROM statements
+**Tracks:** `ubuntu:24.04` in FROM statements
 **Does NOT track:** Binary tools installed in RUN layers
 
 ### GitHub Actions
@@ -674,7 +674,7 @@ gh pr create --title "deps(tools): monthly tool updates (Jan 2025)"
 Wait for:
 
 - ✅ ci.yml's `quick-checks` runs `update_versions.py --sync --dry-run` (the `Dockerfile` against `versions.yaml`; maintenance.yml's `check-versions` runs it only on Sunday's cron, against `main`)
-- ✅ ci.yml tests pass (Ubuntu/macOS/Windows × Python 3.12/3.13)
+- ✅ ci.yml tests pass (Ubuntu/macOS/Windows × Python 3.12)
 - ✅ Docker builds succeed (multi-arch: amd64, arm64)
 
 ---

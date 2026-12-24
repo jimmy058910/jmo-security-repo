@@ -8,16 +8,15 @@ JMo Security includes **Policy-as-Code** integration using [Open Policy Agent (O
 
 ```bash
 opa version
-# Expected: Version: 1.10.0+ (Rego v1 syntax)
+# Expected: Version: 1.0.0 or newer (Rego v1 syntax)
 ```
 
 If OPA is not installed:
 
 ```bash
 # Linux/WSL
-wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-chmod +x opa_linux_amd64
-sudo mv opa_linux_amd64 /usr/local/bin/opa
+jmo tools install opa
+export PATH="$HOME/.jmo/bin:$PATH"
 
 # macOS (Homebrew)
 brew install opa
@@ -491,15 +490,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install OPA
+      - name: Install JMo Security and OPA
         run: |
-          wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-          chmod +x opa_linux_amd64
-          sudo mv opa_linux_amd64 /usr/local/bin/opa
+          pip install jmo-security
+          jmo tools install opa --yes
 
       - name: Run JMo Security Scan
         run: |
-          pip install jmo-security
           jmo ci \
             --repo . \
             --policy zero-secrets \
@@ -520,12 +517,10 @@ jobs:
 
 ```yaml
 security-scan:
-  image: python:3.11
+  image: python:3.12
   before_script:
     - pip install jmo-security
-    - wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-    - chmod +x opa_linux_amd64
-    - mv opa_linux_amd64 /usr/local/bin/opa
+    - jmo tools install opa --yes
   script:
     - |
       jmo ci \
@@ -549,12 +544,11 @@ pipeline {
     agent any
 
     stages {
-        stage('Install OPA') {
+        stage('Install JMo Security and OPA') {
             steps {
                 sh '''
-                    wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-                    chmod +x opa_linux_amd64
-                    sudo mv opa_linux_amd64 /usr/local/bin/opa
+                    pip install jmo-security
+                    jmo tools install opa --yes
                 '''
             }
         }
@@ -562,7 +556,6 @@ pipeline {
         stage('Security Scan') {
             steps {
                 sh '''
-                    pip install jmo-security
                     jmo ci \
                       --repo . \
                       --policy zero-secrets \

@@ -26,7 +26,7 @@ JMo Security ships one Docker image that bundles 14 scanners plus OPA, the polic
 
 ### 1. Ubuntu Base Image
 
-Our Docker images use Ubuntu 22.04 LTS as the base. Kernel header vulnerabilities may appear but do not affect container security in practice since the runtime kernel is provided by the Docker host.
+Our Docker images use Ubuntu 24.04 LTS as the base. Kernel header vulnerabilities may appear but do not affect container security in practice since the runtime kernel is provided by the Docker host.
 
 **Mitigation:**
 
