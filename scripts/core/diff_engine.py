@@ -318,7 +318,7 @@ def read_stored_scan(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, dict[str, Any]]]:
     """What a comparison goes by for one stored scan: its rows on its scanners, its
     findings as they are built from their rows, and for every identity the finding
-    that holds it, which is the first of those that claim it.
+    that holds it: the one whose own id it is, or the first of those that claim it.
 
     It raises whatever the checks of `DiffEngine.compare_stored_scans` on a single
     scan raise, by taking the same steps. An error in a pair of findings that match
@@ -757,11 +757,19 @@ class DiffEngine:
     ) -> tuple[dict[str, dict[str, Any]], int]:
         """Map every identity a finding covers to that finding.
 
+        A finding holds its own id, also when another one names it as a duplicate
+        and comes first. An identity that is no finding's own id goes to the first
+        that claims it.
+
         Returns the lookup plus a count of findings carrying no usable id.
         Those cannot be matched or classified, and were previously discarded
         with no record at any level.
         """
         lookup: dict[str, dict[str, Any]] = {}
+        for finding in findings:
+            own = self._primary_identity(finding) if isinstance(finding, dict) else None
+            if own:
+                lookup.setdefault(own, finding)
         skipped = 0
         for finding in findings:
             identities = self._identities(finding)

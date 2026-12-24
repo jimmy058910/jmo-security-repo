@@ -17,7 +17,8 @@ from scripts.core.diff_engine import (
     PRIORITY_CHANGE_THRESHOLD,
     DiffEngine,
 )
-from tests.scan_records import EVERY_SCANNER_CHECKED
+from tests.scan_records import EVERY_SCANNER_CHECKED, Scans, ran
+from tests.scan_records import finding as scanned
 
 
 def finding(fid, severity="HIGH", message="msg", **extra):
@@ -145,6 +146,23 @@ class TestClusterIdentity:
         # Both baseline findings are accounted for by the one cluster, so
         # neither is reported as fixed.
         assert stats["total_resolved"] == 0
+
+
+@pytest.mark.parametrize(
+    "merged,member", [("CRITICAL", "MEDIUM"), ("MEDIUM", "CRITICAL")]
+)
+def test_a_finding_holds_its_own_id_whichever_comes_first(tmp_path, merged, member):
+    """`z` names `a` as a duplicate, and `a` is there itself. Only `a` is in the second
+    scan too. When `z` came first it held the id: `a` was listed as resolved, and as
+    unchanged. The worst comes first, so either of the two can."""
+    scans = Scans(tmp_path, "history")
+    claim = {"context": {"duplicates": [{"id": "a"}]}}
+    a = scanned("a", "trivy", member)
+    scans.add([scanned("z", "trivy", merged, raw=claim), a], {"app": [ran("trivy")]})
+    scans.add([a], {"app": [ran("trivy")]})
+    diff = DiffEngine().compare_scans(*scans.sources, db_path=scans.database)
+    found = (diff.new, diff.resolved, diff.unchanged)
+    assert [[f["id"] for f in part] for part in found] == [[], ["z"], ["a"]]
 
 
 class TestRiskDelta:

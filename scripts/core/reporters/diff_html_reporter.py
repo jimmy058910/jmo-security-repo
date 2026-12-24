@@ -752,11 +752,13 @@ body.dark-mode .filters select {{
       return `<div class="finding-meta">Not checked: ${{renderReasons(asList(entries))}}</div>`;
     }}
 
-    // The reasons name scanners as findings.json spells them.
+    // The reasons name scanners as findings.json spells them. Each stands once, as
+    // `reasons_text` in scan_record.py writes them.
     function renderReasons(entries) {{
       return entries
         .map(asObject)
         .map(n => `${{escapeHtml(n.tool)}}: ${{escapeHtml(n.reason)}}`)
+        .filter((part, i, parts) => parts.indexOf(part) === i)
         .join('; ');
     }}
 

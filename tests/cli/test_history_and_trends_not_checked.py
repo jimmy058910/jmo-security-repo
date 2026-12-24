@@ -238,6 +238,7 @@ def test_a_long_list_is_cut_at_ten(history, capsys):
     pair = history.sources
     text = said(history, capsys, "trends", "compare", *pair, "--verbose")
     assert text.count("hadolint: unaccepted exit code") == 10
+    assert "  ... and 2 more\n" in text
 
 
 def test_the_lists_come_after_the_resolved_ones(history, capsys):

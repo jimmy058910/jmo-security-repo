@@ -25,6 +25,7 @@ from scripts.core.scan_record import (
     SKIP_MEANS_CHECKED,
     TARGET_ABSENT,
     HistoryRecord,
+    NotChecked,
     ResultsRecord,
     reasons_text,
 )
@@ -286,6 +287,20 @@ def test_two_targets_are_judged_each_by_its_own_rows(tmp_path):
     assert reasons_text(second.not_checked(finding(target=other))) == (
         "hadolint: unaccepted exit code"
     )
+
+
+def test_a_reason_that_two_rows_give_is_said_once():
+    """One scanner, skipped on one target and failed on another, both for the same
+    reason. The parts stay in the order in which they came, and one that differs
+    in its scanner or in its reason is another part."""
+    rows = [
+        NotChecked("trivy", "skipped", "not installed"),
+        NotChecked("hadolint", "failed", "not installed"),
+        NotChecked("trivy", "failed", "not installed"),
+        NotChecked("trivy", "failed", "timed out"),
+    ]
+    parts = ["trivy: not installed", "hadolint: not installed", "trivy: timed out"]
+    assert reasons_text(rows) == "; ".join(parts)
 
 
 def test_a_targets_record_is_read_once_and_warned_of_once(tmp_path, caplog):

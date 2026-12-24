@@ -508,7 +508,8 @@ def _expected(value: Callable[[str], str]) -> list[Shown]:
         ("block", _on_lines(value("new-remediation"))),
         *(span(value("new-owasp-1")), span(value("new-owasp-2"))),
         *(span(value("new-cwe")), span(value("new-rank"))),
-        span("; ".join(reasons)),
+        # A part that both scanners give stands once.
+        span("; ".join(dict.fromkeys(reasons))),
         *(span(value("open-severity")), *item("open")),
         *item("gone"),
         *severities,

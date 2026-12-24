@@ -946,6 +946,32 @@ All notable changes to JMo Security will be documented in this file.
   - The severity trends, the security score, the regressions and the Mann-Kendall test
     still count what each scan found. See
     [Known limitations](docs/KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found).
+- **The lists of `jmo history` and `jmo trends` begin with the worst finding, and the
+  wizard's trend ranges mean days (#2037).** `jmo history diff`, `jmo history show
+  --findings` and `jmo trends compare --verbose` list ten findings, and a severity was sorted
+  as text: MEDIUM came first and CRITICAL last. With eleven MEDIUM findings in a list, no
+  HIGH or CRITICAL one was shown. The order is now CRITICAL, HIGH, MEDIUM, LOW, INFO, then
+  the path, then the finding's id.
+  - The findings in the JSON of `jmo history diff`, `jmo history show --findings`, `jmo
+    history export` and `jmo diff --scan` come in this order too.
+  - Each list of `jmo trends compare --verbose` says how many findings it leaves out, as
+    `jmo history diff` does.
+  - In the wizard, "Overall security trend (last 30 days)" took the last 30 scans, and the
+    export's "Last 7 days", "Last 30 days" and "Last 90 days" took 7, 30 and 90 scans. They
+    now take the scans of those days. When there are none, the export says so and writes no
+    HTML page, and its JSON file has the status `no_data`. "All time" took the last 30 days,
+    and now takes every scan. `--analyze-trends` and the two `--export-trends-*` options
+    still take the last 30 scans.
+  - Scans of one second are ordered as they were stored. `jmo history list` could give the
+    oldest of them first, `--last` could leave out the newest, and `jmo history trends` and
+    `jmo trends analyze` could report the same change with opposite signs.
+  - When a merged finding names another finding of the same scan as its duplicate, that other
+    one is still matched by its own id, whichever comes first. It could be listed as resolved
+    and as unchanged at once.
+  - A reason that a scanner gives for two targets, such as `trivy: not installed`, stands
+    once beside a finding that was not checked. The JSON keeps both entries.
+  - The wizard's help says that a comparison shows new, resolved and not-checked findings,
+    where it said "modified".
 - **`jmo history repair` keeps the record of which scanners ran (#1997).** It copied the
   scans and their findings, and dropped `scan_tool_runs` and `scan_metadata` without a word.
   After a repair no comparison called a finding resolved, and `jmo history show` had no

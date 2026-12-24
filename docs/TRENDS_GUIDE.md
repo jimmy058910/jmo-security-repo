@@ -351,7 +351,7 @@ jmo trends compare abc123 def456
 jmo trends compare SCAN_ID_1 SCAN_ID_2
 ```
 
-The change summary counts the findings that are new, resolved, not checked and unchanged. A finding is **not checked** when its scanner did not check again in the second scan, and it is not counted as resolved ([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)). The severity table above it shows each scan's own counts, so its Change column counts such a finding as gone; a line under the table says how many there are. With `--verbose`, the command also lists up to 10 each of the new, the resolved and the not-checked findings, the last with their reasons.
+The change summary counts the findings that are new, resolved, not checked and unchanged. A finding is **not checked** when its scanner did not check again in the second scan, and it is not counted as resolved ([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)). The severity table above it shows each scan's own counts, so its Change column counts such a finding as gone; a line under the table says how many there are. With `--verbose`, the command also lists up to 10 each of the new, the resolved and the not-checked findings, the last with their reasons. Each list begins with the most severe finding and says how many are left out.
 
 ---
 

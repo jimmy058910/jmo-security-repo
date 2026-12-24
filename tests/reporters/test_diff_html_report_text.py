@@ -638,6 +638,13 @@ ODD_VALUES: list[tuple[str, Any, str, str]] = [
     ("new.0.message", ["a", 1], "new-findings", '[new-rule] ["a",1]'),
     ("unchecked.0.not_checked", 5, "unchecked-findings", "[open-message] Not checked:"),
     ("unchecked.0.not_checked", [None], "unchecked-findings", "Not checked: :"),
+    # A part that two rows give stands once, in the order of first appearance.
+    (
+        "unchecked.0.not_checked",
+        [{"tool": tool, "reason": "<gone>"} for tool in "babc"],
+        "unchecked-findings",
+        "Not checked: b: <gone>; a: <gone>; c: <gone>",
+    ),
     (
         "modified.0.baseline",
         None,

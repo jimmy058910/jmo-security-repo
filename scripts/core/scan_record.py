@@ -120,8 +120,11 @@ class ScanRecord(Protocol):
 
 
 def reasons_text(not_checked: Iterable[NotChecked]) -> str:
-    """`hadolint: not installed; trivy: timed out`, as every output says it."""
-    return "; ".join(f"{n.tool}: {n.reason}" for n in not_checked)
+    """`hadolint: not installed; trivy: timed out`, as every output says it.
+
+    Each part stands once: a scanner can give one reason twice, in rows of two
+    states for two targets."""
+    return "; ".join(dict.fromkeys(f"{n.tool}: {n.reason}" for n in not_checked))
 
 
 def _tool_name(tool: Any) -> str:

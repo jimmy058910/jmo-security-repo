@@ -69,6 +69,16 @@ DEFAULT_DB_PATH = Path(".jmo/history.db")
 # The severities a finding can be stored with. `scans` has a count of each.
 SEVERITIES = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO")
 
+
+def severity_rank(column: str) -> str:
+    """The SQL expression that sorts by severity: the worst first, and a value that
+    is none of `SEVERITIES` last. The names are text, and sorted as text MEDIUM
+    comes first and CRITICAL last. `column` is a name from the code, never input.
+    """
+    ranks = " ".join(f"WHEN '{name}' THEN {i}" for i, name in enumerate(SEVERITIES))
+    return f"CASE {column} {ranks} ELSE {len(SEVERITIES)} END"
+
+
 # How to add the cryptography package, printed where encryption or decryption cannot import it
 CRYPTOGRAPHY_INSTALL_HINT = 'uv tool install --python 3.12 "jmo-security[yara]" --with cryptography (or pip install cryptography)'
 
@@ -1992,7 +2002,8 @@ def list_scans(
         limit: Maximum number of results, or None for no limit.
 
     Returns:
-        List of scan metadata dicts
+        List of scan metadata dicts, the newest first. A time is whole seconds:
+        of two scans of one second, the one stored later is the newer.
 
     Raises:
         ValueError: If limit is not None and not >= 1. A negative limit is
@@ -2031,7 +2042,7 @@ def list_scans(
         f"""
         SELECT * FROM scans
         WHERE {where_sql}
-        ORDER BY timestamp DESC
+        ORDER BY timestamp DESC, rowid DESC
         {limit_sql}
         """,  # nosec B608 - clauses contain only internal literals, values are parameterized
         params,
@@ -2074,20 +2085,23 @@ def get_findings_for_scan(
         severity: Optional severity filter
 
     Returns:
-        List of finding dicts
+        List of finding dicts, the most severe first, then by path and fingerprint
     """
-    cursor = conn.cursor()
-
+    where_sql = "scan_id = ?"
+    params = [scan_id]
     if severity:
-        cursor.execute(
-            "SELECT * FROM findings WHERE scan_id = ? AND severity = ? ORDER BY severity DESC, path",
-            (scan_id, severity.upper()),
-        )
-    else:
-        cursor.execute(
-            "SELECT * FROM findings WHERE scan_id = ? ORDER BY severity DESC, path",
-            (scan_id,),
-        )
+        where_sql += " AND severity = ?"
+        params.append(severity.upper())
+
+    # Not by `start_line`: an older table can be without that column.
+    cursor = conn.execute(
+        f"""
+        SELECT * FROM findings
+        WHERE {where_sql}
+        ORDER BY {severity_rank("severity")}, path, fingerprint
+        """,  # nosec B608 - built from internal literals, values are parameterized
+        params,
+    )
 
     return [dict(row) for row in cursor.fetchall()]
 
@@ -2421,7 +2435,7 @@ def get_trend_summary(
                medium_count, low_count, info_count
         FROM scans
         WHERE {branch_sql} AND timestamp >= ? AND timestamp <= ?
-        ORDER BY timestamp ASC
+        ORDER BY timestamp ASC, rowid ASC
         """,  # nosec B608 - branch_sql is an internal literal, values are parameterized
         params,
     )
@@ -2549,19 +2563,12 @@ def get_database_stats(conn: sqlite3.Connection) -> dict[str, Any]:
     scans_by_branch = [{"branch": row[0], "count": row[1]} for row in cursor.fetchall()]
 
     # Findings by severity
-    cursor.execute("""
+    cursor.execute(f"""
         SELECT severity, COUNT(*) as count
         FROM findings
         GROUP BY severity
-        ORDER BY
-            CASE severity
-                WHEN 'CRITICAL' THEN 1
-                WHEN 'HIGH' THEN 2
-                WHEN 'MEDIUM' THEN 3
-                WHEN 'LOW' THEN 4
-                WHEN 'INFO' THEN 5
-            END
-        """)
+        ORDER BY {severity_rank("severity")}
+        """)  # nosec B608 - built from internal literals
     findings_by_severity = [
         {"severity": row[0], "count": row[1]} for row in cursor.fetchall()
     ]
@@ -3364,7 +3371,7 @@ def get_timeline_data(
             total_findings
         FROM scans
         WHERE branch = ? AND timestamp >= ? AND timestamp <= ?
-        ORDER BY timestamp ASC
+        ORDER BY timestamp ASC, rowid ASC
         """,
         (branch, start_time, end_time),
     )
@@ -3430,7 +3437,7 @@ def get_finding_details_batch(
         f"""
         SELECT * FROM findings
         WHERE fingerprint IN ({placeholders})
-        ORDER BY severity DESC, path
+        ORDER BY {severity_rank("severity")}, path, fingerprint, scan_id
         """,  # nosec B608 - placeholders are "?" characters, values are parameterized
         fingerprints,
     )
@@ -3461,7 +3468,7 @@ def search_findings(
             - limit: int (default: 100)
 
     Returns:
-        List of matching findings sorted by relevance (severity DESC, then alphabetical)
+        List of matching findings, the most severe first, then by path and line
 
     Performance:
         - Simple query: ~5-10ms
@@ -3537,14 +3544,8 @@ def search_findings(
             JOIN scans s ON f.scan_id = s.id
             WHERE {where_sql}
             ORDER BY
-                CASE f.severity
-                    WHEN 'CRITICAL' THEN 1
-                    WHEN 'HIGH' THEN 2
-                    WHEN 'MEDIUM' THEN 3
-                    WHEN 'LOW' THEN 4
-                    WHEN 'INFO' THEN 5
-                END,
-                f.path, f.start_line
+                {severity_rank("f.severity")},
+                f.path, f.start_line, f.fingerprint, f.scan_id
             LIMIT ?
         """  # nosec B608 - where_sql contains only internal literals, values are parameterized
     else:
@@ -3552,14 +3553,8 @@ def search_findings(
             SELECT * FROM findings f
             WHERE {where_sql}
             ORDER BY
-                CASE f.severity
-                    WHEN 'CRITICAL' THEN 1
-                    WHEN 'HIGH' THEN 2
-                    WHEN 'MEDIUM' THEN 3
-                    WHEN 'LOW' THEN 4
-                    WHEN 'INFO' THEN 5
-                END,
-                f.path, f.start_line
+                {severity_rank("f.severity")},
+                f.path, f.start_line, f.fingerprint, f.scan_id
             LIMIT ?
         """  # nosec B608 - where_sql contains only internal literals, values are parameterized
 
@@ -3648,7 +3643,7 @@ def get_finding_context(
         FROM findings f
         JOIN scans s ON f.scan_id = s.id
         WHERE f.fingerprint = ?
-        ORDER BY s.timestamp DESC
+        ORDER BY s.timestamp DESC, s.rowid DESC
         LIMIT 10
         """,
         (fingerprint,),
@@ -3677,7 +3672,7 @@ def get_finding_context(
             SELECT id, timestamp, commit_hash, branch
             FROM scans
             WHERE branch = (SELECT branch FROM scans WHERE id = ?)
-            ORDER BY timestamp ASC
+            ORDER BY timestamp ASC, rowid ASC
             """,
             (scan_id,),
         )
@@ -3954,7 +3949,7 @@ def get_recurring_findings(
             },
             ...
         ]
-        Sorted by occurrence_count DESC (most recurring first)
+        Sorted by occurrence_count DESC (most recurring first), then the most severe first
 
     Performance:
         - 100 scans: ~50-100ms
@@ -3966,7 +3961,7 @@ def get_recurring_findings(
         >>>     print(f"{finding['rule_id']} appeared {finding['occurrence_count']} times")
     """
     cursor = conn.execute(
-        """
+        f"""
         SELECT
             f.fingerprint,
             f.rule_id,
@@ -3983,8 +3978,9 @@ def get_recurring_findings(
         WHERE s.branch = ?
         GROUP BY f.fingerprint
         HAVING occurrence_count >= ?
-        ORDER BY occurrence_count DESC, f.severity DESC
-        """,
+        ORDER BY occurrence_count DESC, {severity_rank("f.severity")}, f.path,
+            f.fingerprint
+        """,  # nosec B608 - built from internal literals, values are parameterized
         (branch, min_occurrences),
     )
 
@@ -4325,7 +4321,7 @@ def get_compliance_trend(
         SELECT id, timestamp, timestamp_iso
         FROM scans
         WHERE branch = ? AND timestamp >= ? AND timestamp <= ?
-        ORDER BY timestamp ASC
+        ORDER BY timestamp ASC, rowid ASC
         """,
         (branch, start_time, end_time),
     )
@@ -4654,7 +4650,7 @@ def get_attestation_coverage(days: int = 30) -> dict[str, Any]:
         FROM scans s
         LEFT JOIN attestations a ON s.id = a.scan_id
         WHERE s.timestamp >= ? AND a.scan_id IS NULL
-        ORDER BY s.timestamp DESC
+        ORDER BY s.timestamp DESC, s.rowid DESC
     """,
         (since,),
     )
