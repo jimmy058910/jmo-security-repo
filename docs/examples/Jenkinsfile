@@ -46,7 +46,8 @@ pipeline {
             }
             steps {
                 script {
-                    // No --fail-on for a pull request: the comparison below is its gate
+                    // No --fail-on for a pull request: the comparison below looks at its
+                    // new findings, and marks the build unstable
                     def failOnArg = env.CHANGE_ID ? '' : "--fail-on ${JMO_FAIL_ON}"
                     sh """
                         jmo report ${RESULTS_DIR} \
@@ -92,43 +93,60 @@ pipeline {
             }
             steps {
                 script {
-                    // Download baseline from main branch
-                    // Note: Requires Jenkins "Copy Artifact" plugin
-                    try {
-                        copyArtifacts(
-                            projectName: env.JOB_NAME,
-                            selector: specific(env.CHANGE_TARGET ?: 'main'),
-                            filter: "${RESULTS_DIR}/**/*",
-                            target: 'baseline-results',
-                            flatten: false
-                        )
-                    } catch (Exception e) {
-                        echo "Warning: Could not fetch baseline results: ${e.message}"
-                        echo "Skipping diff analysis"
-                        return
-                    }
-
-                    // Run current scan with the same tool list as the main baseline
+                    // Scan the target branch and the pull request here, in one job: `jmo diff`
+                    // needs both full results folders. Both scans read clean clones outside
+                    // this checkout, so that no scan reads another one's results, and the
+                    // pull request's history does not count as the target branch's. Files
+                    // that Git does not track and submodules are not scanned, on either side.
+                    // The two folders have one name, because a scan names its target after
+                    // the folder, and the comparison goes by that name.
+                    // A private repository needs its credentials for the first `git clone`:
+                    // put this `sh` step into
+                    // withCredentials([gitUsernamePassword(credentialsId: 'your-id')]) { ... }
                     sh """
+                        rm -rf "\${WORKSPACE_TMP:?}/jmo-diff" security-diff.html security-diff.json
+                        name=\$(basename "\$PWD")
+                        target="\$WORKSPACE_TMP/jmo-diff/target/\$name"
+                        change="\$WORKSPACE_TMP/jmo-diff/change/\$name"
+                        url=\$(git config --get remote.origin.url)
+
+                        git clone --quiet --single-branch --branch "\$CHANGE_TARGET" "\$url" "\$target" || {
+                            echo "No comparison: the target branch \$CHANGE_TARGET could not be fetched."
+                            exit 1
+                        }
+                        git clone --quiet . "\$change"
+
                         jmo scan \
-                            --repo . \
-                            --results-dir current-results \
+                            --repo "\$target" \
+                            --results-dir "\$WORKSPACE_TMP/jmo-diff/baseline-results" \
+                            --human-logs || {
+                            echo "No comparison: the scan of the target branch \$CHANGE_TARGET failed."
+                            exit 1
+                        }
+                        test -f "\$WORKSPACE_TMP/jmo-diff/baseline-results/summaries/findings.json" || {
+                            echo "No comparison: the scan of the target branch \$CHANGE_TARGET left no findings.json."
+                            exit 1
+                        }
+
+                        jmo scan \
+                            --repo "\$change" \
+                            --results-dir "\$WORKSPACE_TMP/jmo-diff/current-results" \
                             --human-logs
                     """
 
                     // Generate diff reports (HTML + JSON)
                     sh """
                         jmo diff \
-                            baseline-results \
-                            current-results \
+                            "\$WORKSPACE_TMP/jmo-diff/baseline-results" \
+                            "\$WORKSPACE_TMP/jmo-diff/current-results" \
                             --format html \
                             --output security-diff.html
                     """
 
                     sh """
                         jmo diff \
-                            baseline-results \
-                            current-results \
+                            "\$WORKSPACE_TMP/jmo-diff/baseline-results" \
+                            "\$WORKSPACE_TMP/jmo-diff/current-results" \
                             --format json \
                             --output security-diff.json
                     """
@@ -156,7 +174,7 @@ pipeline {
                     echo "  New HIGH findings: ${newHigh}"
                     echo "  Total new HIGH+ findings: ${totalNew}"
 
-                    // Gate PR based on new findings
+                    // A new CRITICAL, or more than 5 new HIGH findings, marks the build unstable
                     if (newCritical > 0) {
                         unstable(message: "⚠️  PR introduces ${newCritical} new CRITICAL findings")
                     }
@@ -178,7 +196,8 @@ pipeline {
                         reportDir: '.',
                         reportFiles: 'security-diff.html',
                         reportName: 'Security Diff Report',
-                        allowMissing: false,
+                        // A stage that failed earlier has no report
+                        allowMissing: true,
                         alwaysLinkToLastBuild: true,
                         keepAll: true
                     ])
@@ -207,7 +226,7 @@ pipeline {
             ])
         }
         failure {
-            echo 'Security scan failed! Review findings in dashboard.'
+            echo 'Build failed: there are findings at or above JMO_FAIL_ON, or a step could not run. See the log.'
         }
         success {
             echo 'Security scan passed successfully.'
