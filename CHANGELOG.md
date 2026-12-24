@@ -783,6 +783,25 @@ All notable changes to JMo Security will be documented in this file.
     stands for a missing one in the list of findings not checked. Any other severity is
     written as code.
   - A new finding whose message is empty or missing has the title `(no message)`.
+- **`jmo diff --format md` says which way a severity went, and lists every new and resolved
+  finding that it counts (#2038).** A severity that fell was headed "Severity Upgraded", with a
+  warning sign. The heading is now "Severity Upgraded" or "Severity Downgraded", and the lines
+  below it say "worsened" or "improved" for the severity and for the priority, each by its own
+  two values. When either of the two severities is not one of the five that JMo knows, the
+  heading is "Severity Changed" and neither line has such a word. The heading "Priority
+  Changed" has the warning sign only when the priority rose.
+  - A new or resolved finding whose severity is null, or a text that is not one of the five,
+    was counted and not listed. Such findings now stand in groups of their own after the five,
+    and new ones are in the summary by severity too.
+  - The line with a new finding's place in the CWE Top 25 appears. The report looked for the
+    CWE under a name that JMo does not write, so no finding of JMo's own had the line.
+  - A remediation with several parts, such as an opengrep finding's fix and its steps, is
+    written as text, with a label before each part but the summary. It was printed as a Python
+    dictionary.
+  - A location that is null no longer ends the report with an error, and neither does a
+    message that is null, a number, `true`, `false` or an object in a new or resolved finding.
+  - A character that UTF-8 cannot encode, in a remediation or any other value, no longer ends
+    the report either: it is written as its escape, such as `\udcff`.
 - **`SUMMARY.md` and `POLICY_REPORT.md` write outside values as text.** The two reports wrote
   most values of a finding, of a file that could not be analysed and of a policy as markup.
   They now write each of them as code. In `SUMMARY.md` a path, a rule, a tool, the due date
