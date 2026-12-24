@@ -171,15 +171,14 @@ matching two mapped CWEs is two violations.
 
    ```bash
    # Linux/WSL
-   wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-   chmod +x opa_linux_amd64
-   sudo mv opa_linux_amd64 /usr/local/bin/opa
+   jmo tools install opa
+   export PATH="$HOME/.jmo/bin:$PATH"
 
    # macOS (Homebrew)
    brew install opa
 
    # Verify
-   opa version  # Expected: 1.10.0+
+   opa version  # Expected: 1.0.0 or newer
    ```
 
 2. **Understand CommonFinding schema** (v1.2.0):
