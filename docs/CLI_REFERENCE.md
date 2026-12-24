@@ -686,6 +686,8 @@ Repair corrupted database (dump/reimport).
 | `--json` | Output results as JSON |
 | `--history-db PATH` | Path to SQLite database |
 
+It first copies the database's files beside the database, under the first free name of `<db>.backup`, `<db>.backup.2` and so on. No earlier backup is replaced. In the JSON, `backup_path` is the main file of this backup, or `null` when none was made. `backup_files` lists every file of it: the main file, then `<backup>-wal` and `<backup>-journal` if the database had them. `database_replaced` is `true` from the moment the old database is deleted. When it is `true` and `success` is `false`, the new database can be empty or incomplete: [how to put a backup back](KNOWN_LIMITATIONS.md#a-repaired-history-database-can-lack-the-record-of-a-scans-scanners).
+
 ---
 
 ### jmo trends

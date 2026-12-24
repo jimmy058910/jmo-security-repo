@@ -22,6 +22,7 @@ import sys
 import time
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from rich.console import Console
 from rich.table import Table
@@ -41,6 +42,7 @@ from scripts.core.history_db import (
     list_scans,
     optimize_database,
     prune_old_scans,
+    read_only_uri,
 )
 from scripts.core.history_db import (
     store_scan as db_store_scan,
@@ -467,7 +469,7 @@ def cmd_history_query(args) -> int:
         # iterable", so the same message meant "destroyed your data" and
         # "silently did nothing" depending on the statement. On the default
         # 1 GB history database that is unrecoverable.
-        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+        conn = sqlite3.connect(read_only_uri(db_path), uri=True)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
@@ -1101,6 +1103,61 @@ def cmd_history_verify(args) -> int:
         return 1
 
 
+def _write_backup_files(result: dict[str, Any]) -> None:
+    """The files of this repair's backup, one on a line."""
+    for path in result["backup_files"]:
+        sys.stdout.write(f"  {path}\n")
+
+
+def _write_state_after_failed_repair(db_path: Path, result: dict[str, Any]) -> None:
+    """What a repair that failed did to the database, and what its backup is good for."""
+    if not result["backup_files"]:
+        sys.stdout.write("\nNo backup was made, and the database was not replaced.\n")
+        return
+
+    held = "The backup holds the database's files as they were before the repair:\n"
+    if not result["database_replaced"]:
+        sys.stdout.write(f"\nThe database was not replaced.\n{held}")
+        _write_backup_files(result)
+        return
+
+    # Only a repair that put the scans and the findings back has counted them.
+    if result["rows_recovered"]:
+        sys.stdout.write(
+            "\nThe scans and their findings were put back. Only the check of the new\n"
+            f"database afterwards found problems.\n{held}"
+        )
+        _write_backup_files(result)
+        sys.stdout.write(
+            "\nOnly if you want to go back to the state before the repair:\n"
+        )
+    else:
+        sys.stdout.write(f"\nThe database is now empty or incomplete.\n{held}")
+        _write_backup_files(result)
+        sys.stdout.write("\nTo put the backup back:\n")
+    _write_steps_back(db_path, result)
+
+
+def _write_steps_back(db_path: Path, result: dict[str, Any]) -> None:
+    """How to put a backup back, in words that hold on every system."""
+    database = db_path.absolute()
+    main, *side_files = [Path(path).absolute() for path in result["backup_files"]]
+    steps = [
+        f'Remove "{database}", "{database}-wal", "{database}-shm" and '
+        f'"{database}-journal", each if it is there.',
+        f'Copy "{main}" to "{database}".',
+    ]
+    for path in side_files:
+        added = path.name.removeprefix(main.name)
+        steps.append(f'Copy "{path}" to "{database}{added}".')
+    for number, step in enumerate(steps, 1):
+        sys.stdout.write(f"  {number}. {step}\n")
+    sys.stdout.write(
+        "After that, a new `jmo history repair` will not touch this backup, but it "
+        "stops at\nthe same error until its cause is gone.\n"
+    )
+
+
 def cmd_history_repair(args) -> int:
     """Repair corrupted database (dump/reimport)."""
     db_path = Path(args.db or DEFAULT_DB_PATH)
@@ -1116,8 +1173,11 @@ def cmd_history_repair(args) -> int:
         safe_write("\n⚠️  Database Repair\n", progress)
         progress.write("=" * 70 + "\n\n")
         progress.write("This will:\n")
-        progress.write(f"  1. Create a backup: {db_path}.backup\n")
-        progress.write("     An earlier backup at that path is replaced\n")
+        progress.write(
+            "  1. Create a backup beside the database, under the first free\n"
+        )
+        progress.write(f"     name of {db_path}.backup, {db_path}.backup.2, ...\n")
+        progress.write("     No earlier backup is replaced\n")
         progress.write("  2. Read the scans, their findings, the record of the\n")
         progress.write("     scanners, the metadata and the schema versions\n")
         progress.write("  3. Create a fresh database with the latest schema\n")
@@ -1142,7 +1202,12 @@ def cmd_history_repair(args) -> int:
         else:
             if result["success"]:
                 safe_write("\n✅ Database repair SUCCESSFUL\n\n")
-                sys.stdout.write(f"Backup created:    {result['backup_path']}\n")
+                sys.stdout.write("Backup created:\n")
+                _write_backup_files(result)
+                sys.stdout.write(
+                    "You can delete the backup once you have checked the repaired "
+                    "history. It is as large as the database.\n\n"
+                )
                 sys.stdout.write(
                     f"Recovery time:     {result['recovery_time_sec']:.2f}s\n\n"
                 )
@@ -1160,9 +1225,7 @@ def cmd_history_repair(args) -> int:
                 sys.stdout.write("Errors:\n")
                 for err in result["errors"]:
                     sys.stdout.write(f"  - {err}\n")
-                sys.stdout.write(
-                    f"\nBackup preserved at: {result.get('backup_path', 'N/A')}\n"
-                )
+                _write_state_after_failed_repair(db_path, result)
 
         # Outside the format branch on purpose -- see cmd_history_migrate.
         # `--json` reported a FAILED repair as success, on the most
