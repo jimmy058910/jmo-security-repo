@@ -28,7 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY scripts/dev/fetch_image_download.sh scripts/dev/image_downloads.sha256 /image-downloads/
 
 # Download TruffleHog (Secrets - working tree and git history)
-RUN TRUFFLEHOG_VERSION="3.100.1" && \
+RUN TRUFFLEHOG_VERSION="3.101.0" && \
     TRUFFLEHOG_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
     sh /image-downloads/fetch_image_download.sh "https://github.com/trufflesecurity/trufflehog/releases/download/v${TRUFFLEHOG_VERSION}/trufflehog_${TRUFFLEHOG_VERSION}_linux_${TRUFFLEHOG_ARCH}.tar.gz" \
     /tmp/trufflehog.tar.gz && \
@@ -56,7 +56,7 @@ RUN GITLEAKS_VERSION="8.30.1" && \
     tar -xzf /tmp/gitleaks.tar.gz -C /licenses/gitleaks LICENSE
 
 # Download Syft (SBOM)
-RUN SYFT_VERSION="1.57.2" && \
+RUN SYFT_VERSION="1.58.0" && \
     SYFT_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
     sh /image-downloads/fetch_image_download.sh "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_${SYFT_ARCH}.tar.gz" \
     /tmp/syft.tar.gz && \
@@ -78,7 +78,7 @@ RUN TRIVY_VERSION="0.74.0" && \
     -o /licenses/trivy/NOTICE
 
 # Download Hadolint (Dockerfile)
-RUN HADOLINT_VERSION="2.15.1" && \
+RUN HADOLINT_VERSION="2.17.0" && \
     HADOLINT_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x86_64") && \
     sh /image-downloads/fetch_image_download.sh "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-${HADOLINT_ARCH}" \
     /usr/local/bin/hadolint && \
@@ -93,7 +93,7 @@ RUN HADOLINT_VERSION="2.15.1" && \
         > /licenses/hadolint/SOURCE.txt
 
 # Download shfmt (Shell formatting)
-RUN SHFMT_VERSION="3.14.1" && \
+RUN SHFMT_VERSION="3.15.0" && \
     SHFMT_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
     sh /image-downloads/fetch_image_download.sh "https://github.com/mvdan/sh/releases/download/v${SHFMT_VERSION}/shfmt_v${SHFMT_VERSION}_linux_${SHFMT_ARCH}" \
     /usr/local/bin/shfmt && \
@@ -103,7 +103,7 @@ RUN SHFMT_VERSION="3.14.1" && \
     -o /licenses/shfmt/LICENSE
 
 # Download OWASP ZAP (DAST)
-RUN ZAP_VERSION="2.17.0" && \
+RUN ZAP_VERSION="2.17.1" && \
     sh /image-downloads/fetch_image_download.sh "https://github.com/zaproxy/zaproxy/releases/download/v${ZAP_VERSION}/ZAP_${ZAP_VERSION}_Linux.tar.gz" \
     /tmp/zap.tar.gz && \
     gzip -t /tmp/zap.tar.gz && \
@@ -124,7 +124,7 @@ RUN NUCLEI_VERSION="3.11.1" && \
     nuclei -update-templates -tl cves,misconfigurations,exposures,vulnerabilities,apis -silent
 
 # Download OPA (Policy-as-Code engine)
-RUN OPA_VERSION="1.23.0" && \
+RUN OPA_VERSION="1.23.3" && \
     OPA_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
     sh /image-downloads/fetch_image_download.sh "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_${OPA_ARCH}_static" \
     /usr/local/bin/opa && \
@@ -164,7 +164,7 @@ RUN ZIZMOR_VERSION="1.33.1" && \
 
 # Download opengrep (SAST); a static binary named by arch, no archive, no
 # version in the name
-RUN OPENGREP_VERSION="2.1.0" && \
+RUN OPENGREP_VERSION="2.2.0" && \
     OPENGREP_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "aarch64" || echo "x86") && \
     sh /image-downloads/fetch_image_download.sh "https://github.com/opengrep/opengrep/releases/download/v${OPENGREP_VERSION}/opengrep_linux_${OPENGREP_ARCH}" \
     /usr/local/bin/opengrep && \
@@ -183,7 +183,7 @@ RUN OPENGREP_VERSION="2.1.0" && \
 # Download osv-scanner (dependency lockfiles); a raw binary named by arch, no
 # version in the name. The image carries no offline database: `jmo tools update`
 # fetches it into ~/.jmo/osv-db
-RUN OSV_SCANNER_VERSION="2.7.1" && \
+RUN OSV_SCANNER_VERSION="2.8.1" && \
     OSV_SCANNER_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "amd64") && \
     sh /image-downloads/fetch_image_download.sh "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_${OSV_SCANNER_ARCH}" \
     /usr/local/bin/osv-scanner && \
@@ -255,7 +255,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # replace a Debian-packaged dependency, which pip cannot uninstall: an Ubuntu
 # 26.04 base failed here on `packaging` ("no RECORD file"). A venv never has to.
 RUN python3 -m venv /opt/checkov && \
-    /opt/checkov/bin/pip install --no-cache-dir checkov==3.4.11 && \
+    /opt/checkov/bin/pip install --no-cache-dir checkov==3.4.17 && \
     ln -s /opt/checkov/bin/checkov /usr/local/bin/checkov && \
     checkov --version && \
     echo "✓ checkov installed"
