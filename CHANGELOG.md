@@ -789,6 +789,21 @@ All notable changes to JMo Security will be documented in this file.
   version: write `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` or `INFO`, in upper or lower case. For no
   threshold, leave `fail_on` out or empty; `none` and `false` are refused. An empty
   `--fail-on ""` is still no threshold.
+- **`--k8s-namespace default` scans the namespace `default` only, unless
+  `--k8s-all-namespaces` is given too.** `jmo scan --k8s-context prod --k8s-namespace default`
+  scanned every namespace of the cluster, as if none had been named. It now scans `default`,
+  as it always did for any other name. A `*` still means every namespace.
+  - **To scan every namespace,** leave `--k8s-namespace` out, which keeps the ids of the
+    findings, or give `--k8s-all-namespaces`, whose findings have other ids.
+  - **The wizard's default answer** for the namespace writes `--k8s-namespace default`. A
+    script, a workflow or a schedule that holds it now scans that one namespace. When `kubectl`
+    is not found, the wizard now says that it will scan `current/default`.
+  - **A scan without a namespace** still covers every namespace. It is now recorded as
+    `prod/*`, every namespace of the context, where it was `prod:default`, and
+    `jmo scan --resume` does not take it for a scan of `default`.
+  - **The two share the results folder** `<context>_default`. When the second of two scans
+    covers `default` only, `jmo diff` lists what the first found in other namespaces as not
+    checked. In the other direction those findings are new.
 - **A schedule's paths and addresses may hold a `%` under BusyBox cron too, and a workflow from
   the wizard evaluates its `--policy` names (#1868).**
   - **A `%` in a value of a schedule**, such as its repositories folder, a URL or the results
