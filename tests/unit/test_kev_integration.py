@@ -12,14 +12,17 @@ Tests KEVClient functionality including:
 import json
 import logging
 import os
-from datetime import datetime, timedelta
+import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
 import requests
 
+from scripts.core import kev_integration
 from scripts.core.kev_integration import KEVClient, KEVEntry
+from tests.unit.test_epss_cache_age import NEW_YORK, set_clock
 
 
 @pytest.fixture
@@ -547,3 +550,41 @@ class TestKEVClient:
             empty_client = KEVClient(cache_dir=temp_cache_dir)
         mock_get_empty.assert_not_called()
         assert len(empty_client.catalog) == 0
+
+
+@pytest.fixture
+def new_york():
+    """This process in New York until the test ends."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("Windows has no time.tzset")
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setenv("TZ", NEW_YORK)
+        time.tzset()
+        yield
+    time.tzset()  # now that the old TZ is back
+
+
+@pytest.mark.usefixtures("new_york")
+@pytest.mark.parametrize(
+    "noon_before",
+    [datetime(2026, 3, 7, 17, tzinfo=UTC), datetime(2026, 10, 31, 16, tzinfo=UTC)],
+    ids=["march", "autumn"],
+)
+def test_the_catalog_is_kept_24_hours_across_a_clock_change(
+    temp_cache_dir, mock_kev_catalog, monkeypatch, noon_before
+):
+    """Both times were local (#1912). In the night after each of these two noons
+    New York changes its clock, so the 24 hours were 23 in March and 25 in autumn."""
+    cache_path = temp_cache_dir / "kev_catalog.json"
+    downloaded = noon_before.timestamp()
+    halves = []
+    for hours in (23.5, 24.5):
+        cache_path.write_text(json.dumps(mock_kev_catalog), encoding="utf-8")
+        os.utime(cache_path, (downloaded, downloaded))
+        set_clock(monkeypatch, kev_integration, downloaded + hours * 3600)
+        with patch("scripts.core.kev_integration.requests.get") as mock_get:
+            mock_get.return_value.json.return_value = mock_kev_catalog
+            assert KEVClient(cache_dir=temp_cache_dir).is_kev("CVE-2024-1234")
+        halves.append(mock_get.call_count)
+
+    assert halves == [0, 1], "requests at 23.5 hours and at 24.5 hours"

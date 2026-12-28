@@ -31,6 +31,11 @@ def export_to_csv(analysis: dict[str, Any], output_path: Path) -> None:
     CSV Schema:
         Timestamp, Scan ID, CRITICAL, HIGH, MEDIUM, LOW, INFO,
         Total, Security Score, Score Trend, Remediation Rate
+
+    Security Score is the scan's score from 0 to 100, as `jmo trends score`
+    shows it: row i holds analysis["security_score"]["historical_scores"][i]
+    as given. The cell is empty when the analysis holds no score for the row,
+    and in every row when `historical_scores` is not a list or a tuple.
     """
     with open(output_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
@@ -63,6 +68,9 @@ def export_to_csv(analysis: dict[str, Any], output_path: Path) -> None:
 
         security_score = analysis.get("security_score", {})
         score_trend = security_score.get("trend", "")
+        scores = security_score.get("historical_scores")
+        if not isinstance(scores, (list, tuple)):
+            scores = []
 
         improvement = analysis.get("improvement_metrics", {})
         # Resolved findings per step from one scan to the next, as the
@@ -96,11 +104,7 @@ def export_to_csv(analysis: dict[str, Any], output_path: Path) -> None:
             timestamp = timestamps[i] if i < len(timestamps) else ""
             scan_id = scan_ids[i] if i < len(scan_ids) else ""
 
-            # Calculate per-scan score (approximation)
-            scan_score = 10.0 - (
-                crit_count * 3.0 + high_count * 1.0 + med_count * 0.3 + low_count * 0.1
-            )
-            scan_score = max(0.0, min(10.0, scan_score))
+            scan_score = scores[i] if i < len(scores) else ""
 
             # Only include trend and remediation rate for latest scan
             is_latest = i == max_len - 1
@@ -115,7 +119,7 @@ def export_to_csv(analysis: dict[str, Any], output_path: Path) -> None:
                     low_count,
                     info_count,
                     total,
-                    f"{scan_score:.1f}",
+                    scan_score,
                     score_trend if is_latest else "",
                     remediation_rate if is_latest else "",
                 ]

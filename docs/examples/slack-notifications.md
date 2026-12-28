@@ -44,9 +44,14 @@ curl -X POST 'https://hooks.slack.com/services/YOUR/WEBHOOK/URL' \
 variables:
   SLACK_WEBHOOK_URL: $SLACK_WEBHOOK_URL  # Set in CI/CD variables
 
+stages:
+  - scan
+
 jmo-security-scan:
   stage: scan
-  image: ghcr.io/jimmy058910/jmo-security:latest
+  image:
+    name: ghcr.io/jimmy058910/jmo-security:latest
+    entrypoint: [""]  # the image's own entry point is jmo, not a shell
   script:
     - jmo scan --repo .
     - jmo report ./results
@@ -130,9 +135,9 @@ notify-with-summary:
   script:
     - |
       # Extract findings count from results
-      FINDINGS_COUNT=$(grep -oP 'Total findings: \K\d+' results/summaries/SUMMARY.md || echo "0")
-      CRITICAL=$(grep -oP 'CRITICAL \(\K\d+' results/summaries/SUMMARY.md || echo "0")
-      HIGH=$(grep -oP 'HIGH \(\K\d+' results/summaries/SUMMARY.md || echo "0")
+      FINDINGS_COUNT=$(sed -nE 's/^Total findings: ([0-9]+).*/\1/p' results/summaries/SUMMARY.md)
+      CRITICAL=$(sed -nE 's/^- .* CRITICAL: ([0-9]+)$/\1/p' results/summaries/SUMMARY.md)
+      HIGH=$(sed -nE 's/^- .* HIGH: ([0-9]+)$/\1/p' results/summaries/SUMMARY.md)
 
       curl -X POST "$SLACK_WEBHOOK_URL" \
         -H 'Content-Type: application/json' \
@@ -159,7 +164,9 @@ stages:
 
 jmo-security-scan:
   stage: scan
-  image: ghcr.io/jimmy058910/jmo-security:latest
+  image:
+    name: ghcr.io/jimmy058910/jmo-security:latest
+    entrypoint: [""]  # the image's own entry point is jmo, not a shell
   script:
     - jmo scan --repo .
     - jmo report ./results --fail-on HIGH
@@ -241,14 +248,22 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Run security scan
-        uses: docker://ghcr.io/jimmy058910/jmo-security:latest
-        with:
-          args: scan --repo .
+        run: |
+          mkdir -p .jmo results
+          sudo chown -R 1000 .jmo results  # the image runs as uid 1000
+          docker run --rm \
+            -v ${{ github.workspace }}:/scan \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results
 
       - name: Generate report
-        uses: docker://ghcr.io/jimmy058910/jmo-security:latest
-        with:
-          args: report ./results
+        run: |
+          docker run --rm \
+            -v ${{ github.workspace }}:/scan \
+            -v ${{ github.workspace }}/.jmo:/scan/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            report /scan/results
 
       - name: Notify Slack
         uses: slackapi/slack-github-action@v4
@@ -321,8 +336,8 @@ jobs:
   id: summary
   run: |
     TOTAL=$(grep -oP 'Total findings: \K\d+' results/summaries/SUMMARY.md || echo "0")
-    CRITICAL=$(grep -oP 'CRITICAL \(\K\d+' results/summaries/SUMMARY.md || echo "0")
-    HIGH=$(grep -oP 'HIGH \(\K\d+' results/summaries/SUMMARY.md || echo "0")
+    CRITICAL=$(sed -nE 's/^- .* CRITICAL: ([0-9]+)$/\1/p' results/summaries/SUMMARY.md)
+    HIGH=$(sed -nE 's/^- .* HIGH: ([0-9]+)$/\1/p' results/summaries/SUMMARY.md)
     echo "total=$TOTAL" >> $GITHUB_OUTPUT
     echo "critical=$CRITICAL" >> $GITHUB_OUTPUT
     echo "high=$HIGH" >> $GITHUB_OUTPUT
@@ -351,18 +366,10 @@ jobs:
 
 ### Thread Notifications
 
-Reply to previous message to create thread:
+An incoming webhook answers with the plain text `ok`, without the `ts` of the message it posted, so a reply cannot be made from that answer. When you have the `ts` of the first message from elsewhere, such as Slack's API method `conversations.history`, send it as `thread_ts`:
 
 ```bash
-# Send initial message and capture timestamp
-RESPONSE=$(curl -X POST "$SLACK_WEBHOOK_URL" \
-  -H 'Content-Type: application/json' \
-  -d '{"text": "🔒 Security Scan Started"}')
-
-# Extract thread_ts from response
-THREAD_TS=$(echo "$RESPONSE" | jq -r '.ts')
-
-# Reply in thread with results
+# THREAD_TS: the ts of the message to reply to
 curl -X POST "$SLACK_WEBHOOK_URL" \
   -H 'Content-Type: application/json' \
   -d '{
@@ -455,23 +462,20 @@ curl -X POST "$SLACK_WEBHOOK_GENERAL" \
 ### Team-Specific Channels
 
 ```python
-# In schedule configuration
+# In the configuration of the backend team's schedule
 notifications={
     "enabled": True,
     "channels": [
         {
             "type": "slack",
             "url": "https://hooks.slack.com/services/T00/B00/XXX",  # #backend-team
-            "filter": {"labels": {"team": "backend"}}
-        },
-        {
-            "type": "slack",
-            "url": "https://hooks.slack.com/services/T00/B01/YYY",  # #frontend-team
-            "filter": {"labels": {"team": "frontend"}}
+            "events": ["failure", "success"]
         }
     ]
 }
 ```
+
+`jmo schedule export` writes a Slack notification only for a channel that lists `events`. A channel gets each notification of its schedule that it lists there: for one channel per team, make one schedule per team. The GitHub Actions export takes the address from the secret `SLACK_WEBHOOK_URL` for each channel, so give that secret another name in each team's workflow.
 
 ## Conditional Notifications
 
@@ -537,6 +541,7 @@ echo "$CURRENT_COUNT" > results/.previous-count
 # Only notify during business hours (9 AM - 5 PM UTC)
 notify-business-hours:
   stage: notify
+  image: curlimages/curl:latest
   script:
     - |
       HOUR=$(date -u +%H)

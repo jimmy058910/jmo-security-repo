@@ -368,7 +368,7 @@ class CronInstaller:
                 timeout=CRONTAB_TIMEOUT,
             )
         except FileNotFoundError:
-            raise CronNotAvailableError("crontab command not found")
+            raise CronNotAvailableError("crontab command not found") from None
         except subprocess.TimeoutExpired:
             raise CronInstallError(
                 f"crontab -l did not answer within {CRONTAB_TIMEOUT} s"

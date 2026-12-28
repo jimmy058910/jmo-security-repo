@@ -4,6 +4,10 @@
 # workflow using Docker Compose with persistent volume storage.
 #
 # Usage:
+#   # Once: make the folders that the services mount. The image runs as uid 1000,
+#   # which must be able to write to both
+#   mkdir -p .jmo results
+#
 #   # Run first scan (creates baseline)
 #   docker compose -f docker-compose.trends.yml run scan-baseline
 #
@@ -31,7 +35,7 @@ services:
   # Baseline Scan Service
   # ============================================================================
   scan-baseline:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-scan-baseline
     volumes:
       # Mount source code (read-only for safety)
@@ -55,7 +59,7 @@ services:
   # Current Scan Service (after code changes)
   # ============================================================================
   scan-current:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-scan-current
     volumes:
       - ./:/scan:ro
@@ -77,7 +81,7 @@ services:
   # Trend Analysis Service
   # ============================================================================
   analyze-trends:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-analyze-trends
     volumes:
       - ./:/scan:ro
@@ -97,7 +101,7 @@ services:
   # Trend History Service (Show Recent Scans)
   # ============================================================================
   show-history:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-show-history
     volumes:
       - jmo-history:/home/jmo/.jmo
@@ -113,7 +117,7 @@ services:
   # Regressions Detection Service
   # ============================================================================
   check-regressions:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-check-regressions
     volumes:
       - jmo-history:/home/jmo/.jmo
@@ -131,7 +135,7 @@ services:
   # Security Score Service
   # ============================================================================
   security-score:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-security-score
     volumes:
       - jmo-history:/home/jmo/.jmo
@@ -146,7 +150,7 @@ services:
   # Export HTML Report Service
   # ============================================================================
   export-html:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-export-html
     volumes:
       - jmo-history:/home/jmo/.jmo
@@ -164,7 +168,7 @@ services:
   # Export JSON Report Service
   # ============================================================================
   export-json:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-export-json
     volumes:
       - jmo-history:/home/jmo/.jmo
@@ -182,7 +186,7 @@ services:
   # Export CSV Service (for Excel/BI tools)
   # ============================================================================
   export-csv:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-export-csv
     volumes:
       - jmo-history:/home/jmo/.jmo
@@ -200,7 +204,7 @@ services:
   # Prometheus Metrics Export Service
   # ============================================================================
   export-prometheus:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-export-prometheus
     volumes:
       - jmo-history:/home/jmo/.jmo
@@ -215,11 +219,12 @@ services:
       - analyze-trends
 
   # ============================================================================
-  # Compare Scans Service: the last two scans side by side. `trends compare`
-  # takes two scan ids, which `jmo history list` names.
+  # Compare Scans Service: a trend report of the last two scans. For a
+  # side-by-side view, use `trends compare` with two scan ids, which
+  # `jmo history list` names.
   # ============================================================================
   compare-scans:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-compare-scans
     volumes:
       - jmo-history:/home/jmo/.jmo
@@ -238,7 +243,7 @@ services:
   # Full Workflow Service (Scan + Analyze + Export)
   # ============================================================================
   full-workflow:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-full-workflow
     volumes:
       - ./:/scan:ro
@@ -348,29 +353,28 @@ networks:
 #
 # Example 9: Volume Management
 # -----------------------------
-# # Inspect history database
-# docker compose -f docker-compose.trends.yml run --rm -v jmo-history:/data busybox ls -lh /data
+# # Inspect history database (the volume is the folder .jmo)
+# docker run --rm -v "$(pwd)/.jmo:/data" busybox ls -lh /data
 #
 # # Backup history database
-# docker compose -f docker-compose.trends.yml run --rm \
-#   -v jmo-history:/data -v $(pwd):/backup busybox \
+# docker run --rm -v "$(pwd)/.jmo:/data" -v "$(pwd):/backup" busybox \
 #   tar czf /backup/history-backup.tar.gz -C /data .
 #
 # # Restore history database
-# docker compose -f docker-compose.trends.yml run --rm \
-#   -v jmo-history:/data -v $(pwd):/backup busybox \
+# docker run --rm -v "$(pwd)/.jmo:/data" -v "$(pwd):/backup" busybox \
 #   tar xzf /backup/history-backup.tar.gz -C /data
 #
 # ============================================================================
 # Troubleshooting
 # ============================================================================
 #
-# Issue: "No scans found in history database"
+# Issue: "History database not found"
 # Solution: Run scan-baseline first to create initial scan data
 #
 # Issue: "Permission denied" when accessing .jmo volume
 # Solution: Ensure .jmo directory exists with correct permissions:
-#   mkdir -p .jmo && chmod 755 .jmo
+#   # the image runs as uid 1000, which is not the folder's owner on most CI runners
+#   mkdir -p .jmo results && chmod 777 .jmo results
 #
 # Issue: Docker Compose version compatibility
 # Solution: Use Docker Compose v2 syntax:
