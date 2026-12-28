@@ -2433,6 +2433,16 @@ All notable changes to JMo Security will be documented in this file.
   removed when the scan ended. It is now `.scan_session.json` inside the results
   directory. A checkpoint an interrupted earlier version left at the old path is not
   read, so that scan starts fresh.
+- **In a scan of several targets, each target is shown and saved when it finishes (#1908).**
+  A target's progress line appeared, and its checkpoint was written, only when every target
+  before it had finished too, so a slow first target held all of them back. After a crash or
+  a kill, `jmo scan --resume` then scanned again the targets that had finished behind it. It
+  no longer does, except for one that ended just before the kill and was not saved yet. A
+  target whose scan broke off with an error is shown at once as well and, as before, is
+  scanned again. One whose scan finished counts as finished, also when a tool in it failed,
+  as before.
+  - Ctrl-C is also seen while targets keep finishing one after another. Before, the targets
+    behind them were still started.
 - **`jmo scan --resume` resumes only with the targets the scan was stopped with, and the
   file that marks an unfinished scan is there from start to end (#2000).** A resumed scan
   skipped a completed target by its name alone. Measured: two URLs on one host, stopped
