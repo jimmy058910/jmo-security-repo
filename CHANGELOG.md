@@ -728,6 +728,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`--k8s-namespace default` scans the namespace `default` only, unless
+  `--k8s-all-namespaces` is given too.** `jmo scan --k8s-context prod --k8s-namespace default`
+  scanned every namespace of the cluster, as if none had been named. It now scans `default`,
+  as it always did for any other name. A `*` still means every namespace.
+  - **To scan every namespace,** leave `--k8s-namespace` out, which keeps the ids of the
+    findings, or give `--k8s-all-namespaces`, whose findings have other ids.
+  - **The wizard's default answer** for the namespace writes `--k8s-namespace default`. A
+    script, a workflow or a schedule that holds it now scans that one namespace. When `kubectl`
+    is not found, the wizard now says that it will scan `current/default`.
+  - **A scan without a namespace** still covers every namespace. It is now recorded as
+    `prod/*`, every namespace of the context, where it was `prod:default`, and
+    `jmo scan --resume` does not take it for a scan of `default`.
+  - **The two share the results folder** `<context>_default`. When the second of two scans
+    covers `default` only, `jmo diff` lists what the first found in other namespaces as not
+    checked. In the other direction those findings are new.
 - **A suppression with a key that JMo does not know suppresses nothing.** JMo dropped only that
   key and applied the rest of the entry. An entry with `path: ".github/*"` and a misspelled
   `ruleID` (the key is `ruleId`) suppressed every finding under `.github/`: on one report 195 of
