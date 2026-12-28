@@ -1,4 +1,5 @@
-"""The crontab line enters a folder and calls a launcher, when it is given them.
+"""The crontab line enters a folder and calls a launcher, when it is given them,
+and hands jmo each path and address of the schedule whole.
 
 `jmo schedule install` wrote a line that called plain `jmo`, and cron starts a
 job in the home folder with PATH=/usr/bin:/bin (crontab(5)). So a `jmo` in
@@ -16,8 +17,9 @@ crontab(5): a `%` that is not escaped ends the command, so the installer
 writes every `%` of the line as `\\%`. Vixie cron (cronie) turns `\\%` into `%`
 before the shell reads the line; BusyBox cron hands the shell the line as it
 is written, and the shell reads `\\%` outside quotes as `%` but keeps the
-backslash inside them. So each `%` of the folder and of the launcher is written
-bare, outside the quotes, and the path reaches the shell whole under both.
+backslash inside them. So each `%` of the folder, of the launcher and of a value
+that the schedule names (#1868) is written bare, outside the quotes, and the shell
+gets it whole under both.
 
 These tests hold the installer alone. tests/cli/test_schedule_install_cron_line.py
 runs the real `jmo schedule install`.
@@ -263,13 +265,10 @@ def _recording_launcher(path: Path, record: Path) -> Path:
     return path
 
 
-def _what_the_shell_makes_of(
-    entry: str, reading: str, record: Path, tmp_path: Path
-) -> tuple[Path, str]:
+def _run_the_job(entry: str, reading: str, record: Path, tmp_path: Path) -> list[str]:
     """Run the job's command with a real `sh`, from another folder, as cron
     hands it over: Vixie cron after its reading of `%` and backslashes,
-    BusyBox cron as it is written. Returns the folder the launcher started in
-    and the path it was started by."""
+    BusyBox cron as it is written. Returns what the launcher noted."""
     command = _job_line(entry).split(None, 5)[5]
     if reading == "vixie":
         command = cron_reads(command)
@@ -287,7 +286,15 @@ def _what_the_shell_makes_of(
         timeout=60,
     )
     assert done.returncode == 0, (reading, command, done.stderr)
-    where, started = record.read_text(encoding="utf-8").splitlines()
+    return record.read_text(encoding="utf-8").splitlines()
+
+
+def _what_the_shell_makes_of(
+    entry: str, reading: str, record: Path, tmp_path: Path
+) -> tuple[Path, str]:
+    """The folder the launcher started in and the path it was started by, when
+    the job runs as `_run_the_job` says."""
+    where, started = _run_the_job(entry, reading, record, tmp_path)
     return Path(where), started
 
 
@@ -324,6 +331,78 @@ def test_a_percent_in_the_folder_or_launcher_reaches_the_shell_under_either_cron
     where, started = _what_the_shell_makes_of(entry, reading, record, tmp_path)
     assert where == folder.resolve()
     assert started == str(launcher)
+
+
+# Paths a schedule may name. `validate_path_safe` refuses one with a quote, which
+# a web address may have.
+PERCENT_VALUES = {
+    "beside-a-space": "/srv/100% coverage/repos",
+    "first-and-last": "%at both ends%",
+    "two-in-a-row": "/srv/100%% sure",
+    "after-a-backslash": "/srv/a\\% b",
+}
+PERCENT_ADDRESS = "https://h.example/it's%20b"
+
+
+@pytest.mark.parametrize("reading", ["vixie", "busybox"])
+@pytest.mark.parametrize("under_home", [True, False], ids=["home", "as-given"])
+@pytest.mark.parametrize(
+    "value", list(PERCENT_VALUES.values()), ids=list(PERCENT_VALUES)
+)
+def test_a_percent_in_a_schedules_values_reaches_jmo_under_either_cron(
+    value, under_home, reading, tmp_path
+):
+    """Every option whose value can hold a `%`, on one line that a real `sh`
+    runs as Vixie cron hands it over and as BusyBox cron does: a stand-in jmo
+    must be given each value whole (#1868).
+
+    The results folder has two forms: under the home folder, which the shell
+    expands, and any other path. The line adds the date to it.
+    """
+    record = tmp_path / "record"
+    jmo = tmp_path / "bin" / "jmo"
+    jmo.parent.mkdir()
+    jmo.write_bytes(
+        f'#!/bin/sh\nprintf "%s\\n" "$@" > {shlex.quote(str(record))}\n'.encode()
+    )
+    jmo.chmod(0o755)
+    schedule = _schedule()
+    schedule.spec.jobTemplate.targets = {
+        "repositories": {"repo": value, "repos_dir": value},
+        "iac": {
+            "terraform_state": value,
+            "cloudformation": value,
+            "k8s_manifest": value,
+        },
+        "web": {"urls": [PERCENT_ADDRESS], "api_spec": value},
+        "gitlab": {"url": PERCENT_ADDRESS, "repo": value},
+    }
+    in_home = "/" + value.removeprefix("/")
+    schedule.spec.jobTemplate.results = {
+        "base_dir": f"~{in_home}" if under_home else value
+    }
+
+    entry = CronInstaller()._generate_cron_entry(schedule, launcher=str(jmo))
+    subcommand, *argv = _run_the_job(entry, reading, record, tmp_path)
+
+    assert subcommand == "scan"
+    given = dict(zip(argv[::2], argv[1::2], strict=True))
+    given["--results-dir"], day = given["--results-dir"].rsplit("/", 1)
+    assert re.fullmatch(r"\d{4}-\d\d-\d\d", day)
+    assert given == {
+        "--repo": value,
+        "--repos-dir": value,
+        "--terraform-state": value,
+        "--cloudformation": value,
+        "--k8s-manifest": value,
+        "--url": PERCENT_ADDRESS,
+        "--api-spec": value,
+        "--gitlab-url": PERCENT_ADDRESS,
+        "--gitlab-repo": value,
+        "--results-dir": (
+            f"{tmp_path / 'elsewhere'}{in_home}" if under_home else value
+        ),
+    }
 
 
 @pytest.mark.parametrize(

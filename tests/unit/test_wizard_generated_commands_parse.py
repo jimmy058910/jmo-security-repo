@@ -78,6 +78,7 @@ class _Config:
     timeout: int | None = None
     fail_on: str | None = None
     use_docker: bool = False
+    policies: list[str] = field(default_factory=list)
     target: _Target = field(default_factory=_Target)
 
 

@@ -56,6 +56,7 @@ class MockConfig:
     timeout: int | None = None
     fail_on: str | None = None
     use_docker: bool = False
+    policies: list[str] = field(default_factory=list)
     target: MockTarget = field(default_factory=MockTarget)
 
 

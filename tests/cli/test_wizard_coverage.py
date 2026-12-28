@@ -38,6 +38,7 @@ def create_wizard_config(**kwargs: Any) -> MagicMock:
         "threads": None,
         "timeout": None,
         "fail_on": "",
+        "policies": [],
         # The real model, so a generator reading a field it has is never
         # tripped by a fake that left the field out.
         "target": TargetConfig(),

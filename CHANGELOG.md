@@ -728,6 +728,29 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A schedule's paths and addresses may hold a `%` under BusyBox cron too, and a workflow from
+  the wizard evaluates its `--policy` names (#1868).**
+  - **A `%` in a value of a schedule**, such as its repositories folder, a URL or the results
+    folder, now stands outside the quotes on the line that `jmo schedule install` writes. Inside
+    them, BusyBox cron left a backslash in it: for `/srv/100% coverage/repos` the scan was given
+    `/srv/100\% coverage/repos`, which does not exist. A path with a backslash directly before a
+    `%` stopped the job under Vixie cron (cronie) as well. Under BusyBox cron, run
+    `jmo schedule install NAME` again, from the project's folder: a line that is already
+    installed does not change by itself.
+  - **The help for `jmo wizard --skip-policies`** said that it skips policy evaluation entirely.
+    It ignores the `--policy` names, and the wizard does not offer policy evaluation after the
+    scan. The scan still evaluates the policies that `jmo.yml` or a `JMO_POLICY_*` variable
+    turns on, and in Docker mode those of the `jmo.yml` inside the container. The help and the
+    CLI Reference now say so. What the option does is unchanged.
+  - **`jmo wizard --emit-gha` with `--policy`** left the names out of the workflow, and said
+    so only outside Docker mode, when the machine it ran on had no OPA. The workflow now runs
+    `jmo ci` with each name, in both modes, and OPA on that machine does not matter. The
+    workflow evaluates them in place of the policies that `jmo.yml` or a `JMO_POLICY_*`
+    variable names, so a policy that only `jmo.yml` names is not evaluated there, and it has
+    only JMo's built-in policies, not your own in `~/.jmo/policies`: the wizard says this when
+    it writes the file. A failed policy fails the job only where the repository's `jmo.yml`
+    enforces policies. A name that holds a line break or GitHub's `${{` is refused, and no file
+    is written. A workflow without `--policy` is the same as before.
 - **A tool download that times out is tried again (#1909).** `jmo tools install` downloads
   a release binary, its checksum file, ZAP and YARA-X's rules with `curl` or `wget`. When
   such a download failed, it was tried up to four times in all, but the first attempt that
@@ -1768,8 +1791,9 @@ All notable changes to JMo Security will be documented in this file.
     at all, absolute entries included, for JMo and for every scanner JMo starts. A JMo, or
     a Python scanner, that is found only through the crontab's `PYTHONPATH` is not found
     by the scheduled scan. Through the Python interface, given neither a folder nor a
-    `jmo` path, the installer writes the line it always wrote; given only a `jmo` path, it
-    calls that path, still from the home folder and with the crontab's `PYTHONPATH`.
+    `jmo` path, the installer writes the line it always wrote, except for a `%` in one of
+    the schedule's values (#1868); given only a `jmo` path, it calls that path, still from
+    the home folder and with the crontab's `PYTHONPATH`.
   - **JMo's own Python children**, the `jmo-native` and `yara-x` scans and their version
     probes, ran JMo's code with the working folder first on Python's import path, so a
     project with its own package called `scripts`, or its own `yara_x.py`, had that
@@ -1866,12 +1890,8 @@ All notable changes to JMo Security will be documented in this file.
     `jmo tools install` installed is.
   - The folder is the one the install is run from, not one recorded when the schedule was
     created, so installing a schedule again from another folder moves it there.
-  - A `%` in a path that the schedule itself names, such as its repositories folder, is
-    written as before: inside the quotes, as `\%`, which BusyBox cron hands to the shell
-    with the backslash in it.
   - `--skip-policies` passes no policy variable into the container, but does not stop a
     policy that the `jmo.yml` inside the container enforces.
-  - `--emit-gha` drops `--policy` names without a word, in Docker mode and outside it.
 - **`jmo tools install --print-script` installs each tool at the version `versions.yaml`
   pins, and some guides drop install routes JMo no longer has (#1632).**
   The script printed `sudo apt-get install -y shellcheck` on Linux, and

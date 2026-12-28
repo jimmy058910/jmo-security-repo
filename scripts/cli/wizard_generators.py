@@ -212,6 +212,26 @@ def _workflow_target_flags(target: Any) -> list[str]:
     return flags
 
 
+def _workflow_policy_flags(names: list[str]) -> list[str]:
+    """A `--policy` flag for each name the wizard was given, the name quoted.
+
+    Raises:
+        ValueError: A name holds `${{`, which GitHub evaluates (see
+            `_workflow_target_flags`), or a line break, which would end the
+            command in the workflow's `run:` block.
+    """
+    flags = []
+    for name in names:
+        reject_github_expression(name, "--policy")
+        if "\n" in name or "\r" in name:
+            raise ValueError(
+                f"the --policy name {name!r} holds a line break, which would "
+                f"end the command in the workflow; remove it"
+            )
+        flags.append(f"--policy {shlex.quote(name)}")
+    return flags
+
+
 def generate_github_actions(config: Any) -> str:
     """
     Generate a GitHub Actions workflow for security scanning.
@@ -233,9 +253,12 @@ def generate_github_actions(config: Any) -> str:
     threads_flag = [] if config.threads is None else [f"--threads {config.threads}"]
     timeout_flag = [] if config.timeout is None else [f"--timeout {config.timeout}"]
     # `jmo scan` defines no --fail-on (it abbreviates to --fail-on-store-error
-    # and the severity is then an unrecognised argument); a threshold is what
-    # `jmo ci` is for. Same rule as command_builder.build_command_parts.
-    subcommand = "ci" if config.fail_on else "scan"
+    # and the severity is then an unrecognised argument) and no --policy: a
+    # threshold or a policy makes it `jmo ci`. Same rule as
+    # command_builder.build_command_parts, except that a workflow carries the
+    # policy names in Docker mode too, where the `docker run` command does not.
+    policy_flags = _workflow_policy_flags(config.policies)
+    subcommand = "ci" if config.fail_on or policy_flags else "scan"
 
     # Detect required secrets based on target type
     setup_steps = []
@@ -277,6 +300,7 @@ def generate_github_actions(config: Any) -> str:
 
         if config.fail_on:
             scan_cmd_lines.append(f"--fail-on {config.fail_on}")
+        scan_cmd_lines.extend(policy_flags)
         scan_cmd = " \\\n            ".join(scan_cmd_lines)
 
         return f"""name: Security Scan
@@ -324,6 +348,7 @@ jobs:
 
         if config.fail_on:
             scan_cmd_lines.append(f"--fail-on {config.fail_on}")
+        scan_cmd_lines.extend(policy_flags)
         scan_cmd = " \\\n            ".join(scan_cmd_lines)
 
         tools_list = ", ".join(TOOL_MATRIX)
