@@ -459,7 +459,7 @@ def _truncate_sensitive(text: str, max_visible: int = 20) -> str:
     """
     for pattern, label in SENSITIVE_PATTERNS:
 
-        def replacer(match: re.Match[str]) -> str:
+        def replacer(match: re.Match[str], label: str = label) -> str:
             content: str = match.group(0)
             if len(content) <= max_visible * 2:
                 return content

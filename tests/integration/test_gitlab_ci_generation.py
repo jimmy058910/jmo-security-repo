@@ -1,5 +1,12 @@
 """Integration tests for GitLab CI workflow generation."""
 
+import json
+import os
+import re
+import shutil
+import subprocess
+
+import pytest
 import yaml
 
 from scripts.core.schedule_manager import (
@@ -10,6 +17,10 @@ from scripts.core.schedule_manager import (
     ScheduleSpec,
 )
 from scripts.core.workflow_generators.gitlab_ci import GitLabCIGenerator
+from tests.conftest import IS_WINDOWS
+
+SLACK_ADDRESS = "https://hooks.slack.example/services/T00/B00/MADEUP"
+BOTH_EVENTS = ["failure", "success"]
 
 
 def test_end_to_end_gitlab_ci_generation(tmp_path):
@@ -56,7 +67,7 @@ def test_end_to_end_gitlab_ci_generation(tmp_path):
                 "channels": [
                     {
                         "type": "slack",
-                        "url": "${SLACK_WEBHOOK_URL}",
+                        "url": SLACK_ADDRESS,
                         "events": ["failure", "success"],
                     }
                 ],
@@ -74,6 +85,7 @@ def test_end_to_end_gitlab_ci_generation(tmp_path):
     # Step 2: Generate GitLab CI workflow
     generator = GitLabCIGenerator()
     workflow_yaml = generator.generate(created_schedule)
+    assert SLACK_ADDRESS not in workflow_yaml
 
     # Step 3: Parse and validate generated YAML
     workflow = yaml.safe_load(workflow_yaml)
@@ -590,3 +602,191 @@ def test_gitlab_ci_quotes_the_options_too(tmp_path):
     words = shlex.split(script.replace("\\\n", " "))
     assert words[words.index("--threads") + 1] == "4; id"
     assert words[words.index("--timeout") + 1] == "$(id)"
+
+
+def _slack_export(tmp_path, channels, name="nightly", enabled=True):
+    """Store a schedule, then give it these channels and return its GitLab export."""
+    created = _schedule_with_targets(
+        tmp_path, name, {"repositories": {"repos_dir": "."}}
+    )
+    created.spec.jobTemplate.notifications = {"enabled": enabled, "channels": channels}
+    return GitLabCIGenerator().generate(created)
+
+
+def _slack_channel(number, events):
+    return {"type": "slack", "url": f"{SLACK_ADDRESS}{number}", "events": events}
+
+
+def test_gitlab_ci_never_holds_a_slack_address(tmp_path):
+    """The export is committed, and whoever has the address can post with it.
+
+    Each channel's jobs read a variable of that channel. The second channel has
+    no job, so it takes no number: the third reads SLACK_WEBHOOK_URL_2.
+    """
+    channels = [
+        _slack_channel(1, BOTH_EVENTS),
+        _slack_channel(2, []),
+        _slack_channel(3, BOTH_EVENTS),
+    ]
+    text = _slack_export(tmp_path, channels)
+
+    assert SLACK_ADDRESS not in text
+    jobs = yaml.safe_load(text)
+    reads = {name: job["script"] for name, job in jobs.items() if "notify" in name}
+    assert list(reads) == [
+        "notify-slack-failure-0",
+        "notify-slack-success-0",
+        "notify-slack-failure-2",
+        "notify-slack-success-2",
+    ]
+    for name, script in reads.items():
+        # One item: the runner writes an `echo` before each one.
+        [command] = script
+        variable = "SLACK_WEBHOOK_URL" + ("_2" if name.endswith("2") else "")
+        assert command.startswith(f'curl -X POST "${variable}" ')
+        assert "\n" not in command
+        assert not command.endswith("\\")
+
+
+def test_gitlab_ci_exports_a_slack_channel_without_url(tmp_path):
+    """The generator does not read the address, so a missing one is no error."""
+    text = _slack_export(tmp_path, [{"type": "slack", "events": ["failure"]}])
+    [command] = yaml.safe_load(text)["notify-slack-failure-0"]["script"]
+    assert '"$SLACK_WEBHOOK_URL"' in command
+
+
+@pytest.mark.parametrize(
+    ("events", "later"),
+    [
+        ([BOTH_EVENTS], []),
+        ([BOTH_EVENTS, ["failure"]], ["_2: read by notify-slack-failure-1"]),
+        (
+            [BOTH_EVENTS, ["failure"], ["success"]],
+            [
+                "_2: read by notify-slack-failure-1",
+                "_3: read by notify-slack-success-2",
+            ],
+        ),
+        (
+            [BOTH_EVENTS, [], BOTH_EVENTS],
+            ["_2: read by notify-slack-failure-2, notify-slack-success-2"],
+        ),
+    ],
+    ids=["1", "2", "3", "left-out"],
+)
+def test_gitlab_ci_header_names_the_slack_variables(tmp_path, events, later):
+    """The job fails until the user defines them, so the file says which."""
+    # Whole lines: a part of one also matches "unmasked" and SLACK_WEBHOOK_URL_2.
+    text = _slack_export(tmp_path, [_slack_channel(n, e) for n, e in enumerate(events)])
+    lines = [
+        "# IMPORTANT: Define masked CI/CD variables via GitLab UI:",
+        "#   Settings > CI/CD > Variables",
+        "#   Each holds the address of a Slack webhook, which is a secret.",
+        "#   - SLACK_WEBHOOK_URL: read by notify-slack-failure-0, notify-slack-success-0",
+        *(f"#   - SLACK_WEBHOOK_URL{line}" for line in later),
+    ]
+    assert re.findall("(?im)^#.*(?:slack|mask|variable).*", text) == lines
+    assert ("SLACK_WEBHOOK_URL_2" in text) is bool(later)
+
+    # The header and the jobs agree: each Slack job stands under one variable, and
+    # that is the one, and the only one, that its command reads.
+    named = [
+        (job, variable)
+        for variable, readers in re.findall(r"(?m)^#   - (\w+): read by (.*)$", text)
+        for job in readers.split(", ")
+    ]
+    jobs = {name: job for name, job in yaml.safe_load(text).items() if "slack" in name}
+    assert sorted(job for job, _ in named) == sorted(jobs)
+    for job, variable in named:
+        [command] = jobs[job]["script"]
+        assert f' "${variable}" ' in command
+        assert set(re.findall(r"\w*SLACK\w*", command)) == {variable}
+
+
+@pytest.mark.parametrize(
+    ("enabled", "events"), [(False, BOTH_EVENTS), (True, [])], ids=["off", "no-events"]
+)
+def test_gitlab_ci_header_names_no_variable_without_a_slack_job(
+    tmp_path, enabled, events
+):
+    text = _slack_export(tmp_path, [_slack_channel(1, events)], enabled=enabled)
+    assert "SLACK_WEBHOOK_URL" not in text
+    assert "CI/CD > Variables" not in text
+
+
+@pytest.mark.skipif(IS_WINDOWS, reason="The script is for a POSIX shell")
+@pytest.mark.parametrize(
+    ("name", "odd"),
+    [
+        ("nightly", ""),
+        ("nightly", " \"'\\$(id)`id`%s&\u00e9"),
+        ("the owner's scan", ""),
+        ("${CI_PIPELINE_ID}", ""),
+    ],
+    ids=["plain", "odd-values", "quote-in-name", "variable-as-name"],
+)
+@pytest.mark.parametrize("shell", ["bash", "sh", "busybox sh"])
+def test_gitlab_ci_slack_script_sends_the_message(tmp_path, shell, name, odd):
+    """Run as GitLab's runner runs it, the job sends its values as valid JSON.
+
+    The runner writes an `echo` before each `script` item. The image's shell and
+    `sed` are BusyBox's, so that case uses both.
+    """
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    curl = tools / "curl"
+    curl.write_text('#!/bin/sh\nprintf \'%s\\0\' "$@" > "$SENT"\n', encoding="utf-8")
+    curl.chmod(0o755)
+    program, *applet = shell.split()
+    if applet:
+        if not shutil.which(program):
+            pytest.skip("busybox is not installed")
+        (tools / "sed").symlink_to(shutil.which(program))
+    path = f"{tools}{os.pathsep}{os.environ['PATH']}"
+    assert shutil.which("curl", path=path) == str(curl), "the real curl would run"
+
+    pipeline, project = f"4711{odd}", f"group/app{odd}"
+    branch, url = f"main{odd}", f"https://gitlab.example/p/4711{odd}"
+    sent = tmp_path / "sent"
+    env = os.environ | {
+        "PATH": path,
+        "SENT": str(sent),
+        "SLACK_WEBHOOK_URL": f"{SLACK_ADDRESS}-A",
+        "SLACK_WEBHOOK_URL_2": f"{SLACK_ADDRESS}-B",
+        "CI_PIPELINE_ID": pipeline,
+        "CI_PROJECT_PATH": project,
+        "CI_COMMIT_REF_NAME": branch,
+        "CI_PIPELINE_URL": url,
+    }
+    channels = [_slack_channel(1, BOTH_EVENTS), _slack_channel(2, BOTH_EVENTS)]
+    workflow = yaml.safe_load(_slack_export(tmp_path, channels, name))
+
+    for job, address, text, color in (
+        ("failure-0", "-A", "\U0001f6a8 JMo Security Scan Failed", "#dc3545"),
+        ("success-1", "-B", "\u2705 JMo Security Scan Completed", "#28a745"),
+    ):
+        lines = ["set -e"]
+        for item in workflow[f"notify-slack-{job}"]["script"]:
+            lines += ["echo '$ next item'", item]
+        command = [shutil.which(program), *applet, "-c", "\n".join(lines)]
+        result = subprocess.run(
+            command, env=env, capture_output=True, text=True, timeout=30
+        )
+        assert result.returncode == 0, result.stderr
+
+        *request, body = os.fsdecode(sent.read_bytes()).split("\0")[:-1]
+        assert request == [
+            *("-X", "POST", f"{SLACK_ADDRESS}{address}"),
+            *("-H", "Content-Type: application/json", "-d"),
+        ]
+        titles = ["Schedule", "Pipeline", "Project", "Branch"]
+        values = [name, pipeline, project, branch]
+        attachment = {
+            "color": color,
+            "fields": [
+                {"title": title, "value": value, "short": True}
+                for title, value in zip(titles, values, strict=True)
+            ],
+            "actions": [{"type": "button", "text": "View Pipeline", "url": url}],
+        }
+        assert json.loads(body) == {"text": text, "attachments": [attachment]}

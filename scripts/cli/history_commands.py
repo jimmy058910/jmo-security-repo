@@ -974,14 +974,26 @@ def cmd_history_optimize(args) -> int:
         return 1
 
     progress = sys.stderr if getattr(args, "json", False) else sys.stdout
+    # With stderr closed, sys.stderr is None. --json then writes the JSON alone.
+    silent = getattr(args, "json", False) and sys.stderr is None
 
     try:
-        progress.write(f"Optimizing database: {db_path}\n")
+        if not silent:
+            progress.write(f"Optimizing database: {db_path}\n")
         result = optimize_database(db_path)
+        # A step that fails is logged and flagged in the result, not raised.
+        failed = [
+            step
+            for step, succeeded in (
+                ("VACUUM", result["vacuum_success"]),
+                ("ANALYZE", result["analyze_success"]),
+            )
+            if not succeeded
+        ]
 
         if getattr(args, "json", False):
             sys.stdout.write(json.dumps(result, indent=2) + "\n")
-        else:
+        elif not failed:
             safe_write("\n✅ Optimization complete\n\n")
             sys.stdout.write(f"Size before:       {result['size_before_mb']:.2f} MB\n")
             sys.stdout.write(f"Size after:        {result['size_after_mb']:.2f} MB\n")
@@ -990,7 +1002,9 @@ def cmd_history_optimize(args) -> int:
             )
             sys.stdout.write(f"Indices optimized: {result['indices_count']}\n")
 
-        return 0
+        if failed and not silent:
+            safe_write(f"\n❌ Optimization failed: {', '.join(failed)}\n", sys.stderr)
+        return 1 if failed else 0
 
     except Exception as e:
         sys.stderr.write(f"Error optimizing database: {e}\n")

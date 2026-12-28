@@ -74,7 +74,7 @@ def sample_analysis():
             "current_score": 85.0,
             "grade": "B",
             "trend": "improving",
-            "history": [70.0, 72.0, 75.0, 78.0, 80.0, 82.0, 83.0, 84.0, 85.0],
+            "historical_scores": [68, 70, 72, 75, 78, 80, 82, 83, 84, 85],
         },
         "regressions": [
             {
@@ -209,6 +209,36 @@ def test_csv_unicode_handling(tmp_path):
     assert output_path.exists()
     content = output_path.read_text(encoding="utf-8")
     assert "scan-émoji-🔥" in content
+    # This analysis holds no score, and the export makes up none.
+    (row,) = csv.DictReader(io.StringIO(content))
+    assert row["Security Score"] == ""
+
+
+@pytest.mark.parametrize(
+    ("scores", "column"),
+    [
+        ([82.5549, 97], ["82.5549", "97", ""]),
+        ((82.5549, 97), ["82.5549", "97", ""]),
+        ("97", ["", "", ""]),
+        (97, ["", "", ""]),
+        (None, ["", "", ""]),
+        ({0: 97}, ["", "", ""]),
+        ([82.5, 97], ["82.5", "97", ""]),
+    ],
+    ids=["list", "tuple", "text", "number", "none", "mapping", "one decimal"],
+)
+def test_csv_writes_each_score_as_given(scores, column, tmp_path):
+    """A caller's own analysis: no rounding, and no score where it has none."""
+    analysis = {
+        "severity_trends": {"by_severity": {"CRITICAL": [1, 1, 1]}},
+        "security_score": {"historical_scores": scores},
+    }
+
+    output_path = tmp_path / "trends.csv"
+    export_to_csv(analysis, output_path)
+
+    with open(output_path, newline="", encoding="utf-8") as f:
+        assert [row["Security Score"] for row in csv.DictReader(f)] == column
 
 
 def test_csv_empty_report(empty_analysis, tmp_path):
@@ -657,6 +687,8 @@ def test_csv_import_to_excel(sample_analysis, tmp_path):
     assert rows[0]["Timestamp"].startswith("2025-01-")
     assert int(rows[0]["CRITICAL"]) == 10
     assert int(rows[-1]["CRITICAL"]) == 1
+    scores = sample_analysis["security_score"]["historical_scores"]
+    assert [row["Security Score"] for row in rows] == [str(s) for s in scores]
 
 
 def test_prometheus_scraping_compatible(sample_analysis, tmp_path):
