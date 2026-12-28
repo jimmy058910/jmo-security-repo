@@ -1195,8 +1195,8 @@ Usage:
     jmo mcp-server --results-dir ./results --repo-root .
 
 Environment Variables:
-    MCP_RESULTS_DIR: Path to results directory (overrides --results-dir)
-    MCP_REPO_ROOT: Path to repository root (overrides --repo-root)
+    MCP_RESULTS_DIR: Path to results directory (used when --results-dir is not given)
+    MCP_REPO_ROOT: Path to repository root (used when --repo-root is not given)
     JMO_MCP_API_KEYS: Comma-separated API keys (see --api-key; NOT enforced)
 
 SECURITY: this server does not authenticate callers. Rate limiting is enforced;
@@ -1206,17 +1206,17 @@ check a key against. Every client that can reach the process is trusted.
 See: docs/MCP_SETUP.md for GitHub Copilot and Claude Code integration guides.
         """,
     )
+    # No `default=` on these two: `cmd_mcp_server` has to tell an option that was not
+    # given from one given with the default's own value, which wins over the variable.
     mcp_parser.add_argument(
         "--results-dir",
-        default="./results",
         type=_expand_home,
-        help="Path to results directory (default: ./results)",
+        help="Path to results directory (default: MCP_RESULTS_DIR if set, else ./results)",
     )
     mcp_parser.add_argument(
         "--repo-root",
         type=_expand_home,
-        default=".",
-        help="Path to repository root (default: current directory)",
+        help="Path to repository root (default: MCP_REPO_ROOT if set, else current directory)",
     )
     mcp_parser.add_argument(
         "--api-key",
@@ -4359,9 +4359,16 @@ def cmd_mcp_server(args):
         else:
             return 1
 
-    # Set environment variables for MCP server configuration
-    os.environ["MCP_RESULTS_DIR"] = str(Path(args.results_dir).resolve())
-    os.environ["MCP_REPO_ROOT"] = str(Path(args.repo_root).resolve())
+    # The server module reads both folders from the environment when it is imported.
+    # An option wins, also an empty one, which names the working folder; then the
+    # variable, unless it is empty; then the default.
+    for variable, option, default in (
+        ("MCP_RESULTS_DIR", args.results_dir, "./results"),
+        ("MCP_REPO_ROOT", args.repo_root, "."),
+    ):
+        if option is None:
+            option = _expand_home(os.environ.get(variable) or default)
+        os.environ[variable] = str(Path(option).resolve())
 
     # This set MCP_API_KEY, which nothing in scripts/jmo_mcp/ reads -- the
     # server reads JMO_MCP_API_KEYS. So `--api-key`, advertised as "enables

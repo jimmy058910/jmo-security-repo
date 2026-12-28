@@ -51,6 +51,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
+from typing import Any
 
 # NOTE: This import will fail until mcp[cli] is installed
 # To install: pip install "mcp[cli]" or uv add "mcp[cli]"
@@ -95,6 +96,7 @@ except ImportError as missing:
 
 from scripts.core.exceptions import ConfigurationException
 from scripts.core.home_folder import home_folder_refusal
+from scripts.core.reporters.diff_md_reporter import _remediation_text
 from scripts.core.search_path import settle_search_paths
 from scripts.core.suppress import append_suppression, load_suppressions
 from scripts.jmo_mcp.utils.findings_loader import FindingsLoader
@@ -908,6 +910,32 @@ def query_findings_db(
 # ============================================================================
 
 
+def _remediation_guidance(remediation: Any) -> tuple[str, list[str]]:
+    """The text and the links of a finding's `remediation`, whatever it holds.
+
+    The adapters write a string, and opengrep an object for a rule that has a fix. A
+    findings.json from elsewhere can hold anything. Of an object, only the keys that
+    the schema names count, and only with a value of the type that it gives them.
+    """
+    if isinstance(remediation, str):
+        return remediation, []
+    if not isinstance(remediation, dict):
+        return "", []
+    texts = {
+        key: remediation[key]
+        for key in ("summary", "fix")
+        if isinstance(remediation.get(key), str)
+    }
+    lists = {
+        key: remediation[key]
+        for key in ("steps", "references")
+        if isinstance(remediation.get(key), list)
+        and all(isinstance(entry, str) for entry in remediation[key])
+    }
+    references = lists.pop("references", [])
+    return _remediation_text({**texts, **lists}), references
+
+
 @mcp.resource("finding://{finding_id}")
 @require_rate_limit
 def get_finding_context(finding_id: str) -> dict:
@@ -937,8 +965,10 @@ def get_finding_context(finding_id: str) -> dict:
             - start_line: First line of context
             - end_line: Last line of context
         - remediation: Fix guidance
-            - description: How to fix the issue
-            - references: Links to OWASP, CWE, documentation
+            - description: How to fix the issue, as one text: the finding's own
+              text, or the summary, fix and steps of a remediation that is an
+              object. Empty when the finding has none
+            - references: The links of a remediation that is an object, else []
             - cwe: CWE identifier
             - owasp: OWASP Top 10 mappings
         - related_findings: Other findings in same file/CWE (coming in Phase 2)
@@ -968,9 +998,10 @@ def get_finding_context(finding_id: str) -> dict:
         )
 
         # Build remediation guidance
+        description, references = _remediation_guidance(finding.get("remediation"))
         remediation = {
-            "description": finding.get("remediation", {}).get("description", ""),
-            "references": finding.get("remediation", {}).get("references", []),
+            "description": description,
+            "references": references,
             "cwe": finding.get("risk", {}).get("cwe"),
             "owasp": finding.get("compliance", {}).get("owaspTop10_2021", []),
         }
