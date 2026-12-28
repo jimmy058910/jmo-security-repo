@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from scripts.core.adapters.common import safe_load_json_file
 from scripts.core.common_finding import fingerprint, normalize_severity
@@ -66,7 +66,7 @@ class CheckovAdapter(AdapterPlugin):
     """
 
     # CI/CD framework check_types (from Checkov output)
-    CICD_FRAMEWORKS = {
+    CICD_FRAMEWORKS: ClassVar[set[str]] = {
         "github_actions",
         "gitlab_ci",
         "circleci_pipelines",

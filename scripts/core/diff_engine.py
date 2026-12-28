@@ -590,7 +590,7 @@ class DiffEngine:
             with open(findings_path, encoding="utf-8") as f:
                 data = json.load(f)
         except json.JSONDecodeError as e:
-            raise ValueError(f"Invalid JSON in {findings_path}: {e}")
+            raise ValueError(f"Invalid JSON in {findings_path}: {e}") from e
 
         # Handle v1.0.0 metadata wrapper format
         if isinstance(data, dict) and "findings" in data:

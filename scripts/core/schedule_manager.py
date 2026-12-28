@@ -549,7 +549,7 @@ class ScheduleManager:
         try:
             read_cron(schedule.spec.schedule)
         except ValueError as e:
-            raise ValueError(f"Invalid cron syntax: {e}")
+            raise ValueError(f"Invalid cron syntax: {e}") from e
 
         reject_unusable_gitlab_target(schedule)
         reject_workflow_expressions(schedule)
