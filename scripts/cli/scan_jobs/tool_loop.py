@@ -45,6 +45,7 @@ from ...core import rule_bundle
 from ...core.config import RetryConfig
 from ...core.scan_timings import (
     OUTCOME_FAILED_BEFORE_TOOLS,
+    LeftOut,
     OwnConfig,
     Reason,
     State,
@@ -638,6 +639,34 @@ def _warn_unread(tool: str, unread: Mapping[str, str]) -> None:
         )
 
 
+def _left_out(
+    d: ToolDescriptor, invocations: Iterable[Invocation], results: Iterable[ToolResult]
+) -> tuple[LeftOut, ...]:
+    """What the row's runs that worked say they did not check, in the builder's
+    order, each said here once (#1985). A failed run's files were not read, which
+    is what its failure says."""
+    if d.left_out is None:
+        return ()
+    worked = {r.output_file: r for r in results if r.status == "success"}
+    found = tuple(
+        entry
+        for inv in invocations
+        if inv.output_file in worked
+        for entry in d.left_out(
+            worked[inv.output_file].stderr or "", inv.cwd or Path(), inv.inputs
+        )
+    )
+    for entry in found:
+        logger.warning(
+            "%s: %s in %s was NOT checked: %s",
+            d.name,
+            entry.item,
+            entry.file,
+            entry.reason,
+        )
+    return found
+
+
 def _unlink(path: Path) -> None:
     try:
         path.unlink(missing_ok=True)
@@ -786,6 +815,7 @@ def run_tools(
             timeout=tool_timeout(per_tool_config, tool, timeout),
             retries=retries,
             ok_return_codes=inv.ok_return_codes,
+            accepts=inv.accepts,
             capture_stdout=inv.capture_stdout,
             cwd=inv.cwd,
             env=inv.env,
@@ -952,8 +982,8 @@ def run_tools(
             continue
         # After the shortfall, so a file it is not handed is not named here.
         if d.partly_read is not None:
-            left_out = d.partly_read(ctx)
-            for name, why in left_out.items():
+            in_part = d.partly_read(ctx)
+            for name, why in in_part.items():
                 logger.warning(
                     "%s: %s is only partly audited: %s - what it leaves out is "
                     "MISSING from this scan",
@@ -961,9 +991,9 @@ def run_tools(
                     name,
                     why,
                 )
-            if left_out:
+            if in_part:
                 partly[tool] = "partly audited: " + "; ".join(
-                    f"{name} ({why})" for name, why in left_out.items()
+                    f"{name} ({why})" for name, why in in_part.items()
                 )
         planned[tool] = (d, invocations)
         definitions.extend(definition(tool, inv) for inv in invocations)
@@ -1057,6 +1087,9 @@ def run_tools(
         if tool in own_configs:
             # Read before the run, so true whatever the run did (#1430).
             row = replace(row, own_config=own_configs[tool])
+        left_out = _left_out(d, invocations, by_tool.get(tool, []))
+        if left_out:
+            row = replace(row, left_out=left_out)
         if row.state is State.FAILED:
             row = replace(row, kept_findings=_kept_findings(d, by_tool.get(tool, [])))
         rows[tool] = row

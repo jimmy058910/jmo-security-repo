@@ -70,6 +70,8 @@ EXPECTED_ROW_KEYS = {
     "kept_findings",
     # Schema 5 (#1430): the target's own config files the tool read.
     "own_config",
+    # Schema 6 (#1985): what the tool said it did not check in the files it read.
+    "left_out",
 }
 
 
@@ -113,10 +115,10 @@ def test_row_keys_are_pinned(tmp_path: Path) -> None:
 def test_schema_version_is_pinned_to_a_literal() -> None:
     """The version is only useful if it moves when the shape does. Version 3
     (v2.0.0 Phase 3) replaced ToolRunner's result fields with the row; 4 added
-    the row's `kept_findings`; 5 its `own_config`."""
-    assert SCAN_TIMINGS_SCHEMA_VERSION == 5
+    the row's `kept_findings`; 5 its `own_config`; 6 its `left_out`."""
+    assert SCAN_TIMINGS_SCHEMA_VERSION == 6
     assert len(EXPECTED_TOP_LEVEL_KEYS) == 8
-    assert len(EXPECTED_ROW_KEYS) == 10
+    assert len(EXPECTED_ROW_KEYS) == 11
 
 
 def test_the_upgrade_guide_names_the_version() -> None:
@@ -136,7 +138,7 @@ def test_the_upgrade_guide_names_the_version() -> None:
     named = {int(version) for version in (section[1], sentence[1], head[1])}
     assert named == {SCAN_TIMINGS_SCHEMA_VERSION}
     added = set(re.findall(r"^\| \(none\) \| `(\w+)`", section[2], re.MULTILINE))
-    assert added == {"kept_findings", "own_config"} <= EXPECTED_ROW_KEYS
+    assert added == {"kept_findings", "own_config", "left_out"} <= EXPECTED_ROW_KEYS
 
 
 def test_a_row_round_trips(tmp_path: Path) -> None:
@@ -194,6 +196,42 @@ def test_a_row_without_own_config_says_null_and_an_older_row_reads_as_none(
     assert doc["tools"][0]["own_config"] is None
     older = {k: v for k, v in doc["tools"][0].items() if k != "own_config"}
     assert ToolRun.from_dict(older).own_config is None
+
+
+def test_what_a_row_left_out_round_trips_and_an_older_row_reads_as_none(
+    tmp_path: Path,
+) -> None:
+    """#1985: a `ran` row that did not check everything says what. Null, never an
+    empty list, when the tool said nothing of the kind, and a row written before
+    schema 6 has no key and reads the same."""
+    # Imported here, so that the rest of the file runs on a tree without it.
+    from scripts.core.scan_timings import LeftOut
+
+    entries = (
+        LeftOut("libsignal@6.0.0", "package-lock.json", "it was installed from git"),
+        LeftOut("a git dependency", "web/yarn.lock", "the scanner does not say which"),
+    )
+    row = ToolRun("osv-scanner", State.RAN, left_out=entries)
+
+    doc = _write(tmp_path, [row, ToolRun("trivy", State.RAN)])
+
+    written, without = doc["tools"]
+    assert written["left_out"] == [
+        {
+            "item": "libsignal@6.0.0",
+            "file": "package-lock.json",
+            "reason": "it was installed from git",
+        },
+        {
+            "item": "a git dependency",
+            "file": "web/yarn.lock",
+            "reason": "the scanner does not say which",
+        },
+    ]
+    assert ToolRun.from_dict(written) == row
+    assert without["left_out"] is None
+    older = {k: v for k, v in without.items() if k != "left_out"}
+    assert ToolRun.from_dict(older) == ToolRun("trivy", State.RAN)
 
 
 @pytest.mark.parametrize("tool", [None, "", 7, {"extra": "PRIVATE"}])

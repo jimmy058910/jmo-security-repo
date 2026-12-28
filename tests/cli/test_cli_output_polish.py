@@ -125,7 +125,7 @@ def test_the_bulk_warning_is_one_short_line_with_structured_detail(
 
     (warn,) = [r for r in log if "could not be analysed" in r["msg"]]
     assert warn["level"] == "WARN"
-    assert "30 file(s)" in warn["msg"]
+    assert "30 item(s)" in warn["msg"]
     assert "NOT clean results" in warn["msg"]
     assert "SUMMARY.md" in warn["msg"]
     assert "Syntax error" not in warn["msg"], "per-file detail is in the message"

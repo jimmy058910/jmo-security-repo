@@ -129,6 +129,8 @@ from scripts.cli.wizard_generators import (
 )
 from scripts.core.exceptions import ToolExecutionException
 from scripts.core.home_folder import home_folder_refusal
+from scripts.core.program_start import run_program
+from scripts.core.search_path import settle_search_paths
 from scripts.core.tool_registry import TOOL_MATRIX, TOOL_SCAN_TYPES
 from scripts.core.wizard_outcome import VARIABLE as OUTCOME_VARIABLE
 
@@ -914,7 +916,7 @@ def execute_scan(
         for directory in output_dirs:
             Path(directory).mkdir(parents=True, exist_ok=True)
 
-        result = subprocess.run(
+        result = run_program(
             command_list,
             shell=False,  # IMPORTANT: shell=False prevents command injection
             check=False,
@@ -1567,6 +1569,7 @@ def main() -> int:
     if refusal:
         print(refusal, file=sys.stderr)
         return 2
+    settle_search_paths()
 
     if args.mode == "diff":
         return run_diff_wizard(
