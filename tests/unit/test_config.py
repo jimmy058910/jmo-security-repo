@@ -267,6 +267,52 @@ fail_on: 123
     assert cfg.fail_on == ""  # Should use default
 
 
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("HIHG", "'HIHG'"),
+        ("none", "'none'"),
+        ("false", "False"),
+        ("no", "False"),
+        ("off", "False"),
+        ("0", "0"),
+        ("123", "123"),
+        ("[HIGH]", "a list"),
+        ("[]", "a list"),
+        ("{HIGH: 1}", "a mapping"),
+        ("'  '", "'  '"),
+        ("'HIGH '", "'HIGH '"),
+        ("X" * 500, "'" + "X" * 79 + "..."),
+    ],
+)
+def test_load_config_refuses_a_fail_on_that_is_not_a_severity(
+    tmp_path: Path, written: str, shown: str
+):
+    """The gate was off, and only a line after the whole scan said so. For a
+    value that is not text, nothing did."""
+    from scripts.core.config import load_config
+
+    path = write_yaml_file(tmp_path, "jmo.yml", f"fail_on: {written}\n")
+
+    assert load_config(str(path)).invalid == [
+        f"fail_on in {path} is {shown}, which is not a severity. Use one of "
+        "CRITICAL, HIGH, MEDIUM, LOW, INFO, or leave it empty for no threshold"
+    ]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["threads: 2", "fail_on:", "fail_on: ''", "fail_on: null", "fail_on: ~"]
+    + [f"fail_on: {s}" for s in ("Critical", "hIGH", "medium", "LOW", "info")],
+)
+def test_load_config_accepts_a_severity_and_no_threshold(tmp_path: Path, line: str):
+    from scripts.core.config import load_config
+
+    path = write_yaml_file(tmp_path, "jmo.yml", f"{line}\n")
+
+    assert load_config(str(path)).invalid == []
+
+
 # ========== Category 5: Threads Configuration ==========
 
 

@@ -37,6 +37,7 @@ from scripts.cli.schedule_commands import cmd_schedule
 from scripts.cli.terminal import stream_is_tty, stream_supports_color
 from scripts.cli.trend_commands import cmd_trends
 from scripts.core import wizard_outcome
+from scripts.core.common_finding import SEVERITY_ORDER
 from scripts.core.config import load_config, load_config_with_env_overrides
 from scripts.core.exceptions import (
     ConfigurationException,
@@ -414,6 +415,19 @@ def _log_level(value: str) -> str:
     return normalized
 
 
+def _severity_threshold(value: str) -> str:
+    """argparse type refusing a --fail-on value that is not a severity.
+
+    An empty one is no threshold, because a pipeline passes an empty variable.
+    """
+    if value and value.upper() not in SEVERITY_ORDER:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not a severity. Use one of {', '.join(SEVERITY_ORDER)}, "
+            "or leave it empty for no threshold"
+        )
+    return value
+
+
 def _add_logging_args(parser: argparse.ArgumentParser) -> None:
     """Add common logging arguments."""
     parser.add_argument(
@@ -474,9 +488,11 @@ def _add_report_args(subparsers: argparse._SubParsersAction) -> Any:
     )
     rp.add_argument(
         "--fail-on",
+        type=_severity_threshold,
         default=None,
-        help="Severity threshold to exit non-zero. If the scan counts as unfinished, "
-        "a threshold that JMo recognises also turns exit code 0 into 1",
+        help="Severity threshold to exit non-zero: CRITICAL, HIGH, MEDIUM, LOW or "
+        "INFO. If the scan counts as unfinished, a threshold also turns exit code 0 "
+        "into 1",
     )
     rp.add_argument(
         "--profile",
@@ -508,6 +524,7 @@ def _add_report_args(subparsers: argparse._SubParsersAction) -> Any:
     rp.add_argument(
         *("--fail-on"[:n] for n in range(3, len("--fail-on"))),
         dest="fail_on",
+        type=_severity_threshold,
         help=argparse.SUPPRESS,
     )
     _add_logging_args(rp)
@@ -530,8 +547,10 @@ def _add_ci_args(subparsers: argparse._SubParsersAction) -> Any:
     _add_scan_config_args(cp)
     cp.add_argument(
         "--fail-on",
+        type=_severity_threshold,
         default=None,
-        help="Severity threshold to exit non-zero (for report)",
+        help="Severity threshold to exit non-zero (for report): CRITICAL, HIGH, "
+        "MEDIUM, LOW or INFO",
     )
     cp.add_argument(
         "--profile",

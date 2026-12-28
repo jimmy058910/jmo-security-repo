@@ -22,6 +22,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from scripts.cli import jmo
 
@@ -54,9 +55,19 @@ def _joined(path: Path) -> str:
     return re.sub(r"\\\n\s*", " ", text)
 
 
+def _with_threshold(path: Path) -> str:
+    """The file's joined text with `${JMO_FAIL_ON}` replaced by the value the
+    file sets at its top, as the shell does before jmo sees the command."""
+    text = _joined(path)
+    if "${JMO_FAIL_ON}" not in text:
+        return text
+    threshold = yaml.safe_load(path.read_bytes())["variables"]["JMO_FAIL_ON"]
+    return text.replace("${JMO_FAIL_ON}", threshold)
+
+
 def extract(path: Path) -> list[list[str]]:
     """The argv of every `jmo` invocation in an example file."""
-    lines = _joined(path).splitlines()
+    lines = _with_threshold(path).splitlines()
     found: list[list[str]] = []
     i = 0
     while i < len(lines):
@@ -230,6 +241,17 @@ def test_example_guides_do_not_mount_root_jmo() -> None:
         assert "/root/.jmo" not in text, (
             f"{source.name} still references /root/.jmo (mount /scan/.jmo instead)"
         )
+
+
+def test_a_wrong_threshold_at_the_top_of_an_example_is_rejected(tmp_path: Path) -> None:
+    source = EXAMPLES / ".gitlab-ci.yml"
+    wrong = tmp_path / source.name
+    wrong.write_bytes(source.read_bytes().replace(b'"HIGH"', b'"HIHG"'))
+
+    rejected = [argv for argv in extract(wrong) if not parse_ok(argv)[0]]
+
+    assert len(rejected) == 2
+    assert all("HIHG" in argv for argv in rejected)
 
 
 def test_the_parser_rejects_a_command_that_does_not_exist() -> None:

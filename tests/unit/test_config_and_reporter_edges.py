@@ -34,8 +34,9 @@ def test_yaml_reporter_raises_without_pyyaml(monkeypatch, tmp_path: Path):
 
 def test_fail_code_edges():
     counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 1, "LOW": 0, "INFO": 0}
-    # Unknown threshold returns 0
-    assert fail_code("unknown", counts) == 0
+    # An unknown threshold is an error, never a 0
+    with pytest.raises(ValueError):
+        fail_code("unknown", counts)
     # None threshold returns 0
     assert fail_code(None, counts) == 0
     # MEDIUM threshold yields 1 (since MEDIUM count > 0)
