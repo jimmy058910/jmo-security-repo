@@ -728,6 +728,26 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A suppression with a key that JMo does not know suppresses nothing.** JMo dropped only that
+  key and applied the rest of the entry. An entry with `path: ".github/*"` and a misspelled
+  `ruleID` (the key is `ruleId`) suppressed every finding under `.github/`: on one report 195 of
+  them, where the entry spelled right suppressed 12. JMo now ignores the whole entry. The
+  warning says so, and names the entry, the file, the unknown keys and the supported ones. The
+  other entries of the file still apply. Findings that such an entry hid are reported again and
+  can fail a threshold, so look for the warning and correct the key that it names. A note under a
+  key of your own, such as `comment:`, moves to `reason:` or to a YAML comment. A key that YAML
+  does not read as text, such as `on:`, gives the same warning; beside an unknown key that is
+  text, it stopped `jmo report` with a traceback.
+- **A severity threshold that is not a severity stops the run with exit code 2.** With
+  `jmo ci --fail-on HIHG`, or `fail_on: HIHG` in `jmo.yml`, no finding could fail the run, and
+  only a warning after the whole scan said so. A `fail_on` that is not text, such as `false`,
+  was dropped without a word. `jmo report` and `jmo ci` now refuse such a `--fail-on`. Those two
+  and `jmo scan` refuse such a `fail_on`, also when `--fail-on` gives a right word. Nothing is
+  scanned and no report is written, and the message names the value and the words to choose from.
+  If your pipeline or your `jmo.yml` has such a slip, it passed until now and stops with this
+  version: write `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` or `INFO`, in upper or lower case. For no
+  threshold, leave `fail_on` out or empty; `none` and `false` are refused. An empty
+  `--fail-on ""` is still no threshold.
 - **The MCP resource `finding://<id>` answers for real findings, and `jmo mcp-server` uses
   `MCP_RESULTS_DIR` and `MCP_REPO_ROOT`.**
   - **`finding://<id>` failed for nearly every real finding.** The client saw only `Error

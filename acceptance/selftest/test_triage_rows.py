@@ -4995,6 +4995,211 @@ def test_what_is_a_command_in_a_guide(block: str, expected: list[str]) -> None:
     assert [" ".join(one.argv) for one in found] == expected
 
 
+# Two blocks of docs/USER_GUIDE.md. What runs each puts HIGH where the variable is.
+GITLAB = """
+# .gitlab-ci.yml
+variables:
+  JMO_FAIL_ON: "HIGH"
+
+security:scan:
+  image: jmogaming/jmo-security:latest
+  stage: security
+  script:
+    - jmo scan --repo . --results-dir results --human-logs
+    - jmo report results --fail-on ${JMO_FAIL_ON} --profile --human-logs
+  artifacts:
+    when: always
+    paths:
+      - results/summaries/
+    reports:
+      sast: results/summaries/findings.sarif
+    expire_in: 30 days
+"""
+JENKINS = '''
+// Jenkinsfile
+pipeline {
+    agent any
+    environment {
+        JMO_IMAGE = 'jmogaming/jmo-security:latest'
+        JMO_FAIL_ON = 'HIGH'
+    }
+    stages {
+        stage('Security Scan') {
+            agent {
+                docker {
+                    image "${JMO_IMAGE}"
+                    args '-v $WORKSPACE:/workspace -w /workspace'
+                }
+            }
+            steps {
+                sh """
+                    jmo scan --repo . --results-dir results --human-logs
+                    jmo report results --fail-on ${JMO_FAIL_ON} --profile --human-logs
+                """
+            }
+        }
+    }
+    post {
+        always {
+            archiveArtifacts artifacts: 'results/summaries/**/*', allowEmptyArchive: true
+            publishHTML([
+                reportDir: 'results/summaries',
+                reportFiles: 'dashboard.html',
+                reportName: 'JMo Security Dashboard'
+            ])
+        }
+    }
+}
+'''
+# On main, FAIL_ON is HIHG here.
+SET_AGAIN = """
+variables:
+  FAIL_ON: HIGH
+  RELEASE_LEVEL: HIHG
+job:
+  script:
+    - |
+      if [ "$CI_COMMIT_BRANCH" = main ]; then
+        FAIL_ON=${RELEASE_LEVEL:?Set RELEASE_LEVEL for ${CI_JOB_NAME}}
+      fi
+      jmo report results --fail-on "$FAIL_ON"
+"""
+
+
+def in_a_guide(block: str) -> list[tuple[str, ...]]:
+    found, _ = read_text("GUIDE.md", f"```text\n{block}\n```\n")
+    return [one.argv for one in found]
+
+
+@pytest.mark.parametrize("word", ["HIGH", "HIHG"])
+@pytest.mark.parametrize("sample", [GITLAB, JENKINS], ids=["gitlab", "jenkins"])
+def test_a_command_has_the_value_that_its_sample_sets(sample: str, word: str) -> None:
+    """A wrong word too: `jmo` must be asked with it, and reject it."""
+    assert in_a_guide(sample.replace("HIGH", word)) == [
+        ("scan", "--repo", ".", "--results-dir", "results", "--human-logs"),
+        ("report", "results", "--fail-on", word, "--profile", "--human-logs"),
+    ]
+
+
+@pytest.mark.parametrize("quote", ["", "'", '"'])
+@pytest.mark.parametrize("form", ["  X: {}", "X = {} ", "X={}", "export X={}"])
+def test_each_form_in_which_a_sample_sets_a_variable(form: str, quote: str) -> None:
+    value = "a/b-1.0,c:D@e+f_2"
+    line = form.format(f"{quote}{value}{quote}")
+    expected = [("report", value, "--out", value)]
+    assert in_a_guide(f'{line}\njmo report $X --out "${{X}}"') == expected
+    assert in_a_guide(f'jmo report "$X" --out ${{X}}\n{line}\n{line}') == expected
+
+
+@pytest.mark.parametrize(
+    ("block", "word"),
+    [
+        # No line of the block sets it to a word that is read.
+        ("jmo report $X", "$X"),
+        ("X=a\n```\n\n```text\njmo report $X", "$X"),
+        ("X=a jmo report $X", "$X"),
+        ("X=$HOME\njmo report $X", "$X"),
+        ('X="a b"\njmo report ${X}', "${X}"),
+        ("X: ${{ vars.X }}\njmo report $X", "$X"),
+        ("X: ${{ vars.Y }}\njmo report $X", "$X"),
+        ("X=caf\u00e9\njmo report $X", "$X"),
+        # None of these lines only sets it.
+        *((f"{line}\njmo report $X", "$X") for line in ("X=a # c", "X=a; c", "X: a,")),
+        *((f"{line}\njmo report $X", "$X") for line in ("X: a # c", "X = 'a' // c")),
+        *((f"{line}\njmo report $X", "$X") for line in ("X = 'a',", "- X: a", "$ X=a")),
+        *((f"{line}\njmo report $X", "$X") for line in ("X= a", "X =a", "X:a", "X+=a")),
+        *((f"{line}\njmo report $X", "$X") for line in ("export X: a", "X='a", "X=a'")),
+        # The word holds more than the variable.
+        ("X=a\njmo report $X/r", "$X/r"),
+        ("X=a\njmo report --out=$X", "--out=$X"),
+        # A shell does not fill it in. In the last two, the inner shell does not.
+        ("X=a\njmo report '$X'", "$X"),
+        ("X=a\njmo report ''$X", "$X"),
+        ("X=a\njmo report \\$X", "$X"),
+        ('X=a\njmo report "\\$X"', "$X"),
+        ("X=a\nbash -c \"jmo report '$X'\"", "$X"),
+        ("X = 'a'\nsh '''\n  jmo report '$X'\n'''", "$X"),
+        ("X: a\n- run: 'jmo report ''$X'''", "$X"),
+        # Here the inner shell does.
+        ("X=a\nbash -c 'jmo report \"$X\"'", "a"),
+        ('X = "a"\nsh "jmo report \\$X"', "a"),
+        ("X: a\n- run: 'jmo report $X'", "a"),
+    ],
+)
+def test_where_a_variable_that_a_sample_sets_is_filled_in(
+    block: str, word: str
+) -> None:
+    assert in_a_guide(block) == [("report", word)]
+
+
+# Beside `X=a`, each of these names X in another way than a reference.
+OTHER_PLACES = [
+    *("X=b # note", "X=b; c", "- X: b", "X+=b", "X=$(cmd)", "X=${Y:?a message}"),
+    *("X=b jmo report r --fail-on $X", "export X", "unset X", "read X"),
+    *("for X in a b", "# X is set above", 'echo "X is $X"'),
+]
+# These are references to X, or longer names.
+NO_PLACES = [
+    *("echo $X", "echo ${X}", "echo ${X:-d}", 'echo "$X"', "MAX=b", "X_DIR=b"),
+    *("echo $XY", "echo $AX", "echo ${AX}", "X2=b", "XY=b"),
+]
+
+
+@pytest.mark.parametrize(
+    ("line", "word"),
+    [*((line, "$X") for line in OTHER_PLACES), *((line, "a") for line in NO_PLACES)],
+)
+def test_a_variable_that_a_sample_sets_and_names_again(line: str, word: str) -> None:
+    """The rule is wider than a shell's. In doubt, `jmo` is asked with `$X`."""
+    assert in_a_guide(f"X=a\n{line}\njmo report $X")[-1] == ("report", word)
+    assert in_a_guide(f"jmo report $X\n{line}\nX=a")[0] == ("report", word)
+
+
+def test_a_sample_that_sets_a_variable_again_in_a_way_that_is_not_read() -> None:
+    assert in_a_guide(SET_AGAIN) == [("report", "results", "--fail-on", "$FAIL_ON")]
+
+
+@pytest.mark.parametrize(
+    ("line", "word"),
+    [
+        # Another value, or one that is not read.
+        *((line, "$X") for line in ("X=b", "X: b", "X = 'b'", "X=$(b)", "X=`b c`")),
+        *((line, "$X") for line in ('X="b $(c "d e")"', "X=(b c)", "X=${B:-c d}")),
+        *((line, "$X") for line in ("X=", 'X="b', "X: b c", "X: |", "X = b('c') + d")),
+        ("X=${{ b || c }}", "$X"),
+        ("X\u00e9=b", "$X"),  # no letter of a shell variable's name
+        # None of these is a line that only sets X, but each names it.
+        *((line, "$X") for line in ("X=b jmo", "X=$(b c) jmo", "X=b # c", "X=b; c")),
+        *((line, "$X") for line in ("X: b # c", "X = 'b' // c", "X = 'b',", "X: b,")),
+        *((line, "$X") for line in ("- X: b", "$ X=b", "X= b", "X =b", "X:b", "Y: X")),
+        # The same value in another form, and another variable.
+        *((line, "a") for line in ("X: a", "X = 'a'", 'export X="a"', "XY=b")),
+    ],
+)
+def test_when_two_lines_of_a_sample_set_a_variable(line: str, word: str) -> None:
+    assert in_a_guide(f"X=a\n{line}\n```\n```\njmo report $X") == [("report", "$X")]
+    assert in_a_guide(f"X=a\n{line}\njmo report $X")[-1:] == [("report", word)]
+
+
+def test_what_a_sample_sets_changes_only_the_arguments() -> None:
+    """The same commands are found, with the same mounts."""
+    image = "ghcr.io/x/jmo-security:1.0"
+    assert in_a_guide(f"IMAGE={image}\ndocker run $IMAGE scan --repo .") == []
+    assert in_a_guide("JMO=jmo\n$JMO scan --repo .") == []
+    text = f"```\nDIR=/a\ndocker run -v $DIR {image} scan --repo $DIR\n```"
+    assert read_text("G.md", text) == (
+        [Found("G.md", 3, ("scan", "--repo", "/a"), ("$DIR",))],
+        [],
+    )
+    text = f"```\nFLAG=-v\ndocker run $FLAG /a:/b {image} scan\n```"
+    assert read_text("G.md", text) == ([Found("G.md", 3, ("scan",), ())], [])
+    quoted = "X=HIGH\njmo report 'results' --fail-on $X"
+    assert in_a_guide(quoted) == [("report", "results", "--fail-on", "HIGH")]
+    assert in_a_guide("ARGS=--fast\njmo scan $ARGS") == [("scan",)]
+    assert in_a_guide("X=...\njmo $X") == [("...",)]
+    assert in_a_guide("X: a\njmo ci --sha ${{ vars.X }}") == [("ci", "--sha", "VALUE")]
+
+
 def test_each_command_has_its_own_line_and_what_docker_mounts() -> None:
     text = (
         "# Guide\n\n````text\n```\njmo scan --repo a\n```\n````\n"
