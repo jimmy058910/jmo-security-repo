@@ -348,6 +348,16 @@ def configure_gitlab_target(
     return config
 
 
+def _say_k8s_namespace(config: Any) -> None:
+    """Say which one namespace the scan will cover."""
+    print(
+        _prompter.colorize(
+            f"Will scan namespace: {config.k8s_context}/{config.k8s_namespace}",
+            "green",
+        )
+    )
+
+
 def configure_k8s_target(
     target_config_class: Any,
     print_step_fn: Callable,
@@ -368,6 +378,7 @@ def configure_k8s_target(
         )
         config.k8s_context = "current"
         config.k8s_namespace = "default"
+        _say_k8s_namespace(config)
         return config
 
     # Context validation
@@ -399,12 +410,7 @@ def configure_k8s_target(
 
     if mode == "single":
         config.k8s_namespace = _prompt_text("Namespace name", default="default")
-        print(
-            _prompter.colorize(
-                f"Will scan namespace: {config.k8s_context}/{config.k8s_namespace}",
-                "green",
-            )
-        )
+        _say_k8s_namespace(config)
     else:
         config.k8s_all_namespaces = True
         print(

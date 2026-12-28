@@ -234,7 +234,10 @@ def _add_target_args(parser: argparse.ArgumentParser, target_group: Any = None) 
 
     # Kubernetes cluster scanning
     parser.add_argument("--k8s-context", help="Kubernetes context to scan")
-    parser.add_argument("--k8s-namespace", help="Kubernetes namespace to scan")
+    parser.add_argument(
+        "--k8s-namespace",
+        help="Kubernetes namespace to scan (without it: every namespace)",
+    )
     parser.add_argument(
         "--k8s-all-namespaces", action="store_true", help="Scan all namespaces"
     )
