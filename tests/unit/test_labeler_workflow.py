@@ -1,4 +1,4 @@
-"""The workflow that labels pull requests by path can start, and can write.
+"""The workflow that labels pull requests by path is set up to start and to write.
 
 It applied no label from 2026-12-03 on: it ran on `pull_request_target`, which
 GitHub blocks in public repositories by default, so no job started (#1870).
