@@ -15,6 +15,8 @@ import os
 import subprocess
 from typing import Any
 
+from scripts.core.program_start import run_program
+
 logger = logging.getLogger(__name__)
 
 
@@ -89,7 +91,7 @@ class MetadataCapture:
 
         try:
             # Get commit SHA
-            result = subprocess.run(
+            result = run_program(
                 ["git", "-C", repo_path, "rev-parse", "HEAD"],
                 capture_output=True,
                 text=True,
@@ -102,7 +104,7 @@ class MetadataCapture:
                 git_context["commit"] = result.stdout.strip()
 
             # Get branch name
-            result = subprocess.run(
+            result = run_program(
                 ["git", "-C", repo_path, "rev-parse", "--abbrev-ref", "HEAD"],
                 capture_output=True,
                 text=True,
@@ -115,7 +117,7 @@ class MetadataCapture:
                 git_context["branch"] = result.stdout.strip()
 
             # Get tag (if any)
-            result = subprocess.run(
+            result = run_program(
                 ["git", "-C", repo_path, "describe", "--tags", "--exact-match"],
                 capture_output=True,
                 text=True,

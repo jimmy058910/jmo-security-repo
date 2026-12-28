@@ -181,11 +181,11 @@ JMo runs the OPA in `~/.jmo/bin`, or else the one on `PATH`, and warns by itself
 
 v1.x ran the copy of a tool that `PATH` found first, and the one `jmo tools install` had put in `~/.jmo/bin` only when `PATH` had none. v2.0.0 looks in `~/.jmo/bin` first, for the release binaries, ZAP and OPA. If you keep a newer copy of such a tool on `PATH` and want JMo to use it, remove JMo's own from `~/.jmo/bin`. See [Which copy JMo runs](docs/TOOLS.md#which-copy-jmo-runs).
 
-### Every tool gets a row: `scan-timings.json` v5
+### Every tool gets a row: `scan-timings.json` v6
 
-Each target's `scan-timings.json` is at `schema_version` 5. It has one row for **every requested tool**, including the ones that did not run. Each row is `ran`, `skipped:<reason>` or `failed:<reason>`, so a tool that was not installed, had nothing to read, or read zero files says so. v2 listed only the tools that ran, and those tools' fields changed:
+Each target's `scan-timings.json` is at `schema_version` 6. It has one row for **every requested tool**, including the ones that did not run. Each row is `ran`, `skipped:<reason>` or `failed:<reason>`, so a tool that was not installed, had nothing to read, or read zero files says so. v2 listed only the tools that ran, and those tools' fields changed:
 
-| v2 | v5 |
+| v2 | v6 |
 |----|----|
 | `status`, `timed_out`, `error_message` | `state` (`ran` / `skipped` / `failed`), `reason` (for example `timed out`, `not installed`, `no Dockerfiles`), `detail` |
 | `duration` | `seconds` |
@@ -193,6 +193,7 @@ Each target's `scan-timings.json` is at `schema_version` 5. It has one row for *
 | `output_file` | removed: the output is `<tool>.json` beside the document |
 | (none) | `kept_findings`: on a failed row, what its runs that worked still found, counted before de-duplication ([What a scan records](docs/TOOLS.md#what-a-scan-records)) |
 | (none) | `own_config`: the target's own configuration files that the tool read, `null` when it read none |
+| (none) | `left_out`: what the tool said it did not check in the files it read, each with its file and why, `null` when it said nothing of the kind |
 
 `.scan_metadata.json` loses `stubbed_tools` and gains `tool_runs`, the same rows for every target.
 
