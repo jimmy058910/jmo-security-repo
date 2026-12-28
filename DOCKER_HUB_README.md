@@ -26,7 +26,7 @@ Docker Hub is a replica; the primary registry is GHCR (`ghcr.io/jimmy058910/jmo-
 ## Features
 
 - 🎯 **Multi-Target Scanning**: Repos, containers, IaC, URLs, Kubernetes, GitLab
-- 🔐 **14 Security Scanners**: Secrets (TruffleHog, Gitleaks), SAST (Semgrep), SBOM/SCA (Syft, Trivy, OSV-Scanner), IaC (Checkov, Trivy), GitHub Actions (zizmor), Kubernetes (Trivy), DAST (OWASP ZAP, Nuclei), Next.js, Supabase and Firebase (jmo-native, JMo's own checks), plus Hadolint, ShellCheck and YARA-X. The target's content decides which of them run. OPA ships alongside them as the policy engine.
+- 🔐 **14 Security Scanners**: Secrets (TruffleHog, Gitleaks), SAST (Opengrep), SBOM/SCA (Syft, Trivy, OSV-Scanner), IaC (Checkov, Trivy), GitHub Actions (zizmor), Kubernetes (Trivy), DAST (OWASP ZAP, Nuclei), Next.js, Supabase and Firebase (jmo-native, JMo's own checks), plus Hadolint, ShellCheck and YARA-X. The target's content decides which of them run. OPA ships alongside them as the policy engine.
 - 📊 **Unified Reporting**: JSON, Markdown, HTML dashboard, SARIF, YAML, CSV, compliance reports
 - ⚡ **Parallel Execution**: Scan multiple targets simultaneously with auto-detected CPU threads
 - 📈 **Real-Time Progress**: Live scan progress with ETA estimation
@@ -34,7 +34,7 @@ Docker Hub is a replica; the primary registry is GHCR (`ghcr.io/jimmy058910/jmo-
 ## What's New in v2.0.0
 
 - **No more scan profiles.** `fast`, `slim`, `balanced` and `deep` are gone. `jmo scan` considers all 14 scanners and the target's content decides which run; narrow the list with `--tools` or `--skip-tools`.
-- **17 tools removed**, among them kubescape, prowler, bandit (as a scanner), noseyparker and falco. Kubernetes scanning is Trivy's.
+- **18 tools removed**, among them kubescape, prowler, bandit (as a scanner), noseyparker and falco. Kubernetes scanning is Trivy's.
 - **One image.** `latest` and version tags; the `fast`, `slim`, `balanced`, `deep` and `full` tags are no longer built.
 
 Upgrading from v1.x: [UPGRADE.md](https://github.com/jimmy058910/jmo-security-repo/blob/main/UPGRADE.md). Full list: [CHANGELOG.md](https://github.com/jimmy058910/jmo-security-repo/blob/main/CHANGELOG.md)
@@ -53,6 +53,8 @@ docker run --rm -v "$(pwd):/scan" jmogaming/jmo-security:latest \
     --k8s-context prod \
     --results-dir /scan/results
 ```
+
+The container sees only what you give it. `--k8s-context` needs your kubeconfig mounted into the container, and `--image` needs an image that the container can pull from a registry.
 
 ## Documentation
 
@@ -77,9 +79,11 @@ docker run --rm -v "$(pwd):/scan" jmogaming/jmo-security:latest \
 # GitHub Actions example
 - name: Security Scan
   run: |
+    mkdir -p results .jmo
+    chmod 777 results .jmo  # the image runs as uid 1000, the runner as uid 1001
     docker run --rm -v "${{ github.workspace }}:/scan" \
       jmogaming/jmo-security:latest \
-      scan --repo /scan --fail-on HIGH --results-dir /scan/results
+      ci --repo /scan --fail-on HIGH --results-dir /scan/results
 ```
 
 ## License

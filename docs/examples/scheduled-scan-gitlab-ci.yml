@@ -12,10 +12,12 @@
 #    - Target branch: main
 #    - Active: Yes
 #
-# Generated with: jmo schedule create --backend gitlab-ci + jmo schedule export
+# Modelled on the output of: jmo schedule export nightly --backend gitlab-ci
 
 jmo-security-scan:
-  image: ghcr.io/jimmy058910/jmo-security:latest
+  image:
+    name: ghcr.io/jimmy058910/jmo-security:latest
+    entrypoint: [""]  # The image starts jmo; GitLab's runner needs a shell
 
   # Only run on schedule (not on every commit)
   only:
@@ -24,7 +26,7 @@ jmo-security-scan:
   script:
     # Run scan (every scanner is considered; the content decides which run)
     - jmo scan
-        --repos-dir /builds/$CI_PROJECT_PATH
+        --repo .
         --results-dir ./results
         --human-logs
 
@@ -37,8 +39,9 @@ jmo-security-scan:
     paths:
       - results/summaries/
     reports:
-      # Upload SARIF to GitLab Security Dashboard
-      sast: results/summaries/findings.sarif
+      # Upload SARIF to GitLab. Needs GitLab 19.2 or newer on the Ultimate tier;
+      # on other tiers the file is kept as an ordinary artifact, through the paths above
+      sarif: results/summaries/findings.sarif
 
   # Allow failure if no critical issues found
   allow_failure: false
