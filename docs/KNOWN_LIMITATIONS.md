@@ -1189,8 +1189,9 @@ diff reports one **resolved** and one **new** rather than one **modified**.
 
 A repository's results folder is named after the repository's own folder. When
 renaming that folder changes the name of the results folder, its findings get new
-ids too, and the diff lists them as new. It lists the old ones as not checked when
-the second scan has no target of the old name. Some renames change nothing here:
+ids too, and the diff lists them as new when the first scan has no finding with
+those ids. It lists the old ones as not checked when the second scan has no target
+of the old name. Some renames change nothing here:
 `.config` and `config` both give the results folder `config`.
 
 The engine does track a `message` change type, but it can only fire when the

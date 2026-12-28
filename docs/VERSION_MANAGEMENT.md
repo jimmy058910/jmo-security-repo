@@ -198,7 +198,7 @@ JMo automatically checks for version drift before scans:
 For CI/CD pipelines requiring reproducibility:
 
 ```bash
-# Fail if an installed scanner that this run selects is older than its pin in versions.yaml, or its version cannot be read
+# Fail if an installed scanner that this run selects and versions.yaml pins is older than its pin, or its version cannot be read
 jmo ci --repo . --strict-versions --fail-on HIGH
 
 # Example GitHub Actions usage
@@ -209,7 +209,7 @@ jmo ci --repo . --strict-versions --fail-on HIGH
 **Exit codes:**
 
 - `0` — Scan completed, no findings at or above the threshold
-- `1` — An installed scanner that the run selects is older than its pin in versions.yaml, or its version cannot be read (with `--strict-versions`) OR findings at or above the threshold
+- `1` — An installed scanner that the run selects and versions.yaml pins is older than its pin, or its version cannot be read (with `--strict-versions`) OR findings at or above the threshold
 - `2` — Nothing was scanned, or a usage error
 
 ### Migration from Pre-v1.0.0
@@ -505,7 +505,7 @@ Binary Tools:
 
 2. **check-dockerfile-consistency**
    - Looks for hardcoded versions in the `Dockerfile`'s download URLs
-   - Prints a warning when it finds one, and does not fail. A tool pin in the `Dockerfile` that differs from versions.yaml fails `check-versions`, and `quick-checks` in ci.yml: both run `update_versions.py --sync --dry-run`, which does not compare the Ubuntu base image
+   - Prints a warning when it finds one, and does not fail. A tool pin in the `Dockerfile` that differs from versions.yaml fails `check-versions`, and `quick-checks` in ci.yml: both run `update_versions.py --sync --dry-run`, which does not compare the Ubuntu base image, and compares only the numbers of a version, so a suffix such as `rc1` on a Python package's version goes unnoticed
 
 3. **check-python-deps**
    - Checks PyPI for security tool updates (checkov, ruff)
@@ -541,7 +541,7 @@ For reproducible CI builds, use `--strict-versions`:
     jmo ci --repo . --strict-versions --fail-on HIGH
 ```
 
-`jmo tools check` fails the step when a tool is missing. `--strict-versions` looks only at the scanners selected for the run (`--tools`, else `tools` in `jmo.yml`, else all of them, without those in `--skip-tools`). It fails the step when one that is installed is older than its pin in `versions.yaml`, or its version cannot be read. A tool newer than `versions.yaml` passes both.
+`jmo tools check` fails the step when a tool is missing. `--strict-versions` looks only at the scanners selected for the run (`--tools`, else `tools` in `jmo.yml`, else all of them, without those in `--skip-tools`). It fails the step when one that is installed and has a pin in `versions.yaml` is older than that pin, or its version cannot be read. In `jmo.yml`, give each scanner an entry of its own in `tools`: an entry that holds several names with commas between them is split for the scan, but checked here as one name that no pin matches. A tool newer than `versions.yaml` passes both.
 
 ---
 
