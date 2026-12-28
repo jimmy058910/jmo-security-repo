@@ -8,7 +8,9 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
+from scripts.core.common_finding import SEVERITY_ORDER
 from scripts.core.exceptions import ConfigurationException
 
 # Configure logging
@@ -26,6 +28,23 @@ SELECTOR_KEYS = frozenset({"id", "path", "ruleId", "severity", "line"})
 
 #: Keys that annotate an entry without affecting what it matches.
 METADATA_KEYS = frozenset({"reason", "expires"})
+
+_TEXT = "text that is not blank (quote text that YAML would read as something else)"
+
+#: What a key takes, in the words of the warning about a value it cannot use.
+#: `reason` is not here: it takes anything, as it changes neither what an entry
+#: matches nor for how long.
+_TAKES = {
+    "id": _TEXT,
+    "path": _TEXT,
+    "ruleId": _TEXT,
+    "severity": f"one of {', '.join(SEVERITY_ORDER)}",
+    "line": (
+        "a whole number from 0, or a list that holds only such numbers and at "
+        "least one, without quotes"
+    ),
+    "expires": "a date that exists, as YYYY-MM-DD, without a time",
+}
 
 
 def _normalize_path(value: str) -> str:
@@ -184,7 +203,9 @@ class Suppression:
         Note:
             If 'expires' not specified, suppression is always active.
             Date format: YYYY-MM-DD (ISO 8601).
-            Invalid dates treated as never expires (returns True).
+            Invalid dates treated as never expires (returns True). That is
+            for a Suppression built by hand: ``load_suppressions`` skips an
+            entry whose ``expires`` is not a date.
             The default clock is UTC (#967), matching the write side --
             ``mark_resolved`` in ``jmo_server.py`` computes ``expires`` from
             ``datetime.now(UTC).date()`` -- so an entry's expiry means the
@@ -290,36 +311,90 @@ class SuppressionSummary:
         }
 
 
-def _build_suppression(entry: dict) -> Suppression:
-    """Turn one parsed YAML mapping into a Suppression."""
-    raw_line = entry.get("line")
-    if isinstance(raw_line, bool):  # bool is an int subclass; not a line number
-        lines: tuple[int, ...] = ()
-    elif isinstance(raw_line, int):
-        lines = (raw_line,)
-    elif isinstance(raw_line, (list, tuple)):
-        lines = tuple(
-            n for n in raw_line if isinstance(n, int) and not isinstance(n, bool)
+def _is_usable(key: str, value: object) -> bool:
+    """Whether ``value``, as YAML hands it over, is one that ``key`` takes.
+
+    Nothing is guessed: text is never read as a number or repaired into a date,
+    and a float is no text, since YAML has already made 5.1 of ``5.10``.
+    """
+    if key == "line":
+        numbers = value if isinstance(value, list) else [value]
+        return bool(numbers) and all(
+            # A bool is an int to Python, and no line number.
+            isinstance(n, int) and not isinstance(n, bool) and n >= 0
+            for n in numbers
         )
-    else:
-        lines = ()
+    if key == "expires":
+        if isinstance(value, str):
+            try:
+                dt.date.fromisoformat(value)
+            except ValueError:
+                return False
+            return True
+        # A datetime is a date to Python, and cannot be compared with one.
+        return isinstance(value, dt.date) and not isinstance(value, dt.datetime)
+    if key == "severity":
+        return isinstance(value, str) and value.strip().upper() in SEVERITY_ORDER
+    if isinstance(value, str):
+        return bool(value.strip())
+    # ZAP numbers its rules, so `ruleId: 10021` needs no quotes.
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _unusable_values(entry: dict) -> list[str]:
+    """Name each value that its key cannot use, with what the key takes."""
+    # Not at the top: config needs PyYAML, and this module loads without it.
+    from scripts.core.config import _shown
+
+    return [
+        f"{key} is {'empty' if value is None else _shown(value)}, but takes "
+        f"{_TAKES[key]}"
+        for key, value in entry.items()
+        if key in _TAKES and not _is_usable(key, value)
+    ]
+
+
+def _build_suppression(entry: dict) -> Suppression:
+    """Turn one parsed YAML mapping into a Suppression.
+
+    Only for an entry in which :func:`_unusable_values` finds nothing. A value
+    dropped here would leave an entry that suppresses more than was written.
+    """
 
     def _optional_str(key: str) -> str | None:
-        value = entry.get(key)
-        if value is None:
-            return None
-        text = str(value).strip()
-        return text or None
+        return str(entry[key]).strip() if key in entry else None
 
+    line = entry.get("line", [])
     return Suppression(
-        id=str(entry.get("id") or "").strip(),
+        id=_optional_str("id") or "",
         reason=str(entry.get("reason") or ""),
         expires=entry.get("expires"),
         path=_optional_str("path"),
         rule_id=_optional_str("ruleId"),
         severity=_optional_str("severity"),
-        lines=lines,
+        lines=tuple(line) if isinstance(line, list) else (line,),
     )
+
+
+def _load_yaml(text: str) -> Any:
+    """``yaml.safe_load``, except that an impossible date is the text written.
+
+    PyYAML raises ValueError for one, such as ``2026-02-30`` without quotes,
+    and that is no YAMLError. As text it costs its own entry, not the file.
+    """
+
+    # Built here, since `yaml` is None where PyYAML is not installed.
+    class _DateTextLoader(yaml.SafeLoader):
+        pass
+
+    def _construct_timestamp(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> Any:
+        try:
+            return loader.construct_yaml_timestamp(node)
+        except ValueError:
+            return loader.construct_scalar(node)
+
+    _DateTextLoader.add_constructor("tag:yaml.org,2002:timestamp", _construct_timestamp)
+    return yaml.load(text, Loader=_DateTextLoader)  # nosec B506 - a SafeLoader subclass
 
 
 def _read_entries(path: Path) -> list | None:
@@ -340,7 +415,7 @@ def _read_entries(path: Path) -> list | None:
         return None
 
     try:
-        data = yaml.safe_load(text)
+        data = _load_yaml(text)
     except yaml.YAMLError as exc:
         logger.error(
             "Suppression file %s is not valid YAML (%s); no suppressions applied",
@@ -402,7 +477,10 @@ def load_suppressions(path: str | None) -> dict[str, Suppression]:
     than dropped silently. An entry with no selector would otherwise match
     every finding. An entry with a key that is not in ``SELECTOR_KEYS`` or
     ``METADATA_KEYS`` is skipped whole: without its misspelled ``ruleId``, an
-    entry for one rule under a path would suppress everything there.
+    entry for one rule under a path would suppress everything there. So is an
+    entry with a value that its key cannot use, such as ``line: "74"`` or an
+    ``expires`` that is no date: without that value it would suppress more, or
+    for longer, than was written. ``reason`` takes any value.
 
     Args:
         path: Path to suppression YAML file (e.g., jmo.suppress.yml)
@@ -445,6 +523,17 @@ def load_suppressions(path: str | None) -> dict[str, Suppression]:
                 p,
                 ", ".join(repr(k) for k in unknown),
                 ", ".join(sorted(SELECTOR_KEYS | METADATA_KEYS)),
+            )
+            continue
+
+        unusable = _unusable_values(entry)
+        if unusable:
+            logger.warning(
+                "Suppression entry %d in %s has unusable value(s): %s. The whole "
+                "entry is ignored, not only the key, and suppresses nothing",
+                position,
+                p,
+                "; ".join(unusable),
             )
             continue
 
