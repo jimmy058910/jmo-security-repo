@@ -79,9 +79,15 @@ third reads a verdict on the product:
   summary of the version's section in `CHANGELOG.md`, a link to that section at the tag, the
   contributors and the install commands, and for a major or minor release the upgrade notes.
   The summary gives each heading with its number of entries, and the bold phrase that an
-  entry starts with. `pre-release-check` makes the notes before anything is published. It
-  fails when `CHANGELOG.md` has no section for the version, when the section has fewer than
-  50 characters, or when the notes are longer than a GitHub release may be.
+  entry starts with; a heading with no entry says "See the changelog." `pre-release-check`
+  makes the notes before anything is published. It fails when `CHANGELOG.md` has no section
+  for the version, when the section has fewer than 50 characters outside its code blocks,
+  or when the notes are longer than a GitHub release may be.
+
+  One case it cannot see. Its checkout holds one commit, so its notes name one contributor.
+  Notes that are too long only through their list of contributors are refused in a dry run,
+  but in a release only by `github-release`, after the publish. That takes more than 25,000
+  characters of contributor lines; all the names in the history have about 200.
 
   **Before you tag,** run `python3 scripts/dev/generate_release_notes.py vX.Y.Z` in a
   checkout of the release commit, and read what it prints. If a release has stopped there,
