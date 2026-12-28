@@ -10,7 +10,7 @@ For questions that aren't problems (e.g., "should I use pip or Docker?"), see [F
 
 **Symptom:** A scan reports a specific tool isn't installed, even though `pip install jmo-security` succeeded.
 
-**Cause:** `jmo-security` the CLI is separate from the underlying scanners. pip doesn't install them automatically.
+**Cause:** `jmo-security` the CLI is separate from the underlying scanners. pip doesn't install them automatically. A scan normally offers to install missing tools, and installs them without asking when nobody can answer (in CI, for example); with `--no-install` or `--allow-missing-tools` it installs nothing. If a tool is still reported missing, read the install messages and check where the tool is: `jmo tools check` can find a copy in a folder that a scan does not search ([which copy JMo runs](TOOLS.md#which-copy-jmo-runs)). Put that folder on your `PATH`.
 
 **Fix:**
 
@@ -61,23 +61,19 @@ find scripts -type f -name "*.sh" -exec chmod +x {} +
 2. **Docker daemon unreachable:** Tools that use Docker (e.g., Trivy with image scans) may hang if Docker isn't running. `docker info` to check.
 3. **Large network downloads:** Trivy fetches its vulnerability DB on first run (~50–100 MB). Wait it out once; subsequent runs are cached.
 
-Set a per-scan timeout:
+Set the per-tool timeout, in seconds:
 
 ```bash
-jmo scan --repo . --timeout 1800    # 30-minute hard limit
+jmo scan --repo . --timeout 1800    # 30 minutes per tool, not for the whole scan
 ```
 
 ### "SQLite database is locked"
 
 **Symptom:** Scan fails to write history with "database is locked".
 
-**Cause:** Another JMo process has the DB open, or a previous scan crashed without releasing the lock.
+**Cause:** Another JMo process is writing to the DB. A scan that crashed holds no lock: it goes when the process ends.
 
-**Fix:**
-
-```bash
-jmo history optimize    # VACUUM + ANALYZE; rebuilds the DB, releases stale locks
-```
+**Fix:** Let the other `jmo` process finish, or stop it, then run the command again. `jmo history optimize` does not release a lock.
 
 If the problem persists, rename `.jmo/history.db` to `.jmo/history.db.old` and re-run — a fresh DB will initialize.
 
@@ -111,16 +107,18 @@ chmod 777 results .jmo   # permissive; restrict in production
 Or run as your host UID:
 
 ```bash
-docker run --rm -u "$(id -u):$(id -g)" -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest ...
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest ...
 ```
+
+Keep `-e HOME=/tmp`: your UID may have no writable home in the container ([Docker Guide](DOCKER_README.md#running-as-non-root-user)).
 
 ### History doesn't persist between Docker runs
 
 **Symptom:** `jmo history list` is empty inside the container, even though you ran scans earlier.
 
-**Cause:** The `.jmo/` directory lives inside the ephemeral container filesystem and disappears with `--rm`.
+**Cause:** History is written to `/scan/.jmo` in the container. It is lost with the container when no host folder is mounted at `/scan`.
 
-**Fix:** Mount `.jmo/` explicitly:
+**Fix:** Mount your project at `/scan`. If you mount it elsewhere, mount `.jmo/` at `/scan/.jmo` explicitly. This command does both:
 
 ```bash
 docker run --rm \
@@ -135,7 +133,7 @@ docker run --rm \
 
 **Cause:** A tool whose upstream does not publish an arm64 build. Before v2.0.0 that was `scancode-toolkit` (`extractcode-7z` has no `linux/aarch64` wheel); it was removed in v2.0.0, and every scanner the image installs now has an arm64 build step in the `Dockerfile`, so a tool missing on arm64 is worth reporting as a bug.
 
-**Fix:** Accept the gap or fall back to amd64 emulation via `--platform linux/amd64` (slower). See [docs/PLATFORM_NOTES.md](PLATFORM_NOTES.md) for per-tool arm64 status.
+**Fix:** Accept the gap or fall back to amd64 emulation via `--platform linux/amd64` (slower). See [Platform differences](TOOLS.md#installation) for the tools without a Windows arm64 build.
 
 ---
 
@@ -147,7 +145,7 @@ docker run --rm \
 
 **Cause:** `verify_badges.sh` blocks when local pyproject is ahead of PyPI. For release-prep branches, this is expected.
 
-**Fix:** Branch names matching `release/v*`, `chore/release-v*`, `feature/*`, `refactor/*`, `hotfix/*`, `dependabot/*`, or branch `dev` automatically bypass the check. If your branch doesn't match, add its prefix to the allowlist at `scripts/dev/verify_badges.sh:100`.
+**Fix:** Branch `dev`, and any branch whose name starts with `feature/`, `refactor/`, `hotfix/`, `dependabot/`, `chore/`, `docs/`, `release/` or `release-prep/`, bypasses the check. If your branch doesn't match, add its prefix to the list in `scripts/dev/verify_badges.sh` (search for `release-prep`).
 
 ### Scheduled e2e jobs fail silently with "no test results"
 
@@ -218,9 +216,9 @@ See [packaging/WINDOWS_COMPATIBILITY.md](../packaging/WINDOWS_COMPATIBILITY.md) 
 
 **Symptom:** `open results/summaries/dashboard.html` loads but the charts are empty.
 
-**Cause:** The dashboard expects `dashboard-data.json` in the same directory. If you moved `dashboard.html` alone, data loading breaks.
+**Cause:** With more than 1,000 findings, the dashboard loads them from `dashboard-data.json` in the same directory, which works only over HTTP. If you moved `dashboard.html` alone, or opened it as a local file, the page has no data. With 1,000 findings or fewer, the data is inside `dashboard.html`.
 
-**Fix:** Keep `dashboard.html` and `dashboard-data.json` together, or use the path-aware serving mode:
+**Fix:** Keep `dashboard.html` and `dashboard-data.json` together, and serve them over HTTP:
 
 ```bash
 python -m http.server 8080 -d results/summaries/
@@ -254,7 +252,7 @@ Quick lookup for contributor, local venv, Docker build, Windows encoding, and CI
 | Pre-commit fails | `make fmt`, `make lint` |
 | `No module named pytest` when the venv demonstrably has it | You are on a different interpreter. On Windows the venv is `.venv/Scripts/python.exe`, never `.venv/bin/python`, and `chmod +x` is a no-op there — so `[ -x .venv/bin/python ]` is false *whatever* exists, and PATH `python3` wins. Use `.venv/Scripts/python.exe -m pytest` or `uv run pytest` (resolves the project venv everywhere — note it syncs against `uv.lock` first). The Makefile's `PY` probe tries both layouts (#722) |
 | `uv.lock needs to be updated, but --check was provided` | Deps changed in `pyproject.toml` without relocking. `make deps-lock && git add uv.lock`. Local `uv sync` refreshes a stale lock silently; CI and pre-commit hard-fail — that asymmetry is deliberate |
-| SQLite locked | `jmo history optimize` (runs VACUUM + ANALYZE; there is no `vacuum` subcommand) |
+| SQLite locked | Let the other `jmo` process that is writing `.jmo/history.db` finish, or stop it, then retry |
 | Docker persistence | Mount `.jmo/` volume |
 | Daily nightly fails, and the visible failure count is exactly 20 | `--maxfail=20` truncation. The run's Summary tab lists every caught failure; fix them, re-dispatch with `gh workflow run scheduled.yml --ref main -f task=nightly`, repeat. See [testing.rules.md](../.claude/rules/testing.rules.md) "Bug Archeology" |
 | Code on main works but Docker images don't | Container code is whatever shipped in the last release tag. `scripts/cli/` and `scripts/core/` fixes don't propagate until the next `v*` tag triggers `release.yml` and rebuilds GHCR images. `tests/` fixes ARE effective immediately — pytest runs on the host |

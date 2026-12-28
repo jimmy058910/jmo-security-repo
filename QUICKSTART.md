@@ -30,7 +30,7 @@ picks its newest, 3.15 today, where Checkov cannot install yet ([Known Limitatio
 From Python 3.12 to 3.14 you can use pip or pipx instead: `pip install "jmo-security[yara]"`,
 or `pipx install "jmo-security[yara]"` for an isolated install.
 
-On Alpine and other musl Linux, Windows ARM64, glibc older than 2.28 or macOS 13, leave out `[yara]`: YARA-X has no wheel there, and JMo installs and runs without it ([Known Limitations](docs/KNOWN_LIMITATIONS.md#the-yara-x-scanner-runs-only-where-yara-x-has-a-wheel)).
+On Alpine and other musl Linux, glibc older than 2.28 or macOS 13, leave out `[yara]`: YARA-X has no wheel there, and JMo installs and runs without it ([Known Limitations](docs/KNOWN_LIMITATIONS.md#the-yara-x-scanner-runs-only-where-yara-x-has-a-wheel)).
 
 ---
 
