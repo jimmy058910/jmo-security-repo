@@ -728,6 +728,19 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The MCP resource `finding://<id>` answers for real findings, and `jmo mcp-server` uses
+  `MCP_RESULTS_DIR` and `MCP_REPO_ROOT`.**
+  - **`finding://<id>` failed for nearly every real finding.** The client saw only `Error
+    creating resource from template finding://...`. It now answers, and
+    `remediation.description` holds the finding's own remediation text. For an opengrep rule
+    that has a fix, where it was empty, it holds the fix and the steps as one text.
+  - **`jmo mcp-server` ignored the two variables**, although its help said that they override
+    `--results-dir` and `--repo-root`. It served `./results` and the working folder unless an
+    option was given. Each variable is now used when its option is not given, and an option
+    wins. An empty variable counts as not set, and a leading `~` in one means the home folder.
+    **If you have a variable set and give no option, you are now served that folder:** the
+    findings are read from `MCP_RESULTS_DIR`, and `mark_resolved` writes its suppressions
+    under `MCP_REPO_ROOT`.
 - **A schedule's paths and addresses may hold a `%` under BusyBox cron too, and a workflow from
   the wizard evaluates its `--policy` names (#1868).**
   - **A `%` in a value of a schedule**, such as its repositories folder, a URL or the results
