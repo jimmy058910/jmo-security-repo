@@ -2340,8 +2340,9 @@ All notable changes to JMo Security will be documented in this file.
   before it had finished too, so a slow first target held all of them back. After a crash or
   a kill, `jmo scan --resume` then scanned again the targets that had finished behind it. It
   no longer does, except for one that ended just before the kill and was not saved yet. A
-  target whose scan ended with an error is shown at once as well and, as before, is scanned
-  again.
+  target whose scan broke off with an error is shown at once as well and, as before, is
+  scanned again. One whose scan finished counts as finished, also when a tool in it failed,
+  as before.
   - Ctrl-C is also seen while targets keep finishing one after another. Before, the targets
     behind them were still started.
 - **`jmo scan --resume` resumes only with the targets the scan was stopped with, and the

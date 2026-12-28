@@ -1826,9 +1826,9 @@ def test_no_gitlab_group_placeholder_is_ever_a_target(tmp_path):
 
 class TestCtrlCKeepsWhatFinished:
     """A target whose job ended before Ctrl-C is checkpointed, so `--resume`
-    does not scan it again; one whose job ended after it is not. When targets
-    were collected in the order of submission, every target behind a slow one
-    lost its checkpoint (review of PR 7b)."""
+    does not scan it again; one whose job ended after it is not. An earlier
+    build lost the checkpoint of every target behind a slow one at a stop
+    (review of PR 7b)."""
 
     def test_only_the_cut_short_target_is_scanned_again(self, tmp_path):
         import threading
