@@ -728,6 +728,14 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A tool download that times out is tried again (#1909).** `jmo tools install` downloads
+  a release binary, its checksum file, ZAP and YARA-X's rules with `curl` or `wget`. When
+  such a download failed, it was tried up to four times in all, but the first attempt that
+  timed out ended it. A timeout now counts as a failed attempt like any other, within the
+  same four. When the last attempt times out, the message says so: `Download failed: the last
+  of 4 attempts timed out after 300 seconds`. **A download that stalls on every attempt takes
+  longer to be reported:** about 20 minutes for one file, where it was 5, and about 40 for
+  ZAP, where it was 10.
 - **A finding that names a known malicious package is CRITICAL, whatever its scanner says
   (#1984).** OSV marks such an advisory with an id that starts with `MAL-`. osv-scanner gives
   it no score, so JMo rated it MEDIUM, and `jmo ci --fail-on HIGH` passed on a lockfile that
