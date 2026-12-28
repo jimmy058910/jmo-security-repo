@@ -738,8 +738,8 @@ All notable changes to JMo Security will be documented in this file.
   key of your own, such as `comment:`, moves to `reason:` or to a YAML comment. A key that YAML
   does not read as text, such as `on:`, gives the same warning; beside an unknown key that is
   text, it stopped `jmo report` with a traceback.
-- **A suppression with a value that JMo cannot use suppresses nothing.** JMo dropped that value
-  and applied the rest of the entry. An entry with `path: "*"` and `line: "999"`, where the
+- **A suppression with a value that JMo cannot use suppresses nothing.** In most cases JMo
+  dropped that value and applied the rest of the entry. An entry with `path: "*"` and `line: "999"`, where the
   quotes make text of the number, suppressed every finding of the report. An entry whose
   `expires` is no date, such as `soon`, never expired. JMo now ignores the whole entry. The
   warning says so, and names the entry, the file, the value and what the key takes. The other
