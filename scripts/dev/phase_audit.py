@@ -52,8 +52,10 @@ the weekly maintenance routine could auto-merge nothing from 2026-08-31 on.
 
 The exemption lasts only while `versions.yaml` still lists the tool, since that
 is the only condition under which the checker looks at it again. So a PR that
-removes a tool un-exempts that tool's open issue and cannot go green until it
-closes it. Nightly-failure issues are never exempt: nothing closes them.
+removes a tool un-exempts that tool's open issue, and `verify` fails until the
+issue is closed or placed in the plan. CI shows that as a warning on a green
+check, unless the PR also changes the plan or this file. Nightly-failure issues
+are never exempt: nothing closes them.
 
 The second kind is a work package: an issue with at least one sub-issue, filed
 for one PR, whose sub-issues are the rostered issues that PR closes. It carries

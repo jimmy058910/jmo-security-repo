@@ -32,14 +32,18 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      # The image runs as uid 1000 and the runner as uid 1001
+      - name: Open the results folder
+        run: mkdir -p results && chmod 777 results
+
       - name: Run JMo Comprehensive Scan
         run: >
-          docker run --rm -v $(pwd):/workspace ghcr.io/jimmy058910/jmo-security:latest
+          docker run --rm -v "$PWD:/workspace" ghcr.io/jimmy058910/jmo-security:latest
           scan
-          --repos-dir /workspace
+          --repo /workspace
           --image nginx:latest
           --image postgres:15
-          --terraform-state infrastructure/main.tf
+          --terraform-state /workspace/infrastructure/main.tf
           --url https://example.com
           --results-dir /workspace/results
           --allow-missing-tools

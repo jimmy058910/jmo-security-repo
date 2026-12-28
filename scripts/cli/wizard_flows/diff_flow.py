@@ -249,7 +249,7 @@ def run_diff_wizard_impl(
                             break
                         print(_colorize("Invalid selection", "red"))
                     except (ValueError, KeyboardInterrupt):
-                        raise KeyboardInterrupt
+                        raise KeyboardInterrupt from None
 
                 # Select current
                 while True:
@@ -266,7 +266,7 @@ def run_diff_wizard_impl(
                         else:
                             print(_colorize("Invalid selection", "red"))
                     except (ValueError, KeyboardInterrupt):
-                        raise KeyboardInterrupt
+                        raise KeyboardInterrupt from None
 
             except Exception as e:
                 print(_colorize(f"\nError loading scan history: {e}", "red"))

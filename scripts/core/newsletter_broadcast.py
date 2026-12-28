@@ -200,7 +200,7 @@ def build_release_digest_html(
     changelog_section = _extract_changelog_section(version)
     release_date = _extract_release_date(
         changelog_section
-    ) or datetime.date.today().strftime("%Y-%m-%d")
+    ) or datetime.datetime.now().astimezone().strftime("%Y-%m-%d")
 
     subject = f"JMo Security v{version} — what's new"
     html = _render_digest_html(version, release_date, changelog_section)

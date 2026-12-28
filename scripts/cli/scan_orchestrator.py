@@ -556,6 +556,7 @@ def identify_targets(
     """
     from scripts.cli.scan_jobs.gitlab_scanner import _gitlab_out_dir
     from scripts.cli.scan_jobs.iac_scanner import iac_target_name
+    from scripts.cli.scan_jobs.k8s_scanner import k8s_name_and_folder
     from scripts.cli.scan_jobs.url_scanner import url_folder_name
 
     def path_source(path: Path) -> str:
@@ -610,10 +611,8 @@ def identify_targets(
         found.append(TargetIdentity("gitlab", full_path, source, folder))
     for info in targets.k8s_resources:
         ctx, ns = info.get("context", "unknown"), info.get("namespace", "unknown")
-        # The folder `scan_k8s_resource` writes: it has no helper to share, so
-        # the same two replacements.
-        folder = f"{ctx}_{ns}".replace("/", "_").replace("*", "all")
-        found.append(TargetIdentity("k8s", f"{ctx}:{ns}", _source(ctx, ns), folder))
+        name, folder = k8s_name_and_folder(ctx, ns)
+        found.append(TargetIdentity("k8s", name, _source(ctx, ns), folder))
     return found
 
 
@@ -1222,7 +1221,8 @@ class ScanOrchestrator:
         - --k8s-all-namespaces: All namespaces flag
 
         Returns:
-            List of dicts with keys: context, namespace, name
+            List of dicts with keys: context, namespace, name. The namespace is
+            "*" for all, and "" when none was named, which scans all too.
         """
         k8s_resources: list[dict[str, str]] = []
 
@@ -1251,7 +1251,7 @@ class ScanOrchestrator:
                 k8s_resources.append(
                     {
                         "context": context,
-                        "namespace": "default",
+                        "namespace": "",
                         "name": f"{context}_default",
                     }
                 )

@@ -29,6 +29,7 @@ from scripts.core.secure_temp import remove_tree
 from scripts.core.tool_descriptors import REMOVED_TOOLS, removed_tools_message
 from scripts.core.tool_registry import (
     BUILTIN_TOOLS,
+    DEPENDENCY_MISSING,
     POLICY_ENGINE,
     TOOL_MATRIX,
     ToolRegistry,
@@ -521,6 +522,7 @@ def cmd_tools_install(args: argparse.Namespace) -> int:
     Usage:
         jmo tools install                     # Install all missing (parallel)
         jmo tools install trivy opengrep       # Install specific tools
+        jmo tools install --force             # Reinstall the installed ones too
         jmo tools install --dry-run           # Show what would be installed
         jmo tools install --print-script      # Print install script
         jmo tools install --sequential        # Install sequentially (slower)
@@ -575,6 +577,18 @@ def cmd_tools_install(args: argparse.Namespace) -> int:
                 )
             else:
                 print(f"{t}: already installed ({status.installed_version})")
+    elif force:
+        # The tools a bare install considers, each as if named with --force: one
+        # after another, the installed ones too. Two kinds stay off the list: a
+        # tool built into JMo has nothing to download, and an absent engine is
+        # an extra of JMo that this command cannot add (#1577).
+        missing = [
+            s
+            for s in manager.check_matrix([*TOOL_MATRIX, POLICY_ENGINE]).values()
+            if s.name not in BUILTIN_TOOLS
+            and (s.installed or s.name not in DEPENDENCY_MISSING)
+        ]
+        sequential = True
     else:
         # Every scanner, plus the policy engine: policy evaluation is on by
         # default (jmo.yml policy.auto_evaluate), so a default install that
@@ -661,12 +675,15 @@ def cmd_tools_install(args: argparse.Namespace) -> int:
     installer = ToolInstaller()
 
     # Install the tools
-    if tools_arg:
-        # Install specific tools - use sequential mode for specific tools
+    if tools_arg or force:
+        # Specific tools, or every tool with --force: one at a time, since only
+        # install_tool() takes `force`
         from scripts.cli.tool_installer import InstallProgress
 
         progress = InstallProgress(total=len(missing))
-        for status in missing:
+        for number, status in enumerate(missing, 1):
+            if not tools_arg:
+                print(f"[{number}/{len(missing)}] Installing {status.name}...")
             result = installer.install_tool(status.name, force=True)
             progress.add_result(result)
     elif sequential:

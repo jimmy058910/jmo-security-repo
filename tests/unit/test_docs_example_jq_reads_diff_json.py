@@ -91,10 +91,10 @@ PARSER = jmo.build_parser()
 # The SHA-256 of each file, with CRLF read as LF. Renew one only after the checklist.
 PINS = {
     "examples/Jenkinsfile": "39686848120a456af0cef6e61093d9e10f826eec8ed640f4f32b1f90097c07fd",
-    "examples/github-actions-diff.yml": "9e76b877805460cc8cfa1bb2e2f2859de5daa96c03dcc7eafd465e2b1c2fcce1",
-    "examples/gitlab-ci-diff.yml": "b40ec2b1b72d2eff430be828c36b4095d8385e61057d4e97144082911c2c1ba2",
-    "examples/diff-workflows.md": "3edee905036ec90501cd161d6aa7d7414768c5803998636569aa221213cb7360",
-    "DIFF_GUIDE.md": "8303e1d236883f7139dbae2e2a3c82f0cdd9dbb6e6fd2e192766b0f32d91d167",
+    "examples/github-actions-diff.yml": "2a46683246562cb491afcf1b7e0274d4555e5142af68fbc2dc200e901068ebc3",
+    "examples/gitlab-ci-diff.yml": "7954e46fe0d7eb2d996aa493a968a264bec58d13a8f4f836bcf917958346e8a5",
+    "examples/diff-workflows.md": "fa1d1e5c82d20ad31957fd3a63f199cfebd8921a4676966b098eecdf82653a53",
+    "DIFF_GUIDE.md": "91621b14ffc284e0acbb33020b7cfe56d385e55320acd43fa3ea54e6029724dd",
 }
 CHECKLIST = "Checklist" + (__doc__ or "").partition("\nChecklist")[2]
 
