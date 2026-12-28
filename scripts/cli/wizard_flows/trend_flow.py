@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from scripts.cli.wizard_flows.ui_helpers import prompt_choice, safe_print
+from scripts.core.program_start import open_in_browser
 
 if TYPE_CHECKING:
     pass  # No type-only imports needed currently
@@ -497,9 +498,10 @@ def _export_trends_interactive(db_path: Path, results_dir: str) -> None:
             safe_print(colorize(f"✓ HTML report exported: {output_file}", "green"))
 
             if prompt_yes_no("\nOpen report in browser?", default=True):
-                import webbrowser
-
-                webbrowser.open(f"file://{output_file.resolve()}")
+                path = output_file.resolve()
+                if not open_in_browser(f"file://{path}"):
+                    said = f"The report was not opened. It is here: {path}"
+                    safe_print(colorize(said, "yellow"))
         else:
             output_file = Path(results_dir) / "summaries" / "trend_report.json"
             output_file.parent.mkdir(parents=True, exist_ok=True)

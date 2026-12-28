@@ -560,11 +560,13 @@ def main(argv: list[str] | None = None) -> int:
     if __package__ in (None, ""):  # pragma: no cover - only on direct execution
         sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from scripts.core.home_folder import home_folder_refusal
+    from scripts.core.search_path import settle_search_paths
 
     refusal = home_folder_refusal()
     if refusal:
         print(refusal, file=sys.stderr)
         return 2
+    settle_search_paths()
 
     # Not a parser default: the system is asked for its temp directory only once the
     # home folder has been checked. The clones borrow the source's objects

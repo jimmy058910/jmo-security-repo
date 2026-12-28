@@ -27,7 +27,6 @@ import logging
 import re
 import ssl
 import subprocess
-import sys
 import tomllib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -41,7 +40,9 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 import yaml
 
 from scripts.core import osv_database, rule_bundle
-from scripts.core.scan_timings import Reason
+from scripts.core.program_start import run_program
+from scripts.core.scan_timings import LeftOut, Reason
+from scripts.core.search_path import import_path_entries, own_interpreter
 from scripts.core.stat_probe import probe_exists
 
 logger = logging.getLogger(__name__)
@@ -341,7 +342,7 @@ def read_history(root: Path) -> tuple[bool, str]:
     except OSError as exc:
         return False, f"its .git could not be checked: {exc}"
     try:
-        result = subprocess.run(
+        result = run_program(
             ["git", "-C", str(root), "rev-parse", "--is-shallow-repository"],
             capture_output=True,
             text=True,
@@ -375,6 +376,10 @@ class Invocation:
     output_file: Path
     capture_stdout: bool
     ok_return_codes: tuple[int, ...]
+    # Whether a run with another exit code finished too, from that code and its
+    # stderr, for a tool whose one code means several things (osv-scanner's 127).
+    # Not set: no other code is accepted.
+    accepts: Callable[[int, str], bool] | None = None
     # zap.bat resolves its jar against the working directory: run from anywhere
     # else, it fails with "Unable to access jarfile zap-2.17.0.jar" (measured).
     # checkov runs from its target, so the target's path is not an argument.
@@ -389,7 +394,8 @@ class Invocation:
     # What to run instead when this invocation fails in one known way.
     fallback: Fallback | None = None
     # The files it was handed, `/`-separated and relative to `cwd`, for a row
-    # to name the ones the tool could not read (`ToolDescriptor.unread_inputs`).
+    # to name the ones the tool could not read (`ToolDescriptor.unread_inputs`)
+    # and what it did not check in the others (`ToolDescriptor.left_out`).
     inputs: tuple[str, ...] = ()
     # What the row is when this run examined 0 files, if the command line is
     # what limits it to a set that can be empty (opengrep's `--baseline-commit`).
@@ -467,6 +473,10 @@ class NothingRead:
 # says so only on stderr.
 UnreadInputs = Callable[[str, Sequence[str]], dict[str, str]]
 
+# `(stderr, the folder it ran in, the files it was handed)` -> what the tool says
+# it did not check in those files. Asked after the run, of each run that worked.
+LeftOutOf = Callable[[str, Path, Sequence[str]], tuple[LeftOut, ...]]
+
 Builder = Callable[[ScanContext], list[Invocation]]
 Trigger = Callable[[ScanContext], Reason | None]
 Precheck = Callable[[ScanContext], Shortfall | None]
@@ -529,6 +539,10 @@ class ToolDescriptor:
     # row says it (zap: a site its scope leaves out; osv-scanner's npm note,
     # #1472, went when 2.7.1 checked those packages again).
     partly_read: Callable[[ScanContext], dict[str, str]] | None = None
+    # What it left unchecked in the files it read, from its stderr and those
+    # files. Each is a WARNING and an entry of the row and of the report
+    # (osv-scanner: a dependency installed from git, #1985).
+    left_out: LeftOutOf | None = None
     # Files in the scanned repository's root that the tool reads as its own
     # configuration. The repository then decides part of its own audit, so the
     # scan says so (#1363, as for gitleaks' `.gitleaks.toml`).
@@ -1472,11 +1486,123 @@ def _zizmor_repo(ctx: ScanContext) -> list[Invocation]:
     ]
 
 
-# osv-scanner exits 127 for every error. This line is its own for a lockfile it
-# could not extract (2.6.0), the one failure a run per lockfile recovers from.
-# A database it cannot load exits 127 too (measured: a lone pom.xml with no
-# Maven database), and split, every run would fail the same way.
+# osv-scanner exits 127 for every error, and one kind of it is a run that finished
+# (`_osv_accepts`). This line is its own for a lockfile it could not extract
+# (2.6.0), the one failure a run per lockfile recovers from. A database it cannot
+# load exits 127 too (measured: a lone pom.xml with no Maven database), and split,
+# every run would fail the same way.
 _OSV_UNREADABLE_LOCKFILE = "extraction failed on specified lockfile"
+
+# What osv-scanner 2.7.1 prints, twice, for a dependency installed from git: it is
+# looked up in OSV's `GIT` database, which JMo does not download (#1985). It names
+# no package and no lockfile. The rest is still checked: beside a vulnerable package
+# the run exits 1 with the finding, and with none it exits 127 with an empty report
+# (both recorded in tests/fixtures/osv_scanner_git).
+_OSV_NO_GIT_DATABASE = (
+    "could not load db for GIT ecosystem: unable to fetch OSV database: "
+    "no offline version of the OSV database is available"
+)
+_OSV_GIT_LINES = frozenset(
+    {
+        _OSV_NO_GIT_DATABASE,
+        "Error during extraction: (extracting as vulnmatch/osvlocal) "
+        + _OSV_NO_GIT_DATABASE,
+    }
+)
+# The other lines of those runs. They hold paths, so they are known by their form
+# before any word in them counts: a folder can be named `errors`.
+_OSV_PROGRESS_LINE = re.compile(
+    r"(?:Starting filesystem walk for root:|End status:|Loaded ).*"
+    r"|Scanned .+ file and found [0-9]+ packages?"
+)
+_OSV_TROUBLE = (
+    *("error", "failed", "failure", "could not", "cannot", "unable", "invalid"),
+    *("panic", "fatal", "no offline version"),
+)
+
+
+def _osv_lines(stderr: str) -> list[str]:
+    return [line.strip() for line in stderr.split("\n")]
+
+
+def _osv_harmless(line: str) -> bool:
+    if _OSV_PROGRESS_LINE.fullmatch(line):
+        return True
+    return not any(word in line.lower() for word in _OSV_TROUBLE)
+
+
+def _osv_wrote_a_report(output: Path) -> bool:
+    """Whether a run left a whole SARIF report, one with no finding included."""
+    try:
+        document = json.loads(output.read_bytes())
+    # A `UnicodeDecodeError` and a `JSONDecodeError` are each a `ValueError`.
+    except (OSError, ValueError, RecursionError):
+        return False
+    runs = document.get("runs") if isinstance(document, dict) else None
+    return (
+        isinstance(runs, list)
+        and bool(runs)
+        and all(
+            isinstance(run, dict) and isinstance(run.get("results"), list)
+            for run in runs
+        )
+    )
+
+
+def _osv_accepts(output: Path) -> Callable[[int, str], bool]:
+    """Whether a run that writes to `output` finished though it exited 127: the
+    missing `GIT` database is all that went wrong, and its report is there.
+    Any other line of trouble, or one in doubt, keeps the failure."""
+
+    def accepts(returncode: int, stderr: str) -> bool:
+        lines = _osv_lines(stderr)
+        return (
+            returncode == 127
+            and not _OSV_GIT_LINES.isdisjoint(lines)
+            and all(line in _OSV_GIT_LINES or _osv_harmless(line) for line in lines)
+            and _osv_wrote_a_report(output)
+        )
+
+    return accepts
+
+
+def _osv_left_out(
+    stderr: str, folder: Path, lockfiles: Sequence[str]
+) -> tuple[LeftOut, ...]:
+    """The dependencies installed from git that a run did not check (#1985).
+
+    osv-scanner says that there is one and not which, and a lockfile alone does not
+    show that it was passed over. So the run's stderr decides whether anything is
+    said, and the lockfiles give the names. With no name in any of them, it is said
+    of each lockfile whose names JMo cannot read, or of every one when there is no
+    such lockfile.
+    """
+    if _OSV_GIT_LINES.isdisjoint(_osv_lines(stderr)):
+        return ()
+    read = {f: osv_database.git_dependencies(folder / f) for f in lockfiles}
+    named = tuple(
+        LeftOut(
+            item,
+            lockfile,
+            "it was installed from git, and JMo has no vulnerability database for "
+            "git dependencies" + (f" (source: {source})" if source else ""),
+        )
+        for lockfile, dependencies in read.items()
+        for item, source in dependencies or ()
+    )
+    if named:
+        return named
+    unread = [f for f, dependencies in read.items() if dependencies is None]
+    return tuple(
+        LeftOut(
+            "a git dependency",
+            lockfile,
+            "osv-scanner reported a dependency installed from git, for which JMo "
+            "has no vulnerability database; it does not say which, and this "
+            "lockfile may hold it",
+        )
+        for lockfile in unread or lockfiles
+    )
 
 
 def _osv_scanner_repo(ctx: ScanContext) -> list[Invocation]:
@@ -1525,10 +1651,12 @@ def _osv_scanner_repo(ctx: ScanContext) -> list[Invocation]:
             output_file=output,
             capture_stdout=False,
             ok_return_codes=(0, 1),  # 1 = findings
+            accepts=_osv_accepts(output),
             cwd=root,
             label=label,
             env=env,
             fallback=fallback,
+            inputs=tuple(files),
         )
 
     if len(lockfiles) == 1:
@@ -1755,51 +1883,24 @@ def own_interpreter_env() -> dict[str, str]:
 
     PYTHONSAFEPATH leaves PYTHONPATH alone. So each entry of the PYTHONPATH
     JMo inherits is handed on as Python made it when JMo started, after JMo's
-    root where it goes first: an absolute entry as it is, and a relative one
-    made absolute against the working folder, so a scan by hand started with
-    `PYTHONPATH=../scanner-libs` keeps that folder. Three kinds are left off:
-    - an empty entry, which is the working folder itself, the folder
-      PYTHONSAFEPATH is there to leave out;
-    - an entry whose absolute form is the working folder (`.`, `./`,
-      `src/..`): the same folder by another name;
-    - an entry whose absolute form holds the path separator, as `../libs`
-      from `/srv/T10:30/proj` is `/srv/T10:30/libs`: PYTHONPATH cannot quote
-      the separator, so the child's Python would split it into `/srv/T10`
-      and the relative `30/libs`, which it looks for in the working folder.
-      An inherited absolute entry cannot hold it, for the same reason.
-    JMo's root is left off for that last reason too when it holds the
-    separator. Then the children import `scripts` from a JMo installed on
-    this interpreter, if it has one, and otherwise do not start. The root
-    and the last two kinds are named in a warning, once per process. With
-    nothing left, PYTHONPATH is set empty, which Python reads as unset, so
-    the inherited value does not reach the child as it is.
+    root where it goes first, so a scan by hand started with
+    `PYTHONPATH=../scanner-libs` keeps that folder. `import_path_entries`
+    (scripts/core/search_path.py) says which are left off. A `jmo` command has
+    asked it already, for every child, and has named those entries: here it
+    then leaves off none.
+    JMo's root is left off too when it holds the path separator, which
+    PYTHONPATH cannot quote. Then the children import `scripts` from a JMo
+    installed on this interpreter, if it has one, and otherwise do not start.
+    The root and each entry left off that is not empty are named in a warning,
+    once per process. With nothing left, PYTHONPATH is set empty, which Python
+    reads as unset, so the inherited value does not reach the child as it is.
     """
     import os
     import site
 
     global _left_off_said
     said: list[str] = []
-    left_off: list[str] = []
-    kept: list[str] = []
-    for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep):
-        if not entry:
-            continue
-        if os.path.isabs(entry):
-            kept.append(entry)
-            continue
-        # os.path.abspath, which the cron line does not use for the launcher
-        # (it takes `..` away as text, and so can name another file): here it
-        # is what Python itself does to each PYTHONPATH entry when it starts
-        # (site.py's makepath), so the child gets the folder this JMo
-        # already imports from. The children have no working folder of their
-        # own: theirs is this process's.
-        absolute = os.path.abspath(entry)
-        if os.path.normcase(absolute) == os.path.normcase(os.getcwd()):
-            left_off.append(f"{entry!r}, which is the working folder")
-        elif os.pathsep in absolute:
-            left_off.append(f"{entry!r}, which is {absolute} and holds {os.pathsep!r}")
-        else:
-            kept.append(absolute)
+    kept, left_off = import_path_entries(os.environ.get("PYTHONPATH", ""))
     # The folder the running JMo imported `scripts` from, as it imported it.
     root = Path(__file__).absolute().parents[2]
     sites = (*site.getsitepackages(), site.getusersitepackages())
@@ -2696,7 +2797,7 @@ DESCRIPTORS: dict[str, ToolDescriptor] = {
             version_probe=VersionProbe(
                 re.compile(r"jmo-native\s+v?(\d+\.\d+\.\d+)"),
                 command=[
-                    sys.executable,
+                    own_interpreter(),
                     "-m",
                     "scripts.core.native_checks",
                     "--version",
@@ -2724,7 +2825,7 @@ DESCRIPTORS: dict[str, ToolDescriptor] = {
                 # yara-x, a dependency of JMo: import it, then read its version
                 # from the installed distribution (the module carries none).
                 command=[
-                    sys.executable,
+                    own_interpreter(),
                     "-c",
                     "import yara_x, importlib.metadata as m; print(m.version('yara-x'))",
                 ],
@@ -2768,6 +2869,7 @@ DESCRIPTORS: dict[str, ToolDescriptor] = {
             own_config=("osv-scanner.toml",),
             own_config_dirs=_osv_own_config_dirs,
             own_config_detail=_osv_own_config_detail,
+            left_out=_osv_left_out,
             flag_grammar=FlagGrammar.GO_FLAG,
             # Where and how it writes: `-format table` took 40 findings to 0
             # (measured, 2.6.0). `--output` is `--output-file`'s deprecated

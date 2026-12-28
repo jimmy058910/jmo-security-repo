@@ -476,7 +476,7 @@ Each tool in the per-tool dict carries:
 | `expected_version` | string \| null | Pinned expected version from `versions.yaml` |
 | `is_outdated` | bool | Installed version is older than expected |
 | `is_critical` | bool | Tool is marked `critical` in `versions.yaml` |
-| `binary_path` | string \| null | Path to the discovered binary, as JMo found it: a relative entry of PATH gives a relative one. A scan does not find one in `~/.local/bin` or `/usr/local/bin` unless that folder is on PATH |
+| `binary_path` | string \| null | Absolute path to the discovered binary. A scan does not find one in `~/.local/bin` or `/usr/local/bin` unless that folder is on PATH |
 | `manual_install` | bool | Tool requires manual installation (added v1.0.5) — when `installed=false` AND `manual_install=true`, the tool is intentionally absent in containerized usage rather than truly missing |
 
 **jmo tools install**

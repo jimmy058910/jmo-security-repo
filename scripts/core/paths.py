@@ -15,6 +15,7 @@ from pathlib import Path
 
 from scripts.core.home_folder import home_folder_refusal
 from scripts.core.install_config import ISOLATED_TOOLS
+from scripts.core.search_path import ordinary_path
 
 logger = logging.getLogger(__name__)
 
@@ -79,20 +80,29 @@ def get_isolated_venv_path(tool_name: str) -> Path:
     return Path.home() / ".jmo" / "tools" / "venvs" / tool_name
 
 
+def isolated_venv_python(venv_dir: Path) -> Path:
+    """Where the Python of an isolated venv is."""
+    if sys.platform == "win32":
+        return venv_dir / "Scripts" / "python.exe"
+    return venv_dir / "bin" / "python"
+
+
 def get_isolated_tool_path(tool_name: str) -> Path | None:
     """Get the path to a tool executable in an isolated venv.
 
     Checks for the primary executable name and common alternate names
-    that different packages may use.
+    that different packages may use. A name whose path leads through /proc is passed
+    over. The executable runs on the venv's Python, so with a Python like that the
+    venv has none.
 
     Args:
         tool_name: Name of the tool
 
     Returns:
-        Path to the executable, or None if not found
+        Absolute path to the executable, or None if not found
     """
     venv_dir = get_isolated_venv_path(tool_name)
-    if not venv_dir.exists():
+    if not venv_dir.exists() or not ordinary_path(isolated_venv_python(venv_dir)):
         return None
 
     # Platform-specific bin directory and extensions
@@ -118,8 +128,8 @@ def get_isolated_tool_path(tool_name: str) -> Path | None:
     for name in names_to_try:
         for ext in extensions:
             exe_path = bin_dir / f"{name}{ext}"
-            if exe_path.exists():
-                return exe_path
+            if exe_path.exists() and (found := ordinary_path(exe_path)):
+                return Path(found)
 
     return None
 
@@ -214,4 +224,5 @@ __all__ = [
     "get_isolated_venv_bin",
     "get_isolated_venv_path",
     "home_folder_refusal",
+    "isolated_venv_python",
 ]

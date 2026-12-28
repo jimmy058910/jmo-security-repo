@@ -136,20 +136,21 @@ def test_python_command_venv_help_with_dash_p(tmp_path: Path) -> None:
 
 
 def test_pip_install_command_uses_dash_p_for_pip_and_fallback(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    uv = str(tmp_path / "uv")
     expected = [sys.executable, "-P", "-m", "pip", "install", "--quiet", "pkg==1.0"]
 
     monkeypatch.setattr(pip_installer, "_interpreter_has_pip", lambda _interp: True)
     assert pip_install_command(["pkg==1.0"]) == expected
 
     monkeypatch.setattr(pip_installer, "_interpreter_has_pip", lambda _interp: False)
-    monkeypatch.setattr(pip_installer.shutil, "which", lambda _name: None)
+    monkeypatch.setattr("shutil.which", lambda _name: None)
     assert pip_install_command(["pkg==1.0"]) == expected
 
-    monkeypatch.setattr(pip_installer.shutil, "which", lambda _name: "/usr/bin/uv")
+    monkeypatch.setattr("shutil.which", lambda _name: uv)
     assert pip_install_command(["pkg==1.0"]) == [
-        "/usr/bin/uv",
+        uv,
         "pip",
         "install",
         "--python",
@@ -189,7 +190,7 @@ def test_tool_installer_pip_install_consumers_contract(
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
     monkeypatch.setattr(pip_installer, "_PIP_AVAILABLE", {})
     monkeypatch.setattr(pip_installer, "_interpreter_has_pip", lambda _interp: has_pip)
-    monkeypatch.setattr(pip_installer.shutil, "which", lambda _name: None)
+    monkeypatch.setattr("shutil.which", lambda _name: None)
 
     calls: list[tuple[list[str], dict[str, object]]] = []
 

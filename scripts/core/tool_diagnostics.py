@@ -159,5 +159,6 @@ def summarize(diagnostics: Sequence[ToolDiagnostic]) -> str:
         return ""
     files = {d.path for d in diagnostics if d.path}
     tools = sorted({d.tool for d in diagnostics})
-    what = f"{len(files)} file(s)" if files else f"{len(diagnostics)} problem(s)"
+    # Items, as SUMMARY.md says: a dependency in a lockfile is not a file (#1985).
+    what = f"{len(files)} item(s)" if files else f"{len(diagnostics)} problem(s)"
     return f"{what} could not be analysed, reported by {', '.join(tools)}"
