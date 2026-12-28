@@ -75,6 +75,26 @@ third reads a verdict on the product:
   the version. Until it is changed, it also stops if `jmo validate --tier quick` is not
   `GO`.
 
+  It also stops when the notes of the GitHub release cannot be made. The notes hold a
+  summary of the version's section in `CHANGELOG.md`, a link to that section at the tag, the
+  contributors and the install commands, and for a major or minor release the upgrade notes.
+  The summary gives each heading with its number of entries, and the bold phrase that an
+  entry starts with; a heading with no entry says "See the changelog." `pre-release-check`
+  makes the notes before anything is published. It fails when `CHANGELOG.md` has no section
+  for the version, when the section has fewer than 50 characters outside its code blocks,
+  or when the notes are longer than a GitHub release may be.
+
+  One case it cannot see. Its checkout holds one commit, so its notes name one contributor.
+  Notes that are too long only through their list of contributors are refused in a dry run,
+  but in a release only by `github-release`, after the publish. That takes more than 25,000
+  characters of contributor lines; all the names in the history have about 200.
+
+  **Before you tag,** run `python3 scripts/dev/generate_release_notes.py vX.Y.Z` in a
+  checkout of the release commit, and read what it prints. If a release has stopped there,
+  nothing was published, and a re-run builds the same text. Correct the changelog, or the
+  part of the notes that is too long, in a new commit, and tag that commit once its four
+  acceptance checks are green.
+
   It also stops unless all four checks in the table above are green on the tagged commit,
   and `pre-release-check` asks that first. Only a finished, green run passes, and the step
   does not wait for one still going. `acceptance-pr` and its `-j03`, `-j13` and `-j14`,
@@ -136,6 +156,10 @@ third reads a verdict on the product:
   Give that branch a name without a `/`, since an artifact is named after it. Dry run
   50569197660, from `ci/pin-actions`, failed with "The artifact name is not valid:
   dist-ci/pin-actions ... Forward slash /". The next one, from `dryrun-pin-actions`, passed.
+
+  A dry run makes the notes of the next release: from `[Unreleased]` in `CHANGELOG.md` when
+  that has entries, otherwise from the section of the version in `pyproject.toml`. It fails
+  when they cannot be made.
 
   A dry run also smoke-tests what it built, in the job `released-package-smoke`. That shows
   that its wheel installs, says the right version and scans, that its amd64 image runs, and
