@@ -2623,6 +2623,16 @@ All notable changes to JMo Security will be documented in this file.
   The image is copied only after its checks passed and its scan finished, and the Docker Hub
   page is updated only after the copies. `docs/RELEASE.md` says how a maintainer repairs a
   release whose image build or copy failed.
+- **The notes of a GitHub release name an image tag that exists, and fit in a release
+  (#2074).** Their `docker pull` and `docker run` commands named the git tag, such as
+  `v1.1.1`, but the image is published as `1.1.1`, and they now name that tag. The notes also
+  held the version's whole changelog section, and the section of the next release is longer
+  than GitHub has been seen to accept. They now hold a summary, with the number of entries
+  under each heading and the bold phrase each entry starts with, and a link to the full
+  section at the release's tag. When the notes cannot be made or are too long, the release
+  stops before anything is published; only notes that are too long through their list of
+  contributors alone are caught after the publish. A dry run makes the notes of the next
+  release and fails when it cannot.
 - **A release's image-size table reports each platform's image (#1482).** It read the
   multi-arch index's `manifests[].size`, the size of each platform's manifest document,
   and printed `7.8KiB` for both platforms of v1.1.1, beside a hard-coded "155 MB
