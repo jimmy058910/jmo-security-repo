@@ -19,7 +19,7 @@ jmo --help
 `--python 3.12` is the Python JMo is tested on. Without it, on a machine with no Python, uv
 picks its newest, 3.15 today, where Checkov cannot install yet ([Known Limitations](KNOWN_LIMITATIONS.md#checkov-cannot-install-on-python-315)).
 
-On Alpine and other musl Linux, Windows ARM64, glibc older than 2.28 or macOS 13, leave out `[yara]`: YARA-X has no wheel there, and JMo installs and runs without it ([Known Limitations](KNOWN_LIMITATIONS.md#the-yara-x-scanner-runs-only-where-yara-x-has-a-wheel)).
+On Alpine and other musl Linux, glibc older than 2.28 or macOS 13, leave out `[yara]`: YARA-X has no wheel there, and JMo installs and runs without it ([Known Limitations](KNOWN_LIMITATIONS.md#the-yara-x-scanner-runs-only-where-yara-x-has-a-wheel)).
 
 ### WinGet (Windows 10+)
 
@@ -35,7 +35,7 @@ jmo --help
 - One-command install
 - Bundled Python runtime
 - System PATH integration
-- Auto-updates via `winget upgrade`
+- Upgrades with `winget upgrade`, once a new version is in the WinGet catalogue; it can be behind PyPI
 
 **Complete packaging guide:** [packaging/README.md](../packaging/README.md)
 
@@ -61,7 +61,7 @@ pipx install "jmo-security[yara]"
 pip install --user "jmo-security[yara]"
 ```
 
-The `yara` extra is the engine of the YARA-X scanner. It has wheels only for Linux with glibc 2.28 or newer, macOS 14 or newer and Windows x64; elsewhere install `jmo-security` without it ([Known Limitations](KNOWN_LIMITATIONS.md#the-yara-x-scanner-runs-only-where-yara-x-has-a-wheel)).
+The `yara` extra is the engine of the YARA-X scanner. It has wheels only for Linux with glibc 2.28 or newer, macOS 14 or newer and Windows (x64 and ARM64); elsewhere install `jmo-security` without it ([Known Limitations](KNOWN_LIMITATIONS.md#the-yara-x-scanner-runs-only-where-yara-x-has-a-wheel)).
 
 1. Check tool status and install missing tools (or let the first scan install them: [Pre-Scan Tool Checks](#pre-scan-tool-checks))
 
@@ -132,7 +132,7 @@ jmo scan --repos-dir ~/repos --allow-missing-tools
 - Use curated helpers to prepare repos
 
 ```bash
-# Clone sample repos quickly (parallel, shallow)
+# Clone sample repos quickly (parallel, shallow); the script is in JMo's repository, not in the installed package
 ./scripts/core/populate_targets.sh --dest ~/security-testing --parallel 8
 ```
 
@@ -176,8 +176,8 @@ Not every tool produces findings for every project. JMo uses content-triggered e
 | **Checkov** | Scans any IaC files if present (Terraform, CloudFormation) |
 | **YARA-X** | Matches malware patterns (web shells, hack tools, compromised npm packages) across the tree, `node_modules` and virtual environments included |
 | **Hadolint** | Lints Dockerfiles — only fires if a Dockerfile (or a `Containerfile`) exists in the repo |
-| **ShellCheck** | Analyses shell scripts — only fires if `.sh` files exist |
-| **zizmor** | Audits GitHub Actions workflows — only fires if the repo has `.github/workflows`, an `action.yml` or a Dependabot config |
+| **ShellCheck** | Analyses shell scripts — only fires if `.sh`, `.bash` or `.ksh` files exist |
+| **zizmor** | Audits GitHub Actions workflows — only fires if the repo has `.github/workflows`, an `action.yml` or `action.yaml`, a Dependabot config or a `.pre-commit-config.yaml` |
 | **OSV-Scanner** | Checks the dependencies its lockfiles pin against an offline OSV database — only fires if the repo has a lockfile |
 | **jmo-native** | JMo's own Next.js, Supabase and Firebase checks — skipped unless the repo has JS/TS source, a `.env` file, Firebase rules or Supabase migrations |
 | **ZAP, Nuclei** | Skipped for local repos (they test a running application at a URL) |
@@ -208,7 +208,7 @@ open results/summaries/dashboard.html
 xdg-open results/summaries/dashboard.html
 ```
 
-The dashboard is a self-contained HTML file with sorting, filtering, severity badges, and expandable code context — no web server needed. See [HTML Dashboard v2](#html-dashboard-v2-enhanced-ux) for the full feature list.
+Up to 1000 findings, the dashboard is one self-contained HTML file with sorting, filtering and expandable rows. Above that it loads `dashboard-data.json` from the same folder and must be served over HTTP: run `python3 -m http.server 8000` in `results/summaries/` and open `http://localhost:8000/dashboard.html`. See [HTML Dashboard](#html-dashboard) for what it shows.
 
 **Putting it all together (copy-paste version):**
 
@@ -253,7 +253,7 @@ The table lists the scanners; OPA, the policy engine, is reported on its own "Po
 
 ### Installing Tools
 
-Tool installation is **parallel by default** (3-4x faster than sequential). Pip packages are batched, npm packages are batched, and binary downloads run concurrently.
+Tool installation is **parallel by default** (3-4x faster than sequential): the pip install (Checkov) runs first, then the binary downloads run concurrently. Tools you name on the command line are installed one after another.
 
 ```bash
 # Interactive installation of the tool matrix plus OPA (parallel, prompts for confirmation)
@@ -515,7 +515,7 @@ ghcr.io/myorg/api:main
 
 #### Web URLs (DAST)
 
-- `--url URL`: Single web application URL to scan
+- `--url URL`: Web application URL to scan. Repeat it to scan several (with `--api-spec`, give exactly one)
 - `--urls-file FILE`: File with URLs (one per line, supports `#` comments)
 - `--api-spec FILE|URL`: an OpenAPI definition (a file, or the http(s) URL it is served from) for zap to import. It needs `--url`: zap sends every operation the definition lists to that address and never to the servers the definition names. The URL is kept as you typed it, because zap gives its path meaning: an empty path keeps the definition's base path, and any path, `/` included, replaces it. A definition that cannot be read is refused together with its `--url`. Nuclei scans `--url` as usual.
 
@@ -536,7 +536,7 @@ https://staging.example.com
 - **OWASP ZAP:** Dynamic application security testing (DAST) with spider, active scanner
 - **Nuclei:** Fast vulnerability scanner with 4000+ community templates (CVEs, misconfigurations, API security)
 
-**URL schemes supported:** `http://`, `https://`, `file://` (for local HTML files)
+**URL schemes supported:** `http://` and `https://`
 
 **Tool Selection:**
 
@@ -570,7 +570,7 @@ jmo scan --gitlab-repo mygroup/myrepo --gitlab-token "glpat-xxxxxxxxxxxxxxxxxxxx
 #### Kubernetes Clusters
 
 - `--k8s-context CONTEXT`: Kubernetes context to use (from kubeconfig)
-- `--k8s-namespace NAMESPACE`: Specific namespace to scan
+- `--k8s-namespace NAMESPACE`: Specific namespace to scan. It needs `--k8s-context`; use `current` for the current context
 - `--k8s-all-namespaces`: Scan all namespaces (overrides `--k8s-namespace`)
 
 **Tools used:** Trivy (K8s cluster vulnerabilities, misconfigurations)
@@ -591,7 +591,7 @@ jmo scan --k8s-context prod --k8s-namespace default --tools trivy
 jmo scan --k8s-context prod --k8s-all-namespaces --tools trivy
 
 # Scan using current context
-jmo scan --k8s-namespace kube-system --tools trivy
+jmo scan --k8s-context current --k8s-namespace kube-system --tools trivy
 ```
 
 ### Results Directory Structure
@@ -653,6 +653,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+
+      # The scans below install the scanners they are missing
+      - name: Install JMo
+        run: pip install "jmo-security[yara]"
 
       - name: Multi-Target Security Scan
         run: |
@@ -764,7 +768,7 @@ jmo scan \
 ```bash
 # Separate scans in parallel (faster but separate result dirs)
 jmo scan --repo ./app1 --results-dir ./results/app1 &
-jmo scan --image app1:latest --results-dir ./results/app1 &
+jmo scan --image app1:latest --results-dir ./results/app1-image &
 wait
 
 # Single unified scan (slower but single result dir)
@@ -819,14 +823,14 @@ The full mapping for every tool is in [TOOLS.md](TOOLS.md#target-types).
 
 - Each zap run is one automation plan, and `per_tool.zap.timeout` (default 900 s; a `--timeout` on the command line sets it too) is its whole budget: the spider gets a third of its minutes, the active scan the rest less two (the passive wait and startup), at least a minute each. zap stops itself and writes its report before JMo's timeout would kill it. Raise the timeout to scan deeper: `per_tool: {zap: {timeout: 1800}}`. Do not set it below 300 s: under about 180 s the plan's jobs, at least a minute each, cannot finish in time, and zap is killed before it writes its report
 - `-config spider.maxDuration=N` in `zap.flags` limits nothing: the plan's spider reads its own limit, and the `-config` value is not read
-- zap's Java heap is `per_tool.zap.heap`, 512m by default on every OS. A wide site can run it out (one did after about 13,000 requests); raise it with `per_tool: {zap: {heap: 2g}}`. Give a size with its unit (`768m`, `2g`): a bare number is bytes to java. A zap run reserves its heap plus 90 MB of the scan's memory budget (`--memory-budget`)
+- zap's Java heap is `per_tool.zap.heap`, 512m by default on every OS. A wide site can run it out (one did after about 13,000 requests); raise it with `per_tool: {zap: {heap: 2g}}`. Give a size with its unit (`768m`, `2g`): JMo warns about a bare number and uses 512m. A zap run reserves its heap plus 90 MB of the scan's memory budget (`--memory-budget`)
 
 **Nuclei scan issues:**
 
 - Ensure Nuclei templates are up to date: `nuclei -update-templates`
-- For private/internal apps, use: `nuclei.flags: ["-rl", "150"]` to limit request rate
-- Filter by severity: `nuclei.flags: ["-severity", "critical,high"]`
-- Exclude specific templates: `nuclei.flags: ["-exclude-tags", "fuzzing,dos"]`
+- For private/internal apps, use: `per_tool: {nuclei: {flags: ["-rl", "50"]}}` to limit request rate (Nuclei's own default is 150 requests a second)
+- Filter by severity: `per_tool: {nuclei: {flags: ["-severity", "critical,high"]}}`
+- Exclude specific templates: `per_tool: {nuclei: {flags: ["-exclude-tags", "fuzzing,dos"]}}`
 
 **GitLab scan fails:**
 
@@ -842,22 +846,22 @@ The full mapping for every tool is in [TOOLS.md](TOOLS.md#target-types).
 
 ## Output overview
 
-All output formats use a metadata wrapper structure `{"meta": {...}, "findings": [...]}`. See [RESULTS_GUIDE.md](RESULTS_GUIDE.md) for complete specification.
+The JSON and YAML outputs use a metadata wrapper structure `{"meta": {...}, "findings": [...]}`. See [RESULTS_GUIDE.md](RESULTS_GUIDE.md) for complete specification.
 
 Unified summaries live in `results/summaries/`:
 
 - **findings.json** — Machine‑readable normalized findings with metadata envelope
-- **findings.csv** — Spreadsheet-friendly format with metadata header
+- **findings.csv** — Spreadsheet-friendly format, one row per finding
 - **SUMMARY.md** — Enhanced Markdown summary (see below)
 - **findings.yaml** — Optional YAML (if PyYAML available, includes metadata)
-- **dashboard.html** — Interactive dashboard with dual-mode support (inline ≤1000 findings, external >1000 findings)
+- **dashboard.html** — Interactive dashboard (findings inside the file up to 1000; above that they are in **dashboard-data.json** beside it)
 - **findings.sarif** — SARIF 2.1.0 output (enabled by default)
 - **timings.json** — Present when `jmo report --profile` is used
 - **SUPPRESSIONS.md** — Summary of filtered IDs when suppressions are applied
 
 **Metadata Structure:**
 
-All JSON/YAML outputs now include scan metadata:
+All JSON/YAML outputs now include scan metadata (shortened here, and without the findings):
 
 ```json
 {
@@ -867,12 +871,12 @@ All JSON/YAML outputs now include scan metadata:
     "schema_version": "1.2.0",
     "timestamp": "2025-11-04T12:34:56Z",
     "scan_id": "scan-abc123",
-    "tools": ["trivy", "semgrep", "trufflehog"],
+    "tools": ["opengrep", "trivy", "trufflehog"],
     "target_count": 5,
     "finding_count": 42,
     "platform": "Linux"
   },
-  "findings": [...]
+  "findings": []
 }
 ```
 
@@ -951,74 +955,76 @@ epss_multiplier = 1.0 + (epss_score × 4.0)  # Scale 0.0-1.0 → 1.0-5.0
 kev_multiplier = 3.0 if is_kev else 1.0
 reachability_multiplier = 1.0  # Placeholder for future enhancement
 
-priority = (severity_score × epss_multiplier × kev_multiplier × reachability_multiplier) / 1.5
-# Normalized to 0-100 scale, capped at 100
+raw = (severity_score × epss_multiplier × kev_multiplier × reachability_multiplier) / 1.5
+priority = min(100, raw × 5)  # Normalized to 0-100 scale, capped at 100
 ```
 
 **Priority Thresholds:**
 
-- **Critical (≥80)**: Immediate action required (KEV findings, high EPSS + CRITICAL severity)
-- **High (60-79)**: Prioritize in next sprint (high EPSS or HIGH severity)
+- **Critical (≥80)**: Immediate action required (CRITICAL in the KEV catalog, or CRITICAL with EPSS of about 0.35 and up)
+- **High (60-79)**: Prioritize in next sprint (HIGH in the KEV catalog with an EPSS near 0, or HIGH outside KEV with EPSS of about 0.4 to 0.6)
 - **Medium (40-59)**: Address in upcoming release (moderate risk)
 - **Low (<40)**: Backlog (low exploitability)
 
+Without EPSS or KEV data even a CRITICAL finding scores 33, so read the severity too.
+
 **Where You'll See It:**
 
-1. **HTML Dashboard** — Priority column with color-coded badges, KEV indicator badges, sortable by priority
+1. **HTML Dashboard** — Priority column with the score and a red KEV badge, sortable by priority (KEV findings always come first)
 2. **SUMMARY.md** — Dedicated "Priority Analysis (EPSS/KEV)" section showing:
    - KEV findings (actively exploited CVEs)
    - High EPSS findings (>50% exploit probability in next 30 days)
    - Priority distribution (Critical/High/Medium/Low)
-   - Top priority findings with score breakdown
 3. **findings.json** — `priority` object with:
    - `priority`: float (0-100)
-   - `epss`: float (0.0-1.0, probability of exploitation)
-   - `epss_percentile`: float (0.0-1.0, ranking against all CVEs)
+   - `epss`: float (0.0-1.0, probability of exploitation), or null when there is none
+   - `epss_percentile`: float (0.0-1.0, ranking against all CVEs), or null when there is none
    - `is_kev`: boolean (true if CISA KEV)
-   - `kev_due_date`: string (YYYY-MM-DD, federal agency deadline if KEV)
-   - `components`: dict (severity_score, epss_multiplier, kev_multiplier, breakdown)
+   - `kev_due_date`: string (YYYY-MM-DD, federal agency deadline if KEV), or null when there is none
+   - `components`: dict (severity_score, epss_multiplier, kev_multiplier, reachability_multiplier)
 
 **Caching for Performance:**
 
-- **EPSS**: SQLite cache with 7-day TTL (~/.jmo/cache/epss.db)
+- **EPSS**: SQLite cache with 7-day TTL (~/.jmo/cache/epss_scores.db)
 - **KEV**: JSON cache with 1-day TTL (~/.jmo/cache/kev_catalog.json)
-- **Bulk API optimization**: Fetches all CVEs in single API call for speed
+- **Bulk API optimization**: Fetches up to 100 CVEs in each API call
 
 **Example Priority Section (SUMMARY.md):**
 
 ```markdown
 ## Priority Analysis (EPSS/KEV)
 
-### ⚠️ CISA KEV: Actively Exploited (Immediate Action Required)
+Real-world exploit intelligence to focus on actual threats:
 
-1. `CVE-2024-1234` (`lodash@4.17.19`)
-   - Priority: 100/100 (CRITICAL + KEV)
-   - EPSS: 0.95 (95% exploit probability, 99.9th percentile)
-   - KEV Due Date: `2024-10-15`
-   - Location: `package.json:12`
+### ⚠️ CISA KEV: 1 Actively Exploited
 
-### 🔥 High EPSS (>50% Exploit Probability in Next 30 Days)
+These CVEs are being exploited in the wild **right now**:
 
-1. `CVE-2024-5678` (`express@4.17.1`)
-   - Priority: 68/100 (HIGH)
-   - EPSS: 0.76 (76% exploit probability, 92nd percentile)
-   - Location: `package.json:15`
+- 🔴 `CVE-2024-1234` (Priority: 100/100, Due: `2024-10-15`)
+  - File: `package-lock.json`
+
+### 📊 High Exploit Probability: 1 CVEs
+
+CVEs with >50% probability of being exploited in the next 30 days:
+
+- 🔴 `CVE-2024-5678` (EPSS: 76.0%, 92th percentile)
+  - File: `package-lock.json`
 
 ### Priority Distribution
 
-- Critical Priority (≥80): 1 finding
-- High Priority (60-79): 1 finding
-- Medium Priority (40-59): 0 findings
-- Low Priority (<40): 3 findings
+- 🔴 Critical Priority (≥80): 2
+- 🟠 High Priority (60-79): 0
+- 🟡 Medium Priority (40-59): 0
+- ⚪ Low Priority (<40): 14
 ```
 
-**Example HTML Dashboard Priority Column:**
+**Example HTML Dashboard Priority Column** (the KEV badge is beside the score, in the same column):
 
-| Priority | Severity | Rule ID | File | KEV |
-|----------|----------|---------|------|-----|
-| **100** 🔴 | CRITICAL | CVE-2024-1234 | package.json | 🚨 KEV |
-| **68** 🟠 | HIGH | CVE-2024-5678 | package.json | - |
-| **35** 🟡 | MEDIUM | CVE-2024-9999 | Dockerfile | - |
+| Priority | Severity | Rule | Path |
+|----------|----------|------|------|
+| **100** KEV | CRITICAL | CVE-2024-1234 | package-lock.json |
+| **94** | HIGH | CVE-2024-5678 | package-lock.json |
+| **13** | MEDIUM | CVE-2024-9999 | package-lock.json |
 
 **Graceful Degradation:**
 
@@ -1043,15 +1049,15 @@ When multiple tools detect the same underlying issue, JMo clusters them into a s
 
 **Before (2 separate findings):**
 
-- Trivy: HIGH - SQL Injection in app.py:42
-- Semgrep: HIGH - SQL injection detected in app.py:42
+- Trivy: HIGH - Image user should not be 'root' in Dockerfile:8
+- Hadolint: MEDIUM - Last USER should not be root in Dockerfile:8
 
 **After (1 consensus finding):**
 
 - Detected by 2 tools | MEDIUM CONFIDENCE
-- Tools: trivy, semgrep
-- SQL Injection vulnerability in query construction
-- app.py:42
+- Tools: trivy, hadolint
+- HIGH - Image user should not be 'root'
+- Dockerfile:8
 
 ### Confidence Levels
 
@@ -1114,24 +1120,27 @@ Findings of different tools whose similarity reaches the configured threshold (0
 
 ```json
 {
-  "id": "cluster-abc123",
+  "id": "cluster-43af805b1562ab46",
+  "ruleId": "DS002",
   "severity": "HIGH",
-  "message": "SQL Injection vulnerability in query construction",
+  "message": "Image user should not be 'root'",
   "detected_by": [
-    {"name": "trivy", "version": "0.50.0"},
-    {"name": "semgrep", "version": "1.60.0"}
+    {"name": "trivy", "version": "0.74.0"},
+    {"name": "hadolint", "version": "2.15.1"}
   ],
   "confidence": {
     "level": "MEDIUM",
     "tool_count": 2,
-    "avg_similarity": 0.90
+    "avg_similarity": 0.83
   },
   "context": {
     "duplicates": [
       {
-        "id": "fp2",
-        "tool": {"name": "semgrep"},
-        "similarity_score": 0.90
+        "id": "918b07e2ecc2fe3b",
+        "tool": {"name": "hadolint", "version": "2.15.1"},
+        "severity": "MEDIUM",
+        "message": "Last USER should not be root",
+        "similarity_score": 0.6591478696741855
       }
     ]
   }
@@ -1196,6 +1205,8 @@ Findings of different tools whose similarity reaches the configured threshold (0
     other needs (TruffleHog's `--since-commit` and `--branch` are history's). `history: false`
     keeps the tree's scan and skips history, and the tool's row says so
 - policy: policy-as-code settings (see [POLICY_AS_CODE.md](POLICY_AS_CODE.md))
+- deduplication: `similarity_threshold` for merging findings across tools (see [Cross-Tool Deduplication](#configuration))
+- profiling: `min_threads` and `max_threads` bound the `recommended_threads` in `timings.json`; `default_threads` is used when the CPU count is unknown
 - memory_budget_mb: the most memory, in MB, the scan's tool runs hold at once. Each run is
   counted at its tool's measured cost (opengrep 550 MB, osv-scanner 650, nuclei 1,450), and
   one waits while the runs already going plus it would pass the budget; a run larger than the
@@ -1276,7 +1287,7 @@ JMo Security provides a comprehensive schedule management system for automated, 
 - **Cron-based scheduling** with full cron syntax support
 - **Local persistence** in `~/.jmo/schedules.json` with secure permissions (0o600)
 - **Multiple backends**: GitLab CI, GitHub Actions, local cron
-- **Slack notifications**: Success/failure alerts to team channels
+- **Slack notifications**: Success/failure alerts to team channels (GitLab CI and GitHub Actions; the cron job sends none)
 - **Kubernetes-inspired API**: Familiar metadata/spec/status patterns for DevOps teams
 
 ### Quick Start
@@ -1301,15 +1312,16 @@ schedule = ScanSchedule(
         timezone="UTC",
         backend=BackendConfig(type="gitlab-ci"),
         jobTemplate=JobTemplateSpec(
-            targets={"repos_dir": "/repos"},
-            results={"dir": "/results"},
+            targets={"repositories": {"repos_dir": "/repos"}},
+            results={"base_dir": "/results"},
             options={"fail_on": "HIGH"},
             notifications={
                 "enabled": True,
                 "channels": [
                     {
                         "type": "slack",
-                        "url": "https://hooks.slack.com/services/YOUR/WEBHOOK/URL"
+                        "url": "https://hooks.slack.com/services/YOUR/WEBHOOK/URL",
+                        "events": ["failure", "success"]
                     }
                 ]
             }
@@ -1325,7 +1337,7 @@ print(f"📅 Next run: {schedule.status.nextScheduleTime}")
 
 ### Schedule CLI Commands
 
-**Status:** Implemented for GitLab CI backend. GitHub Actions and local cron support in active development.
+**Status:** GitLab CI, GitHub Actions and local cron (Linux/macOS) are supported. `jmo schedule export` writes the workflow file for the first two, and `jmo schedule install` adds the cron job.
 
 **Available commands:**
 
@@ -1352,18 +1364,20 @@ jmo schedule delete nightly-audit --force
 # Export to GitLab CI
 jmo schedule export nightly-audit --backend gitlab-ci > .gitlab-ci.yml
 
-# Suspend/resume
+# Mark as suspended or active in `jmo schedule list`
 jmo schedule update nightly-audit --suspend
 jmo schedule update nightly-audit --resume
 ```
+
+`--suspend` only marks the schedule in `jmo schedule list`. To stop it, run `jmo schedule uninstall NAME`, or disable the workflow or the pipeline schedule.
 
 **Supported backends:**
 
 | Backend | Status | Platform |
 |---------|--------|----------|
-| **gitlab-ci** | ✅ Complete | GitLab CI/CD |
-| **github-actions** | 🚧 In development | GitHub Actions |
-| **local-cron** | 🚧 Partial | Linux/macOS cron |
+| **gitlab-ci** | ✅ Supported | GitLab CI/CD |
+| **github-actions** (default) | ✅ Supported | GitHub Actions |
+| **local-cron** | ✅ Supported | Linux/macOS cron |
 
 **Complete guide:** [docs/SCHEDULE_GUIDE.md](SCHEDULE_GUIDE.md)
 
@@ -1388,7 +1402,7 @@ prod_schedules = manager.list(labels={"environment": "production"})
 **Update existing schedule:**
 
 ```python
-schedule = manager.get("weekly-scan")
+schedule = manager.get("weekly-prod-scan")
 schedule.spec.schedule = "0 3 * * *"  # Change to 3 AM
 manager.update(schedule)
 ```
@@ -1396,7 +1410,7 @@ manager.update(schedule)
 **Delete schedule:**
 
 ```python
-success = manager.delete("weekly-scan")
+success = manager.delete("weekly-prod-scan")
 ```
 
 ### GitLab CI Integration
@@ -1407,7 +1421,7 @@ success = manager.delete("weekly-scan")
 from scripts.core.workflow_generators.gitlab_ci import GitLabCIGenerator
 
 generator = GitLabCIGenerator()
-schedule = manager.get("weekly-scan")
+schedule = manager.get("weekly-prod-scan")
 yaml_content = generator.generate(schedule)
 
 # Write to .gitlab-ci.yml
@@ -1417,10 +1431,10 @@ with open(".gitlab-ci.yml", "w") as f:
 
 **Generated YAML includes:**
 
-- Profile-based scan job (fast/slim/balanced/deep)
+- Scan job (`jmo scan`, or `jmo ci` when `fail_on` is set)
 - Multi-target support (all 6 target types)
-- Slack success/failure notifications
-- SARIF upload for GitLab security dashboard
+- Slack success/failure notifications, for each channel that lists `events`
+- The SARIF file as `artifacts:reports:sast`. GitLab reads SARIF only under `sarif:` (GitLab 19.2 or newer, Ultimate tier), so change that line by hand
 - Artifact persistence
 
 **GitLab schedule setup:**
@@ -1447,7 +1461,8 @@ notifications={
     "channels": [
         {
             "type": "slack",
-            "url": "https://hooks.slack.com/services/T00/B00/XXX"
+            "url": "https://hooks.slack.com/services/T00/B00/XXX",
+            "events": ["failure", "success"]  # without `events`, nothing is sent
         }
     ]
 }
@@ -1461,8 +1476,8 @@ notifications={
 notifications={
     "enabled": True,
     "channels": [
-        {"type": "slack", "url": os.environ["SLACK_SECURITY"]},  # #security
-        {"type": "slack", "url": os.environ["SLACK_DEVOPS"]}     # #devops
+        {"type": "slack", "url": os.environ["SLACK_SECURITY"], "events": ["failure", "success"]},  # #security
+        {"type": "slack", "url": os.environ["SLACK_DEVOPS"], "events": ["failure"]}                # #devops
     ]
 }
 ```
@@ -1499,7 +1514,7 @@ Standard 5-field cron format:
 ```python
 spec=ScheduleSpec(
     schedule="0 2 * * *",
-    concurrencyPolicy="Forbid"  # Skip if previous still running
+    concurrencyPolicy="Forbid"
     # Options: "Forbid" (default), "Allow", "Replace"
 )
 ```
@@ -1509,21 +1524,25 @@ spec=ScheduleSpec(
 ```python
 spec=ScheduleSpec(
     schedule="0 2 * * *",
-    successfulJobsHistoryLimit=30,  # Keep 30 successful runs
-    failedJobsHistoryLimit=10       # Keep 10 failed runs
+    successfulJobsHistoryLimit=30,
+    failedJobsHistoryLimit=10
 )
 ```
 
-**Suspend schedule temporarily:**
+The concurrency policy and the two history limits are stored with the schedule and not applied: neither the exports nor the cron job act on them.
+
+**Mark a schedule as suspended:**
 
 ```python
-schedule = manager.get("weekly-scan")
-schedule.spec.suspend = True  # Pause
+schedule = manager.get("weekly-prod-scan")
+schedule.spec.suspend = True  # Shown as SUSPENDED in `jmo schedule list`
 manager.update(schedule)
 
-schedule.spec.suspend = False  # Resume
+schedule.spec.suspend = False  # Shown as ACTIVE
 manager.update(schedule)
 ```
+
+This does not stop an exported or installed schedule: see [Schedule CLI Commands](#schedule-cli-commands).
 
 ### Complete Documentation
 
@@ -1535,48 +1554,31 @@ For comprehensive schedule management documentation, see:
 
 ## Key CLI commands and flags
 
-Subcommands: scan, report, ci, setup, wizard, history, trends, diff, schedule, adapters
+Subcommands: scan, report, ci, setup, wizard, history, trends, diff, schedule, adapters, attest, verify, mcp-server, policy, tools, validate, build
 
 ### `jmo setup`
 
-**Interactive setup wizard for first-time JMo Security configuration.**
+**Checks the security tools, and installs the missing ones if you ask.**
 
 ```bash
+# Print the tool table
 jmo setup
+
+# Install what is missing, without asking
+jmo setup --auto-install
+
+# Print the install script instead of running it
+jmo setup --print-commands
 ```
 
 **Description:**
 
-Interactive setup wizard for first-time JMo Security configuration. Guides users through:
-
-- Tool installation verification
-- Configuration file creation (jmo.yml)
-- Database initialization (.jmo/history.db)
-- Environment validation
-
-**Use Cases:**
-
-- First-time installation
-- Resetting configuration to defaults
-- Verifying tool availability
-
-**Example:**
-
-```bash
-# Run interactive setup
-jmo setup
-
-# Setup automatically:
-# 1. Checks for installed security tools
-# 2. Creates jmo.yml with recommended defaults
-# 3. Initializes SQLite history database
-# 4. Validates Python dependencies
-```
+`jmo setup` runs the same check as `jmo tools check`, and exits 1 when a tool is missing or cannot run. It writes no `jmo.yml` and no history database: a scan creates `.jmo/history.db` when it stores its results, and JMo runs without a `jmo.yml`.
 
 **See Also:**
 
 - `jmo wizard` - Full guided scanning workflow
-- Installation - Manual installation steps
+- [Installation](#installation) - Manual installation steps
 
 ### Common flags
 
@@ -1592,7 +1594,7 @@ jmo setup
 
 Notes on exit codes:
 
-- Some tools intentionally return non‑zero to signal "findings." The CLI treats these as success codes internally (trufflehog/trivy/checkov: 0/1; zap: 0/1/2; opengrep accepts only 0) to avoid false failures.
+- Some tools intentionally return non‑zero to signal "findings." The CLI treats these as success codes internally (trufflehog/trivy/checkov: 0/1; zap: 0/2; opengrep accepts only 0) to avoid false failures.
 - The overall exit code of report/ci can be gated by --fail-on or fail_on in config.
 
 Graceful cancel:
@@ -1635,7 +1637,7 @@ Default directory exclusions:
 - To scan a vendored directory with a SAST tool anyway, point JMo at it
   directly: `jmo scan --repo ./vendor/some-library`.
 - **Your results directory is excluded too, when it is inside the repository
-  being scanned.** `jmo scan . --out ./results` is the ordinary layout, and
+  being scanned.** `jmo scan --repo . --results-dir ./results` is the ordinary layout, and
   without this every tool reads JMo's own output back as findings — a "secret"
   inside a `syft.json` JMo wrote itself, a finding quoted verbatim in
   `summaries/findings.json`. They grow every time you scan. This applies to
@@ -1652,11 +1654,11 @@ Default directory exclusions:
 Retries:
 
 - Set `retries: N` at the top level to automatically retry failing tool commands up to N times.
-- Human logs will show attempts when > 1, e.g. `attempts={'opengrep': 2}`.
+- When a tool times out and is started again, `jmo scan` logs `[WARN] opengrep: Retry 1/1 -`, also when more retries are set. How often the tool was started is `attempts` in the target's `scan-timings.json`.
 
 Threading and performance:
 
-- Scan workers: precedence is CLI `--threads` > JMO_THREADS env > config `threads` > auto.
+- Scan workers: precedence is CLI `--threads` > config `threads` > JMO_THREADS env > auto.
 - Report workers: set via `--threads` (preferred) or config; the aggregator will also suggest `recommended_threads` in `timings.json` based on CPU count.
 
 ## Handling False Positives
@@ -1672,7 +1674,7 @@ exceptions so old decisions are reviewed again.
 
 ```yaml
 suppressions:
-  # Suppress one exact finding fingerprint (16-char id from JSON/SARIF/dashboard).
+  # Suppress one exact finding, by its `id` in findings.json.
   - id: "a1b2c3d4e5f6a7b8"
     reason: "False positive: package is only used by a non-deployed fixture"
     expires: "<FUTURE_DATE>"
@@ -1700,7 +1702,7 @@ must satisfy **all** of them.
 
 | Key | Matches against | Form |
 |---|---|---|
-| `id` | the 16-char finding fingerprint | exact |
+| `id` | the finding's `id` in `findings.json`: 16 characters, or `cluster-` and 16 characters for a merged finding | exact |
 | `path` | `location.path` | glob |
 | `ruleId` | the tool's rule identifier | glob |
 | `severity` | `CRITICAL`/`HIGH`/`MEDIUM`/`LOW`/`INFO` | exact, case-insensitive |
@@ -1737,10 +1739,8 @@ Behavior:
 - A suppression summary (`SUPPRESSIONS.md`) is written alongside summaries listing the filtered IDs and the rule that caught each one.
 - The tool automatically detects which key (`suppressions` or `suppress`) is present in your config.
 
-For dashboard-based triage, use the [HTML dashboard triage workflow](#6-triage-workflow):
-filter findings, select rows, use the bulk action to mark them as "False
-Positive", add a reason, then export `triage.json`. Copy reviewed decisions into
-`jmo.suppress.yml` when they should be versioned with the repository.
+The dashboard records no triage decisions. To act on a finding you see there, copy
+its `id` from `findings.json` into `jmo.suppress.yml`.
 
 ## SARIF and HTML dashboard
 
@@ -1754,201 +1754,20 @@ Positive", add a reason, then export `triage.json`. Copy reviewed decisions into
   - **Richer rule descriptions** and fix suggestions
   - **Improved GitHub/GitLab code scanning integration**
 
-### HTML Dashboard v2 (Enhanced UX)
+### HTML Dashboard
 
-The HTML dashboard (`dashboard.html`) is a fully self-contained, zero-dependency interactive interface for exploring findings. **October 2025 v2 redesign** transforms it into an actionable remediation platform.
+`dashboard.html` is an interactive page for exploring findings.
 
-#### Core Features
+- **Tabs:** Findings, Compliance and Analytics. The page also has a Trends tab, which appears only when a `scans.json` lies beside it; JMo does not write that file.
+- **Table:** Priority (with a KEV badge), Severity, Rule, Target, Path, Message, Tool. Click one of the first five headings to sort. KEV findings always come first.
+- **Filters:** severity buttons with counts, a tool list, and a search over rule, message, path and target.
+- **Details:** click a row for the description, the code snippet when the tool gave one, the remediation, and up to three references.
+- **Export:** JSON, CSV, Prometheus, Grafana, simple HTML and ATT&CK Navigator. JSON and CSV hold the findings that the filters show. Prometheus holds metrics computed from them, simple HTML lists up to 100 of them for each severity, and ATT&CK Navigator holds the techniques they are mapped to. Grafana gives a dashboard definition, without findings.
+- **Secrets:** a TruffleHog or Gitleaks finding names the detector or rule and the place, not the secret's value.
 
-**Traditional Features:**
+The dashboard does not record triage decisions, and there is no `jmo triage` command. Put those decisions in `jmo.suppress.yml` ([Handling False Positives](#handling-false-positives)).
 
-- Client-side sorting by any column (severity, tool, file, line, rule)
-- Tool filtering dropdown with finding counts
-- CSV/JSON export for external analysis
-- Persisted filters/sort preferences (survives page reloads)
-- Deep-linkable URLs for sharing specific filter/sort states
-- Profiling panel (when `--profile` flag used during report/ci)
-
-**New in v2 (October 2025):**
-
-#### 1. Expandable Rows with Code Context
-
-Click any finding row to expand and view:
-
-- **Syntax-highlighted code snippet** (2-5 lines of context)
-- **Line numbers** matching actual file locations
-- **Highlighted match line** for quick visual identification
-- **Language-aware coloring** (Dockerfile, Python, JavaScript, YAML, etc.)
-
-**Why:** Eliminates IDE context-switching, enables triage directly from dashboard.
-
-#### 2. Suggested Fixes Display
-
-For tools that provide autofix suggestions (Opengrep):
-
-- **"Suggested Fix" column** with collapsible content
-- **One-click "Copy Fix" button** for instant remediation
-- **Fix diffs** shown in code block format with proper escaping
-- **Remediation steps** displayed as actionable checklist
-
-**Example:** Opengrep's `missing-user-entrypoint` rule shows exact code to add (`USER non-root`) with copy button.
-
-#### 3. Secrets Context Enhancement
-
-For secrets detected by Gitleaks/TruffleHog:
-
-- **Full secret value** displayed (NOT redacted) for rotation workflows
-- **Entropy score** for randomness assessment
-- **Git metadata**: `🔑 <secret> (entropy: 4.25) in commit <sha> by <author>`
-- **"View in GitHub" button** linking directly to commit
-- **Step-by-step rotation guide** in remediation section
-
-**Why:** Streamlines secret rotation, provides full provenance for audit trails.
-
-#### 4. Grouping Modes
-
-**Group by selector:** None | File | Rule | Tool | Severity
-
-- **Collapsible groups** with finding counts and severity indicators
-- **Visual progress bars** showing severity distribution within groups
-- **Nested findings** under each group with full expand/collapse
-- **Example:**
-
-  ```text
-  ▼ /home/jimmy058910/jmo-security-repo/Dockerfile (3 findings) ████████████ HIGH
-    ├─ missing-user-entrypoint (line 145) HIGH
-    ├─ missing-user (line 148) HIGH
-    └─ apt-get-no-fix-version (line 89) MEDIUM
-  ```
-
-**Why:** Reduces cognitive load, enables file-centric or rule-centric workflows.
-
-#### 5. Enhanced Filters
-
-**New filter types:**
-
-- **CWE Filter**: Multi-select CWE identifiers with autocomplete (e.g., CWE-269, CWE-78)
-- **OWASP Filter**: Filter by OWASP Top 10 categories (e.g., A04:2021, A03:2021)
-- **Path Patterns**: Regex/glob filtering (e.g., `**/test/**`, `*.py`, `^src/`)
-- **Multi-select Severity**: Checkboxes for CRITICAL + HIGH + MEDIUM (replaces single-select)
-- **Tool Filter**: Enhanced with finding counts per tool
-
-**Traditional filters still available:**
-
-- Tool dropdown (trufflehog, opengrep, trivy, zap, etc.)
-- Severity single-select (backward compatible)
-- Search box (free text across all fields)
-
-#### 6. Triage Workflow
-
-**Bulk triage capabilities:**
-
-- **Checkbox column** for multi-select
-- **Bulk actions dropdown**: "Mark as: Fixed | False Positive | Accepted Risk | Needs Review"
-- **Triage state persistence**: Saved in `localStorage` (survives page reloads)
-- **Status badges**:
-  - 🟢 Fixed
-  - ❌ False Positive
-  - ⚠️ Accepted Risk
-  - 🔵 Needs Review
-- **Export triage decisions** to `results/summaries/triage.json` for CI integration
-
-**Workflow:**
-
-1. Filter findings (e.g., "Show all HIGH in `src/`")
-2. Select findings via checkboxes
-3. Bulk mark as "False Positive" with reason
-4. Export `triage.json` for CI gating
-
-**Future:** CLI command `jmo triage` to manage triage state from command line.
-
-#### 7. Risk Metadata Display
-
-**CWE/OWASP badges:**
-
-- **Tooltips** on badges showing full CWE/OWASP descriptions
-- **Confidence indicators** (HIGH/MEDIUM/LOW) with color coding
-- **Hover over severity badges** to see CWE identifiers and CVSS scores
-- **Filterable by compliance frameworks** (OWASP, CWE, PCI-DSS)
-
-**Example:** A Trivy finding shows:
-
-```text
-Severity: HIGH (CWE-269, OWASP A04:2021)
-Confidence: MEDIUM
-CVSS: 7.5 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N)
-```
-
-#### Security Enhancements
-
-- **XSS vulnerability patched** (Phase 1): Comprehensive HTML escaping covering all dangerous characters (`&`, `<`, `>`, `"`, `'`)
-- **Safe rendering** of user-controlled data (file paths, messages, code snippets)
-- **No external dependencies**: Fully self-contained HTML file (works offline)
-
-#### Dashboard Architecture
-
-**All extended fields are optional**: Dashboard gracefully handles missing fields with progressive enhancement.
-
-#### Dual-Mode Architecture
-
-The HTML dashboard automatically switches between two rendering modes based on dataset size to optimize performance and prevent browser freezing.
-
-**Inline Mode (≤1000 findings):**
-
-- **Behavior**: Findings embedded directly in HTML file
-- **File**: Single self-contained `dashboard.html` (~800 KB for 1000 findings)
-- **Loading**: Instant (<100ms)
-- **Benefits**: Portable (single file), works offline, easy to share
-- **Best For**: Small to medium scans, sharing via email/Slack
-
-**External Mode (>1000 findings):**
-
-- **Behavior**: Findings loaded asynchronously from `findings.json`
-- **Files**: `dashboard.html` (63 KB) + `findings.json` (variable size)
-- **Loading**: Async fetch with professional loading UI (spinner, progress)
-- **Benefits**: Fast page load, supports massive datasets (10,000+ findings)
-- **Best For**: Large scans, enterprise environments, CI/CD pipelines
-
-**Automatic Threshold:**
-
-- **Switch Point**: 1000 findings (`INLINE_THRESHOLD = 1000`)
-- **No Configuration Needed**: Automatically activates based on finding count
-- **Performance Impact**: 95% reduction in load time for >1000 findings (30-60s → <2s)
-
-**Loading UI (External Mode):**
-
-```text
-┌─────────────────────────────────────┐
-│                                     │
-│         [Loading Spinner]           │
-│   Loading Security Findings...      │
-│   Please wait while we fetch data   │
-│                                     │
-└─────────────────────────────────────┘
-```
-
-**Error Handling:**
-
-If `findings.json` fails to load (network error, missing file):
-
-```text
-┌─────────────────────────────────────┐
-│    ⚠️ Loading Failed                 │
-│                                     │
-│  Could not load findings.json       │
-│  Make sure findings.json is in      │
-│  the same directory as this HTML.   │
-└─────────────────────────────────────┘
-```
-
-**File Size Comparison (1500 findings):**
-
-| Mode | dashboard.html | findings.json | Total | Load Time |
-|------|----------------|---------------|-------|-----------|
-| Inline (≤1000 findings) | ~84 KB (100 findings) | N/A | ~84 KB | <100ms |
-| External (>1000 findings) | 63 KB | 448 KB | 511 KB | <2s |
-
-**Performance Benefits:** External mode prevents browser freeze and supports massive datasets (10,000+ findings) with professional loading UX.
+Up to 1000 findings are embedded in `dashboard.html` (about 0.8 MB for the page, plus the findings), so the one file can be shared and opened offline. Above 1000 they are written to `dashboard-data.json` beside it, and the page must be served over HTTP: run `python3 -m http.server 8000` in that folder and open `http://localhost:8000/dashboard.html`. If the findings cannot be loaded, the page says "Loading Failed" and what to do.
 
 ### CSV Reporter
 
@@ -1958,7 +1777,6 @@ Export findings to spreadsheet-friendly CSV format for Excel, Google Sheets, or 
 
 **Features:**
 
-- **Metadata Header**: Scan information in comment rows (lines starting with `#`)
 - **Standard CSV Format**: RFC 4180 compliant
 - **UTF-8 Encoding**: Full Unicode support for international characters
 - **Column Headers**: Priority, KEV, EPSS, Severity, RuleID, Target, Path, Line, Message, Tool, Detected By, Triaged
@@ -1968,7 +1786,7 @@ Export findings to spreadsheet-friendly CSV format for Excel, Google Sheets, or 
 
 | Column | Description |
 |--------|-------------|
-| `priority` | Composite priority score (0-10) |
+| `priority` | Composite priority score (0-100) |
 | `kev` | YES/NO - Is this a Known Exploited Vulnerability? |
 | `epss` | EPSS exploitation probability percentage |
 | `severity` | CRITICAL, HIGH, MEDIUM, LOW, INFO |
@@ -1985,9 +1803,9 @@ Export findings to spreadsheet-friendly CSV format for Excel, Google Sheets, or 
 
 ```csv
 priority,kev,epss,severity,ruleId,target,path,line,message,tool,detected_by,triaged
-8.5,NO,,CRITICAL,github,app-one,config.py,15,GitHub Personal Access Token detected,trufflehog,trufflehog,NO
-7.2,YES,45.32%,HIGH,CVE-2024-1234,app-one,package.json,0,Vulnerability in lodash,trivy,"trivy, osv-scanner",YES
-3.5,NO,0.12%,MEDIUM,python.lang.security.audit.dangerous-code-exec,app-two,app.py,42,Use of exec() detected,semgrep,semgrep,NO
+23.3,NO,,HIGH,Github,app-one,config.py,15,Github secret detected,trufflehog,trufflehog,NO
+100.0,YES,45.32%,HIGH,CVE-2024-1234,app-one,package.json,0,Vulnerability in lodash,trivy,"trivy, osv-scanner",YES
+13.3,NO,,MEDIUM,python.lang.security.audit.exec-detected.exec-detected,app-two,app.py,42,Detected the use of exec().,opengrep,opengrep,NO
 ```
 
 **Triage Status Integration:**
@@ -2004,7 +1822,7 @@ lapsed, so the finding is back in the report.
 ```yaml
 # jmo.suppress.yml
 suppressions:
-  - id: "trivy|CVE-2024-1234|package.json|0|abc123"
+  - id: "a1b2c3d4e5f6a7b8"  # the finding's id in findings.json
     reason: "Accepted risk - not exploitable in our context"
     expires: 2025-12-31
 ```
@@ -2057,7 +1875,7 @@ jmo report results/
 **Performance:**
 
 - <500ms for 10,000 findings
-- ~200 KB file size for 1000 findings (vs ~500 KB JSON)
+- ~100 KB file size for 1000 dependency findings (their `findings.json` was about 4 MB)
 - Instant Excel import (no parsing delay)
 
 ## AI Integration
@@ -2066,18 +1884,21 @@ JMo Security integrates with AI assistants (GitHub Copilot, Claude Code) to acce
 
 **Key Benefits:**
 
-- **Query findings** by severity, tool, CWE, OWASP, or path patterns
+- **Query findings** by severity, tool, rule ID, or part of a path
 - **Get full context** - AI reads vulnerable code, compliance mappings
 - **Suggest fixes** - AI generates remediation code based on best practices
-- **Track resolution** - Mark findings as fixed, false positive, or accepted risk
+- **Record decisions** - Mark a finding as a false positive, as one you won't fix, or as an accepted risk. `fixed` records nothing: scan again to confirm a fix
 
 **Quick Start:**
 
 ```bash
-# Start MCP server
-jmo mcp-server --results-dir ./results
+# Install JMo with MCP support
+pip install "jmo-security[mcp]"
+```
 
-# Configure AI assistant (VS Code settings.json or Claude config)
+Then add the server to your client's MCP configuration; the client starts it. For Claude Code, that is `.mcp.json` in the project's root:
+
+```json
 {
   "mcpServers": {
     "jmo-security": {
@@ -2087,6 +1908,8 @@ jmo mcp-server --results-dir ./results
   }
 }
 ```
+
+VS Code reads a workspace's `.vscode/mcp.json`, with the same entry under the key `servers` in place of `mcpServers`.
 
 **MCP Tools Available:**
 
@@ -2285,27 +2108,6 @@ See [Tool Management](#tool-management) for complete documentation.
 
 You can run with `--allow-missing-tools` to generate empty stubs for any tools you haven't installed yet.
 
-**SHA256 Verification for Homebrew (macOS):**
-
-JMo provides defense-in-depth for macOS developer environments by verifying the Homebrew installer before execution:
-
-1. Downloads Homebrew installer to temp file (no immediate execution)
-2. Displays SHA256 hash for manual verification
-3. Provides verification link: <https://github.com/Homebrew/install/blob/HEAD/install.sh>
-4. Validates downloaded file is not empty
-5. Only executes after verification
-
-**Why this matters:** Mitigates supply chain risks by ensuring Homebrew installer hasn't been tampered with during transit or by a compromised mirror.
-
-**Example output during `jmo tools install` on macOS:**
-
-```bash
-Homebrew not found. Installing Homebrew...
-Download SHA256: a1b2c3d4e5f6g7h8...
-Verify at: https://github.com/Homebrew/install/blob/HEAD/install.sh
-Press Enter to continue after verifying, or Ctrl+C to cancel...
-```
-
 ## CI and local verification
 
 - Local “CI” bundle: `make verify` runs lint, tests, and a basic security sweep where configured.
@@ -2470,10 +2272,18 @@ To skip the install step, run the job in the Docker image instead (`container: g
   uses: actions/cache@v6
   with:
     path: |
-      ~/.local/bin
+      ~/.jmo/bin
+      ~/.jmo/tools
+      ~/.jmo/yara-rules
+      ~/.jmo/osv-db
       ~/.cache/trivy
-    key: security-tools-${{ runner.os }}-${{ hashFiles('.tool-versions') }}
+    # A saved cache never changes: each run saves its own and starts from the newest one
+    key: jmo-tools-${{ runner.os }}-${{ github.run_id }}
+    restore-keys: |
+      jmo-tools-${{ runner.os }}-
 ```
+
+A scan installs only what is missing. To bring restored tools and OSV-Scanner's databases up to date, run `jmo tools update --yes` before it.
 
 **2. Narrow the Tool List on PRs:**
 
@@ -2490,16 +2300,22 @@ jobs:
   sast:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+      - run: pip install jmo-security
       - run: jmo scan --repo . --tools opengrep
 
   secrets:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+      - run: pip install jmo-security
       - run: jmo scan --repo . --tools trufflehog
 
   containers:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+      - run: pip install jmo-security
       - run: jmo scan --repo . --tools trivy
 ```
 
@@ -2525,11 +2341,16 @@ Quick example for GitLab CI:
 
 ```yaml
 # .gitlab-ci.yml
+stages:
+  - security
+
 variables:
   JMO_FAIL_ON: "HIGH"
 
 security:scan:
-  image: jmogaming/jmo-security:latest
+  image:
+    name: jmogaming/jmo-security:latest
+    entrypoint: [""]  # the image's own entry point is `jmo`, and GitLab needs a shell
   stage: security
   script:
     - jmo scan --repo . --results-dir results --human-logs
@@ -2539,14 +2360,16 @@ security:scan:
     paths:
       - results/summaries/
     reports:
-      sast: results/summaries/findings.sarif
+      sarif: results/summaries/findings.sarif
     expire_in: 30 days
 ```
+
+`reports: sarif:` needs GitLab 19.2 or newer on the Ultimate tier, and GitLab takes the findings in only when the job succeeds. On other tiers the file is kept as an ordinary artifact (`paths:`).
 
 **Key features:**
 
 - Docker-based scanning (zero installation)
-- SARIF upload for GitLab Security Dashboard
+- SARIF report for GitLab's security pages (GitLab 19.2 or newer, Ultimate tier)
 - Multi-target support (repositories, containers, IaC, URLs)
 
 ---
@@ -2598,19 +2421,19 @@ pipeline {
 
 - Docker-based execution for zero-installation
 - HTML dashboard publishing in Jenkins UI
-- Artifact archiving with 30-day retention
+- Artifact archiving
 - Multi-target scanning support
 
 ---
 
 ### Interpreting CI failures (deeper guide)
 
-Common failure modes in `.github/workflows/tests.yml` and how to fix them:
+Common failure modes in `.github/workflows/ci.yml` and how to fix them:
 
 - Workflow validation (actionlint)
   - Symptom: step “Validate GitHub workflows (actionlint)” fails early.
   - Why: Invalid `uses:` reference, missing version tag, or schema errors.
-  - Fix locally: run `pre-commit run actionlint --all-files`. See the action: <https://github.com/rhysd/actionlint> and our workflow at `.github/workflows/tests.yml`.
+  - Fix locally: run `pre-commit run actionlint --all-files`. See the action: <https://github.com/rhysd/actionlint> and our workflow at `.github/workflows/ci.yml`.
 
 - Pre-commit hooks (YAML/format/lint)
   - Symptom: pre-commit step fails on YAML (`yamllint`), markdownlint, ruff, or shell checks.
@@ -2622,7 +2445,7 @@ Common failure modes in `.github/workflows/tests.yml` and how to fix them:
 
 - Codecov upload warnings (tokenless OIDC)
   - Symptom: Codecov step asks for a token or indicates OIDC not enabled.
-  - Context: Public repos usually don’t require `CODECOV_TOKEN`. This repo uses tokenless OIDC with `codecov/codecov-action` and minimal permissions (`contents: read`).
+  - Context: Public repos usually don’t require `CODECOV_TOKEN`. This repo uses tokenless OIDC with `codecov/codecov-action` and minimal permissions (`contents: read`, `id-token: write`).
   - Fix: Ensure `coverage.xml` exists (the tests step emits it) and confirm OIDC is enabled in your Codecov org/repo. Action docs: <https://github.com/codecov/codecov-action> and OIDC docs: <https://docs.codecov.com/docs/tokenless-uploads>
 
 - Canceled runs (concurrency)
@@ -2642,21 +2465,19 @@ If the failure isn't listed, expand the step logs in GitHub Actions for detailed
 JMo provides comprehensive exception logging for faster troubleshooting. Enable with `--log-level DEBUG`:
 
 ```bash
-jmo scan --repos-dir ~/repos --log-level DEBUG
+jmo scan --repos-dir ~/repos --log-level DEBUG --human-logs
 ```
 
 **What you get:**
 
 - **GitLab scanner:** Clone failures, token errors, image scan errors, cleanup errors
-- **Adapters:** JSON parse failures with fallback behavior (Nuclei, TruffleHog)
-- **Detailed stack traces:** Full exception context for all errors
 
-**Example output:**
+**Example output** (a GitLab repository that could not be cloned; an error is logged at every level):
 
 ```text
-[DEBUG] GitLab clone failed for mygroup/myrepo: HTTPError 401 (Invalid token)
-[DEBUG] Nuclei: Skipped empty line at index 42
-[DEBUG] TruffleHog: JSON parse failed, falling back to NDJSON
+DEBUG 12:34:56 Created secure temp directory: /tmp/jmo-gitlab-woddkk06
+ERROR 12:34:56 GitLab clone failed for mygroup/myrepo: git returned 128 - fatal: unable to access 'https://gitlab.example.com/mygroup/myrepo.git/': …
+DEBUG 12:34:56 Cleaned up secure temp directory: /tmp/jmo-gitlab-woddkk06
 ```
 
 **When to use:**
@@ -2718,6 +2539,7 @@ For complete CLI documentation with all flags and options, see **[CLI_REFERENCE.
 | `jmo mcp-server` | Start AI remediation server |
 | `jmo setup` | First-time setup |
 | `jmo adapters` | Manage adapter plugins |
+| `jmo validate` | Run JMo's pre-release checks (from a checkout of its repository) |
 
 ### Quick Examples
 
