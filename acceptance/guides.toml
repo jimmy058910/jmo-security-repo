@@ -162,10 +162,12 @@ summaries = 7
 red = 29
 issues = ["1921"]
 
+# As the guide is since its repair of 2026-12-28, which took out `jmo history optimize`
+# as the cure for a locked database. The other pins are still those of 68a839d0.
 [guide."docs/TROUBLESHOOTING.md"]
-commands = 9
+commands = 7
 summaries = 1
-red = 1
+red = 0
 issues = ["1810"]
 
 [guide."docs/USER_GUIDE.md"]

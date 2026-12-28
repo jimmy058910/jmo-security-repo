@@ -734,6 +734,64 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo trends analyze --format json` writes the JSON and nothing else to standard
+  output.** With `--validate-statistics`, a line about the statistical test came before the
+  JSON, and with each `--export-*` option a line such as `✅ Exported CSV to: trends.csv` came
+  after it, so a program that read the output could not parse it. These lines now go to
+  standard error. With the terminal format they stay on standard output.
+- **`jmo history optimize` says when it failed, and exits 1.** When `VACUUM` or `ANALYZE`
+  failed, for example because another program held the database's write lock, the command
+  logged the error, then printed `✅ Optimization complete` and exited 0. It now prints
+  `❌ Optimization failed: VACUUM, ANALYZE` to standard error, with only the steps that
+  failed, and no success message. With `--json` it writes the same JSON as before and exits
+  1 too. **Behaviour change:** a script that did not notice such a failure now gets exit
+  code 1.
+- **`--k8s-namespace default` scans the namespace `default` only, unless
+  `--k8s-all-namespaces` is given too.** `jmo scan --k8s-context prod --k8s-namespace default`
+  scanned every namespace of the cluster, as if none had been named. It now scans `default`,
+  as it always did for any other name. A `*` still means every namespace.
+  - **To scan every namespace,** leave `--k8s-namespace` out, which keeps the ids of the
+    findings, or give `--k8s-all-namespaces`, whose findings have other ids.
+  - **The wizard's default answer** for the namespace writes `--k8s-namespace default`. A
+    script, a workflow or a schedule that holds it now scans that one namespace. When `kubectl`
+    is not found, the wizard now says that it will scan `current/default`.
+  - **A scan without a namespace** still covers every namespace. It is now recorded as
+    `prod/*`, every namespace of the context, where it was `prod:default`, and
+    `jmo scan --resume` does not take it for a scan of `default`.
+  - **The two share the results folder** `<context>_default`. When the second of two scans
+    covers `default` only, `jmo diff` lists what the first found in other namespaces as not
+    checked. In the other direction those findings are new.
+- **A suppression with a key that JMo does not know suppresses nothing.** JMo dropped only that
+  key and applied the rest of the entry. An entry with `path: ".github/*"` and a misspelled
+  `ruleID` (the key is `ruleId`) suppressed every finding under `.github/`: on one report 195 of
+  them, where the entry spelled right suppressed 12. JMo now ignores the whole entry. The
+  warning says so, and names the entry, the file, the unknown keys and the supported ones. The
+  other entries of the file still apply. Findings that such an entry hid are reported again and
+  can fail a threshold, so look for the warning and correct the key that it names. A note under a
+  key of your own, such as `comment:`, moves to `reason:` or to a YAML comment. A key that YAML
+  does not read as text, such as `on:`, gives the same warning; beside an unknown key that is
+  text, it stopped `jmo report` with a traceback.
+- **A suppression with a value that JMo cannot use suppresses nothing.** In most cases JMo
+  dropped that value and applied the rest of the entry. An entry with `path: "*"` and `line: "999"`, where the
+  quotes make text of the number, suppressed every finding of the report. An entry whose
+  `expires` is no date, such as `soon`, never expired. JMo now ignores the whole entry. The
+  warning says so, and names the entry, the file, the value and what the key takes. The other
+  entries of the file still apply. Findings that such an entry hid are reported again and can
+  fail a threshold, so look for the warning and correct the value that it names. For an entry
+  that never expires, leave `expires` out. An `expires` with a date that does not exist, such as
+  `2026-02-30` without quotes, stopped `jmo report` with a traceback. So did one with a time,
+  such as `2026-01-01 10:00:00`, when the entry matched a finding. Both now give the same
+  warning.
+- **A severity threshold that is not a severity stops the run with exit code 2.** With
+  `jmo ci --fail-on HIHG`, or `fail_on: HIHG` in `jmo.yml`, no finding could fail the run, and
+  only a warning after the whole scan said so. A `fail_on` that is not text, such as `false`,
+  was dropped without a word. `jmo report` and `jmo ci` now refuse such a `--fail-on`. Those two
+  and `jmo scan` refuse such a `fail_on`, also when `--fail-on` gives a right word. Nothing is
+  scanned and no report is written, and the message names the value and the words to choose from.
+  If your pipeline or your `jmo.yml` has such a slip, it passed until now and stops with this
+  version: write `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` or `INFO`, in upper or lower case. For no
+  threshold, leave `fail_on` out or empty; `none` and `false` are refused. An empty
+  `--fail-on ""` is still no threshold.
 - **The MCP resource `finding://<id>` answers for real findings, and `jmo mcp-server` uses
   `MCP_RESULTS_DIR` and `MCP_REPO_ROOT`.**
   - **`finding://<id>` failed for nearly every real finding.** The client saw only `Error
@@ -775,64 +833,6 @@ All notable changes to JMo Security will be documented in this file.
   older JMo that uses the same folder still misjudges what it finds there. Within one zone, a
   change to or from summer time no longer makes these times, or the 24 hours that the KEV catalog
   is kept, an hour longer or shorter.
-- **A suppression with a key that JMo does not know suppresses nothing.** JMo dropped only that
-  key and applied the rest of the entry. An entry with `path: ".github/*"` and a misspelled
-  `ruleID` (the key is `ruleId`) suppressed every finding under `.github/`: on one report 195 of
-  them, where the entry spelled right suppressed 12. JMo now ignores the whole entry. The
-  warning says so, and names the entry, the file, the unknown keys and the supported ones. The
-  other entries of the file still apply. Findings that such an entry hid are reported again and
-  can fail a threshold, so look for the warning and correct the key that it names. A note under a
-  key of your own, such as `comment:`, moves to `reason:` or to a YAML comment. A key that YAML
-  does not read as text, such as `on:`, gives the same warning; beside an unknown key that is
-  text, it stopped `jmo report` with a traceback.
-- **A suppression with a value that JMo cannot use suppresses nothing.** In most cases JMo
-  dropped that value and applied the rest of the entry. An entry with `path: "*"` and `line: "999"`, where the
-  quotes make text of the number, suppressed every finding of the report. An entry whose
-  `expires` is no date, such as `soon`, never expired. JMo now ignores the whole entry. The
-  warning says so, and names the entry, the file, the value and what the key takes. The other
-  entries of the file still apply. Findings that such an entry hid are reported again and can
-  fail a threshold, so look for the warning and correct the value that it names. For an entry
-  that never expires, leave `expires` out. An `expires` with a date that does not exist, such as
-  `2026-02-30` without quotes, stopped `jmo report` with a traceback. So did one with a time,
-  such as `2026-01-01 10:00:00`, when the entry matched a finding. Both now give the same
-  warning.
-- **A severity threshold that is not a severity stops the run with exit code 2.** With
-  `jmo ci --fail-on HIHG`, or `fail_on: HIHG` in `jmo.yml`, no finding could fail the run, and
-  only a warning after the whole scan said so. A `fail_on` that is not text, such as `false`,
-  was dropped without a word. `jmo report` and `jmo ci` now refuse such a `--fail-on`. Those two
-  and `jmo scan` refuse such a `fail_on`, also when `--fail-on` gives a right word. Nothing is
-  scanned and no report is written, and the message names the value and the words to choose from.
-  If your pipeline or your `jmo.yml` has such a slip, it passed until now and stops with this
-  version: write `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` or `INFO`, in upper or lower case. For no
-  threshold, leave `fail_on` out or empty; `none` and `false` are refused. An empty
-  `--fail-on ""` is still no threshold.
-- **`--k8s-namespace default` scans the namespace `default` only, unless
-  `--k8s-all-namespaces` is given too.** `jmo scan --k8s-context prod --k8s-namespace default`
-  scanned every namespace of the cluster, as if none had been named. It now scans `default`,
-  as it always did for any other name. A `*` still means every namespace.
-  - **To scan every namespace,** leave `--k8s-namespace` out, which keeps the ids of the
-    findings, or give `--k8s-all-namespaces`, whose findings have other ids.
-  - **The wizard's default answer** for the namespace writes `--k8s-namespace default`. A
-    script, a workflow or a schedule that holds it now scans that one namespace. When `kubectl`
-    is not found, the wizard now says that it will scan `current/default`.
-  - **A scan without a namespace** still covers every namespace. It is now recorded as
-    `prod/*`, every namespace of the context, where it was `prod:default`, and
-    `jmo scan --resume` does not take it for a scan of `default`.
-  - **The two share the results folder** `<context>_default`. When the second of two scans
-    covers `default` only, `jmo diff` lists what the first found in other namespaces as not
-    checked. In the other direction those findings are new.
-- **`jmo trends analyze --format json` writes the JSON and nothing else to standard
-  output.** With `--validate-statistics`, a line about the statistical test came before the
-  JSON, and with each `--export-*` option a line such as `✅ Exported CSV to: trends.csv` came
-  after it, so a program that read the output could not parse it. These lines now go to
-  standard error. With the terminal format they stay on standard output.
-- **`jmo history optimize` says when it failed, and exits 1.** When `VACUUM` or `ANALYZE`
-  failed, for example because another program held the database's write lock, the command
-  logged the error, then printed `✅ Optimization complete` and exited 0. It now prints
-  `❌ Optimization failed: VACUUM, ANALYZE` to standard error, with only the steps that
-  failed, and no success message. With `--json` it writes the same JSON as before and exits
-  1 too. **Behaviour change:** a script that did not notice such a failure now gets exit
-  code 1.
 - **A schedule's paths and addresses may hold a `%` under BusyBox cron too, and a workflow from
   the wizard evaluates its `--policy` names (#1868).**
   - **A `%` in a value of a schedule**, such as its repositories folder, a URL or the results
