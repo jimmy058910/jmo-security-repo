@@ -738,6 +738,17 @@ All notable changes to JMo Security will be documented in this file.
   key of your own, such as `comment:`, moves to `reason:` or to a YAML comment. A key that YAML
   does not read as text, such as `on:`, gives the same warning; beside an unknown key that is
   text, it stopped `jmo report` with a traceback.
+- **A suppression with a value that JMo cannot use suppresses nothing.** JMo dropped that value
+  and applied the rest of the entry. An entry with `path: "*"` and `line: "999"`, where the
+  quotes make text of the number, suppressed every finding of the report. An entry whose
+  `expires` is no date, such as `soon`, never expired. JMo now ignores the whole entry. The
+  warning says so, and names the entry, the file, the value and what the key takes. The other
+  entries of the file still apply. Findings that such an entry hid are reported again and can
+  fail a threshold, so look for the warning and correct the value that it names. For an entry
+  that never expires, leave `expires` out. An `expires` with a date that does not exist, such as
+  `2026-02-30` without quotes, stopped `jmo report` with a traceback. So did one with a time,
+  such as `2026-01-01 10:00:00`, when the entry matched a finding. Both now give the same
+  warning.
 - **A severity threshold that is not a severity stops the run with exit code 2.** With
   `jmo ci --fail-on HIHG`, or `fail_on: HIHG` in `jmo.yml`, no finding could fail the run, and
   only a warning after the whole scan said so. A `fail_on` that is not text, such as `false`,

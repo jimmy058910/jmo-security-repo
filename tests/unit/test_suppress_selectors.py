@@ -28,6 +28,7 @@ import pytest
 
 from scripts.core.suppress import (
     Suppression,
+    append_suppression,
     filter_suppressed,
     filter_suppressed_with_summary,
     load_suppressions,
@@ -55,6 +56,43 @@ def _finding(**kw) -> dict:
         "message": kw.pop("message", "example"),
         **kw,
     }
+
+
+def _load(tmp_path: Path, caplog, body: str) -> tuple[dict[str, Suppression], list]:
+    """The entries of ``body`` that load, and what was logged at WARNING or
+    above, as level and message. The message has FILE for the file's path."""
+    path = _write(tmp_path, body)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="scripts.core.suppress"):
+        rules = load_suppressions(path)
+    logged = [
+        (r.levelname, r.getMessage().replace(path, "FILE")) for r in caplog.records
+    ]
+    return rules, logged
+
+
+_TEXT = "text that is not blank (quote text that YAML would read as something else)"
+
+#: What the warning about an unusable value says that each key takes.
+_TAKES = {
+    "id": _TEXT,
+    "path": _TEXT,
+    "ruleId": _TEXT,
+    "severity": "one of CRITICAL, HIGH, MEDIUM, LOW, INFO",
+    "line": "a whole number from 0, or a list that holds only such numbers and at "
+    "least one, without quotes",
+    "expires": "a date that exists, as YYYY-MM-DD, without a time",
+}
+
+
+def _unusable(position: int, **shown: str) -> tuple[str, str]:
+    """The one warning about an entry whose keys have these unusable values."""
+    named = "; ".join(f"{k} is {v}, but takes {_TAKES[k]}" for k, v in shown.items())
+    return (
+        "WARNING",
+        f"Suppression entry {position} in FILE has unusable value(s): {named}. The "
+        "whole entry is ignored, not only the key, and suppresses nothing",
+    )
 
 
 # ============================================================================
@@ -219,6 +257,166 @@ class TestNoOpKeysAreReported:
             "whole entry is ignored, not only the key, and suppresses nothing. "
             "Supported: expires, id, line, path, reason, ruleId, severity"
         )
+
+    @pytest.mark.parametrize(
+        ("key", "bad", "shown", "right", "suppressed"),
+        [
+            ("line", '"74"', "'74'", "74", ["b"]),
+            ("line", '[74, "86"]', "a list", "[74, 86]", ["b", "c"]),
+            ("line", "[]", "a list", "[0]", ["0"]),
+            ("line", "74.0", "74.0", "0", ["0"]),
+            ("line", "true", "True", "[86]", ["c"]),
+            ("line", "-74", "-74", "74", ["b"]),
+            ("line", "10-20", "'10-20'", "[86, 0]", ["0", "c"]),
+            ("ruleId", "", "empty", "10021", ["0"]),
+            ("ruleId", '"  "', "'  '", '" Y "', ["c"]),
+            ("ruleId", "[Y]", "a list", "Y", ["c"]),
+            ("ruleId", "5.10", "5.1", '"5.10"', ["b"]),
+            ("ruleId", "false", "False", '"[XY]"', ["c"]),
+            ("id", "", "empty", "0", ["0"]),
+            ("id", "false", "False", "b", ["b"]),
+            ("id", "{}", "a mapping", '" c "', ["c"]),
+            ("severity", '""', "''", "high", ["0"]),
+            ("severity", "HIHG", "'HIHG'", '" HIGH "', ["0"]),
+            ("severity", "[HIGH]", "a list", "INFO", ["c"]),
+            ("expires", "soon", "'soon'", "2999-12-31", ["0", "b", "c"]),
+            ("expires", "", "empty", '"29991231"', ["0", "b", "c"]),
+            ("expires", "false", "False", "2000-12-31", []),
+            ("expires", "20001231", "20001231", '"2000-12-31"', []),
+            ("expires", "2026-02-30", "'2026-02-30'", "2026-02-28", []),
+            (
+                "expires",
+                "2999-01-01 10:00:00",
+                "a datetime value",
+                "2999-01-01",
+                ["0", "b", "c"],
+            ),
+            ("path", "", "empty", "src/b.py", ["b"]),
+            ("path", '"  "', "'  '", '" src/* "', ["0", "b", "c"]),
+        ],
+    )
+    def test_an_entry_with_an_unusable_value_is_ignored_whole(
+        self,
+        tmp_path: Path,
+        caplog,
+        key: str,
+        bad: str,
+        shown: str,
+        right: str,
+        suppressed: list[str],
+    ):
+        """It was applied without that value: `line: "74"` beside a path
+        suppressed every finding under the path. Its place counts the first
+        entry too, which cannot be used."""
+        findings = [
+            _finding(id="0", ruleId="10021", severity="HIGH", line=0),
+            _finding(id="b", ruleId="5.10", severity="LOW", line=74, path="src/b.py"),
+            _finding(id="c", ruleId="Y", severity="INFO", line=86),
+        ]
+        wide = 'ruleId: "*"' if key == "path" else 'path: "src/*"'
+        body = (
+            f"suppressions:\n  - just-a-string\n  - {wide}\n    {key}: %s\n"
+            '  - id: "keepme"\n'
+        )
+
+        rules, logged = _load(tmp_path, caplog, body % bad)
+
+        assert list(rules) == ["keepme"]
+        assert filter_suppressed(findings, rules) == findings
+        assert logged[1:] == [_unusable(2, **{key: shown})]
+
+        rules, logged = _load(tmp_path, caplog, body % right)
+
+        kept = filter_suppressed(findings, rules)
+        assert len(rules) == 2
+        assert [f["id"] for f in findings if f not in kept] == suppressed
+        assert logged[1:] == []
+
+    def test_one_warning_names_every_unusable_value_of_an_entry(
+        self, tmp_path: Path, caplog
+    ):
+        body = 'suppressions:\n  - {path: "src/*", line: "74", expires: soon}\n'
+
+        rules, logged = _load(tmp_path, caplog, body)
+
+        assert rules == {}
+        assert logged == [_unusable(1, line="'74'", expires="'soon'")]
+
+    @pytest.mark.parametrize(
+        ("entries", "warning", "loaded"),
+        [
+            (
+                ['{path: "src/*", comment: x, line: "74"}'],
+                (
+                    "WARNING",
+                    "Suppression entry 1 in FILE has unrecognised key(s) 'comment'; "
+                    "the whole entry is ignored, not only the key, and suppresses "
+                    "nothing. Supported: expires, id, line, path, reason, ruleId, "
+                    "severity",
+                ),
+                [],
+            ),
+            (['{id: ""}'], _unusable(1, id="''"), []),
+            (['{id: b, line: "x"}', "{id: b}"], _unusable(1, line="'x'"), ["b"]),
+            (["{id: b}", '{id: b, line: "x"}'], _unusable(2, line="'x'"), ["b"]),
+        ],
+        ids=["unknown-key", "no-selector", "before-its-duplicate", "after-it"],
+    )
+    def test_an_entry_gives_only_the_warning_that_comes_first(
+        self,
+        tmp_path: Path,
+        caplog,
+        entries: list[str],
+        warning: tuple[str, str],
+        loaded: list[str],
+    ):
+        """An unknown key, then an unusable value, then a missing selector. An
+        entry that is skipped is no duplicate, in either order."""
+        body = "suppressions:\n" + "".join(f"  - {entry}\n" for entry in entries)
+
+        rules, logged = _load(tmp_path, caplog, body)
+
+        assert logged == [warning]
+        assert rules == {i: Suppression(id=i) for i in loaded}
+
+    @pytest.mark.parametrize(
+        ("written", "reason"),
+        [
+            ("2026-02-30", "2026-02-30"),  # raised ValueError, and no entry loaded
+            ("", ""),
+            ("5", "5"),
+            ("false", ""),
+            ("[a]", "['a']"),
+            ("{a: 1}", "{'a': 1}"),
+        ],
+    )
+    def test_no_reason_is_unusable(
+        self, tmp_path: Path, caplog, written: str, reason: str
+    ):
+        """It changes neither what an entry matches nor for how long."""
+        body = f"suppressions:\n  - id: b\n    reason: {written}\n"
+
+        rules, logged = _load(tmp_path, caplog, body)
+
+        assert rules == {"b": Suppression(id="b", reason=reason)}
+        assert logged == []
+
+    @pytest.mark.parametrize(
+        "entry",
+        ['{id: b, line: "74"}', "{id: c, expires: 2026-02-30}"],
+        ids=["unusable-entry-for-the-same-id", "impossible-date"],
+    )
+    def test_an_unusable_entry_does_not_stop_the_writer(
+        self, tmp_path: Path, entry: str
+    ):
+        """The first was "already suppressed", and the second a ValueError."""
+        path = Path(_write(tmp_path, f"suppressions:\n  - {entry}\n"))
+        before = path.read_bytes()
+
+        assert append_suppression(path, finding_id="b", reason="seen") is True
+
+        assert path.read_bytes().startswith(before)
+        assert load_suppressions(str(path)) == {"b": Suppression(id="b", reason="seen")}
 
     def test_known_selector_keys_do_not_warn(self, tmp_path: Path, caplog):
         body = (
