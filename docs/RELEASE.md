@@ -78,8 +78,8 @@ last reads a verdict on the product:
   Exit 0 shows two things. Every open issue is in the plan, apart from the two kinds that
   the script reports as exempt: the version checker's own issues, and work packages, which
   are issues with sub-issues. And the `phase:N` labels agree with the plan, apart from those
-  on work packages. A green `phase-audit` check is not enough, because on most pull requests
-  it only warns.
+  on a work package that is in no roster. A green `phase-audit` check is not enough, because
+  on most pull requests it only warns.
 
   - On `unclaimed open issues`, give each one a line in the plan, in a phase's roster or
     under "After the tag", and correct the counts. That is a new commit, and needs a
