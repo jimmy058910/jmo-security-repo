@@ -53,7 +53,7 @@ security:scan:
   stage: security
   script:
     - jmo scan --repo . --results-dir results --human-logs
-    - jmo report results --fail-on ${JMO_FAIL_ON} --profile --human-logs
+    - jmo report results --fail-on "${JMO_FAIL_ON}" --profile --human-logs
   only:
     - main
     - master
@@ -72,7 +72,7 @@ security:multi-target-scan:
         --terraform-state infrastructure/main.tf \
         --results-dir results \
         --human-logs
-    - jmo report results --fail-on ${JMO_FAIL_ON} --profile --human-logs
+    - jmo report results --fail-on "${JMO_FAIL_ON}" --profile --human-logs
   only:
     - schedules
 

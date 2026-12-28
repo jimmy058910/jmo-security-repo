@@ -944,7 +944,7 @@ counts as unfinished:
   A scanner with no finding in the report is not listed, and `meta.own_config` is absent.
 - In a directory that was used before, the earlier scan's results for targets that this scan
   had not started on are in the report too, and nothing marks them as older.
-- A severity threshold that JMo recognises (`--fail-on`, or `fail_on` in `jmo.yml`), or
+- A severity threshold (`--fail-on`, or `fail_on` in `jmo.yml`), or
   policies that are named and enforced, turn a report that would end with exit code 0 into
   one that ends with 1, because a gate cannot be said to hold for such a scan. Every other
   exit code is as for a finished scan.

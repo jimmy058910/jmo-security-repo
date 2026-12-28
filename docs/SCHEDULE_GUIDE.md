@@ -169,8 +169,8 @@ Slack channel sends a message only for the events that its `events` lists.
 jmo schedule export weekly-scan > .gitlab-ci.yml
 ```
 
-Two lines of the file have to be changed before you commit it: see
-[Generated YAML Structure](#generated-yaml-structure).
+Two lines of the file have to be changed before you commit it, and its Slack jobs need a CI/CD
+variable: see [Generated YAML Structure](#generated-yaml-structure).
 
 Or programmatically:
 
@@ -482,7 +482,11 @@ security-scan:
 ```
 
 With a Slack channel that lists both events, the jobs `notify-slack-failure-0` and
-`notify-slack-success-0` follow, in the `.post` stage.
+`notify-slack-success-0` follow, in the `.post` stage. They read the webhook's address from the
+CI/CD variable `SLACK_WEBHOOK_URL`, and the file does not hold it. Define the variable in GitLab
+under **Settings > CI/CD > Variables** and mask it. The second channel that sends reads
+`SLACK_WEBHOOK_URL_2`, and so on: the head of the file names each variable and the jobs that
+read it.
 
 Change two lines by hand after each export, before you commit the file:
 
@@ -548,6 +552,10 @@ schedule = ScanSchedule(
 )
 ```
 
+The `url` is stored with the schedule, and no export writes it into its file. Define the address
+where the exported file reads it: in GitLab as the masked CI/CD variable `SLACK_WEBHOOK_URL`, in
+GitHub as the repository secret of the same name.
+
 ### Multiple Slack Channels
 
 ```python
@@ -567,6 +575,11 @@ notifications={
     ]
 }
 ```
+
+The GitLab export reads one CI/CD variable for each channel that sends: here `SLACK_WEBHOOK_URL`
+for #security and `SLACK_WEBHOOK_URL_2` for #devops. The GitHub Actions export reads the secret
+`SLACK_WEBHOOK_URL` for all of them, so they post to one address until you give the secret
+another name in the steps of the second channel.
 
 ### Notification Message Format
 
@@ -899,8 +912,8 @@ curl -X POST 'https://hooks.slack.com/services/YOUR/WEBHOOK/URL' \
 **Check GitLab CI variable:**
 
 1. Go to **Settings > CI/CD > Variables**
-2. Verify `SLACK_WEBHOOK_URL` exists and is not expired
-3. Ensure variable is not protected/masked if needed in non-protected branches
+2. Verify that each variable the head of the exported file names (`SLACK_WEBHOOK_URL`, and `SLACK_WEBHOOK_URL_2` when a second channel sends) exists and is not expired
+3. If the pipeline runs on a branch that is not protected, make sure the variable is not marked as protected. Keep it masked
 
 ### Permission Denied: schedules.json
 

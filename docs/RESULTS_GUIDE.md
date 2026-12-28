@@ -191,7 +191,11 @@ folder name, they are told apart: repositories each by their parent folder
 `k8s__main`), and images and URLs by a number on the second
 (`staging.example.com-2`). The folder's `scan-timings.json` names the
 target it holds (`nginx:latest`, `https://staging.example.com/app2`), under the
-same name `.scan_metadata.json` and `jmo history show` use.
+same name `.scan_metadata.json` and `jmo history show` use. A cluster scan with
+neither `--k8s-namespace` nor `--k8s-all-namespaces` writes to
+`<context>_default` (a `/` in the context becomes `_`, and a `*` becomes
+`all`), as a scan of the namespace `default` does: the first is named
+`<context>/*` there, the second `<context>:default`.
 
 ### Which Files to Use When
 

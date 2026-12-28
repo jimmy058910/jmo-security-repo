@@ -322,8 +322,8 @@ def export_to_csv(analysis: Dict[str, Any], output_path: Path) -> None
 
 ```csv
 Timestamp,Scan ID,CRITICAL,HIGH,MEDIUM,LOW,INFO,Total,Security Score,Score Trend,Remediation Rate
-2026-08-16T05:38:51+00:00,e65298d2-38c7-4ac7-bbca-7dc3480ce716,2,28,81,6,146,263,0.0,,
-2026-08-18T19:06:17+00:00,ea0fb72a-ed55-445a-bcb6-ac2d654ecf73,2,28,81,6,146,263,0.0,stable,4.00
+2026-08-16T05:38:51+00:00,e65298d2-38c7-4ac7-bbca-7dc3480ce716,2,28,81,6,146,263,0,,
+2026-08-18T19:06:17+00:00,ea0fb72a-ed55-445a-bcb6-ac2d654ecf73,2,28,81,6,146,263,0,stable,4.00
 ```
 
 One row per scan, oldest first. `Score Trend` and `Remediation Rate` describe
@@ -618,8 +618,10 @@ that file is read instead.
   `ValueError` — there is no permanent suppression through this tool.
 
 **Returns:** `success`, `suppressed`, `config_path`, `expires`, `finding_id`,
-`resolution`, `timestamp`; plus `already_suppressed: True` when an entry
-existed already, and `error` whenever `success` is `False`.
+`resolution`, `timestamp`; plus `already_suppressed: True` when an entry for
+this `finding_id` that JMo can use existed already, also one that has expired,
+which is not renewed and suppresses nothing; and `error` whenever `success` is
+`False`.
 
 **`resolution="fixed"` deliberately writes nothing** and returns
 `success: False`. A suppressed finding and a fixed one produce identical scan

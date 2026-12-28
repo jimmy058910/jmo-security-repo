@@ -709,7 +709,9 @@ jmo history optimize [OPTIONS]
 
 **Description:**
 
-Runs `VACUUM`, then `ANALYZE`, then counts the indexes.
+Runs `VACUUM`, then `ANALYZE`, then counts the indexes. When `VACUUM` or `ANALYZE`
+fails, for example because another program is writing to the database, it names the
+failed step on standard error and exits 1.
 It is **non-destructive** — it reclaims pages the database has already freed and
 refreshes the query planner's statistics. It deletes no scans and no findings.
 To remove data, use `jmo history prune --older-than 90d`, which deletes the scans
