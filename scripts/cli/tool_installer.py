@@ -268,6 +268,10 @@ PINNED_INSTALL_METHODS: frozenset[str] = frozenset(
     {"pip", "isolated_venv", "binary", "extract_app"}
 )
 
+# The exit code `_download` gives a last attempt that ran out of time. Neither curl
+# nor wget is known to use it.
+_DOWNLOAD_TIMED_OUT = 124
+
 
 def _venv_reusable(venv_dir: Path) -> bool:
     """Whether an existing isolated venv can take another install: it has pip,
@@ -1888,15 +1892,6 @@ class ToolInstaller:
                 # In place: nothing from here on makes it a failed install.
                 return self._ask_which_runs(installed, dest, tool_name)
 
-        except subprocess.TimeoutExpired:
-            return InstallResult(
-                tool_name=tool_name,
-                success=False,
-                method="binary",
-                message="Download timed out",
-                duration_seconds=time.time() - start_time,
-                warning=warning,
-            )
         except Exception as e:
             return InstallResult(
                 tool_name=tool_name,
@@ -2346,8 +2341,6 @@ class ToolInstaller:
                 installed.warning = _join_warnings(warning, left)
                 return self._ask_which_runs(installed, place, program)
 
-        except subprocess.TimeoutExpired:
-            return failed("Download timed out")
         except Exception as e:
             logger.debug(f"Extract app install failed: {e}")
             return failed(_text(e), isinstance(e, _PlaceIsNamed))
@@ -2644,7 +2637,10 @@ class ToolInstaller:
             sums_file = asset.with_name(asset.name + ".checksums")
             fetched = self._download(sums_url, sums_file)
             if fetched is None or fetched.returncode != 0:
-                return f"could not fetch the release's checksum file {sums_url}", None
+                failure = f"could not fetch the release's checksum file {sums_url}"
+                if fetched and fetched.returncode == _DOWNLOAD_TIMED_OUT:
+                    failure += f": {fetched.stderr}"
+                return failure, None
             expected = parse_sha256sums(
                 sums_file.read_bytes().decode("utf-8", errors="replace")
             ).get(asset.name)
@@ -2681,20 +2677,34 @@ class ToolInstaller:
         rejects `--retry-all-errors`, and wget does not retry an HTTP error.
         Like `--retry-all-errors`, it retries every failure, a 404 included:
         a missing asset costs 15 s of retries before it is reported.
+
+        An attempt that runs out of `timeout` seconds is retried too (#1909), and
+        shares the same attempts. When it is the last one, the result has the exit
+        code `_DOWNLOAD_TIMED_OUT`, and its stderr says so. It names no address: a
+        caller looks for `404` in it, which an address can hold.
         """
         command = self._get_download_command(url, output_path)
         if not command:
             return None
 
         def attempt() -> subprocess.CompletedProcess[str]:
-            return run_program(
-                command,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-            )
+            try:
+                return run_program(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout,
+                )
+            except subprocess.TimeoutExpired:
+                said = (
+                    f"the last of {DOWNLOAD_ATTEMPTS} attempts timed out after "
+                    f"{timeout} seconds"
+                )
+                return subprocess.CompletedProcess(
+                    command, _DOWNLOAD_TIMED_OUT, stdout="", stderr=said
+                )
 
         proc = attempt()
         for _ in range(DOWNLOAD_ATTEMPTS - 1):
