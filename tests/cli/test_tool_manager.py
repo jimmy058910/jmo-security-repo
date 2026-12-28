@@ -17,7 +17,6 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -511,11 +510,12 @@ def test_find_binary_in_path(tmp_path, monkeypatch):
     # A home with no tool of JMo's: its own copy comes before PATH (#1863).
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     manager = ToolManager()
+    on_path = str(tmp_path / "on-path" / "trivy")
 
-    with patch("shutil.which", return_value="/usr/bin/trivy"):
+    with patch("shutil.which", return_value=on_path):
         result = manager._find_binary("trivy")
 
-    assert result == "/usr/bin/trivy"
+    assert result == on_path
 
 
 def test_find_binary_not_found():
@@ -957,11 +957,12 @@ class TestFindBinary:
         # A home with no tool of JMo's: its own copy comes before PATH (#1863).
         monkeypatch.setattr(Path, "home", lambda: tmp_path)
         manager = ToolManager()
+        on_path = str(tmp_path / "on-path" / "trivy")
 
-        with patch("shutil.which", return_value="/usr/bin/trivy"):
+        with patch("shutil.which", return_value=on_path):
             result = manager._find_binary("trivy")
 
-        assert result == "/usr/bin/trivy"
+        assert result == on_path
 
     def test_find_zap_special_locations(self, tmp_path, monkeypatch):
         """Test ZAP found in special locations."""
@@ -1561,15 +1562,7 @@ class TestAProbeWithNoVersionSaysWhatItSaw:
     def _zap(monkeypatch, run):
         from scripts.cli import tool_manager
 
-        monkeypatch.setattr(
-            tool_manager,
-            "subprocess",
-            SimpleNamespace(
-                run=run,
-                TimeoutExpired=subprocess.TimeoutExpired,
-                SubprocessError=subprocess.SubprocessError,
-            ),
-        )
+        monkeypatch.setattr(subprocess, "run", run)
         manager = tool_manager.ToolManager()
         # A directory with no ZAP_VERSION file, so the probe starts zap.sh.
         monkeypatch.setattr(manager, "_find_binary", lambda name: "/fake/zap/zap.sh")

@@ -95,6 +95,7 @@ except ImportError:
 
 from scripts.core.exceptions import ConfigurationException
 from scripts.core.home_folder import home_folder_refusal
+from scripts.core.search_path import settle_search_paths
 from scripts.core.suppress import append_suppression, load_suppressions
 from scripts.jmo_mcp.utils.findings_loader import FindingsLoader
 from scripts.jmo_mcp.utils.rate_limiter import RateLimiter
@@ -106,6 +107,7 @@ _refusal = home_folder_refusal()
 if _refusal:
     print(_refusal, file=sys.stderr)
     raise SystemExit(2)
+settle_search_paths()
 
 # Configure logging.
 #

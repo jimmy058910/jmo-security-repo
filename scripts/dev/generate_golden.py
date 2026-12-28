@@ -69,6 +69,7 @@ if __package__ in (None, ""):  # pragma: no cover - only on direct execution
 
 from scripts.core.home_folder import home_folder_refusal  # noqa: E402
 from scripts.core.plugin_loader import get_plugin_loader, get_plugin_registry  # noqa: E402
+from scripts.core.search_path import settle_search_paths  # noqa: E402
 from scripts.core.tool_registry import TOOL_MATRIX  # noqa: E402
 
 SAMPLES_DIR = PROJECT_ROOT / "tests" / "fixtures" / "samples"
@@ -664,6 +665,7 @@ def main(argv: list[str] | None = None) -> int:
     if refusal:
         print(refusal, file=sys.stderr)
         return 2
+    settle_search_paths()
 
     tools = (
         list(TOOL_MATRIX) if args.all or (args.check and not args.tool) else args.tool
