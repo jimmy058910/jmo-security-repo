@@ -6,6 +6,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from typing import ClassVar
 
 
 def _supports_ansi() -> bool:
@@ -109,7 +110,7 @@ class PromptHelper:
     """Helper for interactive prompts with colored output."""
 
     # ANSI color codes
-    COLORS = {
+    COLORS: ClassVar[dict[str, str]] = {
         "blue": "\x1b[36m",
         "cyan": "\x1b[96m",
         "green": "\x1b[32m",
@@ -122,7 +123,7 @@ class PromptHelper:
     }
 
     # Visual elements
-    ICONS = {
+    ICONS: ClassVar[dict[str, str]] = {
         "check": "✓",
         "cross": "✗",
         "arrow": "→",

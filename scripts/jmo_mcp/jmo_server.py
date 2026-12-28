@@ -60,7 +60,7 @@ from pathlib import Path
 # compatibility shim, so the old path raises ModuleNotFoundError on 2.x.
 try:
     from mcp.server import MCPServer
-except ImportError:
+except ImportError as missing:
     # Say what is installed. With mcp 1.29.0 in the venv (a scanner pinned it,
     # #1101) this used to raise "MCP SDK not installed ... >=1.0.0", wrong
     # twice: it was installed, and 1.29.0 already satisfies >=1.0.0, so the
@@ -83,7 +83,7 @@ except ImportError:
             "  uv add 'mcp[cli]>=2.2.0'\n"
             "If a scanner pinned it down, install "
             "that scanner with `jmo tools install`, which isolates it."
-        )
+        ) from missing
     raise ImportError(
         "MCP SDK not installed. Install with:\n"
         "  pip install 'jmo-security[mcp]'\n"
@@ -91,7 +91,7 @@ except ImportError:
         "  pip install 'mcp[cli]>=2.2.0'\n"
         "or:\n"
         "  uv add 'mcp[cli]>=2.2.0'"
-    )
+    ) from missing
 
 from scripts.core.exceptions import ConfigurationException
 from scripts.core.home_folder import home_folder_refusal
@@ -524,7 +524,7 @@ def get_security_findings(
         logger.error(f"Findings file not found: {e}")
         raise ValueError(
             "No scan results found. Run a scan first: jmo scan --repo <path>"
-        )
+        ) from e
     except Exception as e:
         logger.error(f"Error querying findings: {e}", exc_info=True)
         raise
@@ -891,10 +891,10 @@ def query_findings_db(
 
     except QuerySecurityError as e:
         logger.warning(f"query_findings_db: security violation: {e}")
-        raise ValueError(f"Query rejected: {e}")
+        raise ValueError(f"Query rejected: {e}") from e
     except QueryTimeoutError as e:
         logger.warning(f"query_findings_db: timeout: {e}")
-        raise ValueError(f"Query timeout: {e}")
+        raise ValueError(f"Query timeout: {e}") from e
     except ValueError as e:
         logger.error(f"query_findings_db: {e}")
         raise
