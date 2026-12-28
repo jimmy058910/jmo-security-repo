@@ -399,8 +399,10 @@ def load_suppressions(path: str | None) -> dict[str, Suppression]:
     accepts an integer or a list of integers.
 
     Entries the engine cannot use are skipped and reported at WARNING rather
-    than dropped silently -- an entry with no selector would otherwise match
-    every finding, and a misspelled key would quietly suppress nothing.
+    than dropped silently. An entry with no selector would otherwise match
+    every finding. An entry with a key that is not in ``SELECTOR_KEYS`` or
+    ``METADATA_KEYS`` is skipped whole: without its misspelled ``ruleId``, an
+    entry for one rule under a path would suppress everything there.
 
     Args:
         path: Path to suppression YAML file (e.g., jmo.suppress.yml)
@@ -431,16 +433,20 @@ def load_suppressions(path: str | None) -> dict[str, Suppression]:
             )
             continue
 
-        unknown = sorted(set(entry) - SELECTOR_KEYS - METADATA_KEYS)
+        # `key=str`: YAML reads a key such as `on:` as a bool, which cannot be
+        # ordered against text.
+        unknown = sorted(set(entry) - SELECTOR_KEYS - METADATA_KEYS, key=str)
         if unknown:
             logger.warning(
-                "Suppression entry %d in %s has unrecognised key(s) %s; they select "
-                "nothing and are ignored. Supported: %s",
+                "Suppression entry %d in %s has unrecognised key(s) %s; the whole "
+                "entry is ignored, not only the key, and suppresses nothing. "
+                "Supported: %s",
                 position,
                 p,
                 ", ".join(repr(k) for k in unknown),
                 ", ".join(sorted(SELECTOR_KEYS | METADATA_KEYS)),
             )
+            continue
 
         suppression = _build_suppression(entry)
         if not suppression.has_selector():

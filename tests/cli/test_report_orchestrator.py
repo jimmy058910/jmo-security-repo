@@ -38,9 +38,9 @@ def test_fail_code_no_threshold():
 
 
 def test_fail_code_invalid_threshold():
-    """Test fail_code returns 0 for invalid threshold."""
-    counts = {"HIGH": 5}
-    assert fail_code("INVALID", counts) == 0
+    """A word that is not a severity is an error: a 0 reads as a passed gate."""
+    with pytest.raises(ValueError, match="'INVALID' is not a severity threshold"):
+        fail_code("INVALID", {"HIGH": 5})
 
 
 def test_fail_code_critical_threshold():

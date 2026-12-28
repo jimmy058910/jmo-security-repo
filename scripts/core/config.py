@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeGuard
 from typing import Any as AnyType
 
+from scripts.core.common_finding import SEVERITY_ORDER
 from scripts.core.tool_descriptors import REMOVED_TOOLS, REPLACED_BY
 from scripts.core.tool_registry import TOOL_MATRIX
 
@@ -217,8 +218,9 @@ class Config:
     # Policy-as-Code configuration (Feature #5, v1.0.0)
     policy: PolicyConfig = field(default_factory=PolicyConfig)
     # A message for a top-level setting JMo refuses: `fail_on` written more than
-    # once (#1803). The commands that read it exit 2 while there is one
-    # (`settings_refused`), as they do for `policy.invalid`.
+    # once (#1803), or set to something that is not a severity. The commands that
+    # read it exit 2 while there is one (`settings_refused`), as they do for
+    # `policy.invalid`.
     invalid: list[str] = field(default_factory=list)
 
     @property
@@ -980,6 +982,12 @@ def load_config(path: str | None) -> Config:
         cfg.outputs = [str(x) for x in data["outputs"]]
     if isinstance(data.get("fail_on"), str):
         cfg.fail_on = data["fail_on"].upper()
+    if data.get("fail_on") not in (None, "") and cfg.fail_on not in SEVERITY_ORDER:
+        cfg.invalid.append(
+            f"fail_on in {p} is {_shown(data['fail_on'])}, which is not a severity. "
+            f"Use one of {', '.join(SEVERITY_ORDER)}, or leave it empty for no "
+            "threshold"
+        )
     if loader.repeated_fail_on:
         count, merged = loader.repeated_fail_on
         where = "in a mapping that '<<' merges into" if merged else "at"
