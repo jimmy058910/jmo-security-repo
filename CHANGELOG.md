@@ -736,8 +736,8 @@ All notable changes to JMo Security will be documented in this file.
   other entries of the file still apply. Findings that such an entry hid are reported again and
   can fail a threshold, so look for the warning and correct the key that it names. A note under a
   key of your own, such as `comment:`, moves to `reason:` or to a YAML comment. A key that YAML
-  does not read as text, such as `on:`, beside another unknown key gives the same warning; it
-  stopped `jmo report` with a traceback.
+  does not read as text, such as `on:`, gives the same warning; beside an unknown key that is
+  text, it stopped `jmo report` with a traceback.
 - **A severity threshold that is not a severity stops the run with exit code 2.** With
   `jmo ci --fail-on HIHG`, or `fail_on: HIHG` in `jmo.yml`, no finding could fail the run, and
   only a warning after the whole scan said so. A `fail_on` that is not text, such as `false`,
