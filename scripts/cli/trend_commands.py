@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import sys
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 
 from scripts.cli.trend_formatters import (
@@ -53,6 +53,20 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # Command 1: jmo trends analyze
 # ============================================================================
+
+
+def _write_progress(text: str, output_format: str) -> None:
+    """Write a line that `analyze` prints beside its result.
+
+    With JSON, stdout holds the JSON and nothing else: the line goes to stderr,
+    or nowhere when stderr is closed (Python then sets sys.stderr to None, and
+    safe_write() would take stdout) or cannot be written.
+    """
+    if output_format != "json":
+        safe_write(text)
+    elif sys.stderr is not None:
+        with suppress(OSError, ValueError):
+            safe_write(text, sys.stderr)
 
 
 def cmd_trends_analyze(args) -> int:
@@ -118,18 +132,20 @@ def cmd_trends_analyze(args) -> int:
 
         is_empty = analysis["metadata"].get("status") == "no_data"
 
+        output_format = getattr(args, "format", "terminal")
+
         # Statistical validation (if requested)
         if validate_stats and "severity_trends" in analysis:
-            sys.stdout.write(
-                "\nRunning statistical validation (Mann-Kendall test)...\n"
+            _write_progress(
+                "\nRunning statistical validation (Mann-Kendall test)...\n",
+                output_format,
             )
             severity_trends_data = analysis["severity_trends"]["by_severity"]
             validation_results = validate_trend_significance(severity_trends_data)
             analysis["statistical_validation"] = validation_results
 
         # Output formatting (Phase 4: Enhanced with rich visualizations)
-        output_format = getattr(args, "format", "terminal")
-
+        #
         # An empty result is still a result. A caller that asked for JSON gets
         # JSON describing the emptiness, not an English sentence it cannot
         # parse -- and the empty path is the default invocation whenever the
@@ -176,13 +192,13 @@ def cmd_trends_analyze(args) -> int:
             export_path = Path(args.export_json)
             with open(export_path, "w", encoding="utf-8") as f:
                 f.write(format_json_report(analysis))
-            safe_write(f"\n✅ Exported JSON to: {export_path}\n")
+            _write_progress(f"\n✅ Exported JSON to: {export_path}\n", output_format)
 
         if getattr(args, "export_html", None):
             export_path = Path(args.export_html)
             with open(export_path, "w", encoding="utf-8") as f:
                 f.write(format_html_report(analysis))
-            safe_write(f"\n✅ Exported HTML to: {export_path}\n")
+            _write_progress(f"\n✅ Exported HTML to: {export_path}\n", output_format)
 
         # Additional export formats. These four were read here and declared by
         # no parser until #915, so every getattr() below returned None for
@@ -190,22 +206,28 @@ def cmd_trends_analyze(args) -> int:
         if getattr(args, "export_csv", None):
             export_path = Path(args.export_csv)
             export_to_csv(analysis, export_path)
-            safe_write(f"\n✅ Exported CSV to: {export_path}\n")
+            _write_progress(f"\n✅ Exported CSV to: {export_path}\n", output_format)
 
         if getattr(args, "export_prometheus", None):
             export_path = Path(args.export_prometheus)
             export_to_prometheus(analysis, export_path)
-            safe_write(f"\n✅ Exported Prometheus metrics to: {export_path}\n")
+            _write_progress(
+                f"\n✅ Exported Prometheus metrics to: {export_path}\n", output_format
+            )
 
         if getattr(args, "export_grafana", None):
             export_path = Path(args.export_grafana)
             export_to_grafana(analysis, export_path)
-            safe_write(f"\n✅ Exported Grafana dashboard to: {export_path}\n")
+            _write_progress(
+                f"\n✅ Exported Grafana dashboard to: {export_path}\n", output_format
+            )
 
         if getattr(args, "export_dashboard", None):
             export_path = Path(args.export_dashboard)
             export_for_dashboard(analysis, export_path)
-            safe_write(f"\n✅ Exported dashboard data to: {export_path}\n")
+            _write_progress(
+                f"\n✅ Exported dashboard data to: {export_path}\n", output_format
+            )
 
         return 0
 
