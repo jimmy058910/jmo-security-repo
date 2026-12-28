@@ -33,30 +33,27 @@ Remove tests first so deleting production code doesn't cause import errors.
 - [ ] Remove from `ALL_ADAPTERS` in `tests/adapters/test_adapter_malformed.py`
 - [ ] Remove URL tests from `tests/unit/test_tool_installer_urls.py`
 - [ ] Update mock data in `tests/cli/test_tool_manager.py`
-- [ ] Update the pinned `TOOL_MATRIX` set in `tests/unit/test_tool_registry.py` and any count assertions in `tests/core/test_tool_registry.py`
+- [ ] Update the pinned `TOOL_MATRIX` set in `tests/unit/test_tool_registry.py`
+- [ ] Update `tests/unit/test_tool_descriptors.py`: the pinned tables, the assertions on the order of the descriptors, the count of active descriptors and the count of removed tools
 - [ ] Run `make test-fast` to verify
 
 ### Layer 2: Core Code
 
 - [ ] Delete adapter: `scripts/core/adapters/<tool>_adapter.py`
-- [ ] Remove from `TOOL_MATRIX` in `scripts/core/tool_registry.py`. This is the one list `jmo scan` considers, `jmo tools install` installs and the image carries
-- [ ] Remove from every other per-tool table in `scripts/core/tool_registry.py` (`TOOL_BINARY_NAMES`, `TOOL_SCAN_TYPES` and the rest; `grep -n '"<tool>"' scripts/core/tool_registry.py` finds them)
+- [ ] Remove its `ToolDescriptor` from `DESCRIPTORS` in `scripts/core/tool_descriptors.py`, and the functions there that only it uses. `TOOL_MATRIX` is derived from `DESCRIPTORS`: it is the one list `jmo scan` considers, `jmo tools install` installs and the image carries. `TOOL_BINARY_NAMES`, `TOOL_SCAN_TYPES`, `VERSION_PATTERNS` and `VERSION_COMMANDS` are derived from it too, and need no edit
+- [ ] Add its name to `REMOVED_TOOLS` in the same file, and to `REPLACED_BY` if another tool replaces it
+- [ ] For yara-x only: remove it from `DEPENDENCY_TOOLS` and `DEPENDENCY_MISSING` in `scripts/core/tool_registry.py`
 - [ ] Remove from rule equivalence groups in `scripts/core/rule_equivalence.py` (if present)
 - [ ] Remove from `BINARY_URLS`, `ISOLATED_TOOLS` and the other install tables in `scripts/core/install_config.py` (if present)
-- [ ] Update `EXPECTED_ADAPTER_COUNT` in `scripts/core/validators/scan_validator.py`
+- [ ] Remove the adapter from `EXPECTED_ADAPTERS` in `scripts/core/validators/scan_validator.py` (`EXPECTED_ADAPTER_COUNT` follows)
 - [ ] Run `make test-fast` to verify
 
 ### Layer 3: CLI Code
 
-- [ ] Remove scan block from `scripts/cli/scan_jobs/<scanner_type>_scanner.py`
-- [ ] Update scanner docstring tool numbering
-- [ ] Remove from `VERSION_PATTERNS` in `scripts/cli/tool_manager.py`
-- [ ] Remove from `VERSION_COMMANDS` in `scripts/cli/tool_manager.py`
+- [ ] Remove what only this tool uses in `scripts/cli/scan_jobs/`, and the docstrings that name it. One loop, `tool_loop.py`, runs every descriptor, so most tools have no code of their own there (gitleaks, trufflehog and zap have some)
 - [ ] Remove from `REMEDIATION_COMMANDS` in `scripts/cli/tool_manager.py`
-- [ ] Remove from `PLATFORM_MANUAL_TOOLS` in `scripts/cli/tool_manager.py`
 - [ ] Remove from `EOL_TOOLS` in `scripts/cli/tool_installer.py` (if still present)
 - [ ] Remove from the wizard's scan-time estimates (`TOOL_TIME_ESTIMATES` under `scripts/cli/wizard_flows/`)
-- [ ] Remove from `scripts/cli/wizard_flows/tool_checker.py` (windows_reasons + WINDOWS_INCOMPATIBLE_TOOLS)
 - [ ] Run `make test-fast` to verify
 
 ### Layer 4: Docker
@@ -65,16 +62,16 @@ There is one image, built from `Dockerfile`. In it:
 
 - [ ] Remove download/install RUN block
 - [ ] Remove COPY statement (multi-stage builds)
-- [ ] Remove from chmod PATH-verification block
+- [ ] Remove from the `strip` list (if present)
 - [ ] Remove from smoke test command chain
 
 When removing lines from multi-line RUN commands, ensure `&&` chaining and `\` line continuations remain valid.
 
 ### Layer 5: Configuration
 
-- [ ] Remove tool block from `versions.yaml`
+- [ ] Remove tool block from `versions.yaml`. Leave its rows in `version_history`: they are the record of past updates
 - [ ] Remove from update schedule group in `versions.yaml`
-- [ ] Remove from version history in `versions.yaml`
+- [ ] When the tool is gone from both the `Dockerfile` and `versions.yaml`, run `python3 scripts/dev/update_versions.py --sync`: it takes the tool's lines, if any, out of `scripts/dev/image_downloads.sha256`
 - [ ] Remove the tool's entry from the top-level `per_tool:` block in `jmo.yml` (if present)
 - [ ] Remove the tool's output or cache directories from `.gitignore` (if present)
 
@@ -85,7 +82,6 @@ Primary docs:
 - [ ] `CLAUDE.md` -- scanner count, adapter count
 - [ ] `CONTRIBUTING.md` -- adapter count, naming examples
 - [ ] `README.md` -- scanner count, tool table
-- [ ] `PRODUCT_DEFINITION.md` -- tool categorization table
 - [ ] `DOCKER_HUB_README.md` -- tool count and list
 - [ ] `CHANGELOG.md` -- add removal entry under target version
 - [ ] `docs/TOOLS.md` -- the tool matrix, when each tool runs, target types, installation; add the tool to the removed list with a one-line reason
@@ -129,13 +125,14 @@ Bearer (data privacy/SAST scanner) was removed in v1.0.1 after Cycode acquired t
 - **Coverage gap:** Bearer's SAST findings were already covered by Semgrep `auto`. The unique PII data-flow tracking has no OSS CLI replacement.
 - **Profile impact:** slim (14 to 13), balanced (18 to 17), deep (29 to 28)
 - **Files touched:** ~30 files across all 7 layers
+- **What was missed:** the binary stayed in `Dockerfile.deep`, about 80 MB in each deep image, until a later release removed it
 - **Design spec:** `docs/superpowers/specs/2026-04-03-bearer-removal-design.md`
 - **Implementation plan:** `docs/superpowers/plans/2026-04-03-bearer-removal.md`
 - **Commits:** 7 commits following the layer order (tests, core, CLI, Docker, config, primary docs, secondary docs)
 
 ## Worked Example: the v2.0.0 cut
 
-v2.0.0 removed 17 tools: the cut removed 16 in one change (gosec followed in Phase 4, #1310): kubescape, semgrep-secrets, bandit, trivy-rbac, checkov-cicd, noseyparker, prowler, akto, scancode, cdxgen, dependency-check, horusec, falco (with falcoctl), afl++, mobsf and lynis. The one-line reasons are in [TOOLS.md](TOOLS.md#removed-in-v200). The same change deleted scan profiles, which is why this checklist is shorter than the Bearer one: a removal used to touch four profile lists, four Dockerfiles and the `jmo.yml` profiles, and now touches one `TOOL_MATRIX` entry and one `Dockerfile`.
+v2.0.0 removed 17 tools: the cut removed 16 in one change (gosec followed in Phase 4, #1310): kubescape, semgrep-secrets, bandit, trivy-rbac, checkov-cicd, noseyparker, prowler, akto, scancode, cdxgen, dependency-check, horusec, falco (with falcoctl), afl++, mobsf and lynis. The one-line reasons are in [TOOLS.md](TOOLS.md#removed-in-v200). The same change deleted scan profiles, which is why this checklist is shorter than the Bearer one: a removal used to touch four profile lists, four Dockerfiles and the `jmo.yml` profiles, and now touches one `ToolDescriptor` and one `Dockerfile`.
 
 - **bandit is a split case.** The scanner went; the repository's own pre-commit hook and `make lint` step stayed. `grep -ri bandit` still finds those, and they are correct.
 - **checkov-cicd folded by deletion.** checkov's repository run never actually read `.github/workflows` under JMo -- its `.git` exclusion also matched `.github` (#1313) -- so no coverage moved when Phase 4 (Task Z2) narrowed checkov's repository run to Terraform and CloudFormation only, dropping its other CI/CD and secrets frameworks there. zizmor now audits workflows. See [TOOLS.md](TOOLS.md#when-each-tool-runs).

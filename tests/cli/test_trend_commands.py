@@ -15,6 +15,7 @@ Tests cover:
 Test classes organized by command for comprehensive coverage.
 """
 
+import json
 import sqlite3
 import time
 
@@ -316,7 +317,7 @@ class TestCmdTrendsAnalyze:
 
         assert result == 0
 
-    def test_analyze_with_statistical_validation(self, sample_database):
+    def test_analyze_with_statistical_validation(self, sample_database, capsys):
         """Test trend analysis with Mann-Kendall statistical validation."""
 
         class Args:
@@ -340,8 +341,9 @@ class TestCmdTrendsAnalyze:
         result = cmd_trends_analyze(Args())
 
         assert result == 0
+        assert "statistical_validation" in json.loads(capsys.readouterr().out)
 
-    def test_analyze_with_export_json(self, sample_database, tmp_path):
+    def test_analyze_with_export_json(self, sample_database, tmp_path, capsys):
         """Test trend analysis with JSON export."""
         export_path = tmp_path / "trends.json"
 
@@ -366,7 +368,8 @@ class TestCmdTrendsAnalyze:
         result = cmd_trends_analyze(Args())
 
         assert result == 0
-        assert export_path.exists()
+        exported = json.loads(export_path.read_text(encoding="utf-8"))
+        assert json.loads(capsys.readouterr().out) == exported
 
     def test_analyze_database_not_found(self, tmp_path):
         """Test error handling when database not found."""

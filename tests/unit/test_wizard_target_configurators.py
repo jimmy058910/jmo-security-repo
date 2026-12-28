@@ -22,7 +22,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from scripts.cli.wizard_flows.command_builder import build_k8s_args
+from scripts.cli.wizard_flows.config_models import TargetConfig
 from scripts.cli.wizard_flows.target_configurators import (
+    _prompter,
     configure_gitlab_target,
     configure_iac_target,
     configure_image_target,
@@ -947,6 +950,39 @@ def test_configure_k8s_target_current_context():
 
         assert result.k8s_context == "current"
         assert result.k8s_namespace == "kube-system"
+
+
+@pytest.mark.parametrize(
+    ("answers", "sentence", "flags"),
+    [
+        (["", "", ""], "namespace: current/default", "current --k8s-namespace default"),
+        (["prod", "", "shop"], "namespace: prod/shop", "prod --k8s-namespace shop"),
+        (
+            ["prod", "all"],
+            "all namespaces in context: prod",
+            "prod --k8s-all-namespaces",
+        ),
+        (None, "namespace: current/default", "current --k8s-namespace default"),
+    ],
+    ids=["default-answers", "another-name", "all-namespaces", "no-kubectl"],
+)
+def test_configure_k8s_target_says_what_its_scan_covers(
+    capsys, answers, sentence, flags
+):
+    """The last line names the scope that the scan's own arguments ask for.
+    Without kubectl the wizard chose `current/default` and did not say so."""
+    module = "scripts.cli.wizard_flows.target_configurators"
+    with (
+        patch(f"{module}.tool_exists", return_value=answers is not None),
+        patch(f"{module}.validate_k8s_context", return_value=True),
+        patch("builtins.input", side_effect=answers),
+    ):
+        config = configure_k8s_target(TargetConfig, MagicMock())
+
+    assert build_k8s_args(config) == ["--k8s-context", *flags.split()]
+    *before, last = capsys.readouterr().out.splitlines()
+    assert last == _prompter.colorize(f"Will scan {sentence}", "green")
+    assert any("kubectl not found" in line for line in before) is (answers is None)
 
 
 # ========== Category 7: Truncation Display Tests (>5 items) ==========

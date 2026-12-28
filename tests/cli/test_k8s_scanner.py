@@ -479,8 +479,9 @@ class TestK8sScanner:
             ns_index = trivy_def.command.index("--include-namespaces")
             assert trivy_def.command[ns_index + 1] == "monitoring"
 
-    def test_scan_k8s_default_namespace_no_n_flag(self, tmp_path):
-        """Test K8s scanning with default namespace does NOT add -n flag"""
+    def test_scan_k8s_default_namespace_is_included_by_name(self, tmp_path):
+        """`default` is a namespace like any other. Without --include-namespaces
+        trivy scans every namespace of the cluster. Not -n (#803)."""
 
         def mock_find_tool(tool_name):
             return f"/usr/bin/{tool_name}" if tool_name == "trivy" else None
@@ -518,7 +519,11 @@ class TestK8sScanner:
             trivy_def = next((t for t in tool_defs if t.name == "trivy"), None)
             assert trivy_def is not None
             assert "-n" not in trivy_def.command
-            assert "--include-namespaces" not in trivy_def.command
+            option = "--include-namespaces"
+            spelled = [a for a in trivy_def.command if a.split("=")[0] == option]
+            assert spelled == [option]
+            ns_index = trivy_def.command.index(option)
+            assert trivy_def.command[ns_index + 1] == "default"
 
     def test_trivy_k8s_command_is_accepted_by_trivys_own_grammar(self, tmp_path):
         """Pin the whole command shape, not one flag at a time.

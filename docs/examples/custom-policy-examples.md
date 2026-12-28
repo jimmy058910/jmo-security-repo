@@ -652,12 +652,15 @@ spec:
 4. **Benchmark performance:**
 
    ```bash
+   # In a checkout of the JMo repository. It runs the built-in policy names: a policy of the same
+   # name in ~/.jmo/policies/ is timed instead of the built-in one, and one with a new name is not timed
    pytest tests/performance/test_policy_performance.py -v -s
    ```
 
 ### Unit Test Example
 
-Create `tests/policies/test_custom_policy.py`:
+The test needs OPA, and the policy of [example 1](#1-sql-injection-blocker) saved as
+`~/.jmo/policies/sql-injection-blocker.rego`. Create `tests/policies/test_custom_policy.py`:
 
 ```python
 import json
@@ -673,7 +676,7 @@ def test_sql_injection_blocker():
             "id": "finding-1",
             "ruleId": "sql-injection",
             "severity": "HIGH",
-            "tool": {"name": "semgrep", "version": "1.0.0"},
+            "tool": {"name": "opengrep", "version": "1.0.0"},
             "location": {"path": "app.py", "startLine": 10},
             "message": "SQL injection vulnerability detected",
             "compliance": {"owaspTop10_2021": ["A03:2021"]},
