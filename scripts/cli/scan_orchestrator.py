@@ -663,7 +663,7 @@ def _run_timed(scan_job, *args: Any, **kwargs: Any) -> tuple[str, dict, float, b
     Windows (~15 ms vs ~1 ms) and a fast target would round to zero.
 
     The stop is asked about here for the same reason: a target that ended before
-    Ctrl-C can wait for its result to be read until long after it. A stop is
+    Ctrl-C can wait for its result to be read until after it. A stop is
     noted before anything is killed, so a job that ends without one lost nothing
     to it.
     """
@@ -1422,7 +1422,7 @@ class ScanOrchestrator:
         Returns:
             (target type, target name, rows by tool) for every scanned target
         """
-        from concurrent.futures import ThreadPoolExecutor, wait
+        from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
         from scripts.cli.scan_jobs import (
             scan_gitlab_repo,
@@ -1485,9 +1485,11 @@ class ScanOrchestrator:
             },
         )
 
-        def _record_found(gitlab_id: str) -> None:
+        def _record_found(
+            gitlab_id: str, own: list[tuple[str, str, dict[str, ToolRun]]]
+        ) -> None:
             for image, image_rows in discovered.found_in(gitlab_id):
-                all_results.append(("image", image, image_rows))
+                own.append(("image", image, image_rows))
                 image_id = found_image_id(image)
                 # Each step below fails on its own, as a target's do after its
                 # scan (#1556): a checkpoint or a display that raises must not
@@ -1712,17 +1714,35 @@ class ScanOrchestrator:
                 )
 
             # Collect results as they complete
-            def _await(pending) -> None:
-                """Wait in slices: on Windows a blocking wait keeps Ctrl-C's
-                handler from running. Once a stop is requested, a target not
-                yet started never starts (B4)."""
-                while not wait([pending], timeout=0.5).done:
-                    if stop_requested():
-                        for *_, queued in futures:
-                            queued.cancel()
+            #
+            # Each target's in a list of its own, joined in the order of
+            # submission and not in the one they finish in: `cmd_scan` names
+            # targets, and writes `tool_runs`, in the order returned here.
+            own_results: list[list[tuple[str, str, dict[str, ToolRun]]]] = [
+                [] for _ in futures
+            ]
 
-            for target_type, target_id, out_dir, future in futures:
-                _await(future)
+            def _as_they_finish():
+                """Yield each target, with the list for its own results, once its
+                job has finished or was cancelled. Those found at the same moment
+                come in the order of submission.
+
+                Wait in slices: on Windows a blocking wait keeps Ctrl-C's
+                handler from running. Once a stop is seen, a target not yet
+                started never starts (B4). It is asked about after every wait:
+                while targets keep finishing, no wait ends without one."""
+                pending = {target[-1]: n for n, target in enumerate(futures)}
+                while pending:
+                    done = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED).done
+                    if stop_requested():
+                        for queued in pending:
+                            queued.cancel()
+                    for finished in sorted(done, key=pending.__getitem__):
+                        n = pending.pop(finished)
+                        yield own_results[n], futures[n]
+
+            # In this thread and never in a worker's: the session has no lock.
+            for own, (target_type, target_id, out_dir, future) in _as_they_finish():
                 if future.cancelled():
                     # Stopped before it started: `--resume` scans it.
                     continue
@@ -1741,7 +1761,7 @@ class ScanOrchestrator:
                     failed_rows = rows_without_running(
                         tools, target_type, Reason.SCANNER_ERROR, detail=error
                     )
-                    all_results.append((target_type, target_id, failed_rows))
+                    own.append((target_type, target_id, failed_rows))
                     # The scan raised, so it has no timings of its own to keep.
                     _record_raised_scan(
                         out_dir, target_id, target_type, failed_rows, error
@@ -1771,7 +1791,7 @@ class ScanOrchestrator:
                             )
                     continue
 
-                all_results.append((target_type, name, rows))
+                own.append((target_type, name, rows))
                 if stopped:
                     # Ctrl-C came before its job ended, so it may have cut the
                     # job short: neither the target nor an image found in it is
@@ -1788,7 +1808,7 @@ class ScanOrchestrator:
                 # stand for the report (#1518).
                 try:
                     if target_type == "gitlab":
-                        _record_found(target_id)
+                        _record_found(target_id, own)
                     _checkpoint(target_type, target_id, name, rows)
                     if progress_callback:
                         progress_callback(target_type, target_id, rows, elapsed=elapsed)
@@ -1803,4 +1823,6 @@ class ScanOrchestrator:
                         exc_info=True,
                     )
 
+        for own in own_results:
+            all_results.extend(own)
         return all_results
