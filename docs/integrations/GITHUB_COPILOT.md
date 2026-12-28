@@ -249,7 +249,7 @@ jmo --version
 
 - Use `jmo.exe` as command (explicit .exe extension)
 - Use backslashes `\\` for Windows paths in JSON
-- Verify `jmo.exe` is in PATH: `where jmo`
+- Verify `jmo.exe` is in PATH: `where.exe jmo` (in PowerShell, plain `where` is another command)
 
 ---
 
