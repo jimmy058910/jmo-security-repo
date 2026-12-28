@@ -42,9 +42,6 @@ brew install trivy shellcheck
 
 # opengrep, the code scanner, is one static binary that JMo downloads itself
 jmo tools install opengrep
-
-# Some tools require Rosetta 2 on Apple Silicon
-softwareupdate --install-rosetta
 ```
 
 ### File System

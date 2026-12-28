@@ -21,13 +21,13 @@ You can mix — use `pip` locally for development and Docker in CI. See [docs/DO
 
 - **Python:** 3.12 to 3.14 for pip install (on 3.15 Checkov cannot install yet: [Known Limitations](KNOWN_LIMITATIONS.md#checkov-cannot-install-on-python-315))
 - **Docker:** 24.0+ recommended (for the Docker image)
-- **Disk:** ~200 MB for `pip install jmo-security`; a few GB for the Docker image
+- **Disk:** ~50 MB for `pip install jmo-security` and ~90 MB with `[yara]` (measured on Linux), before the scanners; a few GB for the Docker image
 - **OS:** Linux (primary), macOS, Windows 10/11 (tested)
-- **Tools (pip install only):** `jmo tools install` fetches the scanners and the OPA policy engine on demand (jmo-native needs nothing: it is part of JMo)
+- **Tools (pip install only):** `jmo tools install` fetches the scanners and the OPA policy engine on demand (jmo-native needs nothing: it is part of JMo; YARA-X's engine is the extra `jmo-security[yara]`)
 
 ### Is JMo Security available on Homebrew or WinGet?
 
-Not on Homebrew. For WinGet, this repository keeps manifests for versions 0.9.0 and 1.0.0 in `packaging/winget/manifests/`, and no release workflow submits them. Use `pip install jmo-security` or the Docker images.
+Not on Homebrew. For WinGet, this repository keeps manifests for versions 0.9.0 and 1.0.0 in `packaging/winget/manifests/`, and no release workflow submits them. Use `pip install "jmo-security[yara]"` or the Docker images.
 
 ### How do I install the scanning tools themselves?
 
@@ -37,13 +37,13 @@ If you installed JMo Security via pip:
 jmo tools install
 ```
 
-The tool installer uses isolated virtualenvs for pip-based tools (avoids conflicts with your project venv), native package managers (apt/dnf/brew/choco) when available, and binary downloads as a fallback. Run `jmo tools check` to verify.
+The tool installer puts Checkov in an isolated virtualenv (avoids conflicts with your project venv) and downloads pinned releases of the other external tools into `~/.jmo/bin/`; for YARA-X it downloads the rules. It uses no system package manager. [TOOLS.md](TOOLS.md#installation) lists where each tool goes. Run `jmo tools check` to verify.
 
 Docker users skip this step — all scanners are pre-installed in the image.
 
 ### Do I need all 14 scanners?
 
-No, and you rarely run them all. `jmo scan` considers every scanner, but the target's content decides which ones run: hadolint needs Dockerfiles, shellcheck needs shell scripts, zizmor needs GitHub Actions workflows or actions, or a Dependabot config, osv-scanner needs a dependency lockfile, jmo-native needs JS/TS source, `.env` files, Firebase rules or Supabase migrations, checkov needs Terraform or CloudFormation, and zap and nuclei only run on `--url` targets. To narrow the list yourself, use `--tools` (for example `jmo scan --repo . --tools trufflehog opengrep trivy`), `--skip-tools`, or a top-level `tools:` list in `jmo.yml`.
+No, and you rarely run them all. `jmo scan` considers every scanner, but the target's content decides which ones run: hadolint needs Dockerfiles, shellcheck needs shell scripts, zizmor needs GitHub Actions workflows or actions, a Dependabot config or a pre-commit config, osv-scanner needs a dependency lockfile, jmo-native needs JS/TS source, `.env` files, Firebase rules or Supabase migrations, checkov needs Terraform or CloudFormation, and zap and nuclei only run on `--url` targets. To narrow the list yourself, use `--tools` (for example `jmo scan --repo . --tools trufflehog opengrep trivy`), `--skip-tools`, or a top-level `tools:` list in `jmo.yml`.
 
 See [docs/TOOLS.md](TOOLS.md) for the full tool list and when each tool runs.
 
@@ -65,14 +65,14 @@ jmo scan --repo ./infra
 # Live web application (DAST)
 jmo scan --url https://staging.example.com
 
-# GitLab repository by URL
-jmo scan --gitlab-url https://gitlab.com/myorg/myrepo
+# GitLab repository
+jmo scan --gitlab-repo myorg/myrepo --gitlab-token $TOKEN
 
 # Kubernetes cluster (reads current kubeconfig context)
 jmo scan --k8s-context current
 ```
 
-Target flags are mutually exclusive — pick one per `jmo scan` invocation. For multi-target workflows, chain separate scans into the same results directory (or use `--repos-dir` to iterate over a parent folder of repositories).
+Different target types combine in one run: `jmo scan --repo . --image myapp:latest --url https://myapp.com`. The four ways to name repositories, `--repo`, `--repos-dir`, `--targets` and `--tsv`, exclude each other; use `--repos-dir` to scan each repository in a parent folder.
 
 ### How long do scans take?
 
@@ -103,11 +103,11 @@ A name that is not a JMo tool stops the scan with exit code 2 and names it, so a
 
 ### Why does my scan fail with "tool not found"?
 
-JMo found the scanner neither in its own folders nor on your `PATH` ([which copy JMo runs](TOOLS.md#which-copy-jmo-runs)). Run `jmo tools check` to see which tools are installed, then `jmo tools install <tool>` to add missing ones. Docker users shouldn't hit this — all scanners are baked in.
+JMo found the scanner neither in its own folders nor on your `PATH` ([which copy JMo runs](TOOLS.md#which-copy-jmo-runs)). Run `jmo tools check` to see which tools are installed, then `jmo tools install <tool>` to add missing ones. A scan normally offers to install missing tools, and installs them without asking when nobody can answer (in CI, for example); with `--no-install` or `--allow-missing-tools` it installs nothing. If a tool is still reported missing, read the install messages and check where the tool is: `jmo tools check` can find a copy in a folder that a scan does not search. Put that folder on your `PATH`. Docker users shouldn't hit this — all scanners are baked in.
 
 ### Does JMo Security send data anywhere?
 
-No. JMo Security collects no telemetry and phones home to nothing — all scanning runs locally and no data leaves your machine. See [jmotools.com/privacy](https://jmotools.com/privacy) for the full policy.
+JMo Security collects no telemetry, and JMo itself uploads neither your code nor your findings. A report asks two public services for scores. When it takes CVE ids from the findings for the priority score, it sends those whose cached answer is missing or out of date to FIRST.org (EPSS), and downloads CISA's KEV list when its cached copy is missing or out of date. Installing tools, Trivy's database download, pulling images and scanning a URL use the network too. JMo runs TruffleHog without asking a secret's issuer whether the secret is live, unless `jmo.yml` turns that on: with `per_tool.trufflehog.verify: true`, or with a flag in `per_tool.trufflehog.flags` or `history_flags` that asks for verified results, such as `--only-verified`. See [jmotools.com/privacy](https://jmotools.com/privacy) for the full policy.
 
 ---
 
@@ -214,13 +214,13 @@ Default output directory: `./results/`. Structure:
 
 ```text
 results/
-├── individual-repo/     # Raw per-tool JSON outputs
+├── individual-repos/    # Raw per-tool JSON outputs
 ├── summaries/
 │   ├── SUMMARY.md              # Human-readable summary
 │   ├── findings.json           # Normalized CommonFinding schema
 │   ├── findings.sarif          # SARIF for GitHub/GitLab code scanning
 │   ├── dashboard.html          # Interactive React dashboard
-│   └── simple-report.html      # Email-compatible static HTML
+│   └── simple-report.html      # Email-compatible static HTML, only when `outputs` in jmo.yml names simple-html
 └── ...
 ```
 

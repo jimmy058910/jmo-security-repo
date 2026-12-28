@@ -134,7 +134,8 @@ jmo tools outdated
 # List available tools
 jmo tools list
 
-# Remove JMo's data from ~/.jmo and keep the security tools
+# Uninstall JMo: removes its data from ~/.jmo, and the jmo-security package where
+# pip shows it, and keeps the security tools
 jmo tools uninstall
 ```
 

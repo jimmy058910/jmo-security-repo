@@ -99,7 +99,7 @@ docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
 | **Malware** | YARA-X |
 | **Next.js, Supabase, Firebase** | jmo-native (JMo's own checks) |
 
-Hadolint runs only when Dockerfiles are present, ShellCheck only with shell scripts, zizmor only with GitHub Actions workflows, OSV-Scanner only with lockfiles, jmo-native only with JS/TS source, `.env` files, Firebase rules or Supabase migrations, and ZAP and Nuclei only on `--url` targets. Narrow the list with `--tools`, `--skip-tools`, or a top-level `tools:` list in `jmo.yml`.
+Hadolint runs only when Dockerfiles are present, ShellCheck only with shell scripts, zizmor only with GitHub Actions workflows or actions, a Dependabot config or a pre-commit config, OSV-Scanner only with lockfiles, jmo-native only with JS/TS source, `.env` files, Firebase rules or Supabase migrations, and ZAP and Nuclei only on `--url` targets. Narrow the list with `--tools`, `--skip-tools`, or a top-level `tools:` list in `jmo.yml`.
 
 > **Policy engine:** OPA evaluates policy-as-code in the report phase. `jmo tools install` installs it and the Docker image carries it, but it is not a scanner.
 
@@ -210,13 +210,19 @@ jmo report ./results
 
 ```yaml
 security_scan:
-  image: ghcr.io/jimmy058910/jmo-security:latest
+  image:
+    name: ghcr.io/jimmy058910/jmo-security:latest
+    entrypoint: [""]
   script:
     - jmo ci --repo . --fail-on HIGH
   artifacts:
+    paths:
+      - results/summaries/findings.sarif
     reports:
-      sast: results/summaries/findings.sarif
+      sarif: results/summaries/findings.sarif
 ```
+
+`reports: sarif` needs GitLab 19.2 or newer on the Ultimate tier, and GitLab takes the findings in only when the job succeeds. On other tiers the file is kept as an ordinary artifact (`paths:`).
 
 **More examples:** [docs/examples/](docs/examples/)
 
@@ -287,8 +293,8 @@ results/
 
 | Level | Meaning | Action |
 |-------|---------|--------|
-| **CRITICAL** | Verified secrets, RCE | Fix immediately |
-| **HIGH** | SQL injection, XSS | Fix within 1 week |
+| **CRITICAL** | Critical CVEs, RCE, known malicious packages | Fix immediately |
+| **HIGH** | Leaked secrets, SQL injection, XSS | Fix within 1 week |
 | **MEDIUM** | Weak crypto, misconfig | Fix within 1 month |
 | **LOW** | Info disclosure | Fix when convenient |
 
@@ -296,7 +302,7 @@ results/
 
 ## Compliance Frameworks
 
-All findings auto-enriched with 6 frameworks:
+Findings are tagged with the requirements they map to, from 6 frameworks:
 
 - **OWASP Top 10 2021** - Web security categories
 - **CWE Top 25 2024** - Common weakness types
