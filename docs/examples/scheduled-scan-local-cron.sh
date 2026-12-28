@@ -17,9 +17,12 @@
 # -------------------------------------
 # 1. Make this script executable: chmod +x scheduled-scan-local-cron.sh
 # 2. Add to crontab: crontab -e
-# 3. Add line: 0 2 * * * /path/to/scheduled-scan-local-cron.sh >> /var/log/jmo-scan.log 2>&1
+# 3. Add line: 0 2 * * * /path/to/scheduled-scan-local-cron.sh >> $HOME/jmo-scan.log 2>&1
 
 set -euo pipefail
+
+# cron starts a job with PATH=/usr/bin:/bin: add the folder that `command -v jmo` names
+PATH="$HOME/.local/bin:$PATH"
 
 # Configuration
 REPOS_DIR="${JMO_REPOS_DIR:-$HOME/repos}"
@@ -27,7 +30,7 @@ RESULTS_DIR="${JMO_RESULTS_DIR:-$HOME/jmo-results/$(date +%Y-%m-%d)}"
 SLACK_WEBHOOK="${SLACK_WEBHOOK_URL-}"
 
 # Logging
-LOG_FILE="/var/log/jmo-security/scan-$(date +%Y-%m-%d).log"
+LOG_FILE="$HOME/jmo-logs/scan-$(date +%Y-%m-%d).log"
 mkdir -p "$(dirname "$LOG_FILE")"
 exec > >(tee -a "$LOG_FILE") 2>&1
 
