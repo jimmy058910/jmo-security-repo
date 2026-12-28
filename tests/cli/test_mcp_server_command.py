@@ -24,6 +24,7 @@ import ast
 import io
 import os
 import sys
+import types
 from pathlib import Path
 from unittest import mock
 
@@ -67,12 +68,26 @@ def env_vars_the_server_reads() -> set[str]:
     return names
 
 
+FOLDER_VARIABLES = ("MCP_RESULTS_DIR", "MCP_REPO_ROOT")
+
+
+def unset(monkeypatch, *names):
+    """Unset these variables, and undo what `cmd_mcp_server` writes to them itself.
+
+    `delenv` alone records nothing for a variable that is not set, so the command's
+    value would stay, and a later test of the command would read it.
+    """
+    for name in names:
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+
+
 class Args:
     """Stand-in for the parsed argparse namespace."""
 
     def __init__(self, **kw):
-        self.results_dir = kw.get("results_dir", "./results")
-        self.repo_root = kw.get("repo_root", ".")
+        self.results_dir = kw.get("results_dir")
+        self.repo_root = kw.get("repo_root")
         self.api_key = kw.get("api_key")
         self.log_level = kw.get("log_level")
         self.human_logs = kw.get("human_logs", False)
@@ -85,15 +100,14 @@ def run_cmd(monkeypatch, tmp_path):
     def _run(**kw):
         kw.setdefault("results_dir", str(tmp_path / "results"))
         kw.setdefault("repo_root", str(tmp_path))
-        for var in (
+        unset(
+            monkeypatch,
             "MCP_API_KEY",
             "JMO_MCP_API_KEYS",
             "MCP_LOG_LEVEL",
             "MCP_HUMAN_LOGS",
-            "MCP_RESULTS_DIR",
-            "MCP_REPO_ROOT",
-        ):
-            monkeypatch.delenv(var, raising=False)
+            *FOLDER_VARIABLES,
+        )
 
         from scripts.jmo_mcp import jmo_server
 
@@ -246,6 +260,106 @@ def test_results_dir_and_repo_root_are_resolved_to_absolute_paths(run_cmd, tmp_p
 
 
 # ==============================================================================
+# Which two folders the command serves: the option, then the variable, then the default
+# ==============================================================================
+
+
+@pytest.fixture
+def in_a_folder(monkeypatch, tmp_path):
+    """A working folder of the test's own, a home below it, and neither variable set."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    unset(monkeypatch, *FOLDER_VARIABLES)
+
+
+OPTIONS_AT_THEIR_DEFAULTS = ["--results-dir", "./results", "--repo-root", "."]
+EMPTY_OPTIONS = ["--results-dir", "", "--repo-root", ""]
+# `{here}` is the test's working folder, and the last pair is relative to it.
+ABSOLUTE = ("{here}/a", "{here}/b")
+
+
+@pytest.mark.parametrize(
+    "options, variables, served",
+    [
+        pytest.param([], ABSOLUTE, ("a", "b"), id="variables"),
+        # The parser once gave these values for an option that was not given.
+        pytest.param(
+            OPTIONS_AT_THEIR_DEFAULTS, ABSOLUTE, ("results", "."), id="options-win"
+        ),
+        pytest.param(["--results-dir", "x"], ABSOLUTE, ("x", "b"), id="one-option"),
+        pytest.param(["--repo-root", "x"], ABSOLUTE, ("a", "x"), id="other-option"),
+        pytest.param([], (None, None), ("results", "."), id="defaults"),
+        pytest.param([], ("", ""), ("results", "."), id="empty-variables"),
+        # A client passes `~` as its JSON file has it: no shell expands it.
+        pytest.param([], ("~/a", "~/b"), ("home/a", "home/b"), id="home"),
+        pytest.param(EMPTY_OPTIONS, ABSOLUTE, (".", "."), id="empty-options-win"),
+        pytest.param([], ("a", "sub/b"), ("a", "sub/b"), id="relative-variables"),
+    ],
+)
+def test_the_two_folders(
+    in_a_folder, monkeypatch, tmp_path, capsys, options, variables, served
+):
+    from scripts.jmo_mcp import jmo_server
+
+    for name, value in zip(FOLDER_VARIABLES, variables, strict=True):
+        if value is not None:
+            monkeypatch.setenv(name, value.replace("{here}", str(tmp_path)))
+    monkeypatch.setattr(jmo_server.mcp, "run", lambda: None)
+
+    args = cli.build_parser().parse_args(["mcp-server", *options])
+    assert cli.cmd_mcp_server(args) == 0
+
+    results_dir, repo_root = (str((tmp_path / folder).resolve()) for folder in served)
+    assert os.environ["MCP_RESULTS_DIR"] == results_dir
+    assert os.environ["MCP_REPO_ROOT"] == repo_root
+    printed = capsys.readouterr().err.splitlines()
+    assert f"Results directory: {results_dir}" in printed
+    assert f"Repository root: {repo_root}" in printed
+
+
+def test_the_folders_are_set_before_the_server_module_is_imported(
+    in_a_folder, monkeypatch, tmp_path
+):
+    """The module reads both variables once, when it is first imported."""
+    at_import = []
+
+    def attribute(name):
+        if name != "mcp":
+            raise AttributeError(name)
+        at_import.append({name: os.environ.get(name) for name in FOLDER_VARIABLES})
+        return mock.Mock()
+
+    server = types.ModuleType("scripts.jmo_mcp.jmo_server")
+    server.__getattr__ = attribute
+    monkeypatch.setitem(sys.modules, server.__name__, server)
+
+    assert cli.cmd_mcp_server(Args()) == 0
+
+    assert at_import[0] == {
+        "MCP_RESULTS_DIR": str((tmp_path / "results").resolve()),
+        "MCP_REPO_ROOT": str(tmp_path.resolve()),
+    }
+
+
+def test_help_says_when_each_folder_variable_is_used():
+    """It said that the variables override the options, and they did nothing."""
+    parsers = next(
+        action.choices
+        for action in cli.build_parser()._actions
+        if "mcp-server" in (action.choices or ())
+    )
+    parser = parsers["mcp-server"]
+    helps = {action.dest: action.help for action in parser._actions}
+
+    assert "overrides" not in parser.format_help()
+    assert "(used when --results-dir is not given)" in parser.description
+    assert "(used when --repo-root is not given)" in parser.description
+    assert "MCP_RESULTS_DIR if set, else ./results" in helps["results_dir"]
+    assert "MCP_REPO_ROOT if set, else current directory" in helps["repo_root"]
+
+
+# ==============================================================================
 # The server honours the exported logging variables
 # ==============================================================================
 
@@ -358,8 +472,7 @@ def test_check_mcp_dependencies_handles_missing_pydantic(monkeypatch):
 def test_cmd_mcp_server_import_error_hints_extra(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(cli, "_check_mcp_dependencies", lambda: (True, None))
     monkeypatch.setitem(sys.modules, "scripts.jmo_mcp.jmo_server", None)
-    monkeypatch.delenv("MCP_RESULTS_DIR", raising=False)
-    monkeypatch.delenv("MCP_REPO_ROOT", raising=False)
+    unset(monkeypatch, *FOLDER_VARIABLES)
 
     rc = cli.cmd_mcp_server(
         Args(results_dir=str(tmp_path / "results"), repo_root=str(tmp_path))

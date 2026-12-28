@@ -16,7 +16,7 @@ import os
 import tempfile
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -288,7 +288,7 @@ class KEVClient:
         if not self.cache_path.exists():
             return False
 
-        cached_at = datetime.fromtimestamp(self.cache_path.stat().st_mtime)
+        cached_at = datetime.fromtimestamp(self.cache_path.stat().st_mtime, UTC)
         ttl = timedelta(days=self.CACHE_TTL_DAYS)
 
-        return datetime.now() - cached_at < ttl
+        return datetime.now(UTC) - cached_at < ttl

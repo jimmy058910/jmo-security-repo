@@ -9,11 +9,12 @@ API Documentation: https://www.first.org/epss/api
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -117,11 +118,30 @@ class EPSSClient:
                 "ALTER TABLE epss_scores ADD COLUMN found INTEGER NOT NULL DEFAULT 1"
             )
 
+        # The writer's offset from UTC in seconds, east positive (#1912). It has
+        # a column of its own because an older JMo that shares the cache cannot
+        # read a `cached_at` with an offset in it. A cache that cannot take the
+        # column (read-only, locked, or just given it by another process) is
+        # still read, so a failure stays here.
+        with contextlib.suppress(sqlite3.Error):
+            if not self._has_offset(conn):
+                cursor.execute("ALTER TABLE epss_scores ADD COLUMN utc_offset INTEGER")
+
         conn.commit()
         conn.close()
 
+    @staticmethod
+    def _has_offset(conn: sqlite3.Connection) -> bool:
+        """Whether the table has the `utc_offset` column.
+
+        Asked on the connection that is about to read or write: the constructor
+        may have failed to add it, and another process may have added it since.
+        """
+        columns = conn.execute("PRAGMA table_info(epss_scores)").fetchall()
+        return "utc_offset" in {column[1] for column in columns}
+
     def _lookup(self, cve: str) -> tuple[bool, EPSSScore | None]:
-        """`(cache_answered, score)` for one CVE: one query, one connection."""
+        """`(cache_answered, score)` for one CVE: two queries, one connection."""
         return self._lookup_many([cve])[cve]
 
     def _lookup_many(self, cves: list[str]) -> dict[str, tuple[bool, EPSSScore | None]]:
@@ -137,12 +157,13 @@ class EPSSClient:
         rows: dict[str, tuple[Any, ...]] = {}
         conn = sqlite3.connect(self.cache_path)
         try:
+            offset = "utc_offset" if self._has_offset(conn) else "NULL"
             for start in range(0, len(cves), self.LOOKUP_CHUNK_SIZE):
                 chunk = cves[start : start + self.LOOKUP_CHUNK_SIZE]
                 marks = ",".join("?" * len(chunk))
                 query = (
-                    "SELECT cve, epss, percentile, date, cached_at, found "
-                    f"FROM epss_scores WHERE cve IN ({marks})"  # nosec B608 - only "?"
+                    "SELECT cve, epss, percentile, date, cached_at, found, "
+                    f"{offset} FROM epss_scores WHERE cve IN ({marks})"  # nosec B608 - only "?" and a fixed name or NULL
                 )
                 for cve, *row in conn.execute(query, chunk):
                     rows[cve] = tuple(row)
@@ -163,19 +184,40 @@ class EPSSClient:
         if not row:
             return (False, None)
 
-        epss, percentile, date, cached_at, found = row
-        try:
-            age = datetime.now() - datetime.fromisoformat(cached_at)
-        except (TypeError, ValueError):
-            return (False, None)
-
+        epss, percentile, date, cached_at, found, utc_offset = row
+        age = self._age(cached_at, utc_offset)
         ttl_days = self.CACHE_TTL_DAYS if found else self.NEGATIVE_CACHE_TTL_DAYS
-        if age >= timedelta(days=ttl_days):
+        if age is None or age >= timedelta(days=ttl_days):
             return (False, None)
 
         if not found:
             return (True, None)
         return (True, EPSSScore(cve=cve, epss=epss, percentile=percentile, date=date))
+
+    @staticmethod
+    def _age(cached_at: Any, utc_offset: Any) -> timedelta | None:
+        """How long ago a row was written, or None when that cannot be told.
+
+        `cached_at` is the writer's local time and `utc_offset` the writer's
+        offset from UTC (#1912). A row without one, which an older JMo wrote, is
+        read as the local time of this machine. An offset inside `cached_at`
+        itself comes first.
+
+        When summer time ends, the clock shows one hour twice, and a time in it
+        without an offset does not say which of the two it is. The later one is
+        taken, so that the entry is not judged older than it is.
+        """
+        try:
+            written = datetime.fromisoformat(cached_at)
+            if written.tzinfo is None and utc_offset is not None:
+                zone = timezone(timedelta(seconds=utc_offset))
+                written = written.replace(tzinfo=zone)
+            if written.tzinfo is None:
+                readings = (written.replace(fold=0), written.replace(fold=1))
+                written = max(reading.astimezone(UTC) for reading in readings)
+            return datetime.now(UTC) - written.astimezone(UTC)
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
 
     def get_score(self, cve: str) -> EPSSScore | None:
         """Get EPSS score for a CVE (cache first, then API).
@@ -346,20 +388,7 @@ class EPSSClient:
         Stored as rows with `found = 0`, so `_lookup` can tell "asked, no
         score" from "never asked" and only re-ask once its shorter TTL expires.
         """
-        if not cves:
-            return
-        now = datetime.now().isoformat()
-        conn = sqlite3.connect(self.cache_path)
-        try:
-            conn.executemany(
-                "INSERT OR REPLACE INTO epss_scores "
-                "(cve, epss, percentile, date, cached_at, found) "
-                "VALUES (?, NULL, NULL, NULL, ?, 0)",
-                [(cve, now) for cve in cves],
-            )
-            conn.commit()
-        finally:
-            conn.close()
+        self._store([(cve, None, None, None, 0) for cve in cves])
 
     def _get_cached_score(self, cve: str) -> EPSSScore | None:
         """Get score from SQLite cache.
@@ -395,17 +424,34 @@ class EPSSClient:
 
     def _cache_scores(self, scores: list[EPSSScore]) -> None:
         """Record several found scores in one connection and one transaction."""
-        if not scores:
+        self._store([(s.cve, s.epss, s.percentile, s.date, 1) for s in scores])
+
+    def _store(self, rows: list[tuple[Any, ...]]) -> None:
+        """Write `(cve, epss, percentile, date, found)` rows, all stamped with
+        one reading of the clock, in one connection and one transaction."""
+        if not rows:
             return
-        now = datetime.now().isoformat()
+        now = datetime.now(UTC).astimezone()
+        offset = now.utcoffset() or timedelta()
+        cached_at = now.replace(tzinfo=None).isoformat()
+        stamp: tuple[Any, ...]
         conn = sqlite3.connect(self.cache_path)
         try:
-            conn.executemany(
-                "INSERT OR REPLACE INTO epss_scores "
-                "(cve, epss, percentile, date, cached_at, found) "
-                "VALUES (?, ?, ?, ?, ?, 1)",
-                [(s.cve, s.epss, s.percentile, s.date, now) for s in scores],
-            )
+            if self._has_offset(conn):
+                stamp = (cached_at, int(offset.total_seconds()))
+                insert = (
+                    "INSERT OR REPLACE INTO epss_scores "
+                    "(cve, epss, percentile, date, found, cached_at, utc_offset) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)"
+                )
+            else:  # as an older JMo stores it
+                stamp = (cached_at,)
+                insert = (
+                    "INSERT OR REPLACE INTO epss_scores "
+                    "(cve, epss, percentile, date, found, cached_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)"
+                )
+            conn.executemany(insert, [(*row, *stamp) for row in rows])
             conn.commit()
         finally:
             conn.close()
@@ -419,17 +465,4 @@ class EPSSClient:
         Returns:
             True if cache is valid, False otherwise
         """
-        conn = sqlite3.connect(self.cache_path)
-        cursor = conn.cursor()
-
-        cursor.execute("SELECT cached_at FROM epss_scores WHERE cve = ?", (score.cve,))
-        row = cursor.fetchone()
-        conn.close()
-
-        if not row:
-            return False
-
-        cached_at = datetime.fromisoformat(row[0])
-        ttl = timedelta(days=self.CACHE_TTL_DAYS)
-
-        return datetime.now() - cached_at < ttl
+        return self._lookup(score.cve)[0]

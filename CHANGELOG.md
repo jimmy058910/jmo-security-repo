@@ -748,6 +748,47 @@ All notable changes to JMo Security will be documented in this file.
   version: write `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` or `INFO`, in upper or lower case. For no
   threshold, leave `fail_on` out or empty; `none` and `false` are refused. An empty
   `--fail-on ""` is still no threshold.
+- **The MCP resource `finding://<id>` answers for real findings, and `jmo mcp-server` uses
+  `MCP_RESULTS_DIR` and `MCP_REPO_ROOT`.**
+  - **`finding://<id>` failed for nearly every real finding.** The client saw only `Error
+    creating resource from template finding://...`. It now answers, and
+    `remediation.description` holds the finding's own remediation text. For an opengrep rule
+    that has a fix, where it was empty, it holds the fix and the steps as one text.
+  - **`jmo mcp-server` ignored the two variables**, although its help said that they override
+    `--results-dir` and `--repo-root`. It served `./results` and the working folder unless an
+    option was given. Each variable is now used when its option is not given, and an option
+    wins. An empty variable counts as not set, and a leading `~` in one means the home folder.
+    **If you have a variable set and give no option, you are now served that folder:** the
+    findings are read from `MCP_RESULTS_DIR`, and `mark_resolved` writes its suppressions
+    under `MCP_REPO_ROOT`.
+- **`jmo tools install --force` with no tool named reinstalls the installed tools too.** The
+  option was read only for a tool that is named. With no name, every installed tool was left
+  as it was, and when none was missing the command said `All tools are already installed!`,
+  or named the installed tools that cannot run, and exited 0. Now, for each installed tool that a bare `jmo tools install` covers, it does
+  what `jmo tools install <tool> --force` does, and it installs each missing one. What such
+  a reinstall replaces and what it keeps is unchanged.
+  - **This form installs one tool at a time**, whatever `--jobs` says. When the install of
+    one tool reports a failure, the others are still installed, the summary names it, and the
+    command exits 1.
+  - YARA-X is left out when its engine is not installed, as in a bare install. `ruff` and
+    `shfmt` are still reinstalled only by name.
+  - `--dry-run` and `--print-script` with `--force` list the same tools. For YARA-X, the
+    script still holds only a comment.
+  - `jmo setup --auto-install --force-reinstall` does what `jmo tools install --yes --force`
+    does, and `jmo setup --print-commands --force-reinstall` prints that script.
+    **`jmo setup --force-reinstall` alone now exits 2** and says that it needs
+    `--auto-install`. It printed the table of tools and reinstalled nothing.
+- **EPSS scores in a cache folder that two time zones share are kept for their 7 days
+  (#1912).** The cache in `~/.jmo/cache` held the time of a fetch without its time zone. In a
+  folder that two zones share, such as a `~/.jmo` mounted into a container that runs in UTC, a
+  score was fetched again hours too early or used hours too long, by the difference between the
+  two zones. So was the answer that EPSS has no score, which is kept for 1 day. JMo now stores
+  the offset from UTC with each entry. An entry that an older JMo stored has no offset. Until it
+  is fetched again it is read as this machine's local time, and a time in the hour that the clock
+  shows twice when summer time ends as the later of the two, so that it is not fetched early. An
+  older JMo that uses the same folder still misjudges what it finds there. Within one zone, a
+  change to or from summer time no longer makes these times, or the 24 hours that the KEV catalog
+  is kept, an hour longer or shorter.
 - **A schedule's paths and addresses may hold a `%` under BusyBox cron too, and a workflow from
   the wizard evaluates its `--policy` names (#1868).**
   - **A `%` in a value of a schedule**, such as its repositories folder, a URL or the results
@@ -2001,11 +2042,10 @@ All notable changes to JMo Security will be documented in this file.
     is still to install, that line comes before the script, and Bash stops at an "already
     installed (...)" line with a syntax error before anything is installed; when none is,
     no script is printed. When YARA-X needs installing, the full script gives it the
-    comment `# yara-x: Unknown tool` and no line, so its rules are not installed. With
-    `--force` and no tool named, a tool that is installed gets no line. ruff's `pip` line
-    does not repair an install whose package metadata is intact and whose program is
-    missing: pip reports the requirement satisfied and installs nothing, and the line
-    gets no `--force-reinstall` when the script is printed with `--force`.
+    comment `# yara-x: Unknown tool` and no line, so its rules are not installed.
+    ruff's `pip` line does not repair an install whose package metadata is intact and whose
+    program is missing: pip reports the requirement satisfied and installs nothing, and the
+    line gets no `--force-reinstall` when the script is printed with `--force`.
 - **In a wheel installation, findings.json, findings.yaml and findings.sarif name the
   installed version, and `jmo attest` writes its statement (#1147).**
   Three writers looked for the version in a `pyproject.toml` beside their own source,
