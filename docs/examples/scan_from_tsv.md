@@ -21,7 +21,7 @@ Optional but recommended to install dev tools and Python deps:
 make dev-deps
 ```
 
-Install external scanners as needed (TruffleHog, Semgrep, Syft, Trivy, Checkov, Hadolint, ShellCheck, YARA-X, ZAP, Nuclei):
+Install external scanners as needed (TruffleHog, Gitleaks, Opengrep, Syft, Trivy, Checkov, Hadolint, ShellCheck, zizmor, YARA-X and OSV-Scanner; ZAP and Nuclei read only URLs):
 
 ```bash
 # Check tool status and install missing tools
@@ -123,7 +123,7 @@ docker run --rm \
   scan --tsv /repos.tsv --dest /repos-tsv --results-dir /results
 ```
 
-`jmo wizard` builds this command for you in its tsv mode. The command it prints does not create the two directories yet ([#1307](https://github.com/jimmy058910/jmo-security-repo/issues/1307)), so run the `mkdir -p` first.
+In Docker TSV mode, `jmo wizard` prints a `mkdir -p` line for the results, clone and history directories and then its scan command. That command is like the one above; it also mounts the history directory and sets further options.
 
 ### 4) Review the results
 
@@ -145,7 +145,7 @@ xdg-open results/summaries/dashboard.html 2>/dev/null || open results/summaries/
 
 ### Advanced tips
 
-- Customize per-tool flags via the top-level `per_tool` key in `jmo.yml` (e.g., add `--no-progress` to Trivy or excludes to Semgrep).
+- Customize per-tool flags via the top-level `per_tool` key in `jmo.yml` (e.g., add `--no-progress` to Trivy or excludes to Opengrep).
 - To rerun only reporting (faster iteration):
 
   ```bash
@@ -157,7 +157,7 @@ xdg-open results/summaries/dashboard.html 2>/dev/null || open results/summaries/
 ### Troubleshooting
 
 - Tool not found: run `jmo tools check` to see status, then `jmo tools install` to install, or add `--allow-missing-tools` to create stubs and continue.
-- Slow scans: reduce `--threads`, set a lower `--timeout`, or narrow the tool list with `--tools` (e.g. `--tools trufflehog semgrep trivy`).
+- Slow scans: reduce `--threads`, set a lower `--timeout`, or narrow the tool list with `--tools` (e.g. `--tools trufflehog opengrep trivy`).
 - A row says `exists and is not a clone` or `is a clone of ..., not a clone of this row`:
   something else is at `<dest>/<owner>/<repo>`. jmo will not fetch into a directory it
   did not clone from that URL; move it, or choose another `--dest`.

@@ -47,8 +47,8 @@ graph LR
 ````markdown
 # 🔍 Security Diff Report
 
-**Baseline:** `main` (`2025-11-05`)
-**Current:** `feature/new-api` (`2025-11-05`)
+**Baseline:** `/work/baseline-results` (`2025-11-05`)
+**Current:** `/work/current-results` (`2025-11-05`)
 
 ---
 
@@ -59,7 +59,7 @@ graph LR
 | **New Findings** | 3 | 🔴 +3 |
 | **Resolved Findings** | 1 | ✅ -1 |
 | **Not Checked Findings** | 0 | ❔ 0 |
-| **Modified Findings** | 0 | ➖ 0 |
+| **Modified Findings** | 0 | ⚠️ 0 |
 | **Net Change** | +2 | 🔴 Worsening |
 
 ### New Findings by Severity
@@ -73,26 +73,23 @@ graph LR
 ### 🔴 HIGH (1)
 
 <details>
-<summary><code>Unsanitized user input flows into SQL query. Use parameterized queries.</code></summary>
+<summary><code>Avoiding SQL string concatenation: untrusted input concatenated with raw SQL query can result in SQL</code></summary>
 
-**Rule:** `semgrep.sql-injection`
+**Rule:** `python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query`
 **File:** `src/api/users.py:127`
-**Tool:** `semgrep v1.50.0`
+**Tool:** `opengrep v2.1.0`
 
 **Message:**
 
-    Unsanitized user input flows into SQL query. Use parameterized queries.
+    Avoiding SQL string concatenation: untrusted input concatenated with raw SQL query can result in SQL Injection. In order to execute raw query safely, prepared statement should be used. [...]
 
 **Remediation:**
 
-    ```python
-    # BAD
-    query = f"SELECT * FROM users WHERE id = {user_id}"
+    Review and remediate per rule guidance.
 
-    # GOOD
-    query = "SELECT * FROM users WHERE id = ?"
-    cursor.execute(query, (user_id,))
-    ```
+**Compliance:**
+- OWASP Top 10 2021: `A03:2021`
+- CWE Top 25 2024: `CWE-89`, Rank #`3`
 
 </details>
 
@@ -167,23 +164,23 @@ fi
 **At Sprint Start:**
 
 ```bash
-# Scan and save baseline
-jmo scan --repo . --results-dir sprint-start/
+# Scan and save baseline (outside the repository, so that the next scan does not read it)
+jmo scan --repo . --results-dir ../sprint-start/
 ```
 
 **At Sprint End:**
 
 ```bash
 # Scan current state
-jmo scan --repo . --results-dir sprint-end/
+jmo scan --repo . --results-dir ../sprint-end/
 
 # Generate diff
-jmo diff sprint-start/ sprint-end/ \
+jmo diff ../sprint-start/ ../sprint-end/ \
   --format html \
   --output sprint-report.html
 
 # Generate JSON for metrics
-jmo diff sprint-start/ sprint-end/ \
+jmo diff ../sprint-start/ ../sprint-end/ \
   --format json \
   --output sprint-metrics.json
 ```
@@ -222,19 +219,19 @@ echo "  - Trend: $TREND"
 ```bash
 # Scan previous release (from tag)
 git checkout v1.0.0
-jmo scan --repo . --results-dir v1.0.0-results/
+jmo scan --repo . --results-dir ../v1.0.0-results/
 
 # Scan release candidate
 git checkout v1.1.0-rc1
-jmo scan --repo . --results-dir v1.1.0-results/
+jmo scan --repo . --results-dir ../v1.1.0-results/
 
 # Generate diff
-jmo diff v1.0.0-results/ v1.1.0-results/ \
+jmo diff ../v1.0.0-results/ ../v1.1.0-results/ \
   --format md \
   --output release-diff.md
 
 # Generate JSON for the gate
-jmo diff v1.0.0-results/ v1.1.0-results/ \
+jmo diff ../v1.0.0-results/ ../v1.1.0-results/ \
   --format json \
   --output release-diff.json
 
@@ -329,17 +326,17 @@ Validate security impact of dependency updates:
 
 ```bash
 # Before update
-jmo scan --repo . --results-dir pre-update/
+jmo scan --repo . --results-dir ../pre-update/
 
 # Update dependencies
 npm update
 # or: pip install --upgrade -r requirements.txt
 
 # After update
-jmo scan --repo . --results-dir post-update/
+jmo scan --repo . --results-dir ../post-update/
 
 # Check impact
-jmo diff pre-update/ post-update/ \
+jmo diff ../pre-update/ ../post-update/ \
   --format md \
   --output dependency-update-impact.md
 ```
@@ -361,7 +358,7 @@ def security_baseline():
         "jmo", "scan",
         "--repo", ".",
         "--tools", "trufflehog", "opengrep", "trivy",
-        "--results-dir", "test-baseline/"
+        "--results-dir", "../test-baseline/"
     ], check=True)
 
 def test_no_new_critical_findings(security_baseline):
@@ -371,13 +368,13 @@ def test_no_new_critical_findings(security_baseline):
         "jmo", "scan",
         "--repo", ".",
         "--tools", "trufflehog", "opengrep", "trivy",
-        "--results-dir", "test-current/"
+        "--results-dir", "../test-current/"
     ], check=True)
 
     # Generate diff
     subprocess.run([
         "jmo", "diff",
-        "test-baseline/", "test-current/",
+        "../test-baseline/", "../test-current/",
         "--format", "json",
         "--output", "test-diff.json"
     ], check=True)
@@ -403,12 +400,12 @@ def test_no_new_critical_findings(security_baseline):
 
 ```bash
 # Ensure same tool versions
-jmo scan --repo . --tools trivy opengrep --results-dir baseline/
-jmo scan --repo . --tools trivy opengrep --results-dir current/
+jmo scan --repo . --tools trivy opengrep --results-dir ../baseline/
+jmo scan --repo . --tools trivy opengrep --results-dir ../current/
 
 # Verify fingerprint stability
-jq '.findings[].id' baseline/summaries/findings.json | head -5
-jq '.findings[].id' current/summaries/findings.json | head -5
+jq '.findings[].id' ../baseline/summaries/findings.json | head -5
+jq '.findings[].id' ../current/summaries/findings.json | head -5
 ```
 
 ### Issue: PR comment too large (>65k characters)
@@ -479,7 +476,7 @@ jmo diff --scan abc123 --scan def456 --format json
 ## Best Practices
 
 1. **Use a consistent tool set:** Always compare scans run with the same tools (same `--tools` or jmo.yml `tools:`)
-2. **Version control baselines:** Commit baseline results for reproducible comparisons
+2. **Keep baselines:** Keep the baseline's full results directory for reproducible comparisons, somewhere private and not in the repository: it holds raw tool output and source text ([Results Guide](../RESULTS_GUIDE.md#the-results-directory-structure))
 3. **Automate everything:** Use CI/CD for consistent, automated diffing
 4. **Filter intelligently:** Use `--severity` and `--tool` filters to reduce noise
 5. **Document exceptions:** If blocking on findings, document why specific findings are acceptable

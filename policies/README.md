@@ -28,7 +28,7 @@ policies/
 - ❌ FAIL: Any verified secret detected by TruffleHog
 - ✅ PASS: Zero verified secrets found
 
-**Severity:** CRITICAL
+**Severity:** HIGH for the finding. The policy's report lists each violation as CRITICAL
 
 **Use Cases:**
 
@@ -41,7 +41,7 @@ policies/
 
 ```python
 # config.py
-API_KEY = "sk-1234567890abcdef"  # ❌ CRITICAL: Verified secret detected
+API_KEY = "sk-1234567890abcdef"  # ❌ Verified secret detected
 ```
 
 **Remediation:**
@@ -56,8 +56,8 @@ API_KEY = "sk-1234567890abcdef"  # ❌ CRITICAL: Verified secret detected
 
 **Enforcement:**
 
-- ❌ FAIL: Any HIGH/CRITICAL finding mapped to OWASP Top 10 categories
-- ✅ PASS: Zero HIGH/CRITICAL OWASP Top 10 findings
+- ❌ FAIL: any finding mapped to an OWASP Top 10 category, whatever its severity
+- ✅ PASS: no finding mapped to an OWASP Top 10 category
 
 **Covered Categories:**
 
@@ -116,12 +116,8 @@ narrower than "any finding mapped to PCI DSS" in both directions.
 
 **Enforcement:**
 
-- ❌ FAIL: HIGH/CRITICAL findings in production-blocking categories:
-  - Secrets/credentials
-  - Misconfigurations (Dockerfile, K8s, Terraform)
-  - Vulnerabilities with EPSS ≥ 0.1 (high exploitability)
-  - CISA KEV (Known Exploited Vulnerabilities)
-- ✅ PASS: Zero HIGH/CRITICAL production-blocking findings
+- ❌ FAIL: any CRITICAL or HIGH finding. The policy does not read EPSS or CISA KEV
+- ✅ PASS: no CRITICAL or HIGH finding
 
 **Use Cases:**
 
@@ -384,7 +380,7 @@ message := msg if {
 
    ```bash
    # Create test findings file
-   jmo scan --repo /path/to/test-repo --profile-name fast
+   jmo scan --repo /path/to/test-repo
    jmo report results/ --policy my-policy
 
    # OR use jmo policy test command
@@ -394,7 +390,9 @@ message := msg if {
 4. **Benchmark performance:**
 
    ```bash
-   # Ensure policy evaluation <100ms
+   # In a checkout of the JMo repository. It runs the built-in policy names: a policy of the same
+   # name in ~/.jmo/policies/ is timed instead of the built-in one, and one with a new name is not timed.
+   # Budget for one policy and 2 findings: under 500 ms, median of 3 runs
    pytest tests/performance/test_policy_performance.py -v -s
    ```
 
@@ -415,7 +413,7 @@ To contribute a policy to the official JMo policy marketplace:
    - ✅ Include complete metadata block
    - ✅ Pass `opa check` validation
    - ✅ Include remediation guidance in violations
-   - ✅ Performance: <100ms average evaluation time
+   - ✅ Performance: within the budget of `tests/performance/test_policy_performance.py`
 
 2. **Documentation:**
    - ✅ Policy purpose and use cases
@@ -451,7 +449,7 @@ To contribute a policy to the official JMo policy marketplace:
 Pull requests will be reviewed for:
 
 - **Security correctness:** Does the policy accurately detect violations?
-- **Performance:** Does it meet the <100ms target?
+- **Performance:** Does it stay within the budget of `tests/performance/test_policy_performance.py`?
 - **Usability:** Is the policy easy to understand and use?
 - **Documentation:** Is the policy well-documented?
 - **Compatibility:** Does it work with all JMo scan modes (CLI, Docker, Wizard)?
@@ -518,21 +516,13 @@ Policies not yet accepted into `policies/builtin/` can be shared via:
 
 ### Performance Benchmarks
 
-Run benchmarks to validate performance:
+Run benchmarks to validate performance, in a checkout of the JMo repository with OPA installed:
 
 ```bash
 pytest tests/performance/test_policy_performance.py -v -s
-
-# Expected output:
-# Policy Evaluation Performance:
-#   production-hardening       23.33ms
-#   zero-secrets               22.49ms
-#   hipaa-compliance           21.26ms
-#   pci-dss                    21.19ms
-#   owasp-top-10               20.77ms
-#
-# Average: 21.81ms ✅ PASS (target: <100ms)
 ```
+
+It runs the built-in policy names, prints the time of each (the median of 3 runs) and their average, and fails when the slowest takes 500 ms or more. A policy of the same name in `~/.jmo/policies/` is timed instead of the built-in one, and a policy with a new name is not timed.
 
 ## Additional Resources
 
