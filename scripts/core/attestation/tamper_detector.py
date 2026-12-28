@@ -7,7 +7,8 @@ including:
 - Timestamp anomaly detection (future dates, impossible durations)
 - Builder consistency checks (detecting unauthorized CI platform changes)
 - Tool version rollback detection (defending against bypass attacks)
-- Suspicious pattern detection (path traversal, missing fields, localhost builders)
+- Suspicious pattern detection (path traversal, missing fields, localhost builders,
+  findings count mismatch)
 - Attack scenario simulation (file substitution, replay, impersonation)
 
 Used by AttestationVerifier to detect advanced supply chain attacks.
@@ -70,7 +71,8 @@ class TamperDetector:
     - Timestamp anomalies (future dates, impossible durations, stale attestations)
     - Builder consistency (detecting unauthorized platform/version changes)
     - Tool version rollback (defending against bypass attacks)
-    - Suspicious patterns (path traversal, localhost builders, missing fields)
+    - Suspicious patterns (path traversal, localhost builders, missing fields,
+      findings count mismatch)
 
     Usage:
         detector = TamperDetector()
@@ -599,7 +601,8 @@ class TamperDetector:
 
         Checks for:
         - Empty findings with many tools (potential scan bypass)
-        - Findings count mismatch between subject and attestation
+        - Findings count mismatch between subject and attestation, when the
+          attestation declares a count
         - Unusual subject names (path traversal attempts)
         - Missing required fields
         - Suspicious builder patterns (localhost, invalid URIs)
@@ -658,6 +661,13 @@ class TamperDetector:
             except Exception as e:  # Acceptable: findings count check is optional — continue with other checks
                 logger.warning(f"Failed to check findings count: {e}")
 
+        # Check the declared findings count against the subject file's
+        indicators.extend(
+            self._check_declared_count(
+                external_params.get("findings_count"), subject_path
+            )
+        )
+
         # Check for unusual subject names (path traversal)
         for subject in subject_list:
             subject_name = subject.get("name", "")
@@ -704,6 +714,68 @@ class TamperDetector:
                 )
 
         return indicators
+
+    def _check_declared_count(
+        self, declared_count: Any, subject_path: str
+    ) -> list[TamperIndicator]:
+        """
+        Compare the findings count an attestation declares with its subject file's.
+
+        `jmo attest` declares none, so this concerns attestations that something
+        else wrote or changed. What cannot be compared gives a warning and no
+        indicator.
+
+        Args:
+            declared_count: `externalParameters.findings_count`, None when absent
+            subject_path: Path to subject file (findings.json)
+
+        Returns:
+            One indicator when the two counts differ, otherwise an empty list
+        """
+        if declared_count is None:
+            return []
+        # A bool is an int in Python, but JSON's `true` is not a number.
+        if isinstance(declared_count, bool) or not isinstance(declared_count, int):
+            logger.warning(
+                "Findings count not checked: the declared count is not a whole number"
+            )
+            return []
+
+        from scripts.core.history_db import findings_in
+
+        try:
+            subject_data = json.loads(Path(subject_path).read_text(encoding="utf-8"))
+        except (
+            Exception
+        ) as e:  # Acceptable: a subject that cannot be read has no count to compare
+            logger.warning(
+                f"Findings count not checked: cannot read the subject file: {e}"
+            )
+            return []
+        findings, other_entries = findings_in(subject_data)
+        if other_entries is None:
+            logger.warning(
+                "Findings count not checked: the subject file has no list of findings"
+            )
+            return []
+
+        actual_count = len(findings) + other_entries
+        if actual_count == declared_count:
+            return []
+        return [
+            TamperIndicator(
+                severity=TamperSeverity.HIGH,
+                indicator_type=TamperIndicatorType.SUSPICIOUS_PATTERN,
+                description=(
+                    f"Findings count mismatch: attestation declares {declared_count}, "
+                    f"subject file has {actual_count}"
+                ),
+                evidence={
+                    "declared_count": declared_count,
+                    "actual_count": actual_count,
+                },
+            )
+        ]
 
     def _is_version_downgrade(self, current: str, historical: str) -> bool:
         """

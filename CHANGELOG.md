@@ -728,6 +728,13 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo verify` reports an attestation that declares another number of findings than the
+  findings file holds (#1069).** An attestation could declare 100 findings in
+  `externalParameters.findings_count` for a file with 2, and nothing said so. `jmo verify` now
+  logs a warning, `[HIGH] Findings count mismatch: attestation declares 100, subject file has 2`,
+  and still exits 0. A declared count that is not a whole number, or a file without a list of
+  findings, gives a warning that the count was not checked. Attestations made by `jmo attest`
+  declare no count and so are not affected.
 - **A finding that names a known malicious package is CRITICAL, whatever its scanner says
   (#1984).** OSV marks such an advisory with an id that starts with `MAL-`. osv-scanner gives
   it no score, so JMo rated it MEDIUM, and `jmo ci --fail-on HIGH` passed on a lockfile that
