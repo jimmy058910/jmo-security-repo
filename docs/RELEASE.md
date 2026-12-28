@@ -63,13 +63,36 @@ enforce it.
 
 **What does not block the v2.0.0 tag.** The [Pre-Release Checklist](#pre-release-checklist)
 below is preparation, even where it says mandatory or critical. The same is
-true of `jmo validate` and the WSL and macOS checks. Three things still apply, and only the
-third reads a verdict on the product:
+true of `jmo validate` and the WSL and macOS checks. Four things still apply, and only the
+last reads a verdict on the product:
 
 - **Issues that should close.** Before `main` is fast-forwarded to `dev`, run
   `python scripts/dev/phase_audit.py closers --check`. An issue without a closing keyword
   stays open, and the scorecard cannot see that. Do this before you read the scorecard: a
   commit that adds a missing keyword is a new commit, and needs a scorecard of its own.
+- **Issues that the plan does not place.** At the same point, before `main` is
+  fast-forwarded and before you read the scorecard, run
+  `python scripts/dev/phase_audit.py verify` in a checkout of the commit that `main` will
+  get. It needs a `gh` that is logged in.
+
+  Exit 0 shows two things. Every open issue is in the plan, apart from the two kinds that
+  the script reports as exempt: the version checker's own issues, and work packages, which
+  are issues with sub-issues. And the `phase:N` labels agree with the plan, apart from those
+  on a work package that is in no roster. A green `phase-audit` check is not enough, because
+  on most pull requests it only warns.
+
+  - On `unclaimed open issues`, give each one a line in the plan, in a phase's roster or
+    under "After the tag", and correct the counts. That is a new commit, and needs a
+    scorecard of its own.
+  - On `phase-label drift`, the plan decides. Read what
+    `python scripts/dev/phase_audit.py labels` would change: without `--apply` it writes
+    nothing. Then run it with `--apply`, which changes labels on GitHub. It does not clear
+    "is scheduled but does not exist": take that issue out of its roster and correct the
+    counts. When the plan is what is wrong, correct the plan. Either change to the plan is a
+    new commit, and needs a scorecard of its own.
+
+  After any correction, run `verify` again until it exits 0. An issue that you just placed
+  in a phase needs its label first.
 - **The push to `main`.** GitHub applies `main`'s required checks to it.
 - **The publish.** After the tag is pushed, `release.yml` stops if the tag does not match
   the version. Until it is changed, it also stops if `jmo validate --tier quick` is not
