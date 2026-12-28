@@ -302,6 +302,12 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Changed
 
+- **The CSV of `jmo trends analyze --export-csv` holds the score that `jmo trends score`
+  shows.** Its column `Security Score` had a formula of its own, on a scale from 0 to 10. It
+  now holds each scan's score from 0 to 100, as a whole number: three scans that read 0.0,
+  4.3 and 8.9 now read 0, 82 and 97. **A chart or a threshold made for the old scale has to
+  be changed.** The other columns and the other exports are the same. A program that calls
+  `export_to_csv` with an analysis that holds no score for a scan gets an empty cell.
 - **A scan installs the tools it is missing.** When nobody can answer (its input is not
   a terminal, `CI` or `JMO_NON_INTERACTIVE` is set, or the input ends at the question),
   `jmo scan` and `jmo ci` install the missing tools before they scan, and say so in a
@@ -728,6 +734,18 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **`jmo trends analyze --format json` writes the JSON and nothing else to standard
+  output.** With `--validate-statistics`, a line about the statistical test came before the
+  JSON, and with each `--export-*` option a line such as `✅ Exported CSV to: trends.csv` came
+  after it, so a program that read the output could not parse it. These lines now go to
+  standard error. With the terminal format they stay on standard output.
+- **`jmo history optimize` says when it failed, and exits 1.** When `VACUUM` or `ANALYZE`
+  failed, for example because another program held the database's write lock, the command
+  logged the error, then printed `✅ Optimization complete` and exited 0. It now prints
+  `❌ Optimization failed: VACUUM, ANALYZE` to standard error, with only the steps that
+  failed, and no success message. With `--json` it writes the same JSON as before and exits
+  1 too. **Behaviour change:** a script that did not notice such a failure now gets exit
+  code 1.
 - **`--k8s-namespace default` scans the namespace `default` only, unless
   `--k8s-all-namespaces` is given too.** `jmo scan --k8s-context prod --k8s-namespace default`
   scanned every namespace of the cluster, as if none had been named. It now scans `default`,
