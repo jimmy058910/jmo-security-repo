@@ -2403,6 +2403,12 @@ All notable changes to JMo Security will be documented in this file.
   other workflow download does (#1629). It was the one with no retry at all, where a
   transient failure costs a tag. It also no longer pipes into `dd`, where a retried
   transfer would have appended to a partial file.
+- **A pull request from a branch of this repository gets its path labels again (#1870).**
+  The labels that follow from the files a pull request changes had been missing since
+  2026-12-03: the workflow ran on `pull_request_target`, which GitHub now blocks in public
+  repositories by default. It runs on `pull_request` now. A pull request from a fork gets
+  no labels, because its token cannot write, and one with a merge conflict gets them only
+  at the first push after the conflict is resolved.
 - **The markdownlint pre-commit hook installs again.** nodejs.org now lists a v27 alpha
   first, and nodeenv 1.10.0 took it for the latest node and crashed parsing it, so on a
   machine where pre-commit finds no system node outside the home directory (nvm's does not
@@ -2427,6 +2433,16 @@ All notable changes to JMo Security will be documented in this file.
   removed when the scan ended. It is now `.scan_session.json` inside the results
   directory. A checkpoint an interrupted earlier version left at the old path is not
   read, so that scan starts fresh.
+- **In a scan of several targets, each target is shown and saved when it finishes (#1908).**
+  A target's progress line appeared, and its checkpoint was written, only when every target
+  before it had finished too, so a slow first target held all of them back. After a crash or
+  a kill, `jmo scan --resume` then scanned again the targets that had finished behind it. It
+  no longer does, except for one that ended just before the kill and was not saved yet. A
+  target whose scan broke off with an error is shown at once as well and, as before, is
+  scanned again. One whose scan finished counts as finished, also when a tool in it failed,
+  as before.
+  - Ctrl-C is also seen while targets keep finishing one after another. Before, the targets
+    behind them were still started.
 - **`jmo scan --resume` resumes only with the targets the scan was stopped with, and the
   file that marks an unfinished scan is there from start to end (#2000).** A resumed scan
   skipped a completed target by its name alone. Measured: two URLs on one host, stopped
