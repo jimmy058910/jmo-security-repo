@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import shlex
 from datetime import UTC
 from typing import Any
@@ -42,6 +43,10 @@ _CONFIG_ONLY_REPOSITORY_KEYS = {
 # with 30 for anything else). 30 kept: TOOL_MATRIX is smaller than balanced
 # was, and jmo.yml's top level inherits balanced's threads and timeout.
 _DEFAULT_JOB_TIMEOUT_MINUTES = 30
+
+# Puts a backslash before each `"` and `\` of a value, as a JSON string needs.
+# The curl image has no jq.
+_JSON_ESCAPE = r"""sed 's/[\\"]/\\&/g'"""
 
 
 class GitLabCIGenerator:
@@ -331,6 +336,32 @@ class GitLabCIGenerator:
             {"if": '$CI_PIPELINE_SOURCE == "web"'},
         ]
 
+    def _slack_variables(self, schedule: ScanSchedule) -> dict[int, str]:
+        """Name the CI/CD variable that holds each Slack channel's address.
+
+        The address is a secret and the export is meant to be committed, so a
+        job reads it from a variable, as the GitHub export reads a secret.
+
+        Args:
+            schedule: ScanSchedule resource
+
+        Returns:
+            Variable name by the channel's index, for the channels that have a
+            job. A channel without one takes no number.
+        """
+        notifications = schedule.spec.jobTemplate.notifications
+        variables: dict[int, str] = {}
+        if not notifications.get("enabled"):
+            return variables
+        for idx, channel in enumerate(notifications.get("channels", [])):
+            if channel["type"] == "slack":
+                events = channel.get("events", [])
+                if "failure" in events or "success" in events:
+                    number = len(variables) + 1
+                    suffix = f"_{number}" if number > 1 else ""
+                    variables[idx] = f"SLACK_WEBHOOK_URL{suffix}"
+        return variables
+
     def _generate_notification_jobs(
         self, schedule: ScanSchedule
     ) -> dict[str, dict[str, Any]]:
@@ -344,9 +375,10 @@ class GitLabCIGenerator:
         """
         jobs = {}
         channels = schedule.spec.jobTemplate.notifications.get("channels", [])
+        variables = self._slack_variables(schedule)
 
         for idx, channel in enumerate(channels):
-            if channel["type"] == "slack":
+            if idx in variables:
                 events = channel.get("events", [])
 
                 # Slack failure notification
@@ -355,7 +387,7 @@ class GitLabCIGenerator:
                         "stage": ".post",
                         "image": "curlimages/curl:latest",
                         "script": self._generate_slack_script(
-                            schedule, channel, "failure"
+                            schedule, variables[idx], "failure"
                         ),
                         "rules": [
                             {
@@ -371,7 +403,7 @@ class GitLabCIGenerator:
                         "stage": ".post",
                         "image": "curlimages/curl:latest",
                         "script": self._generate_slack_script(
-                            schedule, channel, "success"
+                            schedule, variables[idx], "success"
                         ),
                         "rules": [
                             {
@@ -384,20 +416,18 @@ class GitLabCIGenerator:
         return jobs
 
     def _generate_slack_script(
-        self, schedule: ScanSchedule, channel: dict[str, Any], event: str
+        self, schedule: ScanSchedule, variable: str, event: str
     ) -> list[str]:
         """Generate Slack notification script.
 
         Args:
             schedule: ScanSchedule resource
-            channel: Slack channel configuration
+            variable: CI/CD variable that holds the webhook's address
             event: Event type (success/failure)
 
         Returns:
-            List of shell commands for Slack notification
+            One shell command, for the POSIX `sh` of the curl image
         """
-        webhook_url = channel["url"]
-
         if event == "failure":
             emoji = "🚨"
             status = "Failed"
@@ -451,10 +481,21 @@ class GitLabCIGenerator:
 
         payload_json = json.dumps(payload)
 
+        # Only the fields from "Pipeline" on hold the generator's own ${CI_...}
+        # names. The schedule's name comes before them and may look like one; it
+        # cannot hold this mark, because json.dumps escapes its quotes.
+        before, mark, after = payload_json.partition('"title": "Pipeline"')
+        pieces = re.split(r"\$\{(CI_\w+)\}", after)
+        body = shlex.quote(before + mark + pieces[0])
+        for name, fixed in zip(pieces[1::2], pieces[2::2], strict=True):
+            body += f'"$(printf \'%s\' "${name}" | {_JSON_ESCAPE})"'
+            body += shlex.quote(fixed)
+
+        # One item: the runner writes an `echo` before each, so a command split
+        # over several items is cut apart.
         return [
-            f"curl -X POST '{webhook_url}' \\",
-            "  -H 'Content-Type: application/json' \\",
-            f"  -d '{payload_json}'",
+            f'curl -X POST "${variable}" '
+            f"-H 'Content-Type: application/json' -d {body}"
         ]
 
     def _to_yaml(self, schedule: ScanSchedule, data: dict) -> str:
@@ -507,6 +548,24 @@ class GitLabCIGenerator:
                 "#   - Target Branch: main (or your default branch)",
                 f"#   - Timezone: {schedule.spec.timezone}",
                 "#",
+            ]
+        )
+        variables = self._slack_variables(schedule)
+        if variables:
+            header_parts.extend(
+                [
+                    "# IMPORTANT: Define masked CI/CD variables via GitLab UI:",
+                    "#   Settings > CI/CD > Variables",
+                    "#   Each holds the address of a Slack webhook, which is a secret.",
+                ]
+            )
+            for idx, variable in variables.items():
+                names = (f"notify-slack-failure-{idx}", f"notify-slack-success-{idx}")
+                jobs = ", ".join(name for name in names if name in data)
+                header_parts.append(f"#   - {variable}: read by {jobs}")
+            header_parts.append("#")
+        header_parts.extend(
+            [
                 "# DO NOT EDIT MANUALLY - Regenerate using:",
                 f"#   jmo schedule export {schedule.metadata.name} > .gitlab-ci.yml",
                 "#",

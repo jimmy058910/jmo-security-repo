@@ -3452,6 +3452,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Security
 
+- **A schedule's GitLab CI export no longer holds a Slack channel's address.** Whoever has
+  the address of a Slack webhook can post to its channel, and `jmo schedule export
+  --backend gitlab-ci` wrote it out in a `.gitlab-ci.yml` that is meant to be committed.
+  The Slack jobs now read it from `SLACK_WEBHOOK_URL`, which you define as a masked CI/CD
+  variable (Settings > CI/CD > Variables). A schedule with several Slack channels needs
+  one variable for each, `SLACK_WEBHOOK_URL`, `SLACK_WEBHOOK_URL_2` and so on, as the head
+  of the exported file lists them. A file exported before does not change by itself:
+  replace the old exported part with a new export (adding the new export at the end with
+  `>>` leaves the old address in the file), or replace the address by hand, which does not
+  mend the job. Renew in Slack an address that was already committed, because it stays in
+  the repository's history. The Slack job is now one complete command, and its message
+  carries the pipeline's id, project, branch and link. It was split over three lines, so
+  the shell stopped before the message was sent. For both CI backends, `jmo schedule
+  export` now also says when it leaves out a Slack channel, because its `events` name
+  neither `failure` nor `success`.
 - **A release runs other projects' code only at versions this repository names.** Every
   GitHub Action is pinned to a commit instead of a tag its owner can move, and the jobs
   that publish a release or write to the repository install their Python packages from
