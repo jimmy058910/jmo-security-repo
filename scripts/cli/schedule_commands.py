@@ -255,7 +255,14 @@ def _cmd_schedule_create(args, manager: ScheduleManager) -> int:
         _info(
             f"  1. Export workflow: jmo schedule export {args.name} >> .gitlab-ci.yml"
         )
-        _info("  2. Commit and push to GitLab")
+        if args.slack_webhook:
+            _info(
+                "  2. Define SLACK_WEBHOOK_URL, the address of the Slack webhook, as "
+                "a masked CI/CD variable in GitLab: Settings > CI/CD > Variables"
+            )
+            _info("  3. Commit and push to GitLab")
+        else:
+            _info("  2. Commit and push to GitLab")
     elif args.backend == "local-cron":
         _info("")
         _info("Next steps:")
@@ -399,6 +406,8 @@ def _cmd_schedule_export(args, manager: ScheduleManager) -> int:
         _success(f"Exported to {args.output}")
     else:
         print(workflow, end="")
+
+    _warn_slack_channels_left_out(schedule, manager.schedules_file)
 
     return 0
 
@@ -610,6 +619,31 @@ def _warn_timezone_ignored(backend: str, timezone: str) -> None:
             f"GitHub Actions runs cron in UTC and has no timezone setting, so "
             f"'{timezone}' will be ignored. Convert the cron expression to UTC, "
             f"or use --backend local-cron / gitlab-ci."
+        )
+
+
+def _warn_slack_channels_left_out(schedule: ScanSchedule, stored_in: Path) -> None:
+    """Say so when an export holds nothing for a Slack channel.
+
+    Both generators write a Slack part for `failure` and for `success` only, so
+    a channel whose `events` name neither exported nothing, and nothing said so.
+    This asks what they ask, to agree with the file, and leaves out the address,
+    a secret. With stderr closed, `_warn` would write to stdout, into the file.
+    """
+    notifications = schedule.spec.jobTemplate.notifications
+    if not notifications.get("enabled"):
+        return
+    left_out = 0
+    for channel in notifications.get("channels", []):
+        events = channel.get("events", [])
+        if channel["type"] == "slack" and not (
+            "failure" in events or "success" in events
+        ):
+            left_out += 1
+    if left_out and sys.stderr is not None:
+        _warn(
+            f"Slack channels left out of this export: {left_out}. A channel's "
+            f'"events" needs "failure" or "success"; add it in {stored_in}.'
         )
 
 
