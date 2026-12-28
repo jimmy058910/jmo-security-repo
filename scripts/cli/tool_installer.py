@@ -2525,8 +2525,10 @@ class ToolInstaller:
             if there == _A_ZAP and isinstance(failure, _PlaceIsNamed):
                 # Logged too: Ctrl-C leaves no result to carry the message.
                 logger.error(str(failure))
+            if stopped is e:
+                raise
             if stopped:
-                raise stopped
+                raise stopped from e
             if failure:
                 raise failure from e
             late = f"the new ZAP is at {place}, and then came an error: {_text(e)}"

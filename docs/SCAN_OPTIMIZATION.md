@@ -10,12 +10,12 @@ Comprehensive guide for optimizing JMo Security scan performance without sacrifi
 
 ### 1. Increase Thread Count
 
-The default thread count is conservative. Modern CPUs can handle more parallelism.
+Without a setting, JMo uses 75% of the CPU cores (at least 2, at most 16). A `threads:` in `jmo.yml` replaces that.
 
-**Current default in `jmo.yml`:**
+**In this repository's own `jmo.yml`:**
 
 ```yaml
-threads: 4      # Top-level default; can increase
+threads: 4      # Top-level setting; can increase
 ```
 
 **Recommended settings based on CPU cores:**
@@ -40,7 +40,7 @@ Or use the `--threads` CLI flag:
 jmo scan --repo . --threads 6
 ```
 
-Or set environment variable:
+Or set an environment variable, which counts only when neither `--threads` nor a `threads:` in `jmo.yml` is given:
 
 ```bash
 export JMO_THREADS=6
@@ -56,7 +56,7 @@ Several tools download vulnerability databases on first run. Pre-caching elimina
 | Tool | Cache Location | Size | Update Command |
 |------|---------------|------|----------------|
 | trivy | `~/.cache/trivy/` | ~900 MB | `trivy image --download-db-only` |
-| nuclei | `~/.nuclei-templates/` | ~200 MB | `nuclei -update-templates` |
+| nuclei | `~/nuclei-templates/` | ~200 MB | `nuclei -update-templates` |
 
 **Pre-warm script:**
 
@@ -160,8 +160,9 @@ secrets (see [TOOLS.md](TOOLS.md#when-each-tool-runs)). The image scan keeps
 the union of every occurrence, not the last one. A `per_tool.trivy.flags` entry adding
 `--scanners secret` on a repository does not select secrets *instead of* JMo's own choice --
 it adds trivy's own (redundant) secret pass on top of `vuln,misconfig`. There is no flag that
-narrows which scanners run; `--severity` and `--timeout` below are what actually change
-trivy's work.
+narrows which scanners run; `--severity` below is what actually changes trivy's work. The
+`timeout:` key only sets how long JMo waits for trivy
+([Known limitations](KNOWN_LIMITATIONS.md#trivy-stops-after-five-minutes-whatever-jmos-timeout-is)).
 
 **In `jmo.yml`:**
 
@@ -205,9 +206,7 @@ per_tool:
       # Limit by severity (critical+high is usually sufficient)
       - -severity
       - critical,high
-      # Or limit by template count
-      - -rl
-      - "150"  # Rate limit: 150 requests/second
+      # nuclei's own rate limit is 150 requests/second; `-rl` sets another
       - -c
       - "25"   # Concurrency: 25 parallel templates
       # Exclude slow/noisy templates
@@ -297,7 +296,7 @@ jmo scan --targets repos.txt --threads 8
 
 ### 10. Skip Tools Based on Target Type
 
-Not all tools are relevant for all targets, and JMo already skips the ones that are not: hadolint runs only when Dockerfiles are present, shellcheck only with shell scripts, zizmor only with GitHub Actions workflows or actions, or a Dependabot config, osv-scanner only with dependency lockfiles, jmo-native only with JS/TS source, `.env` files, Firebase rules or Supabase migrations, checkov only with Terraform or CloudFormation, and zap and nuclei only on `--url` targets. To narrow further, name the tools:
+Not all tools are relevant for all targets, and JMo already skips the ones that are not: hadolint runs only when Dockerfiles are present, shellcheck only with shell scripts, opengrep only with files that its rule bundle has rules for (unless `configs` names rules of your own), zizmor only with GitHub Actions workflows or actions, a Dependabot config or a `.pre-commit-config.yaml`, osv-scanner only with dependency lockfiles, jmo-native only with JS/TS source, `.env` files, Firebase rules or Supabase migrations, checkov only with Terraform or CloudFormation, and zap and nuclei only on `--url` targets. To narrow further, name the tools:
 
 ```bash
 # Python project: secrets, SAST, dependencies, IaC
@@ -362,14 +361,15 @@ Large caches can slow down scans. Manage them periodically:
 
 ```bash
 du -sh ~/.cache/trivy/
-du -sh ~/.nuclei-templates/
+du -sh ~/nuclei-templates/
 ```
 
 **Clean old caches:**
 
 ```bash
-# Remove old Trivy cache (keeps latest)
+# Remove every Trivy cache, the current vulnerability database too, and download that again
 trivy clean --all
+trivy image --download-db-only
 
 # Nuclei - update templates
 nuclei -update-templates
@@ -441,10 +441,10 @@ jmo scan --repo . --tools trufflehog opengrep --timeout 300
 
 ### 15. Use Pre-built Images
 
-The JMo Docker image has pre-cached databases:
+The JMo Docker image carries every scanner and YARA-X's rules, but no vulnerability database. Keep Trivy's in a volume (next section), and OSV-Scanner's as [the Docker guide](DOCKER_README.md#osv-scanners-offline-databases) says:
 
 ```bash
-# One image carries every scanner (databases pre-loaded)
+# One image carries every scanner
 docker run -v $PWD:/scan ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan
 ```
 
@@ -455,8 +455,7 @@ Persist caches between Docker runs:
 ```bash
 docker run \
   -v $PWD:/scan \
-  -v jmo-trivy-cache:/root/.cache/trivy \
-  -v jmo-nuclei-templates:/root/.nuclei-templates \
+  -v jmo-trivy-cache:/home/jmo/.cache/trivy \
   ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan
 ```
 
@@ -478,8 +477,9 @@ Before running a scan, verify these settings:
 1. **Check which tool is slow:**
 
    ```bash
-   # Watch scan progress
-   jmo scan --repo . 2>&1 | grep -E "Running|Complete"
+   # Scan, then list the seconds, tool and state of each run, the slowest first
+   jmo scan --repo .
+   jq -r '.tools[] | [.seconds, .tool, .state] | @tsv' results/individual-*/*/scan-timings.json | sort -rn
    ```
 
 2. **Check resource usage:**

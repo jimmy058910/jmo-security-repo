@@ -5,16 +5,24 @@
 # 2. current-scan: Scans current state (e.g., PR branch)
 # 3. diff-report: Generates diff report comparing the two
 #
-# Usage:
+# Usage: copy this file to the root of the checkout you want to scan (the
+# current state) and run the commands there. Set BASELINE_SRC to a second
+# checkout, of the state to compare with (e.g., the main branch). Every
+# docker-compose command on this file needs it.
+#   git clone --branch main <repository-url> ../repo-main
+#   export BASELINE_SRC=../repo-main
+#   mkdir -p ../jmo-diff/baseline-results ../jmo-diff/current-results ../jmo-diff/diff-output
 #   docker-compose -f docker-compose.diff.yml up
 #
 # The workflow runs sequentially:
 #   baseline-scan → current-scan → diff-report
 #
-# Results:
-#   baseline-results/   - Baseline scan outputs
-#   current-results/    - Current scan outputs
-#   diff-output/        - Diff reports (HTML, JSON, Markdown, SARIF)
+# Results (outside both checkouts, so that the current scan does not read them;
+# if ../jmo-diff is one of the checkouts or holds another run's results, use
+# another directory name throughout this file):
+#   ../jmo-diff/baseline-results/   - Baseline scan outputs
+#   ../jmo-diff/current-results/    - Current scan outputs
+#   ../jmo-diff/diff-output/        - Diff report (HTML)
 
 version: '3.8'
 
@@ -26,9 +34,9 @@ services:
     container_name: jmo-baseline-scan
     volumes:
       # Mount source code read-only
-      - ./:/scan:ro
+      - ${BASELINE_SRC:?set it to a checkout of the main branch}:/scan:ro
       # Mount output directory for baseline results
-      - ./baseline-results:/results
+      - ../jmo-diff/baseline-results:/results
     command: >
       scan
       --repo /scan
@@ -44,8 +52,9 @@ services:
     image: ghcr.io/jimmy058910/jmo-security:latest
     container_name: jmo-current-scan
     volumes:
+      # Mount the checkout this file is in, read-only
       - ./:/scan:ro
-      - ./current-results:/results
+      - ../jmo-diff/current-results:/results
     command: >
       scan
       --repo /scan
@@ -65,11 +74,11 @@ services:
     container_name: jmo-diff-report
     volumes:
       # Mount baseline results read-only
-      - ./baseline-results:/baseline:ro
+      - ../jmo-diff/baseline-results:/baseline:ro
       # Mount current results read-only
-      - ./current-results:/current:ro
+      - ../jmo-diff/current-results:/current:ro
       # Mount output directory for diff reports
-      - ./diff-output:/output
+      - ../jmo-diff/diff-output:/output
     command: >
       diff
       /baseline
@@ -120,11 +129,12 @@ networks:
 # 7. Run baseline + current scans (skip diff):
 #    docker-compose -f docker-compose.diff.yml up baseline-scan current-scan
 #
-# 8. Clean up results:
+# 8. Clean up results (check first that the three directories are this run's):
 #    docker-compose -f docker-compose.diff.yml down -v
-#    rm -rf baseline-results/ current-results/ diff-output/
+#    rm -rf ../jmo-diff/baseline-results/ ../jmo-diff/current-results/ ../jmo-diff/diff-output/
 
-# CI/CD Integration:
+# CI/CD Integration (check out the main branch outside the workspace, set
+# BASELINE_SRC and create the output directories first, as in Usage):
 #
 # GitHub Actions:
 #   - name: Run Security Diff
@@ -134,6 +144,7 @@ networks:
 #   security-diff:
 #     script:
 #       - docker-compose -f docker-compose.diff.yml up --abort-on-container-exit
+#       - cp -r ../jmo-diff/diff-output .
 #     artifacts:
 #       paths:
 #         - diff-output/
@@ -141,14 +152,14 @@ networks:
 # Troubleshooting:
 #
 # 1. Permission errors on results directories:
-#    mkdir -p baseline-results current-results diff-output
+#    cd ../jmo-diff
 #    chmod 777 baseline-results current-results diff-output
 #
 # 2. Container fails to start:
 #    docker-compose -f docker-compose.diff.yml logs baseline-scan
 #
 # 3. Diff report empty:
-#    - Check that baseline-results/ and current-results/ contain findings.json
+#    - Check that summaries/ in baseline-results/ and current-results/ holds findings.json
 #    - Verify scan completed successfully
 #
 # 4. Out of disk space:

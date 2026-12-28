@@ -59,7 +59,7 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ClassVar
 
 # Import rapidfuzz for fast fuzzy string matching
 try:
@@ -476,7 +476,7 @@ class SimilarityCalculator:
     """
 
     # Security keywords for token matching
-    SECURITY_KEYWORDS = {
+    SECURITY_KEYWORDS: ClassVar[set[str]] = {
         "injection",
         "sql",
         "xss",
