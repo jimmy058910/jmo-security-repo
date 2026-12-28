@@ -10,7 +10,7 @@ import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from scripts.cli.build_commands import add_build_args, cmd_build
 from scripts.cli.ci_orchestrator import SCAN_RAISED, SCAN_WROTE_RESULTS
@@ -2856,7 +2856,18 @@ class ProgressTracker:
     """
 
     # Braille spinner frames for smooth animation
-    _SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+    _SPINNER_FRAMES: ClassVar[list[str]] = [
+        "⠋",
+        "⠙",
+        "⠹",
+        "⠸",
+        "⠼",
+        "⠴",
+        "⠦",
+        "⠧",
+        "⠇",
+        "⠏",
+    ]
 
     def __init__(self, total: int, args, total_tools: int = 0):
         """Initialize progress tracker.
