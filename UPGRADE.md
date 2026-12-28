@@ -37,6 +37,8 @@ jmo tools install
 
 `jmo tools install` installs the scanners plus OPA, the policy engine; jmo-native is part of JMo and needs no install. `jmo tools check` lists the scanners in its table and OPA on its own "Policy engine" line below it.
 
+`jmo setup --force-reinstall` now needs `--auto-install` (or `--print-commands`) and exits 2 without it. v1.1.1 printed the table of tools then, and reinstalled nothing.
+
 ### `jmo.yml`: profile settings move to the top level
 
 The `profiles:` and `default_profile:` keys are gone. A `jmo.yml` that still carries them loads, logs a warning that the key is unknown, and ignores it: none of the profile's settings apply. Move what you need to the top-level keys `tools`, `threads`, `timeout`, `retries`, `per_tool`, `policy` and `include`/`exclude`:
@@ -158,6 +160,14 @@ A script that treats every non-zero code as a failure needs no change. One that 
 
 After a scan that was stopped, `jmo report --fail-on HIGH` (or another severity), run as a step of its own, exits 1 where v1.1.1 could exit 0 because no finding in the partial results reached the threshold. Policies enforced with `--fail-on-policy-violation`, which `jmo report` did not take in v1.1.1, work the same way: the report exits 1 even if they all pass. `jmo scan` now keeps `.scan_session.json` in the results directory until the scan ends, and `jmo report` counts the scan as unfinished when that file is there, or when it cannot find out whether it is ([Known limitations](docs/KNOWN_LIMITATIONS.md#a-scan-that-did-not-finish-is-known-by-a-file-it-leaves)). Finish the scan with `jmo scan --resume` and the same targets, or scan again; the report that `jmo scan` or `jmo ci` writes itself is not affected.
 
+### A threshold that is not a severity stops the run
+
+A threshold that is not a severity now stops the run with exit code 2, before anything is scanned and before a report is written. With `jmo ci --fail-on HIHG`, or with `fail_on: HIHG` in `jmo.yml` and no `--fail-on`, v1.1.1 logged a warning and no finding could fail the run. A `fail_on` in `jmo.yml` that is not a severity is now refused even when `--fail-on` gives a severity; v1.1.1 went by `--fail-on` alone then. Write `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` or `INFO`, in upper or lower case; for no threshold, leave `--fail-on` and `fail_on` out or give an empty value, because `none` and `false` are refused.
+
+### A suppression with a mistake in it suppresses nothing
+
+An entry of `jmo.suppress.yml` with a key that JMo does not know, or a value that it cannot use, such as a `line` in quotes or an `expires` that is not a date, is now ignored whole, with a warning. v1.1.1 ignored the key, and in most cases the value, and applied the rest of the entry, which could then suppress more, or for longer, than was written. Findings that such an entry hid are reported again and can fail `--fail-on`: correct the entry that the warning names ([Handling False Positives](docs/USER_GUIDE.md#handling-false-positives)).
+
 ### `jmo policy test` and `list` do not ignore a policy they cannot read
 
 A policy in `~/.jmo/policies` replaces the built-in policy of the same name. Two exit codes change when JMo cannot read yours:
@@ -238,6 +248,8 @@ Scans no longer record a profile, so the history database has no `profile` colum
 
 The database also gains a `scan_tool_runs` table: one row per target and tool, with its state, reason and seconds. `jmo history show <scan-id>` prints it. It is created the first time a scan stores into the database. Scans stored before then have no rows.
 
+`jmo history optimize` now exits 1 when `VACUUM` or `ANALYZE` failed, for example because another program was writing to the database; v1.1.1 said that it was complete and exited 0. The `Security Score` column of `jmo trends analyze --export-csv` now holds the score from 0 to 100 that `jmo trends score` shows, where v1.1.1 wrote one from 0 to 10: change a chart or a threshold made for the old scale.
+
 ### Findings name their target, and every id changes
 
 Each finding now carries `target`, the kind of target it was scanned from and the name of its results folder, which for a repository is the checkout's directory name: `"target": {"type": "repo", "name": "app-one"}`. A finding's id is derived from that target, so the same finding in two targets of one scan is two findings. Before, the second was dropped as a duplicate of the first, and two repositories' root `package-lock.json` were one dependency cluster.
@@ -245,12 +257,15 @@ Each finding now carries `target`, the kind of target it was scanned from and th
 - **Every finding id changes, once.** A suppression in `jmo.suppress.yml` that names a finding by its id stops matching, and `jmo diff` against a scan made before the upgrade reports every one of them as new and every old finding as not checked: it names no target, or the old scan has no record of the targets it checked ([Diff Guide](docs/DIFF_GUIDE.md#resolved-and-not-checked)). `jmo history diff` and `jmo trends compare` say the same of two such scans. `jmo trends analyze` and `jmo history trends` give no trend (`insufficient_data`) for a window whose first or last scan was stored before the upgrade; `jmo trends analyze --last N` can begin the window after it. Suppress by rule or path instead where you can.
 - **Ids now change when a checkout directory is renamed**, because the directory's name is part of the id. Keep a repository's directory name stable between scans you mean to compare. For an image the name is its reference with the tag (`nginx:1.27` is `nginx_1.27`), so two tags of one image are two targets and share no id: `jmo diff` between tags shows the second tag's findings as new and the first's as not checked, "target not in the second scan".
 - `location.path` is unchanged: it is still relative to the target. The target is `properties.target` on a SARIF result, a `target` column in `findings.csv` (before `path`), and a column in the dashboard.
+- **`--k8s-namespace default` scans the namespace `default` only.** v1.1.1 scanned every namespace for it. A script that the v1.1.1 wizard wrote can hold it, because `default` was the wizard's suggested answer, and so can a workflow or a schedule of your own: leave the option out to scan every namespace.
 
 ### Schedules
 
 Stored schedules (`~/.jmo/schedules.json`) lose their `profile`. An existing schedule still loads, its `profile` is ignored, and the command it generates no longer passes `--profile-name`.
 
 A copy generated before the upgrade still passes the old flag and will fail. Regenerate it: `jmo schedule export <name>` for a CI workflow file, or `jmo schedule install <name>` for a local cron entry.
+
+A GitLab export made before the upgrade can hold the address of a Slack webhook in plain text. The new export reads it from the CI/CD variable `SLACK_WEBHOOK_URL` instead (`SLACK_WEBHOOK_URL_2` for the second channel that sends; the head of the file lists them): define it as a masked variable, replace the old export in `.gitlab-ci.yml` instead of adding the new one at the end, and renew in Slack an address that was committed.
 
 ### `jmo trends developers` is removed
 

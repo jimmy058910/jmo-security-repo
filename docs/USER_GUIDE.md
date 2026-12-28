@@ -253,7 +253,7 @@ The table lists the scanners; OPA, the policy engine, is reported on its own "Po
 
 ### Installing Tools
 
-Tool installation is **parallel by default** (3-4x faster than sequential): the pip install (Checkov) runs first, then the binary downloads run concurrently. Tools you name on the command line are installed one after another.
+Tool installation is **parallel by default** (3-4x faster than sequential): the pip install (Checkov) runs first, then the binary downloads run concurrently. Tools you name on the command line are installed one after another, and so are all tools with `--force`.
 
 ```bash
 # Interactive installation of the tool matrix plus OPA (parallel, prompts for confirmation)
@@ -570,7 +570,7 @@ jmo scan --gitlab-repo mygroup/myrepo --gitlab-token "glpat-xxxxxxxxxxxxxxxxxxxx
 #### Kubernetes Clusters
 
 - `--k8s-context CONTEXT`: Kubernetes context to use (from kubeconfig)
-- `--k8s-namespace NAMESPACE`: Specific namespace to scan. It needs `--k8s-context`; use `current` for the current context
+- `--k8s-namespace NAMESPACE`: Specific namespace to scan. Without it, every namespace is scanned. It needs `--k8s-context`; use `current` for the current context
 - `--k8s-all-namespaces`: Scan all namespaces (overrides `--k8s-namespace`)
 
 **Tools used:** Trivy (K8s cluster vulnerabilities, misconfigurations)
@@ -1165,7 +1165,7 @@ Findings of different tools whose similarity reaches the configured threshold (0
     still produced them
   - Note: `outputs:` with no list items parses as `None`, not `[]`, so the **default**
     formats apply. Write `outputs: []` to request none
-- fail_on: "CRITICAL|HIGH|MEDIUM|LOW|INFO" (empty means do not gate)
+- fail_on: "CRITICAL|HIGH|MEDIUM|LOW|INFO" (upper or lower case; empty means do not gate; with anything else, `jmo scan`, `jmo ci` and `jmo report` exit 2)
 - threads: integer worker hint (auto if unset)
 - include / exclude: repo name glob filters (applied when using --repos-dir or --targets)
 - timeout: default per‑tool timeout seconds
@@ -1433,7 +1433,7 @@ with open(".gitlab-ci.yml", "w") as f:
 
 - Scan job (`jmo scan`, or `jmo ci` when `fail_on` is set)
 - Multi-target support (all 6 target types)
-- Slack success/failure notifications, for each channel that lists `events`
+- Slack success/failure notifications, for each channel that lists `events`. The jobs read the address from the CI/CD variable `SLACK_WEBHOOK_URL` (`SLACK_WEBHOOK_URL_2` for a second such channel, and so on), which you define as a masked variable in GitLab
 - The SARIF file as `artifacts:reports:sast`. GitLab reads SARIF only under `sarif:` (GitLab 19.2 or newer, Ultimate tier), so change that line by hand
 - Artifact persistence
 
@@ -1481,6 +1481,8 @@ notifications={
     ]
 }
 ```
+
+No export uses these addresses. The GitLab export reads `SLACK_WEBHOOK_URL` for the first of these channels and `SLACK_WEBHOOK_URL_2` for the second. The GitHub Actions export reads the secret `SLACK_WEBHOOK_URL` for both.
 
 ### Cron Syntax Reference
 
@@ -1677,7 +1679,7 @@ suppressions:
   # Suppress one exact finding, by its `id` in findings.json.
   - id: "a1b2c3d4e5f6a7b8"
     reason: "False positive: package is only used by a non-deployed fixture"
-    expires: "<FUTURE_DATE>"
+    expires: 2030-12-31  # the last day it applies (UTC)
 
   # Suppress everything under a path (glob).
   - path: ".venv/*"
@@ -1724,8 +1726,11 @@ Two behaviours are worth knowing before you write a pattern:
   `yaml.github-actions.security.run-shell-injection.run-shell-injection`. Use a
   glob (`*run-shell-injection*`) unless you copied an exact id out of a report.
 
-An entry that declares **no** selector, or that uses a key JMo does not
-recognise, is reported at `WARNING` and ignored — it is never silently dropped.
+An entry that declares **no** selector, uses a key JMo does not recognise, or
+gives a key a value JMo cannot use is reported at `WARNING` and ignored whole —
+it is never silently dropped. Values it cannot use include a `line` in quotes,
+an `expires` that is not a date, and a `ruleId` such as `5.10` without quotes,
+which YAML reads as the number 5.1.
 A `jmo.suppress.yml` that cannot be parsed is reported at `ERROR` and **no**
 suppressions are applied, so a broken config shows more findings, never fewer.
 
@@ -2354,7 +2359,7 @@ security:scan:
   stage: security
   script:
     - jmo scan --repo . --results-dir results --human-logs
-    - jmo report results --fail-on ${JMO_FAIL_ON} --profile --human-logs
+    - jmo report results --fail-on "${JMO_FAIL_ON}" --profile --human-logs
   artifacts:
     when: always
     paths:
@@ -2437,7 +2442,7 @@ Common failure modes in `.github/workflows/ci.yml` and how to fix them:
 
 - Pre-commit hooks (YAML/format/lint)
   - Symptom: pre-commit step fails on YAML (`yamllint`), markdownlint, ruff, or shell checks.
-  - Fix locally: `make pre-commit-run` or run individual hooks. Config lives in `.pre-commit-config.yaml`; YAML rules in `.yamllint.yaml`; ruff use defaults in this repo. Docs: <https://pre-commit.com/>
+  - Fix locally: `make pre-commit-run` or run individual hooks. Config lives in `.pre-commit-config.yaml`; YAML rules in `.yamllint.yaml`; ruff's rules are in `pyproject.toml`, under `[tool.ruff.lint]`. Docs: <https://pre-commit.com/>
 
 - Test coverage threshold not met
   - Symptom: Tests pass, but the coverage job fails with `Coverage N% is below 85% CI threshold` (`coverage-aggregate`'s "Verify coverage threshold" step — the only enforced floor).

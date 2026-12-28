@@ -475,7 +475,7 @@ notifications={
 }
 ```
 
-`jmo schedule export` writes a Slack notification only for a channel that lists `events`. A channel gets each notification of its schedule that it lists there: for one channel per team, make one schedule per team. The GitHub Actions export takes the address from the secret `SLACK_WEBHOOK_URL` for each channel, so give that secret another name in each team's workflow.
+`jmo schedule export` writes a Slack notification only for a channel that lists `events`. A channel gets each notification of its schedule that it lists there: for one channel per team, make one schedule per team. Neither export holds the `url`. The GitHub Actions export takes the address from the secret `SLACK_WEBHOOK_URL` for each channel, so give that secret another name in each team's workflow. The GitLab export takes it from the CI/CD variable `SLACK_WEBHOOK_URL` for the first channel that sends, so give that variable another name in each team's file when the teams share one GitLab project.
 
 ## Conditional Notifications
 

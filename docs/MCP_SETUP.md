@@ -123,8 +123,8 @@ jmo mcp-server
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MCP_RESULTS_DIR` | `./results` | Path to JMo Security scan results |
-| `MCP_REPO_ROOT` | `.` | Path to repository root (for source context) |
+| `MCP_RESULTS_DIR` | `./results` | Path to JMo Security scan results. Used when `--results-dir` is not given |
+| `MCP_REPO_ROOT` | `.` | Path to repository root (for source context). Used when `--repo-root` is not given |
 | `JMO_MCP_API_KEYS` | *(empty)* | Comma-separated API keys. Hashed at import and **never compared against anything** -- grants and denies nothing. |
 | `JMO_MCP_RATE_LIMIT_ENABLED` | `true` | Enable rate limiting |
 | `JMO_MCP_RATE_LIMIT_CAPACITY` | `100` | Burst capacity (max requests before throttling) |

@@ -44,7 +44,7 @@ Enable Kubernetes in Docker Desktop settings.
 ### Scan Current Context (Default Namespace)
 
 ```bash
-jmo scan --k8s-context $(kubectl config current-context)
+jmo scan --k8s-context $(kubectl config current-context) --k8s-namespace default
 ```
 
 ### Scan All Namespaces

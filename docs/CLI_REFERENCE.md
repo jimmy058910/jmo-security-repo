@@ -70,7 +70,7 @@ during the install.
 |-----:|---------|----------|
 | `0` | Success. The command ran and the answer is affirmative. | Scan completed; `validate` verdict GO; policy passed; `--help`; `--version` |
 | `1` | The command ran, and the answer is negative — **or** it hit a runtime error. | Findings at or above `--fail-on`; `validate` verdict NO-GO; a policy FAILED; verification failed; `opa` not installed, for a `jmo policy` subcommand that needs it |
-| `2` | **Usage error, or nothing to check.** The command was invoked incorrectly, or had nothing to check, and did not run. | Unknown flag or subcommand; missing required argument; mutually exclusive flags; an unknown name or a path that does not exist; a scan left with no tool (`--skip-tools` naming every one, or `tools: []`); a [policy setting](POLICY_AS_CODE.md#accepted-values) JMo cannot read; `opa` not installed when `jmo report` or `jmo ci` must fail on a policy violation; a scan with no usable target, and six more cases (below) |
+| `2` | **Usage error, or nothing to check.** The command was invoked incorrectly, or had nothing to check, and did not run. | Unknown flag or subcommand; missing required argument; mutually exclusive flags; an unknown name or a path that does not exist; a scan left with no tool (`--skip-tools` naming every one, or `tools: []`); a [policy setting](POLICY_AS_CODE.md#accepted-values) JMo cannot read; a severity threshold (`--fail-on`, or `fail_on` in `jmo.yml`) that is not a severity; `opa` not installed when `jmo report` or `jmo ci` must fail on a policy violation; a scan with no usable target, and six more cases (below) |
 
 Some commands exit `1` where this table says `2`: `jmo diff` (a missing argument, folder or
 scan ID), `jmo schedule` (an unknown schedule, or `create` without a target), `jmo history`
@@ -212,7 +212,7 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 | Flag | Description |
 |------|-------------|
 | `--k8s-context CONTEXT` | Kubernetes context to scan |
-| `--k8s-namespace NS` | Kubernetes namespace to scan. Needs `--k8s-context`; use `current` for the current context |
+| `--k8s-namespace NS` | Kubernetes namespace to scan (without it: every namespace). Needs `--k8s-context`; use `current` for the current context |
 | `--k8s-all-namespaces` | Scan all namespaces |
 
 **Scan Configuration:**
@@ -261,7 +261,7 @@ Generate reports from the results of a scan. When the scan counts as unfinished,
 | `--results-dir DIR` | Same as positional argument (optional form) |
 | `--out DIR` | Output directory (default: `<results_dir>/summaries`) |
 | `--config FILE` | Config file (default: `jmo.yml`) |
-| `--fail-on SEV` | Exit non-zero if findings at severity or above (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`). When the scan counts as unfinished, each of these thresholds also turns an exit code of 0 into 1 |
+| `--fail-on SEV` | Exit non-zero if findings at severity or above (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`, in upper or lower case). Any other word exits 2 and writes no report; an empty value is no threshold, also when `jmo.yml` sets `fail_on`. When the scan counts as unfinished, each of these thresholds also turns an exit code of 0 into 1 |
 | `--profile` | Write `timings.json`: per-adapter parse timing for the report phase (tool run times are in each target's `scan-timings.json`, written by scan) |
 | `--threads N` | Worker threads for aggregation (default: auto) |
 | `--policy NAME` | Policy to evaluate (repeatable: `--policy owasp-top-10 --policy zero-secrets`) |
@@ -281,7 +281,7 @@ time; `--no-install` turns that off ([Pre-Scan Tool Checks](USER_GUIDE.md#pre-sc
 
 | Flag | Description |
 |------|-------------|
-| `--fail-on SEV` | Exit non-zero at severity threshold |
+| `--fail-on SEV` | Exit non-zero if findings at severity or above (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`, in upper or lower case). Any other word exits 2 before anything is scanned; an empty value is no threshold, also when `jmo.yml` sets `fail_on` |
 | `--profile` | Write `timings.json`: report-phase parse timing, as for `jmo report` |
 | `--policy NAME` | Policy to evaluate (repeatable: `--policy owasp-top-10 --policy zero-secrets`) |
 | `--fail-on-policy-violation` | Exit code 1 if any policy violations found; 2 if there is no policy to evaluate, or if a requested policy could not be evaluated (OPA missing, unknown name, a user policy that cannot be read, evaluation error) |
@@ -340,7 +340,7 @@ Verify tool installation and optionally auto-install missing tools.
 |------|-------------|
 | `--auto-install` | Attempt to auto-install missing tools |
 | `--print-commands` | Print installation commands without executing |
-| `--force-reinstall` | Force reinstallation of all tools |
+| `--force-reinstall` | Reinstall the installed tools too, and install the missing ones, as `jmo tools install --force` does. Needs `--auto-install`, or `--print-commands`, which only prints the commands; without either, exit 2 |
 | `--strict` | Exit with error if any tools are missing |
 | `--human-logs` | Human-friendly logs |
 | `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN`, `ERROR` |
@@ -534,7 +534,7 @@ The tools are under `tools`, by name. When you name no tool, OPA is reported bes
 | `--print-script` | Print install script |
 | `--sequential`, `-S` | Install sequentially (slower, for debugging) |
 | `--jobs N`, `-j N` | Parallel jobs (default: 4, max: 8) |
-| `--force` | Reinstall even if already present (repairs an incomplete install) |
+| `--force` | Reinstall a named tool even if already present (repairs an incomplete install). With no tool named, reinstall each installed tool that a bare `jmo tools install` covers and install each missing one, one at a time whatever `--jobs` says |
 
 A name JMo does not know, or one v2.0.0 removed, exits 2 and nothing is
 installed, not even the other tools named. The error for an unknown name lists
@@ -846,7 +846,7 @@ Create a new schedule.
 | `--timezone TZ` | Timezone for schedule (default: UTC). **GitHub Actions has no timezone setting** — its cron is always UTC, so a non-UTC value is recorded but cannot be honoured on that backend, and `create`/`export` warn when you set one. GitLab CI surfaces it in the generated setup instructions. |
 | `--description TEXT` | Human-readable description |
 | `--label KEY=VALUE` | Label in KEY=VALUE format (repeatable) |
-| `--slack-webhook URL` | Slack webhook URL for notifications |
+| `--slack-webhook URL` | Slack webhook URL for notifications. An exported file does not hold it: define it as `SLACK_WEBHOOK_URL`, a masked CI/CD variable in GitLab or a repository secret in GitHub. The local cron job sends no notification |
 
 **jmo schedule list**
 
@@ -962,8 +962,8 @@ The MCP server provides a standardized interface for AI tools to query security 
 
 | Flag | Description |
 |------|-------------|
-| `--results-dir DIR` | Path to results directory (default: `./results`) |
-| `--repo-root PATH` | Path to repository root (default: current directory) |
+| `--results-dir DIR` | Path to results directory (default: `MCP_RESULTS_DIR` if set, else `./results`) |
+| `--repo-root PATH` | Path to repository root (default: `MCP_REPO_ROOT` if set, else the current directory) |
 | `--api-key KEY` | Registers a key by setting `JMO_MCP_API_KEYS`. **Does not enable authentication** — nothing enforces access control (see below). The server warns at startup |
 | `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN`, `ERROR` |
 | `--human-logs` | Terser, human-friendly log format |
@@ -972,8 +972,8 @@ The MCP server provides a standardized interface for AI tools to query security 
 
 | Variable | Description |
 |----------|-------------|
-| `MCP_RESULTS_DIR` | Path to results directory (overrides `--results-dir`) |
-| `MCP_REPO_ROOT` | Path to repository root (overrides `--repo-root`) |
+| `MCP_RESULTS_DIR` | Path to results directory (used when `--results-dir` is not given) |
+| `MCP_REPO_ROOT` | Path to repository root (used when `--repo-root` is not given) |
 | `JMO_MCP_API_KEYS` | Comma-separated API keys. Hashed at import and **never compared against anything** — setting this grants and denies nothing |
 | `MCP_LOG_LEVEL` | Log level (set by `--log-level`) |
 | `MCP_HUMAN_LOGS` | Terse log format (set by `--human-logs`) |

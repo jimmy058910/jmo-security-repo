@@ -136,11 +136,7 @@ Add to `.mcp.json` in your project's root:
     "jmo-security": {
       "command": "jmo",
       "args": ["mcp-server", "--results-dir", "./results", "--repo-root", "."],
-      "cwd": "${workspaceFolder}",
-      "env": {
-        "MCP_RESULTS_DIR": "${workspaceFolder}/results",
-        "MCP_REPO_ROOT": "${workspaceFolder}"
-      }
+      "cwd": "${workspaceFolder}"
     }
   }
 }
