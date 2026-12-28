@@ -1776,8 +1776,9 @@ All notable changes to JMo Security will be documented in this file.
     at all, absolute entries included, for JMo and for every scanner JMo starts. A JMo, or
     a Python scanner, that is found only through the crontab's `PYTHONPATH` is not found
     by the scheduled scan. Through the Python interface, given neither a folder nor a
-    `jmo` path, the installer writes the line it always wrote; given only a `jmo` path, it
-    calls that path, still from the home folder and with the crontab's `PYTHONPATH`.
+    `jmo` path, the installer writes the line it always wrote, except for a `%` in one of
+    the schedule's values (#1868); given only a `jmo` path, it calls that path, still from
+    the home folder and with the crontab's `PYTHONPATH`.
   - **JMo's own Python children**, the `jmo-native` and `yara-x` scans and their version
     probes, ran JMo's code with the working folder first on Python's import path, so a
     project with its own package called `scripts`, or its own `yara_x.py`, had that
