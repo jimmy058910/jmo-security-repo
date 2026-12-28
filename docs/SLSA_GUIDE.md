@@ -537,7 +537,7 @@ A checkout that holds these committed files has a `results` folder, so the check
 
 | Operation | Time |
 |-----------|------|
-| Provenance only, no tools named | <50ms |
+| Provenance only, no tools named | <50ms for a findings file of about 100 KB; a larger file takes longer to hash (0.16-0.24s for 18 MB) |
 | Provenance only, three tools named | 0.14-0.9s on a busy machine, of which 0.07-0.2s is processor time: JMo then reads its tool registry |
 | With Sigstore signing | <5s |
 | Overhead | ~2% of total scan time |

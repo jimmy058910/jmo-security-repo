@@ -818,12 +818,13 @@ jmo policy validate my-policy
 ## Performance Characteristics
 
 **Most of the cost is process creation, not policy evaluation.** When at
-least one requested policy is found and can be read, each call to
-`evaluate_policies` spawns one OPA process as a version probe when the engine
-is constructed, and then normally one `opa eval` for each such policy, however
-often it is named. Otherwise it starts no OPA process. So with one policy the
-floor is whatever your platform charges for starting a process twice, and it
-dominates.
+least one requested policy is found, each call to `evaluate_policies` spawns
+one OPA process as a version probe when the engine is constructed, and then
+normally one `opa eval` for each such policy, however often it is named. A
+policy of your own that cannot be read is left out before the probe; a
+built-in file that cannot be read fails after it. With no policy left, no OPA
+process is started. So with one policy the floor is whatever your platform
+charges for starting a process twice, and it dominates.
 
 Measured on Windows 11, opa 1.18.2, 15 runs per case, machine otherwise idle:
 
