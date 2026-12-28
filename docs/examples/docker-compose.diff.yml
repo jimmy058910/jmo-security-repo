@@ -17,7 +17,9 @@
 # The workflow runs sequentially:
 #   baseline-scan → current-scan → diff-report
 #
-# Results (outside the checkout, so that the current scan does not read them):
+# Results (outside both checkouts, so that the current scan does not read them;
+# if ../jmo-diff is one of the checkouts or holds another run's results, use
+# another directory name throughout this file):
 #   ../jmo-diff/baseline-results/   - Baseline scan outputs
 #   ../jmo-diff/current-results/    - Current scan outputs
 #   ../jmo-diff/diff-output/        - Diff report (HTML)
@@ -127,7 +129,7 @@ networks:
 # 7. Run baseline + current scans (skip diff):
 #    docker-compose -f docker-compose.diff.yml up baseline-scan current-scan
 #
-# 8. Clean up results:
+# 8. Clean up results (check first that the three directories are this run's):
 #    docker-compose -f docker-compose.diff.yml down -v
 #    rm -rf ../jmo-diff/baseline-results/ ../jmo-diff/current-results/ ../jmo-diff/diff-output/
 
