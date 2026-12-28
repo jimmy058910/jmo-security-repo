@@ -754,7 +754,8 @@ def _add_setup_args(subparsers: argparse._SubParsersAction) -> Any:
     setup_parser.add_argument(
         "--force-reinstall",
         action="store_true",
-        help="Force reinstallation of all tools",
+        help="Reinstall the installed tools too, and install the missing ones. "
+        "Needs --auto-install (or --print-commands, which only prints the commands)",
     )
     # `--human-logs` used to be declared here on its own, which left `jmo setup`
     # as the only command carrying one half of the pair: it could change the
@@ -885,7 +886,10 @@ Examples:
     install_parser.add_argument(
         "--force",
         action="store_true",
-        help="Reinstall even if already present (repairs an incomplete install)",
+        help="Reinstall a named tool even if already present (repairs an incomplete "
+        "install). With no tool named, take the tools that a bare 'jmo tools install' "
+        "covers, one at a time: reinstall each installed one as if it were named, "
+        "and install each missing one",
     )
 
     # UPDATE
@@ -4156,6 +4160,17 @@ def cmd_setup(args):
     This is a wrapper around `jmo tools` commands for backwards compatibility.
     Replaces the previous bash script implementation to work cross-platform.
     """
+    # --force-reinstall only acts on an install or on the script of one. Without
+    # either, this command only looks, and the table it printed read as a
+    # reinstall that was done.
+    force = args.force_reinstall
+    if force and not (args.auto_install or args.print_commands):
+        sys.stderr.write(
+            "ERROR: --force-reinstall needs --auto-install "
+            "(or --print-commands, to print the commands only)\n"
+        )
+        return 2
+
     from scripts.cli.tool_commands import cmd_tools_check, cmd_tools_install
 
     # --print-commands: Show what would be installed without installing
@@ -4168,6 +4183,7 @@ def cmd_setup(args):
             yes=False,
             sequential=False,
             jobs=4,
+            force=force,
         )
         return cmd_tools_install(tools_args)
 
@@ -4180,7 +4196,7 @@ def cmd_setup(args):
             yes=True,  # Non-interactive
             sequential=False,
             jobs=4,
-            force=getattr(args, "force_reinstall", False),
+            force=force,
         )
         rc = cmd_tools_install(tools_args)
         if rc != 0 and args.strict:
