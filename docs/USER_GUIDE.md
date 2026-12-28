@@ -1433,7 +1433,7 @@ with open(".gitlab-ci.yml", "w") as f:
 
 - Scan job (`jmo scan`, or `jmo ci` when `fail_on` is set)
 - Multi-target support (all 6 target types)
-- Slack success/failure notifications, for each channel that lists `events`. The jobs read the address from the CI/CD variable `SLACK_WEBHOOK_URL` (`SLACK_WEBHOOK_URL_2` for a second such channel, and so on), which you define as a masked variable in GitLab
+- Slack success/failure notifications, for each channel whose `events` lists `failure` or `success`. The jobs read the address from the CI/CD variable `SLACK_WEBHOOK_URL` (`SLACK_WEBHOOK_URL_2` for a second such channel, and so on), which you define as a masked variable in GitLab
 - The SARIF file as `artifacts:reports:sast`. GitLab reads SARIF only under `sarif:` (GitLab 19.2 or newer, Ultimate tier), so change that line by hand
 - Artifact persistence
 
