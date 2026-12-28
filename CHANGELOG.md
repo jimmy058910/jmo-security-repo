@@ -2403,6 +2403,12 @@ All notable changes to JMo Security will be documented in this file.
   other workflow download does (#1629). It was the one with no retry at all, where a
   transient failure costs a tag. It also no longer pipes into `dd`, where a retried
   transfer would have appended to a partial file.
+- **A pull request from a branch of this repository gets its path labels again (#1870).**
+  The labels that follow from the files a pull request changes had been missing since
+  2026-12-03: the workflow ran on `pull_request_target`, which GitHub now blocks in public
+  repositories by default. It runs on `pull_request` now. A pull request from a fork gets
+  no labels, because its token cannot write, and one with a merge conflict gets them only
+  at the first push after the conflict is resolved.
 - **The markdownlint pre-commit hook installs again.** nodejs.org now lists a v27 alpha
   first, and nodeenv 1.10.0 took it for the latest node and crashed parsing it, so on a
   machine where pre-commit finds no system node outside the home directory (nvm's does not
