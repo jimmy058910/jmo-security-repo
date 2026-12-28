@@ -277,6 +277,7 @@ Timestamp anomaly and suspicious-pattern checks run automatically on every `jmo 
 ### Suspicious Patterns
 
 - Empty findings with many tools run
+- Findings count mismatch: the attestation declares another number of findings than the findings file holds. The check runs only when the attestation declares `externalParameters.findings_count`, and `jmo attest` does not write one
 - Path traversal in subject names
 - Missing required fields
 - Localhost builder IDs

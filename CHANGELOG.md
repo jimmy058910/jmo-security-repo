@@ -728,6 +728,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A tool download that times out is tried again (#1909).** `jmo tools install` downloads
+  a release binary, its checksum file, ZAP and YARA-X's rules with `curl` or `wget`. When
+  such a download failed, it was tried up to four times in all, but the first attempt that
+  timed out ended it. A timeout now counts as a failed attempt like any other, within the
+  same four. When the last attempt times out, the message says so: `Download failed: the last
+  of 4 attempts timed out after 300 seconds`. **A download that stalls on every attempt takes
+  longer to be reported:** about 20 minutes for one file, where it was 5, and about 40 for
+  ZAP, where it was 10.
+- **`jmo verify` reports an attestation that declares another number of findings than the
+  findings file holds (#1069).** An attestation could declare 100 findings in
+  `externalParameters.findings_count` for a file with 2, and nothing said so. `jmo verify` now
+  logs a warning, `[HIGH] Findings count mismatch: attestation declares 100, subject file has 2`,
+  and still exits 0. A declared count that is not a whole number, or a file without a list of
+  findings, gives a warning that the count was not checked. Attestations made by `jmo attest`
+  declare no count and so are not affected.
 - **A finding that names a known malicious package is CRITICAL, whatever its scanner says
   (#1984).** OSV marks such an advisory with an id that starts with `MAL-`. osv-scanner gives
   it no score, so JMo rated it MEDIUM, and `jmo ci --fail-on HIGH` passed on a lockfile that
@@ -2403,6 +2418,12 @@ All notable changes to JMo Security will be documented in this file.
   other workflow download does (#1629). It was the one with no retry at all, where a
   transient failure costs a tag. It also no longer pipes into `dd`, where a retried
   transfer would have appended to a partial file.
+- **A pull request from a branch of this repository gets its path labels again (#1870).**
+  The labels that follow from the files a pull request changes had been missing since
+  2026-12-03: the workflow ran on `pull_request_target`, which GitHub now blocks in public
+  repositories by default. It runs on `pull_request` now. A pull request from a fork gets
+  no labels, because its token cannot write, and one with a merge conflict gets them only
+  at the first push after the conflict is resolved.
 - **The markdownlint pre-commit hook installs again.** nodejs.org now lists a v27 alpha
   first, and nodeenv 1.10.0 took it for the latest node and crashed parsing it, so on a
   machine where pre-commit finds no system node outside the home directory (nvm's does not
@@ -2619,6 +2640,12 @@ All notable changes to JMo Security will be documented in this file.
   sums its layers (2156.3 MiB for v1.1.1's linux/amd64, 1964.8 MiB for linux/arm64), the
   same measurement the Docker E2E suite judges `IMAGE_SIZE_RANGE` on, and it fails
   rather than print a size it cannot read.
+- **The Release Artifacts checks of `jmo validate` stay out of `node_modules` when they read
+  JMo's own Python files (#1289).** In a checkout with the dashboard's packages installed
+  (`npm ci` in `scripts/dashboard`), `no-shell-true` went through every folder of those
+  packages, and a package's Python file with `shell=True` in it made the check fail, although
+  the file is not JMo's. These checks now leave out every folder named `node_modules`: they
+  open fewer folders, and a package's Python file can no longer fail `no-shell-true`.
 - **The scheduled tests report a failure where it happened, and only for the default
   branch.** A task dispatched on a feature branch no longer files a nightly-failure issue
   (#1559). A job that hits its time limit ends cancelled, not failed, so a hung nightly

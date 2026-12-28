@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import copy
+import functools
 import json
+import os
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from scripts.core.validators import CategoryResult, CheckStatus
+import pytest
+
+from scripts.core.validators import CategoryResult, CheckStatus, release_validator
 from scripts.core.validators.release_validator import (
     _QUICK_CHECKS,
     _check_anchor_links,
@@ -61,6 +66,33 @@ from scripts.core.validators.release_validator import (
     _check_versions_yaml_exists,
     validate_release,
 )
+
+# ---------------------------------------------------------------------------
+# One real run of the quick tier, shared by the tests that only read its result
+# ---------------------------------------------------------------------------
+
+
+@functools.cache
+def _real_quick_run() -> CategoryResult:
+    """The quick tier over this checkout, once per pytest process.
+
+    It collects the whole suite in a subprocess, so six runs of it were nearly all
+    of this file's time (#1289). It is cached here and not in a module- or
+    session-scoped fixture, because pytest sets those up before the per-test
+    guards of `tests/conftest.py`, and the real run would then escape them.
+    """
+    return validate_release("quick")
+
+
+def _own_quick_result() -> CategoryResult:
+    """A copy: a test can change a `CategoryResult` and its list of checks."""
+    return copy.deepcopy(_real_quick_run())
+
+
+@pytest.fixture
+def real_quick_result() -> CategoryResult:
+    return _own_quick_result()
+
 
 # ---------------------------------------------------------------------------
 # Test validate_release main entry point
@@ -152,16 +184,16 @@ class TestValidateRelease:
         result = validate_release("full")
         assert result.total == 49
 
-    def test_version_checks_present(self):
+    def test_version_checks_present(self, real_quick_result):
         """Quick tier includes version-related checks."""
         # Run against real filesystem to verify structure
-        result = validate_release("quick")
+        result = real_quick_result
         version_checks = [c for c in result.checks if "version" in c.name.lower()]
         assert len(version_checks) >= 3
 
-    def test_security_checks_present(self):
+    def test_security_checks_present(self, real_quick_result):
         """Quick tier includes security-related checks."""
-        result = validate_release("quick")
+        result = real_quick_result
         security_checks = [
             c
             for c in result.checks
@@ -179,19 +211,26 @@ class TestValidateRelease:
         ]
         assert len(security_checks) >= 5
 
-    def test_all_checks_have_names(self):
+    def test_all_checks_have_names(self, real_quick_result):
         """Every check has a non-empty name."""
-        result = validate_release("quick")
+        result = real_quick_result
         for check in result.checks:
             assert check.name, f"Check with empty name found: {check}"
 
-    def test_all_checks_have_valid_status(self):
+    def test_all_checks_have_valid_status(self, real_quick_result):
         """Every check has a valid CheckStatus."""
-        result = validate_release("quick")
+        result = real_quick_result
         for check in result.checks:
             assert isinstance(check.status, CheckStatus), (
                 f"Check '{check.name}' has invalid status type: {type(check.status)}"
             )
+
+    def test_the_real_run_is_shared_and_each_test_gets_its_own_copy(self):
+        assert _real_quick_run() is _real_quick_run()
+
+        _own_quick_result().checks.clear()
+
+        assert len(_own_quick_result().checks) == len(_QUICK_CHECKS)
 
 
 # ---------------------------------------------------------------------------
@@ -1361,9 +1400,9 @@ class TestFullTierChecks:
 
 
 class TestEdgeCases:
-    def test_validate_release_handles_missing_files_gracefully(self):
+    def test_validate_release_handles_missing_files_gracefully(self, real_quick_result):
         """Validator should not crash when files are missing."""
-        result = validate_release("quick")
+        result = real_quick_result
         # Should complete without raising
         assert isinstance(result, CategoryResult)
         # All checks should have valid statuses (no exceptions escaped)
@@ -1381,9 +1420,9 @@ class TestEdgeCases:
         registered_names = [name for name, _ in _QUICK_CHECKS]
         assert len(registered_names) == len(set(registered_names))
 
-    def test_validate_release_timings_set(self):
+    def test_validate_release_timings_set(self, real_quick_result):
         """All checks should have timing information."""
-        result = validate_release("quick")
+        result = real_quick_result
         for check in result.checks:
             assert check.duration_ms >= 0, f"Check '{check.name}' missing timing"
 
@@ -1634,3 +1673,105 @@ class TestSleepCheckHasTeeth:
         )
         with patch("scripts.core.validators.release_validator._ROOT", tmp_path):
             assert _check_no_sleep_in_tests() is None
+
+
+# ---------------------------------------------------------------------------
+# The checks that read JMo's own Python files stay out of `node_modules` (#1289)
+# ---------------------------------------------------------------------------
+
+
+class TestNodeModulesIsNotRead:
+    @pytest.mark.parametrize(
+        ("check", "walked"),
+        [
+            pytest.param(_check_no_shell_true, ["scripts"], id="no-shell-true"),
+            pytest.param(
+                _check_no_path_traversal, ["scripts/cli"], id="no-path-traversal"
+            ),
+            pytest.param(
+                _check_import_direction, ["scripts/core"], id="import-direction"
+            ),
+            pytest.param(
+                _check_no_circular_imports,
+                ["scripts/cli", "scripts/core"],
+                id="no-circular-imports",
+            ),
+            pytest.param(
+                _check_no_skip_without_reason, ["tests"], id="no-skip-without-reason"
+            ),
+            pytest.param(_check_no_sleep_in_tests, ["tests"], id="no-sleep-in-tests"),
+        ],
+    )
+    def test_no_check_opens_a_node_modules_folder(
+        self, tmp_path, monkeypatch, check, walked
+    ):
+        """The folders opened are the oracle, not the result: `rglob` with a filter
+        behind it gives the same result and still enters every folder.
+
+        Each walked folder must be on record as well. On Python 3.13 `rglob` does
+        not go through a replaced `os.scandir`, so there a loop that went back to
+        it would leave no record at all.
+        """
+        for folder in ("scripts/cli", "scripts/core", "tests"):
+            package = tmp_path / folder / "node_modules" / "package"
+            package.mkdir(parents=True)
+            (package / "theirs.py").write_bytes(b"x = 1\n")
+            (tmp_path / folder / "ours.py").write_bytes(b"x = 1\n")
+        opened: list[Path] = []
+        real_scandir = os.scandir
+
+        def recording_scandir(path):
+            opened.append(Path(path))
+            return real_scandir(path)
+
+        # Only around the check: pytest's own cleanup calls `os.scandir` with a number.
+        with monkeypatch.context() as guard:
+            guard.setattr(release_validator, "_ROOT", tmp_path)
+            guard.setattr(os, "scandir", recording_scandir)
+            check()
+
+        assert {tmp_path / folder for folder in walked} <= set(opened)
+        entered = [p.relative_to(tmp_path).as_posix() for p in opened]
+        assert not [p for p in entered if "node_modules" in p.split("/")]
+
+    @staticmethod
+    def _shell_true_below(root: Path, folder: str):
+        """`_check_no_shell_true` over `root`, with one violation in `folder`."""
+        (root / folder).mkdir(parents=True)
+        (root / folder / "sample.py").write_bytes(b"run(cmd, shell=True)\n")
+        with patch.object(release_validator, "_ROOT", root):
+            return _check_no_shell_true()
+
+    def test_only_node_modules_is_left_out(self, tmp_path):
+        """A package's file is not JMo's to answer for. Any other folder still is."""
+        packages = "scripts/dashboard/node_modules/package"
+        assert self._shell_true_below(tmp_path, packages) is None
+
+        result = self._shell_true_below(tmp_path, "scripts/dashboard/build")
+
+        assert result is not None
+        assert result.status == CheckStatus.FAIL
+        assert str(Path("scripts/dashboard/build/sample.py")) in (result.details or "")
+
+    def test_a_project_that_lies_in_node_modules_is_still_read(self, tmp_path):
+        """Only names below the walked folder count, never the way to it."""
+        root = tmp_path / "node_modules" / "jmo"
+
+        result = self._shell_true_below(root, "scripts")
+
+        assert result is not None
+        assert result.status == CheckStatus.FAIL
+
+    @pytest.mark.parametrize("folder", ["scripts", "tests"])
+    def test_the_real_tree_is_read_in_full(self, folder):
+        """Every file once, as `rglob` finds them. The order is not compared: it
+        differs between Python versions."""
+        root = release_validator._ROOT / folder
+        expected = [
+            p
+            for p in root.rglob("*.py")
+            if "node_modules" not in p.relative_to(root).parts
+        ]
+        assert expected
+
+        assert sorted(release_validator._python_files(root)) == sorted(expected)
