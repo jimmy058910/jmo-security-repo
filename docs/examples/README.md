@@ -5,7 +5,7 @@ This folder contains practical examples for running JMo Security in different mo
 ## 1) Quick single-repo scan
 
 ```bash
-python3 scripts/cli/jmo.py scan --repo /path/to/repo --tools trufflehog semgrep --timeout 300 --human-logs
+python3 scripts/cli/jmo.py scan --repo /path/to/repo --tools trufflehog opengrep --timeout 300 --human-logs
 python3 scripts/cli/jmo.py report ./results --profile --human-logs
 ```
 
@@ -19,16 +19,16 @@ python3 scripts/cli/jmo.py report ./results --profile --human-logs
 ## 3) CI gate (scan + report + threshold)
 
 ```bash
-python3 scripts/cli/jmo.py ci --repos-dir ~/repos --tools trufflehog semgrep trivy --fail-on HIGH --profile --human-logs
+python3 scripts/cli/jmo.py ci --repos-dir ~/repos --tools trufflehog opengrep trivy --fail-on HIGH --profile --human-logs
 ```
 
 ## 4) Per-tool overrides via jmo.yml
 
 ```yaml
-tools: [trufflehog, semgrep, syft, trivy, checkov, hadolint]
+tools: [trufflehog, opengrep, syft, trivy, checkov, hadolint]
 per_tool:
-  semgrep:
-    flags: ["--exclude", "node_modules", "--exclude", ".git"]
+  opengrep:
+    flags: ["--exclude", "generated"]
   trivy:
     flags: ["--no-progress"]
 ```

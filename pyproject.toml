@@ -386,19 +386,13 @@ ignore = [
     #                 Needs per-site review, not a blanket rewrite.
     "SIM117", # 213 - merge nested `with`. Mechanical but touches many files.
     "SIM102", #  52 - merge nested `if`.
-    "RUF012", #  48 - mutable class default needs ClassVar. Real bug class.
     "SIM105", #  28 - contextlib.suppress over try/except/pass.
     "G201",   #  25 - logger.exception() over logger.error(exc_info=True).
     #                 (G202 stays enforced — it has no existing violations.)
     # --- small, high-value: good first cleanups ---
-    "B904",   #  14 - `raise ... from err` in except (preserves context).
-    "B023",   #   8 - function definition uses loop variable (classic closure bug).
     "B017",   #   7 - assertRaises(Exception) is too broad.
     "B007",   #  17 - unused loop control variable.
     "B905",   #   3 - zip() without explicit strict=.
-    "DTZ005", #   9 - datetime.now() without tz.
-    "DTZ011", #   2 - date.today() without tz.
-    "DTZ006", #   1 - datetime.fromtimestamp() without tz.
     "RUF015", #  17 - prefer next(iter(x)) over list(x)[0].
     "RUF005", #  16 - prefer unpacking over concatenation.
     "SIM108", #  11 - ternary over if/else assignment.
@@ -432,6 +426,12 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Imports deliberately follow pytest.importorskip() / sys.path setup.
 "tests/adapters/test_adapter_fuzzing.py" = ["E402"]
+# These rules guard scripts/. tests/ still has 94 findings of them; clearing
+# those is the rest of #1912.
+"tests/**" = ["B023", "B904", "DTZ005", "DTZ006", "DTZ011", "RUF012"]
+# Two findings, which only the pre-commit hook would see: `make lint` and CI
+# check scripts/ and tests/ alone.
+"packaging/windows/build_installer.py" = ["B904"]
 
 [tool.bandit]
 exclude_dirs = [

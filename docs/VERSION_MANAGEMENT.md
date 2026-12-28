@@ -20,13 +20,13 @@
 
 ## Overview
 
-JMo Security Suite uses a **5-layer version management system** to ensure Docker images and native installations always use the same tool versions. This prevents critical issues like the Trivy v0.58.1 → v0.67.2 discrepancy that caused 16 CVEs to be missed (see [ROADMAP.md](../ROADMAP.md)).
+JMo Security Suite uses a **5-layer version management system** to ensure Docker images and native installations always use the same tool versions. This prevents critical issues like the Trivy v0.58.1 → v0.67.2 discrepancy that caused 16 CVEs to be missed.
 
 ### Why This Matters
 
 **Real-world impact:**
 
-- **Before:** Docker Trivy v0.58.1 (9 weeks old) missed 1 CRITICAL + 7 HIGH CVEs
+- **Before:** Docker Trivy v0.58.1 (9 weeks old) missed 16 CVEs: 1 CRITICAL, 4 HIGH, 9 MEDIUM and 2 LOW
 - **After:** Automated checks prevent version drift between the `Dockerfile` and the install scripts
 
 ### Key Components
@@ -47,10 +47,10 @@ JMo Security Suite uses a **5-layer version management system** to ensure Docker
 
 ```yaml
 python_tools:
-  semgrep:
-    version: "1.94.0"
-    pypi_package: "semgrep"
-    description: "Multi-language SAST scanner"
+  checkov:
+    version: "3.4.11"
+    pypi_package: "checkov"
+    description: "IaC security scanner"
     critical: true
 
 binary_tools:
@@ -74,11 +74,11 @@ binary_tools:
 
 **[.github/workflows/maintenance.yml](../.github/workflows/maintenance.yml) (`check-versions` job)**
 
-Runs weekly (Sunday 00:00 UTC) to:
+Runs weekly (Sunday 02:00 UTC) to:
 
 - ✅ Check for latest tool versions via GitHub/PyPI APIs
 - ✅ Detect Trivy version mismatches between the `Dockerfile` and `versions.yaml` (critical)
-- ✅ Create GitHub issues for outdated CRITICAL tools (auto-labeled)
+- ✅ Create GitHub issues for outdated tools (critical ones also get the `critical` label)
 - ✅ Validate Dockerfile consistency (no hardcoded versions)
 
 ### Layer 3: Dockerfile Build-Time Variables
@@ -124,9 +124,10 @@ python3 scripts/dev/update_versions.py --report
 
 Tracks:
 
-- ✅ Python packages (via `pip` ecosystem)
+- ✅ Python packages (via the `uv` ecosystem)
 - ✅ Docker base images (`ubuntu:24.04`)
 - ✅ GitHub Actions versions
+- ✅ The dashboard's npm packages and the pre-commit hooks
 
 **Does NOT track:**
 
@@ -145,7 +146,7 @@ Starting with v1.0.0, CLI and Docker tool installations use the **same pinned ve
 | Method | Tool Versions | Problem |
 |--------|--------------|---------|
 | Docker | Pinned (hardcoded in Dockerfile) | Deterministic |
-| CLI (`jmo tools install`) | Latest from GitHub | Non-reproducible |
+| Native (`scripts/dev/install_tools.sh`) | Not pinned | Non-reproducible |
 
 **After v1.0.0:**
 
@@ -175,19 +176,21 @@ JMo automatically checks for version drift before scans:
 
 | Context | Behavior | Rationale |
 |---------|----------|-----------|
-| `jmo scan` (CLI) | **Warn** — logs warning, continues | Non-blocking for speed |
+| `jmo scan` (CLI) | **Warn** — shows a banner for critical tools older than versions.yaml, continues | Non-blocking for speed |
 | `jmo wizard` | **Interactive** — prompts user | Users already in guided flow |
 | `jmo ci --strict-versions` | **Fail** — exits with error | Reproducibility required |
 | Docker container | **N/A** — tools baked in | Already deterministic |
 
-**Example output (version drift detected):**
+**Example output (`jmo scan` with an older critical tool):**
 
 ```text
-WARNING: Version drift detected for 2 tool(s):
-  trivy: installed=0.57.0 expected=0.67.2 [CRITICAL]
-  semgrep: installed=1.90.0 expected=1.94.0
+============================================================
+  CRITICAL TOOL UPDATES AVAILABLE
+============================================================
+  - trivy: 0.57.0 -> 0.74.0
 
-Run 'jmo tools update' to synchronize versions
+  Run 'jmo tools update --critical-only' to update
+============================================================
 ```
 
 ### CI Strict Mode
@@ -195,7 +198,7 @@ Run 'jmo tools update' to synchronize versions
 For CI/CD pipelines requiring reproducibility:
 
 ```bash
-# Fail if versions don't match versions.yaml
+# Fail if an installed scanner that this run selects and versions.yaml pins is older than its pin, or its version cannot be read
 jmo ci --repo . --strict-versions --fail-on HIGH
 
 # Example GitHub Actions usage
@@ -205,8 +208,9 @@ jmo ci --repo . --strict-versions --fail-on HIGH
 
 **Exit codes:**
 
-- `0` — Scan completed, no findings above threshold
-- `1` — Version drift detected (with `--strict-versions`) OR findings above threshold
+- `0` — Scan completed, no findings at or above the threshold
+- `1` — An installed scanner that the run selects and versions.yaml pins is older than its pin, or its version cannot be read (with `--strict-versions`) OR findings at or above the threshold
+- `2` — Nothing was scanned, or a usage error
 
 ### Migration from Pre-v1.0.0
 
@@ -323,14 +327,13 @@ into a workflow is one it could never update.
 
 ### File Structure
 
-**[versions.yaml](../versions.yaml)** has 4 main sections:
+**[versions.yaml](../versions.yaml)** has 6 main sections:
 
 ```yaml
 schema_version: "1.0"
 
 # Python packages installed via pip/pipx
 python_tools:
-  semgrep: { version: "1.94.0", pypi_package: "semgrep", critical: true }
   checkov: { version: "3.2.255", pypi_package: "checkov", critical: true }
   ruff: { version: "0.14.0", pypi_package: "ruff", critical: false }
 
@@ -349,7 +352,7 @@ binary_tools:
     release_pattern: "trivy_{version}_Linux-{arch}.tar.gz"
     architectures: { amd64: "64bit", arm64: "ARM64" }
     critical: true
-    notes: "CRITICAL: Outdated versions miss CVEs (ROADMAP #14)"
+    notes: "CRITICAL: Outdated versions miss CVEs"
 
   syft: { version: "1.18.1", github_repo: "anchore/syft", critical: true }
   hadolint: { version: "2.12.0", github_repo: "hadolint/hadolint", critical: false }
@@ -370,8 +373,12 @@ docker_images:
 
 # Update policies
 update_policies:
-  critical_tools: [trivy, trufflehog, semgrep, checkov, zap, syft]
-  description: "Critical tools must be updated within 7 days of new release"
+  critical_tools:
+    tools: [trivy, trufflehog, opengrep, checkov, zap, syft]
+    description: "Critical tools must be updated within 7 days of new release"
+  non_critical_tools:
+    tools: [ruff, hadolint, shfmt, nuclei]
+    description: "Non-critical tools can be updated monthly"
   automated_check_schedule: "Weekly (Sunday 00:00 UTC)"
   manual_review_schedule: "First Monday of each month"
 
@@ -385,14 +392,18 @@ version_history:
 
 ### Critical vs. Non-Critical Tools
 
+A tool's own `critical` field decides which it is. No script reads the lists under `update_policies`, which do not name every tool.
+
 **Critical tools** (update within 7 days):
 
-- Security scanners: trivy, trufflehog, semgrep, checkov, syft, zap
+- Security scanners: trivy, trufflehog, gitleaks, opengrep, checkov, syft, zap
+- The policy engine: opa
 - Impact: Outdated versions miss vulnerabilities/secrets
 
 **Non-critical tools** (update monthly):
 
-- Linters: ruff, hadolint, shfmt
+- Linters: ruff, hadolint, shfmt, shellcheck
+- Other scanners: nuclei, zizmor, osv-scanner
 - Impact: Lower risk if outdated
 
 ---
@@ -419,7 +430,7 @@ python3 scripts/dev/update_versions.py --tool trivy --version 0.68.0
 # Output: Updated trivy: 0.67.2 → 0.68.0
 
 # Update multiple tools (run sequentially)
-python3 scripts/dev/update_versions.py --tool semgrep --version 1.95.0
+python3 scripts/dev/update_versions.py --tool opengrep --version 2.1.0
 python3 scripts/dev/update_versions.py --tool checkov --version 3.2.260
 
 # === Syncing the Dockerfile ===
@@ -447,30 +458,32 @@ JMo Security Suite - Version Consistency Report
 
 Python Tools:
 --------------------------------------------------------------------------------
-  semgrep         v1.94.0       🔴 CRITICAL
-                → Multi-language SAST scanner
-  checkov         v3.2.255      🔴 CRITICAL
+  checkov         v3.4.11       🔴 CRITICAL
                 → IaC security scanner
-  ruff            v0.14.0       ⚪ Normal
+  ruff            v0.17.6       ⚪ Normal
                 → Python linter and formatter
 
 Binary Tools:
 --------------------------------------------------------------------------------
-  trufflehog      v3.84.2       🔴 CRITICAL
-                → Verified secrets scanner (primary)
-  syft            v1.18.1       🔴 CRITICAL
+  trufflehog      v3.100.1      🔴 CRITICAL
+                → Secrets scanner (working tree and git history)
+  gitleaks        v8.30.1       🔴 CRITICAL
+                → Secrets scanner (working tree and git history)
+  syft            v1.57.2       🔴 CRITICAL
                 → SBOM generator
-  trivy           v0.67.2       🔴 CRITICAL
+  trivy           v0.74.0       🔴 CRITICAL
                 → Vulnerability/misconfig/secrets scanner
-  hadolint        v2.12.0       ⚪ Normal
+  hadolint        v2.15.1       ⚪ Normal
                 → Dockerfile linter
+...
 ```
 
 ### Exit Codes
 
 - `0` — Success
 - `1` — Validation errors or version mismatch detected
-- `2` — Missing dependencies (PyYAML, gh CLI)
+- `2` — Missing Python dependencies (PyYAML, packaging)
+- `3` — The latest version of at least one tool could not be looked up (`--check-latest`, `--update-all`), for example without a working `gh`
 
 ---
 
@@ -480,32 +493,31 @@ Binary Tools:
 
 **[.github/workflows/maintenance.yml](../.github/workflows/maintenance.yml) (`check-versions` job)**
 
-**Trigger:** Weekly (Sunday 00:00 UTC) + manual dispatch
+**Trigger:** Weekly (Sunday 02:00 UTC) + manual dispatch
 
 **Jobs:**
 
 1. **check-versions**
    - Checks latest versions via GitHub/PyPI APIs
    - Generates version report
-   - Creates GitHub issues for outdated CRITICAL tools
+   - Creates GitHub issues for outdated tools
    - Validates Dockerfile sync with versions.yaml
 
 2. **check-dockerfile-consistency**
-   - Scans for hardcoded versions in the `Dockerfile`
-   - Checks the Trivy version in the `Dockerfile` (critical)
-   - Fails on mismatch
+   - Looks for hardcoded versions in the `Dockerfile`'s download URLs
+   - Prints a warning when it finds one, and does not fail. A tool pin in the `Dockerfile` that differs from versions.yaml fails `check-versions`, and `quick-checks` in ci.yml: both run `update_versions.py --sync --dry-run`, which does not compare the Ubuntu base image, and compares only the numbers of a version, so a suffix such as `rc1` on a Python package's version goes unnoticed
 
 3. **check-python-deps**
-   - Checks PyPI for security tool updates (semgrep, checkov, ruff)
+   - Checks PyPI for security tool updates (checkov, ruff)
    - Creates notices for available updates
 
 ### Manual Trigger
 
 ```bash
-# Trigger from GitHub UI: Actions → Version Consistency Check → Run workflow
+# Trigger from GitHub UI: Actions → Repository Maintenance → Run workflow
 
 # Or via GitHub CLI:
-gh workflow run maintenance.yml -f task=check-versions
+gh workflow run maintenance.yml -f task=version-check
 ```
 
 ### CI Validation
@@ -529,29 +541,33 @@ For reproducible CI builds, use `--strict-versions`:
     jmo ci --repo . --strict-versions --fail-on HIGH
 ```
 
-This ensures scans use exactly the versions specified in `versions.yaml`.
+`jmo tools check` fails the step when a tool is missing. `--strict-versions` looks only at the scanners selected for the run (`--tools`, else `tools` in `jmo.yml`, else all of them, without those in `--skip-tools`). It fails the step when one that is installed and has a pin in `versions.yaml` is older than that pin, or its version cannot be read. In `jmo.yml`, give each scanner an entry of its own in `tools`: an entry that holds several names with commas between them is split for the scan, but checked here as one name that no pin matches. A tool newer than `versions.yaml` passes both.
 
 ---
 
 ## Dependabot Configuration
 
-**[.github/dependabot.yml](../.github/dependabot.yml)** handles:
+**[.github/dependabot.yml](../.github/dependabot.yml)** handles the dependencies below, the dashboard's npm packages (`npm`, in `/scripts/dashboard`) and the hooks of `.pre-commit-config.yaml` (`pre-commit`):
 
 ### Python Dependencies
 
 ```yaml
-- package-ecosystem: "pip"
+- package-ecosystem: "uv"
   directory: "/"
   schedule:
     interval: "weekly"
     day: "monday"
+  ignore:
+    - dependency-name: "ruff"
+    - dependency-name: "mypy"
+    - dependency-name: "bandit"
   groups:
-    development-dependencies:
-      patterns: ["pytest*", "ruff*"]
+    python-minor-patch:
+      patterns: ["*"]
       update-types: ["minor", "patch"]
 ```
 
-**Tracks:** `pyproject.toml` + `uv.lock` (pytest, coverage, ruff, etc.)
+**Tracks:** `pyproject.toml` + `uv.lock` (pytest, coverage, etc.), except ruff, mypy and bandit: maintenance.yml's weekly tool update moves those, together with their pre-commit hooks
 **Does NOT track:** Security tools in the `Dockerfile` (use update_versions.py)
 
 ### Docker Base Images
@@ -571,14 +587,14 @@ This ensures scans use exactly the versions specified in `versions.yaml`.
 
 ```yaml
 - package-ecosystem: "github-actions"
-  directory: "/"
+  directories: ["/", "/.github/actions/*"]
   schedule:
     interval: "weekly"
     day: "monday"
   groups:
     github-actions:
       patterns: ["*"]
-      update-types: ["patch"]
+      update-types: ["minor", "patch"]
 ```
 
 **Tracks:** `actions/checkout@v7`, `actions/setup-python@v7`, etc.
@@ -586,8 +602,8 @@ This ensures scans use exactly the versions specified in `versions.yaml`.
 ### Review Process
 
 1. Dependabot creates PR weekly (Monday 04:00 UTC)
-2. Auto-labels: `dependencies`, `python|docker|ci`
-3. Auto-requests review from `jimmy058910`
+2. Auto-labels: `dependencies`, `python|docker|ci` (the npm entry sets none)
+3. Auto-requests review from `jimmy058910` (not for npm)
 4. Groups minor/patch updates to reduce noise
 
 ---
@@ -604,7 +620,7 @@ python3 scripts/dev/update_versions.py --check-latest
 
 # Example output:
 # [warn] trivy: 0.67.2 → 0.68.0 (UPDATE AVAILABLE)
-# [warn] semgrep: 1.94.0 → 1.95.1 (UPDATE AVAILABLE)
+# [warn] opengrep: 2.0.0 → 2.1.0 (UPDATE AVAILABLE)
 # [ok] trufflehog: 3.84.2 (latest)
 ```
 
@@ -616,8 +632,8 @@ For each outdated CRITICAL tool:
 # Trivy
 gh release view v0.68.0 --repo aquasecurity/trivy
 
-# Semgrep
-gh release view v1.95.1 --repo semgrep/semgrep
+# Opengrep
+gh release view v2.1.0 --repo opengrep/opengrep
 
 # Checkov
 pip show checkov  # Check changelog URL
@@ -634,7 +650,7 @@ pip show checkov  # Check changelog URL
 ```bash
 # Update critical tools first
 python3 scripts/dev/update_versions.py --tool trivy --version 0.68.0
-python3 scripts/dev/update_versions.py --tool semgrep --version 1.95.1
+python3 scripts/dev/update_versions.py --tool opengrep --version 2.1.0
 
 # Sync the Dockerfile
 python3 scripts/dev/update_versions.py --sync
@@ -657,12 +673,12 @@ docker run --rm -v $(pwd):/scan \
 ```bash
 # Commit version updates
 git add versions.yaml Dockerfile scripts/dev/image_downloads.sha256
-git commit -m "deps(tools): update trivy v0.68.0, semgrep v1.95.1
+git commit -m "deps(tools): update trivy v0.68.0, opengrep v2.1.0
 
 - trivy: 0.67.2 → 0.68.0 (CVE database updates)
-- semgrep: 1.94.0 → 1.95.1 (new SAST rules)
+- opengrep: 2.0.0 → 2.1.0 (SAST engine)
 
-Related: ROADMAP #14, Issue #46"
+Related: Issue #46"
 
 # Push and create PR
 git push origin feature/update-tools-jan-2025
@@ -674,8 +690,8 @@ gh pr create --title "deps(tools): monthly tool updates (Jan 2025)"
 Wait for:
 
 - ✅ ci.yml's `quick-checks` runs `update_versions.py --sync --dry-run` (the `Dockerfile` against `versions.yaml`; maintenance.yml's `check-versions` runs it only on Sunday's cron, against `main`)
-- ✅ ci.yml tests pass (Ubuntu/macOS/Windows × Python 3.12)
-- ✅ Docker builds succeed (multi-arch: amd64, arm64)
+- ✅ ci.yml tests pass (Python 3.12 on Ubuntu and Windows; macOS runs after the merge, on the push to `dev` or `main`)
+- ✅ ci.yml's `docker-smoke` builds the image from the pull request and tests it, when the `Dockerfile` or `image_downloads.sha256` changed (amd64 only: the arm64 image is built by release.yml)
 
 ---
 
@@ -695,26 +711,6 @@ python3 scripts/dev/update_versions.py --sync --dry-run
 python3 scripts/dev/update_versions.py --sync
 ```
 
-### "CRITICAL: Trivy version mismatch detected"
-
-**Cause:** The Trivy version in the `Dockerfile` differs from `versions.yaml`
-
-**Fix:**
-
-```bash
-# Check current state
-grep "TRIVY_VERSION" Dockerfile
-
-# Update versions.yaml
-python3 scripts/dev/update_versions.py --tool trivy --version 0.68.0
-
-# Sync the Dockerfile
-python3 scripts/dev/update_versions.py --sync
-
-# Verify
-grep "TRIVY_VERSION" Dockerfile
-```
-
 ### "Failed to check latest version"
 
 **Cause:** GitHub rate limiting or missing `gh` CLI
@@ -731,23 +727,6 @@ gh auth login
 
 # Retry
 python3 scripts/dev/update_versions.py --check-latest
-```
-
-### Dependabot PR Conflicts
-
-**Cause:** Dependabot updated Python package, but versions.yaml outdated
-
-**Fix:**
-
-```bash
-# Merge Dependabot PR first
-gh pr merge <PR-number> --squash
-
-# Update versions.yaml to match
-python3 scripts/dev/update_versions.py --tool semgrep --version 1.95.0
-
-# Sync the Dockerfile
-python3 scripts/dev/update_versions.py --sync
 ```
 
 ---

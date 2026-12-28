@@ -320,7 +320,7 @@ Output is written to `stderr` (JSON lines by default; `--human-logs` prints huma
 ### Requirements
 
 - In CI: GitHub Actions with `id-token: write` permission
-- In CI: GitLab CI with `GITLAB_CI` environment
+- In CI: GitLab CI with an `id_tokens:` entry that puts a token for the audience `sigstore` in `SIGSTORE_ID_TOKEN`
 - JMo installed with the `attestation` extra: `pip install "jmo-security[attestation]"`
 - No long-lived keys needed (keyless!)
 
@@ -354,6 +354,9 @@ jobs:
 ```yaml
 security-scan:
   image: python:3.12-slim
+  id_tokens:
+    SIGSTORE_ID_TOKEN:  # Required for Sigstore OIDC
+      aud: sigstore
   before_script:
     - pip install "jmo-security[attestation]"
   script:
@@ -400,10 +403,10 @@ In the image the working folder is `/scan`, and each `docker run` runs one `jmo`
 # The scan writes /scan/results, which is $PWD/results on the host
 docker run --rm \
   -v $PWD:/scan \
-  jmo-security:latest scan --repo /scan && \
+  ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan && \
 docker run --rm \
   -v $PWD:/scan \
-  jmo-security:latest attest /scan/results/summaries/findings.json
+  ghcr.io/jimmy058910/jmo-security:latest attest /scan/results/summaries/findings.json
 
 # Attestation written to: $PWD/results/summaries/findings.json.att.json
 ```
@@ -415,10 +418,10 @@ docker run --rm \
 # If it sets outputs, they must include json, or no findings.json is written to attest.
 docker run --rm \
   -v $PWD:/scan \
-  jmo-security:latest scan --repo /scan && \
+  ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan && \
 docker run --rm \
   -v $PWD:/scan \
-  jmo-security:latest attest /scan/results/summaries/findings.json
+  ghcr.io/jimmy058910/jmo-security:latest attest /scan/results/summaries/findings.json
 
 # No jmo.yml setting writes an attestation: the second docker run does
 ```
@@ -429,12 +432,13 @@ docker run --rm \
 - name: Scan with Docker + attestation
   run: |
     [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
-    docker run --rm \
+    # The runner's user is not the image's (uid 1000), which could not write into the checkout
+    docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
       -v $PWD:/scan \
-      jmo-security:latest scan --repo /scan
-    docker run --rm \
+      ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan
+    docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
       -v $PWD:/scan \
-      jmo-security:latest attest /scan/results/summaries/findings.json
+      ghcr.io/jimmy058910/jmo-security:latest attest /scan/results/summaries/findings.json
 ```
 
 The image does not hold the `sigstore` package that `--sign` needs, so the attestation it writes is unsigned. To sign, install JMo with `pip install "jmo-security[attestation]"` and run `jmo attest` with `--sign` outside the container, as in the [workflow examples](examples/attestation-workflows.md#github-actions-workflows).
@@ -533,7 +537,8 @@ A checkout that holds these committed files has a `results` folder, so the check
 
 | Operation | Time |
 |-----------|------|
-| Provenance only | <50ms |
+| Provenance only, no tools named | <50ms for a findings file of about 100 KB; a larger file takes longer to hash (0.16-0.24s for 18 MB) |
+| Provenance only, three tools named | 0.14-0.9s on a busy machine, of which 0.07-0.2s is processor time: JMo then reads its tool registry |
 | With Sigstore signing | <5s |
 | Overhead | ~2% of total scan time |
 
@@ -552,7 +557,7 @@ Cross-run builder-consistency and tool-rollback checks require passing `historic
 
 | Item | Size |
 |------|------|
-| Attestation file | ~2-5 KB (provenance) |
+| Attestation file | ~1-5 KB (provenance): about 1 KB with no tools named, 2 KB with three, 5 KB with fourteen |
 | Signature bundle | ~10-20 KB (certificate chain) |
 | Multi-hash digests | 3x hash algorithms (defense-in-depth) |
 
@@ -560,12 +565,12 @@ Cross-run builder-consistency and tool-rollback checks require passing `historic
 
 ## Troubleshooting
 
-### "OIDC token acquisition failed"
+### "Signing failed"
 
 - Ensure `id-token: write` permission in GitHub Actions
-- Check `GITLAB_CI` environment variable in GitLab CI
+- Ensure the `id_tokens:` entry for `SIGSTORE_ID_TOKEN` in the GitLab CI job, as in [GitLab CI Setup](#gitlab-ci-setup)
 
-### "Rekor unavailable"
+### "Rekor check could not complete"
 
 - Check Rekor status: `https://status.sigstore.dev`
 - Retry once the service recovers (`jmo attest` and `jmo verify` use the production Rekor endpoint)
@@ -581,12 +586,12 @@ Cross-run builder-consistency and tool-rollback checks require passing `historic
 
 | Indicator | Meaning |
 |-----------|---------|
-| Digest mismatch | findings.json modified after attestation |
+| Digest mismatch (printed as `Subject digest mismatch`) | findings.json modified after attestation |
 | Finish-before-start | Clock manipulation or corrupted attestation |
 | Tool rollback | Security bypass attempt (critical tool downgraded; Python API with `historical_attestations`) |
 | Builder change | CI environment inconsistency (Python API with `historical_attestations`) |
 
-### "Attestation file not found"
+### "Attestation not found"
 
 - Check output path: `ls results/summaries/*.att.json`
 - A scan never writes an attestation by itself: run `jmo attest` on its findings file after it
