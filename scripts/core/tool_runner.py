@@ -508,7 +508,7 @@ def _finish(
     """Wait for `proc`; on a timeout, kill its tree and raise TimeoutExpired."""
     try:
         out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as expired:
         _terminate_tree(proc)
         try:
             # The tree is dead, so the pipes close and this returns promptly.
@@ -517,7 +517,9 @@ def _finish(
             out, err = proc.communicate(timeout=30)
         except subprocess.TimeoutExpired:
             out, err = "", ""
-        raise subprocess.TimeoutExpired(command, timeout or 0, output=out, stderr=err)
+        raise subprocess.TimeoutExpired(
+            command, timeout or 0, output=out, stderr=err
+        ) from expired
     except BaseException:
         # Ctrl-C on the main thread (`--tsv` clones run there, before the
         # scan's handler is installed), or any other error in the wait: the

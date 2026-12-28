@@ -35,6 +35,7 @@ import sys
 import types
 from contextlib import nullcontext
 from dataclasses import replace
+from itertools import pairwise
 from pathlib import Path
 from unittest.mock import patch
 
@@ -54,7 +55,7 @@ from scripts.core.scan_timings import TARGET_FOLDERS, ToolRun
 from scripts.core.tool_runner import ToolResult, clear_stop, request_stop
 from scripts.dev.reconcile_scan_accounting import reconcile
 from tests.conftest import IS_WINDOWS, needs_permissions, path_mode, unix_only
-from tests.scan_records import Scans, write_findings, write_metadata
+from tests.scan_records import Scans, finding, write_findings, write_metadata
 
 JOB_MODULES = (
     "repository_scanner",
@@ -326,6 +327,154 @@ class TestOneTargetOneName:
         assert _history(env.db) == expected
 
 
+DEFAULT = "--k8s-namespace default"
+# The options, the command's --include-namespaces, the folder and the name.
+CLUSTER_SCOPES = {
+    "none": ("", [], "prod_default", "prod/*"),
+    "empty": ("--k8s-namespace=", [], "prod_default", "prod/*"),
+    "default": (DEFAULT, ["default"], "prod_default", "prod:default"),
+    "another": ("--k8s-namespace shop", ["shop"], "prod_shop", "prod:shop"),
+    "all": ("--k8s-all-namespaces", [], "prod_all", "prod:*"),
+    "all-wins": (f"--k8s-all-namespaces {DEFAULT}", [], "prod_all", "prod:*"),
+    "star": ("--k8s-namespace *", [], "prod_all", "prod:*"),
+}
+
+
+class TestAClusterScanCoversTheNamespaceTheUserNames:
+    """`--k8s-namespace default` scanned every namespace: `default` was also what
+    discovery wrote when the user named none, so the command left it out. The
+    tests of the scanner alone hand it a target of their own making, and never
+    saw what discovery writes."""
+
+    @staticmethod
+    def _scan(env, scope: str, into: Path, context: str = "prod") -> None:
+        argv = ["--k8s-context", context, *scope.split(), "--tools", "trivy"]
+        assert env.run(*argv, into=into) == 0
+
+    @pytest.mark.parametrize("case", CLUSTER_SCOPES)
+    def test_the_command_the_folder_and_the_name(self, env, case):
+        scope, included, folder, name = CLUSTER_SCOPES[case]
+        self._scan(env, scope, env.results)
+
+        output = env.results / "individual-k8s" / folder / "trivy.json"
+        command = json.loads(output.read_bytes())["command"]
+        option = "--include-namespaces"
+        # `--include-namespaces=NAME` would narrow the scan as well.
+        spelled = [arg for arg in command if arg.split("=")[0] == option]
+        assert spelled == [option] * len(included)
+        assert [v for flag, v in pairwise(command) if flag == option] == included
+        assert _timings(env.results) == {f"individual-k8s/{folder}": ("k8s", name)}
+        assert _tool_runs(env.results) == [("k8s", name, "trivy")]
+        assert _history(env.db) == [("k8s", name, "trivy")]
+
+    def test_the_help_says_what_is_scanned_without_one(self, capsys):
+        with pytest.raises(SystemExit):
+            jmo.build_parser().parse_args(["scan", "--help"])
+        said = " ".join(capsys.readouterr().out.split())
+        assert "Kubernetes namespace to scan (without it: every namespace)" in said
+
+    @pytest.mark.parametrize(
+        ("first", "second", "expected"),
+        [
+            ("", DEFAULT, {"unchanged": "here", "unchecked": "elsewhere gone"}),
+            (
+                DEFAULT,
+                "",
+                {"unchanged": "here", "new": "elsewhere", "unchecked": "gone"},
+            ),
+            ("", "", {"unchanged": "elsewhere here", "resolved": "gone"}),
+            (DEFAULT, DEFAULT, {"unchanged": "here", "resolved": "gone"}),
+        ],
+        ids=["none-then-default", "default-then-none", "none-twice", "default-twice"],
+    )
+    def test_a_diff_does_not_take_one_scope_for_the_other(
+        self, env, tmp_path, first, second, expected
+    ):
+        """`here` and `gone` are findings of the namespace `default`, `elsewhere`
+        is one of another. The scans share a results folder, which is the target
+        a finding names, so only the recorded name tells the scopes apart."""
+        target = {"type": "k8s", "name": "prod_default"}
+        scans = [tmp_path / "first", tmp_path / "second"]
+        for into, scope, ids in zip(
+            scans, (first, second), ("here gone", "here"), strict=True
+        ):
+            self._scan(env, scope, into)
+            found = ids.split() + ([] if scope else ["elsewhere"])
+            write_findings(
+                into, [{**finding(f, "trivy"), "target": target} for f in found]
+            )
+
+        diff = DiffEngine().compare_directories(*scans)
+
+        got = {kind: getattr(diff, kind) for kind in ("new", "resolved", "unchanged")}
+        got["unchecked"] = [u.finding for u in diff.unchecked]
+        said = {k: " ".join(sorted(f["id"] for f in v)) for k, v in got.items() if v}
+        assert (said, diff.modified) == (expected, [])
+        for unchecked in diff.unchecked:
+            ((tool, _state, reason),) = unchecked.not_checked
+            assert (tool, reason) == ("trivy", "target not in the second scan")
+
+    @unix_only  # Windows takes no colon in a folder's name, and this one has it.
+    def test_a_context_is_not_another_ones_namespace(self, env, tmp_path):
+        """`prod:shop` is a context, and `shop` is a namespace of the context `prod`.
+        Under one name, a finding elsewhere in the first cluster read as resolved."""
+        first, second = tmp_path / "first", tmp_path / "second"
+        self._scan(env, "", first, context="prod:shop")
+        self._scan(env, "--k8s-namespace shop", second)
+        target = {"type": "k8s", "name": "prod:shop_default"}
+        write_findings(first, [{**finding("elsewhere", "trivy"), "target": target}])
+        write_findings(second, [])
+
+        diff = DiffEngine().compare_directories(first, second)
+
+        assert diff.resolved == []
+        (unchecked,) = diff.unchecked
+        assert [(n.tool, n.reason) for n in unchecked.not_checked] == [
+            ("trivy", "target not in the second scan")
+        ]
+
+    def test_a_repository_called_like_the_context_is_another_target(
+        self, env, tmp_path, monkeypatch, capsys
+    ):
+        """The warning about missing tools and the history's list of targets go by
+        the name alone: of two targets with one name they had one."""
+        (tmp_path / "prod").mkdir()
+        (tmp_path / "prod" / "README.md").write_bytes(b"# prod\n")
+        monkeypatch.setattr(
+            "scripts.cli.scan_jobs.tool_loop.find_tool",
+            lambda name, *a, **k: None if name == "trivy" else "/usr/bin/" + name,
+        )
+        argv = ["--repo", "prod", "--k8s-context", "prod", "--allow-missing-tools"]
+        assert env.run(*argv, "--tools", "trivy", "trufflehog") == 0
+
+        err = capsys.readouterr().err
+        assert "2 tool run(s) across 2 of 2 target(s) were STUBBED" in err
+        names = {kind: name for kind, name, _tool in _tool_runs(env.results)}
+        assert set(names) == {"repo", "k8s"}
+        assert sorted(_scan_row(env.db)[0]) == sorted(names.values())
+
+    def test_a_manifest_folder_given_as_a_dot_is_another_target(
+        self, env, monkeypatch, capsys
+    ):
+        """`--k8s-manifest .` is named `k8s:`, its type and an empty file name. The
+        cluster of a context `k8s` had that name too, and the two readers of the
+        test above went by one target of the two."""
+        monkeypatch.setattr(
+            "scripts.cli.scan_jobs.tool_loop.find_tool",
+            lambda name, *a, **k: None if name == "trivy" else "/usr/bin/" + name,
+        )
+        argv = ["--repo", "myproj", "--k8s-manifest", ".", "--k8s-context", "k8s"]
+        argv += ["--allow-missing-tools", "--tools", "trivy", "trufflehog"]
+        assert env.run(*argv) == 0
+
+        err = capsys.readouterr().err
+        assert "3 tool run(s) across 3 of 3 target(s) were STUBBED" in err
+        names = {kind: name for kind, name, _tool in _tool_runs(env.results)}
+        assert set(names) == {"repo", "iac", "k8s"}
+        assert names["iac"] == "k8s:"
+        assert sorted(_scan_row(env.db)[0]) == sorted(names.values())
+
+
 class TestTheDiffReadsWhatAScanWrites:
     """`jmo diff` finds a target of the second scan by the name recorded here."""
 
@@ -562,6 +711,25 @@ REFUSED = {
         f"{GITLAB_AND_K8S} --gitlab-url https://two.gitlab.test",
         "trivy",
         ["gitlab group/app (the same name, but another --gitlab-url)"],
+    ),
+    # Every namespace is not `default`, though both scans write one folder.
+    "no-namespace-then-default": (
+        f"--url {A} --k8s-context ctx",
+        f"--url {A} --k8s-context ctx --k8s-namespace default",
+        "zap trivy",
+        [
+            "k8s ctx/* (in the stopped scan, not a target of this run)",
+            "k8s ctx:default (given now, not in the stopped scan)",
+        ],
+    ),
+    "default-then-no-namespace": (
+        f"--url {A} --k8s-context ctx --k8s-namespace default",
+        f"--url {A} --k8s-context ctx",
+        "zap trivy",
+        [
+            "k8s ctx:default (in the stopped scan, not a target of this run)",
+            "k8s ctx/* (given now, not in the stopped scan)",
+        ],
     ),
 }
 
@@ -1264,7 +1432,10 @@ class TestAScanResumesOnlyWithItsOwnTargets:
         assert (got.rc, got.scanned) == (0, ["h.test", "h.test-2"])
         assert "Session file version mismatch" in caplog.text
 
-    def test_the_folders_it_compares_are_those_a_scan_writes(self, env, monkeypatch):
+    @pytest.mark.parametrize("case", ["all", "none", "default"])
+    def test_the_folders_it_compares_are_those_a_scan_writes(
+        self, env, monkeypatch, case
+    ):
         """Each type, and two targets of one name where a type can have them."""
         seen: list = []
 
@@ -1281,7 +1452,7 @@ class TestAScanResumesOnlyWithItsOwnTargets:
         argv += ["--image", "registry/app:1", "--image", "registry_app:1"]
         argv += ["--cloudformation", "myproj/main.json"]
         argv += ["--k8s-manifest", "myproj/main.yaml", *GITLAB]
-        argv += ["--k8s-context", "ctx", "--k8s-all-namespaces"]
+        argv += ["--k8s-context", "ctx", *CLUSTER_SCOPES[case][0].split()]
         assert env.run(*argv, "--tools", "trivy", "zap") == 0
 
         # The session's, and `scan_all`'s.

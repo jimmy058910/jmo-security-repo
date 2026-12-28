@@ -131,7 +131,7 @@ jobs:
           path: |
             results/summaries/*.att.json
             results/summaries/*.sigstore.json
-          retention-days: 180  # 6 months for compliance
+          retention-days: 180  # 6 months, in a private repository: a public one keeps at most 90 days
 ```
 
 ### PR Comment with Attestation Verification
@@ -210,6 +210,15 @@ jobs:
             --cert-oidc-issuer https://token.actions.githubusercontent.com \
             --rekor-check 2>&1 | tee verification-result.txt
 
+      - name: Upload attestation
+        uses: actions/upload-artifact@v7
+        with:
+          name: pr-attestation
+          path: |
+            results/summaries/findings.json.att.json
+            results/summaries/findings.json.att.json.sigstore.json
+          retention-days: 90
+
       - name: Post verification status to PR
         uses: actions/github-script@v9
         with:
@@ -254,6 +263,9 @@ jobs:
 security-scan:
   stage: test
   image: python:3.12-slim
+  id_tokens:
+    SIGSTORE_ID_TOKEN:  # Required for Sigstore OIDC
+      aud: sigstore
   before_script:
     - pip install "jmo-security[attestation]"
   script:
@@ -265,13 +277,15 @@ security-scan:
       - results/summaries/findings.json
       - results/summaries/findings.json.att.json
       - results/summaries/findings.json.att.json.sigstore.json
+      - results/summaries/findings.sarif
     reports:
-      # SARIF report for GitLab Security Dashboard
-      sast: results/summaries/findings.sarif
+      sarif: results/summaries/findings.sarif
     expire_in: 90 days
   only:
     - main
 ```
+
+The `sarif:` report needs GitLab 19.2 or newer on the Ultimate tier. On other tiers the file is kept as an ordinary artifact, by `paths:`.
 
 ### Multi-Stage with Verification
 
@@ -285,6 +299,9 @@ stages:
 security-scan:
   stage: scan
   image: python:3.12-slim
+  id_tokens:
+    SIGSTORE_ID_TOKEN:  # Required for Sigstore OIDC
+      aud: sigstore
   before_script:
     - pip install "jmo-security[attestation]"
   script:
@@ -343,12 +360,12 @@ set -e
 
 docker run --rm \
   -v $PWD:/scan \
-  jmo-security:latest \
+  ghcr.io/jimmy058910/jmo-security:latest \
   scan --repo /scan
 
 docker run --rm \
   -v $PWD:/scan \
-  jmo-security:latest \
+  ghcr.io/jimmy058910/jmo-security:latest \
   attest /scan/results/summaries/findings.json
 
 echo "Attestation generated: results/summaries/findings.json.att.json"
@@ -356,7 +373,7 @@ echo "Attestation generated: results/summaries/findings.json.att.json"
 # Verify locally
 docker run --rm \
   -v $PWD/results:/results \
-  jmo-security:latest \
+  ghcr.io/jimmy058910/jmo-security:latest \
   verify /results/summaries/findings.json
 ```
 
@@ -369,14 +386,15 @@ set -e
 
 [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
 
-docker run --rm \
+# A GitHub runner's user is not the image's (uid 1000), which could not write into the checkout
+docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
   -v $PWD:/scan \
-  jmo-security:latest \
+  ghcr.io/jimmy058910/jmo-security:latest \
   scan --repo /scan
 
-docker run --rm \
+docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
   -v $PWD:/scan \
-  jmo-security:latest \
+  ghcr.io/jimmy058910/jmo-security:latest \
   attest /scan/results/summaries/findings.json
 
 echo "Unsigned attestation: results/summaries/findings.json.att.json"
@@ -392,7 +410,7 @@ version: '3.8'
 
 services:
   jmo-scan:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     command: scan --repo /scan
     volumes:
       - ./:/scan
@@ -426,6 +444,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      issues: write  # For the issue on a failure
 
     steps:
       - name: Checkout code
@@ -463,7 +482,7 @@ jobs:
         with:
           name: attestation-history
           path: attestation-history/
-          retention-days: 365
+          retention-days: 365  # In a private repository: a public one keeps at most 90 days
 
       - name: Send notification on verification failure
         if: failure()
@@ -494,7 +513,7 @@ jobs:
   security-audit:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write  # To create the release
       id-token: write
 
     steps:
@@ -650,8 +669,10 @@ jobs:
             results/summaries/findings.json.att.json
             results/summaries/findings.json.att.json.sigstore.json
             pci-compliance-report.md
-          retention-days: 2555  # 7 years per PCI DSS requirement
+          retention-days: 400  # The most GitHub keeps, in a private repository: a public one keeps at most 90 days
 ```
+
+To keep the evidence longer than that, copy it to storage of your own.
 
 ## Verification Workflows
 
@@ -684,6 +705,24 @@ echo "✅ Vendor attestation verified independently"
 ### Automated Regression Detection
 
 As in the pull request example above, the workflow has two jobs: `scan` checks out the pull request and scans it with read access only, and `regression-check`, the job that asks for the signing permission, never checks out the pull request's files but signs the findings file that `scan` uploaded.
+
+The rollback check compares with an attestation from the `main` branch. For that, change two things in [`security-scan.yml`](#basic-scan-with-attestation) above. Name the tools when it attests, because that workflow's attestation otherwise holds no tool versions:
+
+```bash
+jmo attest results/summaries/findings.json --sign --tools trufflehog opengrep trivy
+```
+
+And add a step that uploads the attestation under the name that the check downloads:
+
+```yaml
+      - name: Upload baseline attestation
+        uses: actions/upload-artifact@v7
+        with:
+          name: main-branch-attestation
+          path: results/summaries/findings.json.att.json
+```
+
+The workflow for pull requests:
 
 ```yaml
 # .github/workflows/regression-detection.yml

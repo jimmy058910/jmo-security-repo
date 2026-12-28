@@ -10,7 +10,7 @@ import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from scripts.cli.build_commands import add_build_args, cmd_build
 from scripts.cli.ci_orchestrator import SCAN_RAISED, SCAN_WROTE_RESULTS
@@ -37,6 +37,7 @@ from scripts.cli.schedule_commands import cmd_schedule
 from scripts.cli.terminal import stream_is_tty, stream_supports_color
 from scripts.cli.trend_commands import cmd_trends
 from scripts.core import wizard_outcome
+from scripts.core.common_finding import SEVERITY_ORDER
 from scripts.core.config import load_config, load_config_with_env_overrides
 from scripts.core.exceptions import (
     ConfigurationException,
@@ -234,7 +235,10 @@ def _add_target_args(parser: argparse.ArgumentParser, target_group: Any = None) 
 
     # Kubernetes cluster scanning
     parser.add_argument("--k8s-context", help="Kubernetes context to scan")
-    parser.add_argument("--k8s-namespace", help="Kubernetes namespace to scan")
+    parser.add_argument(
+        "--k8s-namespace",
+        help="Kubernetes namespace to scan (without it: every namespace)",
+    )
     parser.add_argument(
         "--k8s-all-namespaces", action="store_true", help="Scan all namespaces"
     )
@@ -414,6 +418,19 @@ def _log_level(value: str) -> str:
     return normalized
 
 
+def _severity_threshold(value: str) -> str:
+    """argparse type refusing a --fail-on value that is not a severity.
+
+    An empty one is no threshold, because a pipeline passes an empty variable.
+    """
+    if value and value.upper() not in SEVERITY_ORDER:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not a severity. Use one of {', '.join(SEVERITY_ORDER)}, "
+            "or leave it empty for no threshold"
+        )
+    return value
+
+
 def _add_logging_args(parser: argparse.ArgumentParser) -> None:
     """Add common logging arguments."""
     parser.add_argument(
@@ -474,9 +491,11 @@ def _add_report_args(subparsers: argparse._SubParsersAction) -> Any:
     )
     rp.add_argument(
         "--fail-on",
+        type=_severity_threshold,
         default=None,
-        help="Severity threshold to exit non-zero. If the scan counts as unfinished, "
-        "a threshold that JMo recognises also turns exit code 0 into 1",
+        help="Severity threshold to exit non-zero: CRITICAL, HIGH, MEDIUM, LOW or "
+        "INFO. If the scan counts as unfinished, a threshold also turns exit code 0 "
+        "into 1",
     )
     rp.add_argument(
         "--profile",
@@ -508,6 +527,7 @@ def _add_report_args(subparsers: argparse._SubParsersAction) -> Any:
     rp.add_argument(
         *("--fail-on"[:n] for n in range(3, len("--fail-on"))),
         dest="fail_on",
+        type=_severity_threshold,
         help=argparse.SUPPRESS,
     )
     _add_logging_args(rp)
@@ -530,8 +550,10 @@ def _add_ci_args(subparsers: argparse._SubParsersAction) -> Any:
     _add_scan_config_args(cp)
     cp.add_argument(
         "--fail-on",
+        type=_severity_threshold,
         default=None,
-        help="Severity threshold to exit non-zero (for report)",
+        help="Severity threshold to exit non-zero (for report): CRITICAL, HIGH, "
+        "MEDIUM, LOW or INFO",
     )
     cp.add_argument(
         "--profile",
@@ -754,7 +776,8 @@ def _add_setup_args(subparsers: argparse._SubParsersAction) -> Any:
     setup_parser.add_argument(
         "--force-reinstall",
         action="store_true",
-        help="Force reinstallation of all tools",
+        help="Reinstall the installed tools too, and install the missing ones. "
+        "Needs --auto-install (or --print-commands, which only prints the commands)",
     )
     # `--human-logs` used to be declared here on its own, which left `jmo setup`
     # as the only command carrying one half of the pair: it could change the
@@ -885,7 +908,10 @@ Examples:
     install_parser.add_argument(
         "--force",
         action="store_true",
-        help="Reinstall even if already present (repairs an incomplete install)",
+        help="Reinstall a named tool even if already present (repairs an incomplete "
+        "install). With no tool named, take the tools that a bare 'jmo tools install' "
+        "covers, one at a time: reinstall each installed one as if it were named, "
+        "and install each missing one",
     )
 
     # UPDATE
@@ -1191,8 +1217,8 @@ Usage:
     jmo mcp-server --results-dir ./results --repo-root .
 
 Environment Variables:
-    MCP_RESULTS_DIR: Path to results directory (overrides --results-dir)
-    MCP_REPO_ROOT: Path to repository root (overrides --repo-root)
+    MCP_RESULTS_DIR: Path to results directory (used when --results-dir is not given)
+    MCP_REPO_ROOT: Path to repository root (used when --repo-root is not given)
     JMO_MCP_API_KEYS: Comma-separated API keys (see --api-key; NOT enforced)
 
 SECURITY: this server does not authenticate callers. Rate limiting is enforced;
@@ -1202,17 +1228,17 @@ check a key against. Every client that can reach the process is trusted.
 See: docs/MCP_SETUP.md for GitHub Copilot and Claude Code integration guides.
         """,
     )
+    # No `default=` on these two: `cmd_mcp_server` has to tell an option that was not
+    # given from one given with the default's own value, which wins over the variable.
     mcp_parser.add_argument(
         "--results-dir",
-        default="./results",
         type=_expand_home,
-        help="Path to results directory (default: ./results)",
+        help="Path to results directory (default: MCP_RESULTS_DIR if set, else ./results)",
     )
     mcp_parser.add_argument(
         "--repo-root",
         type=_expand_home,
-        default=".",
-        help="Path to repository root (default: current directory)",
+        help="Path to repository root (default: MCP_REPO_ROOT if set, else current directory)",
     )
     mcp_parser.add_argument(
         "--api-key",
@@ -2852,7 +2878,18 @@ class ProgressTracker:
     """
 
     # Braille spinner frames for smooth animation
-    _SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+    _SPINNER_FRAMES: ClassVar[list[str]] = [
+        "⠋",
+        "⠙",
+        "⠹",
+        "⠸",
+        "⠼",
+        "⠴",
+        "⠦",
+        "⠧",
+        "⠇",
+        "⠏",
+    ]
 
     def __init__(self, total: int, args, total_tools: int = 0):
         """Initialize progress tracker.
@@ -4156,6 +4193,17 @@ def cmd_setup(args):
     This is a wrapper around `jmo tools` commands for backwards compatibility.
     Replaces the previous bash script implementation to work cross-platform.
     """
+    # --force-reinstall only acts on an install or on the script of one. Without
+    # either, this command only looks, and the table it printed read as a
+    # reinstall that was done.
+    force = args.force_reinstall
+    if force and not (args.auto_install or args.print_commands):
+        sys.stderr.write(
+            "ERROR: --force-reinstall needs --auto-install "
+            "(or --print-commands, to print the commands only)\n"
+        )
+        return 2
+
     from scripts.cli.tool_commands import cmd_tools_check, cmd_tools_install
 
     # --print-commands: Show what would be installed without installing
@@ -4168,6 +4216,7 @@ def cmd_setup(args):
             yes=False,
             sequential=False,
             jobs=4,
+            force=force,
         )
         return cmd_tools_install(tools_args)
 
@@ -4180,7 +4229,7 @@ def cmd_setup(args):
             yes=True,  # Non-interactive
             sequential=False,
             jobs=4,
-            force=getattr(args, "force_reinstall", False),
+            force=force,
         )
         rc = cmd_tools_install(tools_args)
         if rc != 0 and args.strict:
@@ -4332,9 +4381,16 @@ def cmd_mcp_server(args):
         else:
             return 1
 
-    # Set environment variables for MCP server configuration
-    os.environ["MCP_RESULTS_DIR"] = str(Path(args.results_dir).resolve())
-    os.environ["MCP_REPO_ROOT"] = str(Path(args.repo_root).resolve())
+    # The server module reads both folders from the environment when it is imported.
+    # An option wins, also an empty one, which names the working folder; then the
+    # variable, unless it is empty; then the default.
+    for variable, option, default in (
+        ("MCP_RESULTS_DIR", args.results_dir, "./results"),
+        ("MCP_REPO_ROOT", args.repo_root, "."),
+    ):
+        if option is None:
+            option = _expand_home(os.environ.get(variable) or default)
+        os.environ[variable] = str(Path(option).resolve())
 
     # This set MCP_API_KEY, which nothing in scripts/jmo_mcp/ reads -- the
     # server reads JMO_MCP_API_KEYS. So `--api-key`, advertised as "enables

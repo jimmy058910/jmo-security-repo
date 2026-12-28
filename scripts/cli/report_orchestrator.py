@@ -75,17 +75,25 @@ def fail_code(threshold: str | None, counts: dict) -> int:
     """Determine exit code based on severity threshold.
 
     Args:
-        threshold: Minimum severity level to fail on (CRITICAL/HIGH/MEDIUM/LOW/INFO)
+        threshold: Minimum severity level to fail on (CRITICAL/HIGH/MEDIUM/LOW/INFO),
+            in upper or lower case. None or "" is no threshold.
         counts: Dictionary mapping severity levels to finding counts
 
     Returns:
         1 if any findings at or above threshold severity, 0 otherwise
+
+    Raises:
+        ValueError: The threshold is not a severity. A 0 would look like a gate
+            that passed.
     """
     if not threshold:
         return 0
     thr = threshold.upper()
     if thr not in SEV_ORDER:
-        return 0
+        raise ValueError(
+            f"{threshold!r} is not a severity threshold. "
+            f"Use one of {', '.join(SEV_ORDER)}"
+        )
     idx = SEV_ORDER.index(thr)
     severities = SEV_ORDER[: idx + 1]
     return 1 if any(counts.get(s, 0) > 0 for s in severities) else 0
@@ -111,36 +119,6 @@ def _warn_unknown_outputs(cfg, args, _log_fn) -> list[str]:
         # user-facing record is `_log_fn`; keep the module logger at DEBUG.
         logger.debug("Unknown output format %r in config 'outputs'", name)
     return unknown
-
-
-def _warn_unknown_threshold(threshold, args, _log_fn) -> str | None:
-    """Report a `--fail-on` / `fail_on:` value that gates nothing.
-
-    Returns the unrecognised value, so callers can assert on it.
-
-    `fail_code` returns 0 for any threshold outside SEV_ORDER, which is the
-    same exit code as "nothing at or above the threshold". A typo therefore
-    turns the CI gate off and looks exactly like a clean run: `--fail-on HIGHH`
-    exited 0 on a scan holding HIGH findings, and the only record at any level
-    was the summary line reporting `threshold=HIGHH` as though it had applied.
-    """
-    if not threshold:
-        return None
-    if str(threshold).upper() in SEV_ORDER:
-        return None
-    bad = str(threshold)
-    _log_fn(
-        args,
-        "WARN",
-        f"Unrecognized severity threshold {bad!r}; no threshold applied and "
-        f"the run cannot fail on findings. Valid values: "
-        f"{', '.join(SEV_ORDER)}",
-    )
-    # Same two-systems rule as `_warn_unknown_outputs` above: `_log_fn` carries
-    # the user-facing record, the module logger stays at DEBUG so the line is
-    # not printed twice.
-    logger.debug("Unrecognized severity threshold %r", bad)
-    return bad
 
 
 def _nothing_to_report(results_dir: Path) -> str | None:
@@ -174,13 +152,14 @@ def _nothing_to_report(results_dir: Path) -> str | None:
 
 
 def settings_refused(cfg: Config, args, _log_fn) -> bool:
-    """Log each setting JMo refuses: a repeated `fail_on`, each policy setting
-    JMo could not understand or that `jmo.yml` repeats, and the keys of `policy:`
-    it does not read. True if there is one.
+    """Log each setting JMo refuses: a `fail_on` that is repeated or is not a
+    severity, each policy setting JMo could not understand or that `jmo.yml`
+    repeats, and the keys of `policy:` it does not read. True if there is one.
 
     The caller then exits 2. A policy setting might be what turns a gate on, and a
-    gate left off looks like one that passed (#1757, #1771, #1772). A second
-    `fail_on` could loosen the severity gate (#1803).
+    gate left off looks like one that passed (#1757, #1771, #1772). So does a
+    `fail_on` that names no severity, and a second one could loosen the severity
+    gate (#1803).
     """
     problems = [*cfg.invalid, *cfg.policy.invalid, *cfg.policy.unread]
     for problem in problems:
@@ -216,12 +195,12 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
             could not remove its session file counts as unfinished.
 
     Returns:
-        Exit code. 0 for success. 1 if a finding is at or above a severity
-        threshold that JMo recognises, if an enforced policy fails, or if a
-        history write fails under `--fail-on-store-error`. 2 if a check that
-        was asked for could not be made. When the scan counts as unfinished,
-        such a threshold, or policies that are named and enforced, turn a 0
-        into a 1; every other code is as for a finished scan.
+        Exit code. 0 for success. 1 if a finding is at or above the severity
+        threshold, if an enforced policy fails, or if a history write fails
+        under `--fail-on-store-error`. 2 if a check that was asked for could
+        not be made, or a setting is refused. When the scan counts as
+        unfinished, a threshold, or policies that are named and enforced, turn
+        a 0 into a 1; every other code is as for a finished scan.
     """
     if config_file_refused(args, _log_fn):
         return 2
@@ -723,7 +702,6 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
 
     # Determine exit code
     threshold = args.fail_on if args.fail_on is not None else cfg.fail_on
-    unknown_threshold = _warn_unknown_threshold(threshold, args, _log_fn)
     code = fail_code(threshold, counts)
 
     # The one-line summary is emitted AFTER the storage hook, at the bottom of
@@ -833,10 +811,9 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
     # A gate that nothing failed says that the scan is clean, and nobody can say
     # that of a scan that counts as unfinished (#1998). 1, not 2: the check was
     # made, and its answer is not yes; 2 is for a check that was asked for and
-    # could not be made. A threshold JMo does not know is no gate, as
-    # `_warn_unknown_threshold` has just said.
+    # could not be made.
     gates = []
-    if threshold and unknown_threshold is None:
+    if threshold:
         gates.append(f"the severity threshold {threshold}")
     if enforce:
         gates.append(f"the enforced policies ({', '.join(policy_names)})")

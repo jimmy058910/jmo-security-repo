@@ -162,6 +162,64 @@ class TestNoOpKeysAreReported:
             "an unrecognised key must be named, not silently ignored"
         )
 
+    def test_a_misspelled_selector_does_not_widen_its_entry(self, tmp_path: Path):
+        """With `ruleID` for `ruleId`, an entry was applied with its path alone.
+
+        Measured on one report: it suppressed 195 findings, and spelled right 12.
+        """
+        findings = [
+            _finding(path=".github/workflows/ci.yml", ruleId=rule, id=rule)
+            for rule in ("X", "Y", "Z")
+        ]
+        body = 'suppressions:\n  - path: ".github/*"\n    %s: "X"\n    reason: "r"\n'
+
+        misspelled = load_suppressions(_write(tmp_path, body % "ruleID"))
+        right = load_suppressions(_write(tmp_path, body % "ruleId"))
+
+        assert filter_suppressed(findings, misspelled) == findings
+        assert [f["id"] for f in filter_suppressed(findings, right)] == ["Y", "Z"]
+
+    @pytest.mark.parametrize(
+        ("entry", "named"),
+        [
+            ('{path: "src/*", ruleID: "B101"}', "'ruleID'"),
+            ('{path: "src/*", comment: "seen"}', "'comment'"),
+            ('{path: "src/*", on: 1}', "True"),
+            ('{path: "src/*", on: 1, comment: "seen"}', "True, 'comment'"),
+            ('{idd: "typo"}', "'idd'"),
+            ('{id: "keepme", note: "seen"}', "'note'"),
+        ],
+        ids=[
+            "misspelled-selector",
+            "note",
+            "not-text",
+            "not-text-beside-text",
+            "no-selector-left",
+            "same-id-as-a-later-entry",
+        ],
+    )
+    def test_an_entry_with_an_unknown_key_is_ignored_whole(
+        self, tmp_path: Path, caplog, entry: str, named: str
+    ):
+        """One warning for it, and the entry after it still loads. Its place
+        counts the first entry too, which cannot be used."""
+        path = _write(
+            tmp_path,
+            f'suppressions:\n  - just-a-string\n  - {entry}\n  - {{id: "keepme"}}\n',
+        )
+
+        with caplog.at_level(logging.WARNING, logger="scripts.core.suppress"):
+            result = load_suppressions(path)
+
+        assert list(result) == ["keepme"]
+        _, warning = caplog.records  # the first is about `just-a-string`
+        assert warning.levelno == logging.WARNING
+        assert warning.getMessage() == (
+            f"Suppression entry 2 in {path} has unrecognised key(s) {named}; the "
+            "whole entry is ignored, not only the key, and suppresses nothing. "
+            "Supported: expires, id, line, path, reason, ruleId, severity"
+        )
+
     def test_known_selector_keys_do_not_warn(self, tmp_path: Path, caplog):
         body = (
             "suppressions:\n"
