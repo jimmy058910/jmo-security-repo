@@ -281,9 +281,9 @@ Interactive setup wizard for guided security scanning.
 | `--native` | Force native execution mode (skip Docker check) |
 | `--emit-script [FILE]` | Generate shell script (default: `jmo-scan.sh`) |
 | `--emit-make-target [FILE]` | Generate Makefile target (default: `Makefile.jmo`) |
-| `--emit-gha [FILE]` | Generate GitHub Actions workflow (default: `.github/workflows/jmo-security.yml`) |
+| `--emit-gha [FILE]` | Generate GitHub Actions workflow (default: `.github/workflows/jmo-security.yml`). It carries the `--policy` names, in Docker mode too: its scan step is then `jmo ci` with each name, which evaluates them with JMo's built-in policies, in place of the policies that `jmo.yml` or a `JMO_POLICY_*` variable names. A failed policy fails the job only where the repository's `jmo.yml` enforces policies (`fail_on_violation`) |
 | `--policy NAME` | Policy to evaluate after scan (repeatable) |
-| `--skip-policies` | Skip policy evaluation entirely (overrides config defaults) |
+| `--skip-policies` | Ignore the `--policy` names, and do not offer policy evaluation after the scan. The scan still evaluates the policies that `jmo.yml` or a `JMO_POLICY_*` variable turns on. In Docker mode it gets no `JMO_POLICY_*` variable, and evaluates those of the `jmo.yml` inside the container: for a repository target the target's own, and where nothing is mounted at `/scan`, as for an image or a URL, the one in JMo's image |
 | `--history-db PATH` | Path to the history database (default: `.jmo/history.db`, as for `jmo scan`) |
 
 **Tool Pre-flight Check:**

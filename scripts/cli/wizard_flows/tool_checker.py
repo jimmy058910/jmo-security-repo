@@ -933,6 +933,7 @@ def _check_policy_tools(
     skip_policies: bool,
     yes: bool = False,
     use_docker: bool = False,
+    for_workflow: bool = False,
 ) -> tuple[bool, bool]:
     """
     Check if OPA is available when policies are configured.
@@ -945,6 +946,8 @@ def _check_policy_tools(
         skip_policies: Whether --skip-policies was specified
         yes: Non-interactive mode
         use_docker: Whether Docker mode is active (OPA bundled in image)
+        for_workflow: Whether the wizard writes a GitHub Actions workflow, which
+            runs on another machine, with an OPA of its own
 
     Returns:
         Tuple of (should_continue: bool, policies_enabled: bool)
@@ -958,8 +961,9 @@ def _check_policy_tools(
     if not policies or skip_policies:
         return True, False
 
-    # Docker mode has OPA bundled - skip check
-    if use_docker:
+    # OPA on this machine does not matter: the image has it, and a native
+    # workflow installs it on its runner (`jmo tools install`)
+    if use_docker or for_workflow:
         return True, True
 
     # Check if OPA is available

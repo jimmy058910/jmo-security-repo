@@ -728,6 +728,29 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A schedule's paths and addresses may hold a `%` under BusyBox cron too, and a workflow from
+  the wizard evaluates its `--policy` names (#1868).**
+  - **A `%` in a value of a schedule**, such as its repositories folder, a URL or the results
+    folder, now stands outside the quotes on the line that `jmo schedule install` writes. Inside
+    them, BusyBox cron left a backslash in it: for `/srv/100% coverage/repos` the scan was given
+    `/srv/100\% coverage/repos`, which does not exist. A path with a backslash directly before a
+    `%` stopped the job under Vixie cron (cronie) as well. Under BusyBox cron, run
+    `jmo schedule install NAME` again, from the project's folder: a line that is already
+    installed does not change by itself.
+  - **The help for `jmo wizard --skip-policies`** said that it skips policy evaluation entirely.
+    It ignores the `--policy` names, and the wizard does not offer policy evaluation after the
+    scan. The scan still evaluates the policies that `jmo.yml` or a `JMO_POLICY_*` variable
+    turns on, and in Docker mode those of the `jmo.yml` inside the container. The help and the
+    CLI Reference now say so. What the option does is unchanged.
+  - **`jmo wizard --emit-gha` with `--policy`** left the names out of the workflow, and said
+    so only outside Docker mode, when the machine it ran on had no OPA. The workflow now runs
+    `jmo ci` with each name, in both modes, and OPA on that machine does not matter. The
+    workflow evaluates them in place of the policies that `jmo.yml` or a `JMO_POLICY_*`
+    variable names, so a policy that only `jmo.yml` names is not evaluated there, and it has
+    only JMo's built-in policies, not your own in `~/.jmo/policies`: the wizard says this when
+    it writes the file. A failed policy fails the job only where the repository's `jmo.yml`
+    enforces policies. A name that holds a line break or GitHub's `${{` is refused, and no file
+    is written. A workflow without `--policy` is the same as before.
 - **A finding that names a known malicious package is CRITICAL, whatever its scanner says
   (#1984).** OSV marks such an advisory with an id that starts with `MAL-`. osv-scanner gives
   it no score, so JMo rated it MEDIUM, and `jmo ci --fail-on HIGH` passed on a lockfile that
@@ -1851,12 +1874,8 @@ All notable changes to JMo Security will be documented in this file.
     `jmo tools install` installed is.
   - The folder is the one the install is run from, not one recorded when the schedule was
     created, so installing a schedule again from another folder moves it there.
-  - A `%` in a path that the schedule itself names, such as its repositories folder, is
-    written as before: inside the quotes, as `\%`, which BusyBox cron hands to the shell
-    with the backslash in it.
   - `--skip-policies` passes no policy variable into the container, but does not stop a
     policy that the `jmo.yml` inside the container enforces.
-  - `--emit-gha` drops `--policy` names without a word, in Docker mode and outside it.
 - **`jmo tools install --print-script` installs each tool at the version `versions.yaml`
   pins, and some guides drop install routes JMo no longer has (#1632).**
   The script printed `sudo apt-get install -y shellcheck` on Linux, and

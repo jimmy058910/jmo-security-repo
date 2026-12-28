@@ -721,7 +721,10 @@ def _add_wizard_args(subparsers: argparse._SubParsersAction) -> Any:
     wizard_parser.add_argument(
         "--skip-policies",
         action="store_true",
-        help="Skip policy evaluation entirely (overrides config defaults)",
+        help="Ignore the --policy names, and do not offer policy evaluation after "
+        "the scan. The scan still evaluates the policies that jmo.yml or a "
+        "JMO_POLICY_* variable turns on. In Docker mode it gets no JMO_POLICY_* "
+        "variable, and evaluates those of the jmo.yml inside the container",
     )
     wizard_parser.add_argument(
         "--history-db",

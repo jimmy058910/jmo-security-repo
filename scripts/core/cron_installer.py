@@ -14,6 +14,7 @@ import re
 import shlex
 import subprocess
 from pathlib import PurePosixPath
+from typing import Any
 
 from scripts.core.program_start import run_program
 from scripts.core.schedule_manager import (
@@ -83,6 +84,23 @@ class CronLinePathError(CronValidationError):
     """
 
 
+def _line_word(value: Any) -> str:
+    r"""`value` as one shell word of the crontab line, whichever cron reads it.
+
+    Each `%` bare, outside the quotes, and the pieces between quoted one by
+    one: the line-wide escape then makes each `%` `\%`. Vixie cron turns that
+    into `%` before the shell reads the line; BusyBox cron hands the line over
+    as it is, and the shell reads `\%` as `%` outside quotes but keeps the
+    backslash inside them, which names another path.
+
+    Text without a `%`, and a value that is not text, are what `shlex.quote`
+    makes of them: a schedule can store `null`, which it writes as `''`.
+    """
+    if not isinstance(value, str) or "%" not in value:
+        return shlex.quote(value)
+    return "%".join(shlex.quote(piece) for piece in value.split("%"))
+
+
 def _line_path(path: str, what: str) -> str:
     """`path`, as one shell word for the crontab line, or CronLinePathError.
 
@@ -115,12 +133,7 @@ def _line_path(path: str, what: str) -> str:
         )
     if not PurePosixPath(path).is_absolute():
         raise CronLinePathError(f"The {what} {path!r} is not an absolute path")
-    # Each `%` bare, outside the quotes, and the pieces between quoted one by
-    # one: the line-wide escape then makes each `%` `\%`. Vixie cron turns
-    # that into `%` before the shell reads the line; BusyBox cron hands the
-    # line over as it is, and the shell reads `\%` as `%` outside quotes but
-    # keeps the backslash inside them, where `cd` would not find the folder.
-    return "%".join(shlex.quote(piece) for piece in path.split("%"))
+    return _line_word(path)
 
 
 def _printed(stderr: bytes) -> str:
@@ -573,12 +586,12 @@ class CronInstaller:
                 repo_path = repos["repo"]
                 if not validate_path_safe(repo_path, "repo"):
                     raise CronValidationError(f"Invalid repo path: '{repo_path}'")
-                jmo_cmd += f" --repo {shlex.quote(repo_path)}"
+                jmo_cmd += f" --repo {_line_word(repo_path)}"
             if "repos_dir" in repos:
                 repos_dir = repos["repos_dir"]
                 if not validate_path_safe(repos_dir, "repos_dir"):
                     raise CronValidationError(f"Invalid repos_dir path: '{repos_dir}'")
-                jmo_cmd += f" --repos-dir {shlex.quote(repos_dir)}"
+                jmo_cmd += f" --repos-dir {_line_word(repos_dir)}"
 
         # 2. Container Images
         if "images" in targets:
@@ -596,21 +609,21 @@ class CronInstaller:
                     raise CronValidationError(
                         f"Invalid terraform_state path: '{tf_path}'"
                     )
-                jmo_cmd += f" --terraform-state {shlex.quote(tf_path)}"
+                jmo_cmd += f" --terraform-state {_line_word(tf_path)}"
             if "cloudformation" in iac:
                 cf_path = iac["cloudformation"]
                 if not validate_path_safe(cf_path, "cloudformation"):
                     raise CronValidationError(
                         f"Invalid cloudformation path: '{cf_path}'"
                     )
-                jmo_cmd += f" --cloudformation {shlex.quote(cf_path)}"
+                jmo_cmd += f" --cloudformation {_line_word(cf_path)}"
             if "k8s_manifest" in iac:
                 k8s_path = iac["k8s_manifest"]
                 if not validate_path_safe(k8s_path, "k8s_manifest"):
                     raise CronValidationError(
                         f"Invalid k8s_manifest path: '{k8s_path}'"
                     )
-                jmo_cmd += f" --k8s-manifest {shlex.quote(k8s_path)}"
+                jmo_cmd += f" --k8s-manifest {_line_word(k8s_path)}"
 
         # 4. Web URLs
         if "web" in targets:
@@ -623,12 +636,12 @@ class CronInstaller:
                 for url in web["urls"]:
                     if not validate_url(url):
                         raise CronValidationError(f"Invalid URL: '{url}'")
-                    jmo_cmd += f" --url {shlex.quote(url)}"
+                    jmo_cmd += f" --url {_line_word(url)}"
             if "api_spec" in web:
                 api_path = web["api_spec"]
                 if not validate_path_safe(api_path, "api_spec"):
                     raise CronValidationError(f"Invalid api_spec path: '{api_path}'")
-                jmo_cmd += f" --api-spec {shlex.quote(api_path)}"
+                jmo_cmd += f" --api-spec {_line_word(api_path)}"
 
         # 5. GitLab Repos (requires token from environment)
         if "gitlab" in targets:
@@ -641,13 +654,13 @@ class CronInstaller:
             except InvalidGitLabUrlError as exc:
                 raise CronValidationError(str(exc)) from exc
             if gitlab_url:
-                jmo_cmd += f" --gitlab-url {shlex.quote(gitlab_url)}"
+                jmo_cmd += f" --gitlab-url {_line_word(gitlab_url)}"
             if "repo" in gitlab:
                 gitlab_repo = gitlab["repo"]
                 # GitLab repo format: group/project - validate no injection
                 if not validate_path_safe(gitlab_repo, "gitlab_repo"):
                     raise CronValidationError(f"Invalid GitLab repo: '{gitlab_repo}'")
-                jmo_cmd += f" --gitlab-repo {shlex.quote(gitlab_repo)}"
+                jmo_cmd += f" --gitlab-repo {_line_word(gitlab_repo)}"
             # Token expected in environment variable GITLAB_TOKEN
 
         # 6. Kubernetes Clusters (requires kubectl config)
@@ -676,7 +689,7 @@ class CronInstaller:
         # directory. "$HOME" expands inside double quotes; the rest stays quoted.
         if results_base == "~" or results_base.startswith("~/"):
             base_word = '"$HOME"' + (
-                shlex.quote(results_base[1:]) if results_base != "~" else ""
+                _line_word(results_base[1:]) if results_base != "~" else ""
             )
         elif results_base.startswith("~"):
             # `~bob/x` has no quoted form a shell expands; quoting it would
@@ -686,7 +699,7 @@ class CronInstaller:
                 f"or an absolute path."
             )
         else:
-            base_word = shlex.quote(results_base)
+            base_word = _line_word(results_base)
         jmo_cmd += f" --results-dir {base_word}/$(date +%Y-%m-%d)"
 
         # Add options with validation
