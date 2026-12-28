@@ -104,6 +104,7 @@ if __package__ in (None, ""):  # pragma: no cover - only on direct execution
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.core.home_folder import home_folder_refusal
+from scripts.core.search_path import settle_search_paths
 
 MANIFEST = "SOURCES.json"
 MANIFEST_VERSION = 1
@@ -728,6 +729,7 @@ def main(argv: list[str] | None = None) -> int:
     if refusal:
         print(refusal, file=sys.stderr)
         return 2
+    settle_search_paths()
 
     # Not a constant: the home folder is read only once it has been checked.
     cache = args.cache or Path.home() / ".cache" / "jmo-rule-sources"

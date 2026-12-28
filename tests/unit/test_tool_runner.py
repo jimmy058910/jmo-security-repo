@@ -318,6 +318,41 @@ class TestToolRunner:
         assert result.is_success() is False
         assert result.attempts == 2  # Initial + 1 retry
 
+    @pytest.mark.parametrize(
+        ("code", "stderr", "wrote", "status"),
+        [
+            (127, "known", True, "success"),
+            # From here on it is judged as a run with an accepted code is.
+            (127, "known", False, "no_output"),
+            (127, "other", True, "error"),
+            (128, "known", True, "error"),
+        ],
+    )
+    def test_a_code_that_is_not_accepted_can_be_with_its_stderr(
+        self, tmp_path, monkeypatch, code, stderr, wrote, status
+    ):
+        """osv-scanner exits 127 for every error, and one kind is a run that finished
+        (#1985). The result keeps the code."""
+        output = tmp_path / "out.json"
+        if wrote:
+            output.write_bytes(b"{}")
+        monkeypatch.setattr(
+            "scripts.core.tool_runner._run_bounded",
+            lambda command, **kwargs: subprocess.CompletedProcess(
+                command, code, None, stderr
+            ),
+        )
+        tool = ToolDefinition(
+            name="scanner",
+            command=["scanner"],
+            output_file=output,
+            accepts=lambda code, stderr: (code, stderr) == (127, "known"),
+        )
+
+        result = ToolRunner([tool]).run_tool(tool)
+
+        assert (result.status, result.returncode) == (status, code)
+
     def test_run_all_parallel(self):
         """Test running multiple tools in parallel"""
         tools = [
@@ -2203,11 +2238,13 @@ class TestExclusiveRunsOneAtATime:
 
 def test_the_only_popen_in_the_product_is_the_bounded_runners() -> None:
     """The first-run lane's guard (#1285) requires `timeout=` on every
-    `subprocess.run`, `check_output` and `call`; it cannot see `Popen`. The one
-    `Popen` under `scripts/cli` and `scripts/core` is `_run_bounded`'s, bounded
-    by `communicate(timeout=)` and killed as a tree when that expires
-    (`TestTimeoutKillsTheProcessTree`), registered for Ctrl-C. A process
-    started anywhere else would be neither: start it through `run_bounded`."""
+    `subprocess.run`, `check_output` and `call`; it cannot see `Popen`, nor
+    `open_program`, which is `Popen` for a program known by its name. One of the
+    two calls of either under `scripts/cli` and `scripts/core` is `_run_bounded`'s,
+    bounded by `communicate(timeout=)` and killed as a tree when that expires
+    (`TestTimeoutKillsTheProcessTree`), registered for Ctrl-C. The other opens the
+    user's browser, which goes on when `jmo` ends. A process started anywhere else
+    would be neither: start it through `run_bounded`."""
     import ast
 
     scripts = TOOL_RUNNER_SOURCE.parents[1]
@@ -2225,10 +2262,14 @@ def test_the_only_popen_in_the_product_is_the_bounded_runners() -> None:
             for node in ast.walk(func):
                 callee = node.func if isinstance(node, ast.Call) else None
                 name = getattr(callee, "attr", None) or getattr(callee, "id", None)
-                if name == "Popen":
-                    found.append((path.relative_to(scripts).as_posix(), func.name))
+                if name in ("Popen", "open_program"):
+                    module = path.relative_to(scripts).as_posix()
+                    found.append((module, func.name, name))
     # Nested functions would count a call twice; the set is what is asserted.
-    assert sorted(set(found)) == [("core/tool_runner.py", "_run_bounded")], found
+    assert sorted(set(found)) == [
+        ("core/program_start.py", "open_in_browser", "open_program"),
+        ("core/tool_runner.py", "_run_bounded", "open_program"),
+    ], found
 
 
 class TestCtrlCReachesEveryRun:

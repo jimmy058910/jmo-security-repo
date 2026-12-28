@@ -95,6 +95,7 @@ procedure is [docs/RELEASE.md](../../docs/RELEASE.md).
 
 - [AGENTS.md](../../AGENTS.md) — Repo-root AI tooling summary
 - [CLAUDE.md](../../CLAUDE.md) — Full development guide
+- [REVIEW.md](../../REVIEW.md) — Code review checklist
 
 ---
 

@@ -243,6 +243,31 @@ If validation passes locally but GitHub rejects it, open an Issue with the full 
 
 ---
 
+## Developer and CI Troubleshooting
+
+Quick lookup for contributor, local venv, Docker build, Windows encoding, and CI issues.
+
+| Issue | Solution |
+|-------|----------|
+| Tests failing | `make test` (already carries `--maxfail=1` via `TEST_FLAGS`). No local coverage gate exists — CI's floor is 85%, in `coverage-aggregate`'s "Verify coverage threshold" step (#756) |
+| Tool not found, or tool startup crash | `jmo tools check`, then `jmo tools install`; for a crash, `jmo tools clean --force && jmo tools install <tool>` |
+| Pre-commit fails | `make fmt`, `make lint` |
+| `No module named pytest` when the venv demonstrably has it | You are on a different interpreter. On Windows the venv is `.venv/Scripts/python.exe`, never `.venv/bin/python`, and `chmod +x` is a no-op there — so `[ -x .venv/bin/python ]` is false *whatever* exists, and PATH `python3` wins. Use `.venv/Scripts/python.exe -m pytest` or `uv run pytest` (resolves the project venv everywhere — note it syncs against `uv.lock` first). The Makefile's `PY` probe tries both layouts (#722) |
+| `uv.lock needs to be updated, but --check was provided` | Deps changed in `pyproject.toml` without relocking. `make deps-lock && git add uv.lock`. Local `uv sync` refreshes a stale lock silently; CI and pre-commit hard-fail — that asymmetry is deliberate |
+| SQLite locked | `jmo history optimize` (runs VACUUM + ANALYZE; there is no `vacuum` subcommand) |
+| Docker persistence | Mount `.jmo/` volume |
+| Daily nightly fails, and the visible failure count is exactly 20 | `--maxfail=20` truncation. The run's Summary tab lists every caught failure; fix them, re-dispatch with `gh workflow run scheduled.yml --ref main -f task=nightly`, repeat. See [testing.rules.md](../.claude/rules/testing.rules.md) "Bug Archeology" |
+| Code on main works but Docker images don't | Container code is whatever shipped in the last release tag. `scripts/cli/` and `scripts/core/` fixes don't propagate until the next `v*` tag triggers `release.yml` and rebuilds GHCR images. `tests/` fixes ARE effective immediately — pytest runs on the host |
+| `PermissionError: [Errno 13]` from `Path.exists()` inside a container | Python 3.12 and 3.13 raise it; 3.14's `exists()`, `is_dir()` and `is_file()` return False, so the path reads as missing and an `except OSError` never runs (#1747). UID mismatch on a bind mount (host 1001 vs container `USER jmo` 1000). In a test: `os.chmod(tmp_path, 0o777)` before `docker run`. In code: where unreadable must not pass for missing, use `scripts/core/stat_probe.py`, which raises on every version, and handle the `OSError`; where it may, `try/except OSError` around the `Path` method. See [testing.cross-platform.rules.md](../.claude/rules/testing.cross-platform.rules.md) |
+| `expected_tools` count off by one after a `TOOL_MATRIX` change | Don't edit a number: `tests/e2e/test_docker_workflows.py` and `.github/workflows/scheduled.yml`'s `validate-image` job both ask the image for the `TOOL_MATRIX` it was built with. A mismatch means the image and the matrix disagree, so add or remove the tool in `Dockerfile` (versions via `update_versions.py`) |
+| Docker build fails with `tar: not in gzip format` / `gzip: stdin: not in gzip format` | A download that was added without `scripts/dev/fetch_image_download.sh`, with a plain `curl -sSL`, which exits 0 on an HTTP error, returned an HTML error page or partial body. A program from a GitHub release is downloaded in `Dockerfile` with `scripts/dev/fetch_image_download.sh`, which has the right flags and compares the file with its sha256 in `scripts/dev/image_downloads.sha256`: a file that is not the pinned one stops the build there, before it is unpacked, with a message that names the URL. Every other download there MUST use `curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 30 --max-time 600`. An archive also gets a `gzip -t`/`xz -t`/`unzip -t` integrity check before extraction. See [docker.rules.md](../.claude/rules/docker.rules.md) |
+| `UnicodeEncodeError` / `UnicodeDecodeError` locally on Windows but CI is green | CI's test steps set `PYTHONUTF8: "1"` (`ci.yml`), forcing UTF-8 for `open()`, `read_text()` **and** stdio — an environment no real user has. Reproduce with `PYTHONUTF8` unset. See [windows-encoding.rules.md](../.claude/rules/windows-encoding.rules.md) |
+| `ruff --select PLW1514` says "All checks passed" on a file that demonstrably fails to decode | It flags `p.read_text()` only when it can prove the receiver is a `Path`; it cannot type `(tmp_path / "x").read_text()` — the dominant pytest idiom. 153 flagged vs 1198 real sites. Treat the lint count as a **lower bound**, never the sole guard |
+| A commit shows thousands of changed lines for a small edit | `Path.write_text()` on Windows translates `\n` → `\r\n` (`newline=None` → `os.linesep`), converting a whole LF file. Use `write_bytes()`. A file the Write tool or a script *creates* is LF, so a renamed or recreated CRLF file flips too. `scripts/dev/check_eol_flips.py` catches both (the `eol-flips` pre-commit hook and CI job; by hand, `--base origin/dev`); it diffs the whole tree because a per-file `-- "$f"` check cannot pair a rename. `grep -c $'\r'` is NOT reliable under MSYS |
+| CI failures generally | Check matrix tests, coverage, pre-commit. Release-specific: [release.rules.md](../.claude/rules/release.rules.md) (~25 entries). Contributor-facing: [CONTRIBUTING.md#ci-troubleshooting](../CONTRIBUTING.md#ci-troubleshooting) |
+
+---
+
 ## Still stuck?
 
 1. **Check your version:** `jmo --version` — is it current?

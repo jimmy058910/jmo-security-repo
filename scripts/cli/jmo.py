@@ -44,6 +44,7 @@ from scripts.core.exceptions import (
 from scripts.core.history_db import CRYPTOGRAPHY_INSTALL_HINT
 from scripts.core.home_folder import home_folder_refusal
 from scripts.core.scan_timings import OFF_TARGET_REASONS, Reason, State, ToolRun
+from scripts.core.search_path import settle_search_paths
 from scripts.core.unicode_utils import (
     harden_console_streams,
     safe_write,
@@ -4654,6 +4655,7 @@ def main():
         if refusal:
             print(refusal, file=sys.stderr)
             return 2
+        settle_search_paths()
 
         # Route the scan path's stdlib loggers through the same stream and format
         # as _log(). Until this existed they fell to logging.lastResort, which is

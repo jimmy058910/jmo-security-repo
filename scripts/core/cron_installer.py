@@ -15,6 +15,7 @@ import shlex
 import subprocess
 from pathlib import PurePosixPath
 
+from scripts.core.program_start import run_program
 from scripts.core.schedule_manager import (
     InvalidGitLabUrlError,
     ScanSchedule,
@@ -347,7 +348,7 @@ class CronInstaller:
                 crontab
         """
         try:
-            result = subprocess.run(
+            result = run_program(
                 ["crontab", "-l"],
                 capture_output=True,
                 check=False,
@@ -404,7 +405,7 @@ class CronInstaller:
         content = b"".join(line + b"\n" for line in lines)
 
         try:
-            result = subprocess.run(
+            result = run_program(
                 ["crontab", "-"],
                 input=content,
                 capture_output=True,

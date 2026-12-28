@@ -49,6 +49,7 @@ if __package__ in (None, ""):  # pragma: no cover - only on direct execution
     sys.path.insert(0, str(ROOT))
 
 from scripts.core.home_folder import home_folder_refusal  # noqa: E402
+from scripts.core.search_path import settle_search_paths  # noqa: E402
 from scripts.dev.fetch_rule_fixture import fetch_bytes  # noqa: E402
 
 ENV_VAR = "JMO_ANSWER_KEYS_DIR"
@@ -1331,6 +1332,7 @@ def main(argv: list[str] | None = None) -> int:
     if refusal:
         print(refusal, file=sys.stderr)
         return 2
+    settle_search_paths()
 
     names = args.keys or list(KEYS)
     unknown = [name for name in names if name not in KEYS]

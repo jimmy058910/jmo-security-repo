@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from scripts.core.common_finding import malicious_package_id
 from scripts.core.jmo_version import get_jmo_version
 from scripts.core.reporters.atomic_write import atomic_write_text
 from scripts.core.reporters.compliance_reporter import FRAMEWORK_TAGS_NOTICE
@@ -141,6 +142,19 @@ def _get_remediation_priorities(findings: list[dict[str, Any]]) -> list[str]:
     """Generate top 3-5 actionable remediation priorities."""
     priorities = []
 
+    # Before all others: known malicious packages, which no update makes safe (#1984)
+    count = sum(malicious_package_id(f) is not None for f in findings)
+    if count == 1:
+        priorities.append(
+            "**Remove 1 known malicious package** → Remove it and replace every "
+            "secret its machines held"
+        )
+    elif count > 1:
+        priorities.append(
+            f"**Remove {count} known malicious packages** → Remove them and replace "
+            "every secret their machines held"
+        )
+
     # Priority 1: Secrets (highest impact)
     secret_findings = [
         f
@@ -188,7 +202,7 @@ def _get_remediation_priorities(findings: list[dict[str, Any]]) -> list[str]:
             for tag in ["iac", "terraform", "cloudformation", "kubernetes"]
         )
     ]
-    if iac_findings and len(priorities) < 3:
+    if iac_findings and len(priorities) < 5:
         high_iac = [
             f for f in iac_findings if f.get("severity") in ["CRITICAL", "HIGH"]
         ]
@@ -222,6 +236,7 @@ def _get_remediation_priorities(findings: list[dict[str, Any]]) -> list[str]:
         if any(
             tag in f.get("tags", []) for tag in ["vulnerability", "cve", "dependency"]
         )
+        and malicious_package_id(f) is None
     ]
     if vuln_findings and len(priorities) < 5:
         critical_vulns = [f for f in vuln_findings if f.get("severity") == "CRITICAL"]

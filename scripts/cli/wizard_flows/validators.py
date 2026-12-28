@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from scripts.core.program_start import run_program
 from scripts.core.tool_utils import tool_exists
 
 logger = logging.getLogger(__name__)
@@ -137,7 +138,7 @@ def validate_k8s_context(context: str, timeout: int = 5) -> bool:
             return False
 
         # Get contexts list
-        result = subprocess.run(  # nosec B603 - controlled command
+        result = run_program(
             ["kubectl", "config", "get-contexts", "-o", "name"],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -194,7 +195,7 @@ def check_docker_running(timeout: int = 5) -> bool:
         True if Docker daemon is running, False otherwise
     """
     try:
-        result = subprocess.run(  # nosec B603 - controlled command
+        result = run_program(
             ["docker", "info"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
