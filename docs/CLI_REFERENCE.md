@@ -320,8 +320,9 @@ Interactive setup wizard for guided security scanning.
 | `--export-trends-json` | After the scan, write that analysis to `summaries/trend_report.json` in the results directory. Needs two stored scans |
 
 (*) Only the non-interactive wizard reads it: with `--yes`, or with both `--target-type` and
-`--target`. The interactive one asks instead, except for the results directory: it does not
-ask for one and uses `results`.
+`--target`. The interactive one offers the choice of execution mode when Docker is running,
+asks for the advanced settings if you choose to customise them, and uses `results` without
+asking for a results directory.
 
 **Tool Pre-flight Check:**
 

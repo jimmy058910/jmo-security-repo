@@ -861,7 +861,7 @@ Unified summaries live in `results/summaries/`:
 
 **Metadata Structure:**
 
-All JSON/YAML outputs now include scan metadata (shortened here, and without the findings):
+`findings.json` and `findings.yaml` include scan metadata (shortened here, and without the findings):
 
 ```json
 {
