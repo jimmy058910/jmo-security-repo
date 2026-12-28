@@ -8,10 +8,10 @@ remediation directly in VS Code.
 - [Overview](#overview)
 - [Prerequisites](#prerequisites)
 - [Quick Start](#quick-start)
-- [Installation Methods](#installation-methods)
-  - [Method 1: Local Python Installation](#method-1-local-python-installation)
-  - [Method 2: Docker Container](#method-2-docker-container)
-  - [Method 3: Package Manager (WinGet)](#method-3-package-manager-winget)
+- [Installation](#installation)
+  - [Local Python Installation](#local-python-installation)
+  - [Docker](#docker)
+  - [Windows](#windows)
 - [Configuration](#configuration)
 - [Usage Examples](#usage-examples)
 - [Troubleshooting](#troubleshooting)
@@ -31,8 +31,8 @@ security scan results, enabling:
 - **Fix Suggestions**: Get AI-generated remediation suggestions with
   confidence scores
 
-- **Track Resolutions**: Mark findings as fixed, false positive, or
-  accepted risk
+- **Track Resolutions**: Mark findings as false positive, won't fix, or
+  accepted risk. A fix is confirmed by re-scanning
 
 **Architecture:**
 
@@ -58,12 +58,11 @@ security scan results, enabling:
 - **GitHub Copilot Subscription**: Individual, Business, or Enterprise
 - **VS Code**: Version 1.85.0 or later
 - **GitHub Copilot Extension**: Version 1.140.0 or later (MCP support)
+- **Python 3.12 to 3.14**: The MCP server runs from a local installation
 
-### Optional (depending on installation method)
+### Optional
 
-- **Python 3.12 to 3.14**: For local installation
-- **Docker**: For containerized deployment
-- **WinGet (Windows)**: For package manager installation
+- **Docker**: To run the scan in a container
 
 ### Verify GitHub Copilot MCP Support
 
@@ -103,13 +102,10 @@ Create or edit `.vscode/mcp.json` in your project:
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "jmo-security": {
       "command": "jmo",
-      "args": ["mcp-server", "--results-dir", "./results", "--repo-root", "."],
-      "env": {
-        "MCP_LOG_LEVEL": "INFO"
-      }
+      "args": ["mcp-server", "--results-dir", "./results", "--repo-root", "."]
     }
   }
 }
@@ -141,11 +137,9 @@ The JMo Security scan found 23 findings:
 
 ---
 
-## Installation Methods
+## Installation
 
-Choose the method that matches how you installed JMo Security.
-
-### Method 1: Local Python Installation
+### Local Python Installation
 
 **When to use:** You installed JMo via `pip install jmo-security` or
 `uv add jmo-security`.
@@ -162,24 +156,23 @@ jmo --help
 **Step 2: Install MCP dependencies (if not already installed):**
 
 ```bash
-pip install jmo-security[mcp]
+pip install "jmo-security[mcp]"
 # Or with uv:
-uv pip install jmo-security[mcp]
+uv pip install "jmo-security[mcp]"
 ```
 
 **Step 3: Create MCP configuration in `.vscode/mcp.json`:**
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "jmo-security": {
       "command": "jmo",
       "args": ["mcp-server"],
       "cwd": "${workspaceFolder}",
       "env": {
         "MCP_RESULTS_DIR": "${workspaceFolder}/results",
-        "MCP_REPO_ROOT": "${workspaceFolder}",
-        "MCP_LOG_LEVEL": "INFO"
+        "MCP_REPO_ROOT": "${workspaceFolder}"
       }
     }
   }
@@ -204,82 +197,35 @@ Ask Copilot: `@jmo-security get_server_info`
 
 ---
 
-### Method 2: Docker Container
+### Docker
 
-**When to use:** You prefer containerized deployment or don't want to install
-Python locally.
+The Docker image does not include MCP support. Install JMo with
+`pip install "jmo-security[mcp]"` to run the MCP server; it can read results that
+a container scan wrote.
 
-#### Docker Setup
-
-**Step 1: Pull the JMo Security Docker image:**
+**Run a scan in a container:**
 
 ```bash
 docker pull ghcr.io/jimmy058910/jmo-security:latest
-```
 
-**Step 2: Run a scan to generate findings:**
-
-```bash
 docker run --rm \
   -v "$(pwd):/scan" \
   ghcr.io/jimmy058910/jmo-security:latest \
   ci --repo /scan --results-dir /scan/results
 ```
 
-**Step 3: Create MCP configuration in `.vscode/mcp.json`:**
-
-```json
-{
-  "mcpServers": {
-    "jmo-security": {
-      "command": "docker",
-      "args": [
-        "run",
-        "--rm",
-        "-i",
-        "-v", "${workspaceFolder}:/workspace",
-        "-e", "MCP_RESULTS_DIR=/workspace/results",
-        "-e", "MCP_REPO_ROOT=/workspace",
-        "ghcr.io/jimmy058910/jmo-security:latest",
-        "mcp-server",
-        "--results-dir", "/workspace/results",
-        "--repo-root", "/workspace"
-      ]
-    }
-  }
-}
-```
-
-**Key Docker Notes:**
-
-- `-i`: Required for stdio transport (MCP uses stdin/stdout)
-- `--rm`: Auto-removes container after exit
-- `-v`: Mounts workspace to `/workspace` in container
-- Environment variables propagate to MCP server
-
-**Step 4: Test Docker connectivity:**
-
-```bash
-docker run --rm -i \
-  -v "$(pwd):/workspace" \
-  ghcr.io/jimmy058910/jmo-security:latest \
-  mcp-server --results-dir /workspace/results --repo-root /workspace
-# Should start server, press Ctrl+C to stop
-```
-
-**Step 5: Reload VS Code and verify.**
+The findings are then in `./results`, which the configuration of the
+[local installation](#local-python-installation) reads.
 
 ---
 
-### Method 3: Package Manager (WinGet)
-
-#### Windows (WinGet)
+### Windows
 
 **Installation:**
 
 ```powershell
-# Install JMo Security
-winget install JMoSecurity
+# Install JMo Security with MCP support
+pip install "jmo-security[mcp]"
 
 # Verify installation
 jmo --version
@@ -289,14 +235,11 @@ jmo --version
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "jmo-security": {
       "command": "jmo.exe",
       "args": ["mcp-server", "--results-dir", ".\\results", "--repo-root", "."],
-      "cwd": "${workspaceFolder}",
-      "env": {
-        "MCP_LOG_LEVEL": "INFO"
-      }
+      "cwd": "${workspaceFolder}"
     }
   }
 }
@@ -306,7 +249,7 @@ jmo --version
 
 - Use `jmo.exe` as command (explicit .exe extension)
 - Use backslashes `\\` for Windows paths in JSON
-- Verify `jmo.exe` is in PATH: `where jmo`
+- Verify `jmo.exe` is in PATH: `where.exe jmo` (in PowerShell, plain `where` is another command)
 
 ---
 
@@ -318,21 +261,24 @@ The `.vscode/mcp.json` file supports these fields:
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "jmo-security": {
-      "command": "jmo",                    // Binary/script to execute
-      "args": ["mcp-server", "..."],       // CLI arguments
-      "cwd": "${workspaceFolder}",         // Working directory
-      "env": {                             // Environment variables
-        "MCP_RESULTS_DIR": "./results",    // Path to scan results
-        "MCP_REPO_ROOT": ".",              // Repository root
-        "MCP_LOG_LEVEL": "INFO",           // Logging: DEBUG|INFO|WARN|ERROR
-        "MCP_API_KEY": "<optional>"        // API key (for production mode)
+      "command": "jmo",
+      "args": ["mcp-server", "--log-level", "INFO"],
+      "cwd": "${workspaceFolder}",
+      "env": {
+        "MCP_RESULTS_DIR": "./results",
+        "MCP_REPO_ROOT": "."
       }
     }
   }
 }
 ```
+
+- `command`: Binary/script to execute
+- `args`: CLI arguments. `--log-level` takes `DEBUG`, `INFO`, `WARN` or `ERROR`
+- `cwd`: Working directory
+- `env`: Environment variables
 
 ### Environment Variables
 
@@ -340,8 +286,10 @@ The `.vscode/mcp.json` file supports these fields:
 |----------|---------|-------------|
 | `MCP_RESULTS_DIR` | `./results` | Directory with findings.json |
 | `MCP_REPO_ROOT` | `.` | Repository root for code context |
-| `MCP_LOG_LEVEL` | `INFO` | Log level (DEBUG/INFO/WARN/ERROR) |
-| `MCP_API_KEY` | *(none)* | Optional API key |
+
+JMo's log level is set with the option `--log-level`, not with a variable: without
+the option, messages are shown from `WARN` up. The rate limit is set with
+`JMO_MCP_RATE_LIMIT_*`: see [MCP setup](../MCP_SETUP.md#environment-variables).
 
 ### VS Code Variables
 
@@ -357,7 +305,7 @@ The MCP configuration supports VS Code variables:
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "jmo-security": {
       "command": "jmo",
       "args": ["mcp-server"],
@@ -398,7 +346,7 @@ The MCP configuration supports VS Code variables:
 **Filter by tool:**
 
 ```text
-@jmo-security Show me all semgrep findings
+@jmo-security Show me all opengrep findings
 ```
 
 **Filter by file:**
@@ -479,10 +427,9 @@ Copilot: Found 4 XSS findings in:
   - src/api/search.py:88
   - src/components/Comment.tsx:120
 
-User: @jmo-security For each XSS finding, suggest a fix and apply if
-  confidence > 0.9
-Copilot: [Generates fixes for all 4, applies 3 with confidence ≥0.9,
-  flags 1 for manual review]
+User: @jmo-security For each XSS finding, suggest a fix and preview the patch
+Copilot: [Previews 4 patches with a confidence score each. No file is
+  changed: apply the ones you accept yourself, for example with `git apply`]
 ```
 
 ---
@@ -503,19 +450,15 @@ Copilot: [Generates fixes for all 4, applies 3 with confidence ≥0.9,
    Output Panel → GitHub Copilot → MCP Connections
    ```
 
-**Problem:** `ERROR: MCP SDK not installed`
+**Problem:** `MCP SDK is not installed.`
 
 **Solution:**
 
 ```bash
-# Local Python install
-pip install jmo-security[mcp]
-
-# Or with Docker, ensure image has MCP support
-docker pull ghcr.io/jimmy058910/jmo-security:latest
+pip install "jmo-security[mcp]"
 ```
 
-**Problem:** `ERROR: Scan results not found`
+**Problem:** `No scan results found. Run a scan first: jmo scan --repo <path>`
 
 **Solution:**
 
@@ -536,14 +479,6 @@ ls -la results/summaries/findings.json
 - Verify volume mount paths are absolute
 - Use `$(pwd)` or `${PWD}` for current directory
 - On Windows, use Git Bash or WSL for `$(pwd)` expansion
-
-**Problem:** MCP server starts but Copilot can't connect
-
-**Solution:**
-
-- Ensure `-i` flag is present (interactive mode for stdio)
-- Verify container has access to findings.json via volume mount
-- Check Docker logs: `docker logs <container-id>`
 
 ### Permission Issues
 
@@ -569,7 +504,7 @@ jmo ci --repo . --allow-missing-tools
 1. Verify installation:
 
    ```powershell
-   where jmo
+   Get-Command jmo -CommandType Application
    ```
 
 2. Add to PATH if missing:
@@ -596,7 +531,7 @@ If you scan multiple repositories, configure separate MCP servers:
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "jmo-frontend": {
       "command": "jmo",
       "args": ["mcp-server"],
@@ -624,31 +559,10 @@ Query specific servers:
 @jmo-backend Show me findings
 ```
 
-### Production Mode with API Key
+### Authentication
 
-For team deployments with authentication:
-
-```json
-{
-  "mcpServers": {
-    "jmo-security": {
-      "command": "jmo",
-      "args": ["mcp-server"],
-      "env": {
-        "MCP_API_KEY": "${env:JMO_API_KEY}",  // Read from environment
-        "MCP_RESULTS_DIR": "./results",
-        "MCP_REPO_ROOT": "."
-      }
-    }
-  }
-}
-```
-
-Set the API key in your shell:
-
-```bash
-export JMO_API_KEY="your-api-key-here"
-```
+The server does not authenticate callers, and no setting turns that on. See
+[Authentication](../MCP_SETUP.md#authentication--there-is-none).
 
 ### Multiple Results Directories
 
@@ -666,11 +580,15 @@ Switch MCP configuration:
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "jmo-quick": {
+      "command": "jmo",
+      "args": ["mcp-server"],
       "env": { "MCP_RESULTS_DIR": "./results-quick" }
     },
     "jmo-full": {
+      "command": "jmo",
+      "args": ["mcp-server"],
       "env": { "MCP_RESULTS_DIR": "./results-full" }
     }
   }
@@ -683,11 +601,10 @@ Enable debug logging for troubleshooting:
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "jmo-security": {
-      "env": {
-        "MCP_LOG_LEVEL": "DEBUG"
-      }
+      "command": "jmo",
+      "args": ["mcp-server", "--log-level", "DEBUG"]
     }
   }
 }
