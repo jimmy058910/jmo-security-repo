@@ -129,7 +129,7 @@ docker pull jmogaming/jmo-security:latest
 **Download info:**
 
 - Time: 1-3 minutes (depending on internet speed)
-- Size: ~180MB compressed, ~500MB uncompressed
+- Size: about 2 GB compressed, more once unpacked (2,033 MiB compressed, measured on the image of release 1.0.8 for linux/amd64, which carried more tools)
 - One-time download - future runs are instant!
 
 ### Step 3: Run Your First Scan
@@ -249,7 +249,7 @@ type results\summaries\SUMMARY.md
 ```text
 results/
 ├── individual-repos/
-│   └── your-project/
+│   └── scan/                  # Named after the scanned folder, /scan
 │       ├── trufflehog.json    # Secrets scan (working tree)
 │       ├── opengrep.json      # SAST results
 │       ├── trivy.json         # Vulnerabilities
@@ -265,8 +265,8 @@ results/
 
 | Severity | Meaning | Action Required |
 |----------|---------|-----------------|
-| **CRITICAL** | Immediate security risk (e.g., hardcoded passwords) | Fix immediately |
-| **HIGH** | Serious issue (e.g., SQL injection, XSS) | Fix within 1 week |
+| **CRITICAL** | Immediate security risk (e.g., a dependency with a critical known vulnerability) | Fix immediately |
+| **HIGH** | Serious issue (e.g., a leaked secret, SQL injection, XSS) | Fix within 1 week |
 | **MEDIUM** | Moderate risk (e.g., weak crypto) | Fix within 1 month |
 | **LOW** | Minor issue (e.g., info disclosure) | Fix when convenient |
 | **INFO** | Informational (e.g., deprecated APIs) | Optional improvement |
@@ -341,8 +341,9 @@ docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
 
 **Exit codes:**
 
-- `0` - Success (no findings above threshold)
-- `1` - Findings detected above threshold
+- `0` - Success (no findings at or above the threshold)
+- `1` - Findings at or above the threshold, or a scan that did not finish (for example, no scanner ran successfully on a target)
+- `2` - A usage error, or nothing was scanned
 
 ---
 
@@ -357,17 +358,28 @@ name: Security Scan
 
 on: [push, pull_request]
 
+permissions:
+  contents: read
+  security-events: write  # Required for the SARIF upload
+
 jobs:
   security:
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/jimmy058910/jmo-security:latest
     steps:
 
       - uses: actions/checkout@v7
 
       - name: Run Security Scan
-        run: jmo ci --repo . --fail-on HIGH --profile
+        run: |
+          # The image runs as uid 1000 and the runner as uid 1001:
+          # make the folders the container writes, and open them
+          mkdir -p results .jmo
+          chmod 777 results .jmo
+          docker run --rm \
+            -v "$PWD:/scan" \
+            -w /scan \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            ci --repo . --results-dir /scan/results --fail-on HIGH --profile
 
       - name: Upload Results
         if: always()
@@ -396,14 +408,19 @@ on:
 jobs:
   audit:
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/jimmy058910/jmo-security:latest
     steps:
 
       - uses: actions/checkout@v7
 
       - name: Full Scan
-        run: jmo ci --repo .
+        run: |
+          mkdir -p results .jmo
+          chmod 777 results .jmo
+          docker run --rm \
+            -v "$PWD:/scan" \
+            -w /scan \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            ci --repo . --results-dir /scan/results
 
       - name: Upload Results
         uses: actions/upload-artifact@v7
@@ -422,8 +439,6 @@ on: [push]
 jobs:
   scan:
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/jimmy058910/jmo-security:latest
     strategy:
       matrix:
         repo: [repo1, repo2, repo3]
@@ -434,26 +449,37 @@ jobs:
           repository: ${{ matrix.repo }}
 
       - name: Scan ${{ matrix.repo }}
-        run: jmo ci --repo . --fail-on HIGH
+        run: |
+          mkdir -p results .jmo
+          chmod 777 results .jmo
+          docker run --rm \
+            -v "$PWD:/scan" \
+            -w /scan \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            ci --repo . --results-dir /scan/results --fail-on HIGH
 ```
 
 ### GitLab CI
 
 ```yaml
 security-scan:
-  image: ghcr.io/jimmy058910/jmo-security:latest
+  image:
+    name: ghcr.io/jimmy058910/jmo-security:latest
+    entrypoint: [""]  # The image starts jmo; GitLab's runner needs a shell
   script:
 
     - jmo ci --repo . --fail-on HIGH --profile
   artifacts:
     reports:
-      sast: results/summaries/findings.sarif
+      sarif: results/summaries/findings.sarif
     paths:
 
       - results/summaries/
     when: always
     expire_in: 30 days
 ```
+
+`reports: sarif:` needs GitLab 19.2 or newer on the Ultimate tier, and GitLab takes the findings in only when the job succeeds. On other tiers the file is kept as an ordinary artifact, through `paths:`.
 
 ### Jenkins
 
@@ -554,6 +580,8 @@ docker volume rm trivy-cache
 ```yaml
 - name: Run security scan with caching
   run: |
+    mkdir -p results .jmo
+    chmod 777 results .jmo  # the image runs as uid 1000, the runner as uid 1001
     docker run --rm \
       -v ${{ github.workspace }}:/scan \
       -v trivy-cache:/home/jmo/.cache/trivy \
@@ -759,7 +787,7 @@ docker run --rm \
 - Findings introduced, from the first scan of the window to the last
 - Findings resolved, from the first scan of the window to the last
 - Security score trends (0-100)
-- Statistical significance (Mann-Kendall test, p < 0.05)
+- With `--validate-statistics`: statistical significance (Mann-Kendall test, p < 0.05)
 
 ### Common Trend Commands
 
@@ -775,7 +803,7 @@ docker run --rm \
 #### Check for Regressions
 
 ```bash
-# New HIGH/CRITICAL findings across the last 7 scans
+# Rises from one scan to the next among the last 7: any in CRITICAL, 3 or more in HIGH
 docker run --rm \
   -v "$(pwd)/.jmo:/scan/.jmo" \
   ghcr.io/jimmy058910/jmo-security:latest \
@@ -819,8 +847,8 @@ docker run --rm \
 
 - Interactive Chart.js visualizations
 - A chart of the findings by severity over time
-- Security score gauges
-- Remediation rate sparklines
+- The security score with its grade
+- The insights
 
 #### Export JSON Data (Machine-Readable)
 
@@ -869,6 +897,10 @@ docker run --rm \
 # Download docker-compose.trends.yml from repository
 curl -O https://raw.githubusercontent.com/jimmy058910/jmo-security-repo/main/docs/examples/docker-compose.trends.yml
 
+# Create the folders it mounts. The image writes them as uid 1000: if your
+# own uid is another one, run chmod 777 .jmo results as well
+mkdir -p .jmo results
+
 # Run baseline scan
 docker compose -f docker-compose.trends.yml run scan-baseline
 
@@ -914,28 +946,31 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .jmo
-          key: jmo-history-${{ github.repository }}
+          key: jmo-history-${{ github.repository }}-${{ github.run_id }}
+          restore-keys: jmo-history-${{ github.repository }}-
 
       # Run scan with trend analysis
       - name: Run security scan
         run: |
-          mkdir -p .jmo
+          mkdir -p .jmo results
+          sudo chown -R 1000 .jmo results  # the image runs as uid 1000
           docker run --rm \
             -v ${{ github.workspace }}:/scan \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
             scan --repo /scan --results-dir /scan/results
 
-      # Check for regressions (fail if new HIGH/CRITICAL)
+      # Check for regressions (fail on any rise in CRITICAL, or a rise of 3 or more in HIGH, since the scan before)
       - name: Check for regressions
         run: |
           docker run --rm \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends regressions
+            trends regressions --last 2 --fail-on-any
 
       # Export trend report
       - name: Export trend report
+        if: always()
         run: |
           docker run --rm \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
@@ -950,13 +985,19 @@ jobs:
         with:
           name: security-trends
           path: results/trends-report.html
+
+      # The history database is readable by its owner alone: hand it back to
+      # the runner's user, whose cache step reads it when the job ends
+      - name: Hand the history back
+        if: always()
+        run: sudo chown -R "$(id -u)" .jmo
 ```
 
 **Key points:**
 
 - Use `actions/cache` to persist `.jmo` directory across runs
-- Cache key tied to repository (separate history per project)
-- Regression checks can gate deployments
+- Cache key tied to repository (separate history per project) and to the run: a saved cache is never changed, and none is saved under a key that exists already, so a key of its own lets a run save a new one. `restore-keys` finds the newest earlier one
+- Regression checks can gate deployments with `--fail-on-any`
 
 #### GitLab CI Example
 
@@ -972,7 +1013,8 @@ security-scan-with-trends:
     paths:
       - .jmo/
   script:
-    - mkdir -p .jmo
+    - mkdir -p .jmo results
+    - chown -R 1000 .jmo results  # the image runs as uid 1000
     # Run scan
     - |
       docker run --rm \
@@ -980,12 +1022,6 @@ security-scan-with-trends:
         -v $PWD/.jmo:/scan/.jmo \
         ghcr.io/jimmy058910/jmo-security:latest \
         scan --repo /scan --results-dir /scan/results
-    # Check regressions
-    - |
-      docker run --rm \
-        -v $PWD/.jmo:/scan/.jmo \
-        ghcr.io/jimmy058910/jmo-security:latest \
-        trends regressions
     # Export HTML report
     - |
       docker run --rm \
@@ -993,7 +1029,14 @@ security-scan-with-trends:
         -v $PWD/results:/results \
         ghcr.io/jimmy058910/jmo-security:latest \
         trends analyze --export-html /results/trends-report.html
+    # Check regressions last: it ends the job when it finds one
+    - |
+      docker run --rm \
+        -v $PWD/.jmo:/scan/.jmo \
+        ghcr.io/jimmy058910/jmo-security:latest \
+        trends regressions --last 2 --fail-on-any
   artifacts:
+    when: always
     paths:
       - results/trends-report.html
     expire_in: 30 days
@@ -1018,7 +1061,7 @@ docker run --rm \
 
 ### Troubleshooting Trends in Docker
 
-#### "No scans found in history database"
+#### "History database not found" or "No scans found for the specified criteria"
 
 **Problem:** Volume not mounted or database empty
 
@@ -1035,10 +1078,10 @@ docker run --rm \
 **Solutions:**
 
 ```bash
-# Fix permissions
-chmod 755 .jmo
+# Fix permissions (the image runs as uid 1000)
+chmod 777 .jmo
 
-# Run as current user (-e HOME=/tmp: opengrep needs a writable HOME)
+# Run as current user (-e HOME=/tmp: a writable HOME)
 docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
   -v "$(pwd)/.jmo:/scan/.jmo" ...
 ```
@@ -1061,7 +1104,7 @@ rm -rf .jmo
 
 **Solutions:**
 
-1. **GitHub Actions:** Use `actions/cache` with consistent key
+1. **GitHub Actions:** Use `actions/cache` with a key that is new for each run and a `restore-keys` prefix, as in the example above
 2. **GitLab CI:** Ensure cache key is project-specific
 3. **Jenkins:** Use Docker volumes or bind mounts in pipeline
 
@@ -1181,9 +1224,9 @@ docker run --rm -v "C:\Projects\myrepo://scan" \
 
 #### Permission errors on results files
 
-**Problem:** Container created files as root
+**Problem:** The container runs as uid 1000. It writes files owned by uid 1000, and it cannot write to a folder that only another user may write to
 
-**Solution:** Run as current user, with a writable `HOME` (opengrep unpacks itself there; with a uid other than 1000 the container's `HOME` is `/`):
+**Solution:** Run as current user, with a writable `HOME` (with a uid other than 1000 the container's `HOME` is `/`, which that uid cannot write):
 
 ```bash
 docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
@@ -1252,10 +1295,10 @@ docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.versi
 FROM ghcr.io/jimmy058910/jmo-security:latest
 
 # Add custom tools
-RUN pip install my-custom-scanner
+RUN pip install --break-system-packages my-custom-scanner
 
 # Add custom configuration
-COPY my-jmo.yml /app/jmo.yml
+COPY my-jmo.yml /opt/my-config/jmo.yml
 
 # Add custom scripts
 COPY my-scripts/ /app/scripts/
@@ -1266,6 +1309,8 @@ Build:
 ```bash
 docker build -t my-custom-security:latest .
 ```
+
+A scan reads `jmo.yml` from its working directory, `/scan`, where your project is mounted. To use the copy in the image instead, pass `--config /opt/my-config/jmo.yml` to the scan.
 
 ---
 
@@ -1278,7 +1323,7 @@ docker build -t my-custom-security:latest .
 - Official base image (Ubuntu 24.04)
 - Pinned tool versions (reproducible builds)
 - Each program the build downloads from a GitHub release is compared with a sha256 recorded in the repository
-- Trivy scanning in CI (gate on HIGH/CRITICAL)
+- Trivy scan of each released image (HIGH and CRITICAL findings go to GitHub Security; the scan does not block the release)
 - SBOM generation (transparency)
 - Provenance attestations (supply chain security)
 
@@ -1293,8 +1338,14 @@ docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp ...
 **2. Use read-only volumes when possible:**
 
 ```bash
-docker run --rm -v "$(pwd):/scan":ro ...
+# With /scan read-only, the results go to a mount of their own
+mkdir -p ~/jmo-results
+docker run --rm -v "$(pwd):/scan:ro" -v ~/jmo-results:/results \
+  ghcr.io/jimmy058910/jmo-security:latest \
+  scan --repo /scan --results-dir /results --no-store-history
 ```
+
+The container runs as uid 1000, which has to be able to write `~/jmo-results`. If your own uid is another one, add `--user "$(id -u):$(id -g)" -e HOME=/tmp`, as above. `--no-store-history` is there because the history database would be written to `/scan/.jmo`.
 
 **3. Limit network access for untrusted repos:**
 
