@@ -730,12 +730,13 @@ All notable changes to JMo Security will be documented in this file.
 
 - **`jmo tools install --force` with no tool named reinstalls the installed tools too.** The
   option was read only for a tool that is named. With no name, every installed tool was left
-  as it was, and when none was missing the command said `All tools are already installed!`
-  and exited 0. Now, for each installed tool that a bare `jmo tools install` covers, it does
+  as it was, and when none was missing the command said `All tools are already installed!`,
+  or named the installed tools that cannot run, and exited 0. Now, for each installed tool that a bare `jmo tools install` covers, it does
   what `jmo tools install <tool> --force` does, and it installs each missing one. What such
   a reinstall replaces and what it keeps is unchanged.
-  - **This form installs one tool at a time**, whatever `--jobs` says. When one tool fails,
-    the others are still installed, the summary names it, and the command exits 1.
+  - **This form installs one tool at a time**, whatever `--jobs` says. When the install of
+    one tool reports a failure, the others are still installed, the summary names it, and the
+    command exits 1.
   - YARA-X is left out when its engine is not installed, as in a bare install. `ruff` and
     `shfmt` are still reinstalled only by name.
   - `--dry-run` and `--print-script` with `--force` list the same tools. For YARA-X, the
