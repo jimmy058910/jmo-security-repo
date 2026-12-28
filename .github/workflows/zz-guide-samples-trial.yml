@@ -1,0 +1,1589 @@
+---
+name: ZZ guide samples trial (temporary)
+
+# TEMPORARY, never merged. It runs the Docker samples of the guides once on a
+# GitHub-hosted runner (uid 1001; the image runs as uid 1000), for a draft pull
+# request that is closed after the run.
+#
+# Each sample is one step and gives one row in its job's summary. A step stays
+# green in the list (continue-on-error); the job's last step writes the table
+# and fails if a sample failed or gave no row.
+#
+# "as:" in a step's comment is who types the commands:
+#   uid1000  the desktop reader the plain samples assume, who owns the folder
+#   runner   the runner's own user, as in a GitHub job (bash -e)
+#   root     as in a GitLab job in docker:latest (sh -e)
+# Every sample folder is a copy of samples/fixtures/infra-demo in a git
+# repository on the branch main. Its jmo.yml narrows the scanners, so the
+# samples' own commands stay as written.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/zz-guide-samples-trial.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zz-guide-samples-trial-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  GHCR: ghcr.io/jimmy058910/jmo-security:latest
+  HUB: jmogaming/jmo-security:latest
+  TRIAL_LIB: |
+    ROOT=/tmp/guide-trial
+    SRC=$GITHUB_WORKSPACE
+    SOCK_GID=$(stat -c %g /var/run/docker.sock)
+    LAST=0 STOPPED='' STEPS='' FACTS='' BAD='' ROW='' REF=''
+
+    # begin REF: opens the row. The trap closes it however the step ends.
+    begin() {
+      REF=$1
+      ROW=$(mktemp "$ROOT/rows/$(date +%s%N).XXXX")
+      printf '| NO RESULT | %s | the step was cut off | |\n' "$REF" > "$ROW"
+      trap 'close $?' EXIT
+    }
+    close() {
+      trap - EXIT
+      [ "$1" = 0 ] || { BAD=1; FACTS="$FACTS the trial's own preparation failed ($1);"; }
+      local verdict=works
+      [ -z "$BAD" ] || verdict='**FAILED**'
+      printf '| %s | %s | %s | %s |\n' "$verdict" "$REF" "$STEPS" "$FACTS" | tee "$ROW"
+      [ -z "$BAD" ] || exit 1
+      exit 0
+    }
+
+    # folder NAME OWNER TOOLS: makes a sample folder and enters it.
+    # OWNER is a uid. TOOLS is a list for jmo.yml, or "all" for no jmo.yml.
+    folder() {
+      local d=$ROOT/$1
+      mkdir -p "$d" 2> /dev/null || { sudo mkdir -p "$d" && sudo chown "$(id -u)" "$d"; }
+      cp -R "$SRC/samples/fixtures/infra-demo/." "$d/"
+      [ "$3" = all ] || printf 'tools: [%s]\n' "$3" > "$d/jmo.yml"
+      git -C "$d" init -q -b main
+      git -C "$d" add -A
+      git -C "$d" -c user.name=trial -c user.email=trial@example.invalid commit -qm sample
+      sudo chown -R "$2" "$d"
+      cd "$d" || return 1
+    }
+
+    # fence FILE TEXT: the first fenced block of a guide that holds TEXT.
+    fence() {
+      awk -v want="$2" '
+        /^ *```/ { if (on) { if (hit) { printf "%s", block; found = 1; exit }
+                             on = 0 } else { on = 1; hit = 0; block = "" }
+                   next }
+        on { block = block $0 "\n"; if (index($0, want)) hit = 1 }
+        END { if (!found) exit 1 }' "$SRC/$1"
+    }
+
+    # step WHO LABEL [CODES] [always]: runs the sample on stdin. CODES are the
+    # exit codes the guide allows ("0" unless given, "any" for all). As in a CI
+    # job, a failure skips the later steps that are not "always".
+    step() {
+      local who=$1 label=$2 codes=${3:-0} when=${4:-} f rc=0
+      f=$(mktemp "$ROOT/scripts/XXXXXX")
+      cat > "$f"
+      chmod 644 "$f"
+      if [ -n "$STOPPED" ] && [ "$when" != always ]; then
+        STEPS="$STEPS $label: skipped;"
+        return 0
+      fi
+      echo "=== $label (as $who)"
+      cat "$f"
+      echo "---"
+      case $who in
+        runner) timeout 900 bash -e "$f" || rc=$? ;;
+        root) sudo env "JMO_IMAGE=$GHCR" ENVIRONMENT=dev timeout 900 sh -e "$f" || rc=$? ;;
+        uid1000)
+          sudo setpriv --reuid=1000 --regid=1000 --groups="$SOCK_GID" \
+            env "HOME=$ROOT/home1000" timeout 900 bash -e "$f" || rc=$? ;;
+      esac
+      LAST=$rc
+      echo "=== exit $rc"
+      STEPS="$STEPS $label: exit $rc;"
+      case " $codes " in
+        *" any "* | *" $rc "*) ;;
+        *) BAD=1 STOPPED=1 ;;
+      esac
+    }
+
+    # fact TEXT COMMAND...: checked as the runner's own user.
+    fact() {
+      local text=$1
+      shift
+      if "$@" > /dev/null 2>&1; then
+        FACTS="$FACTS yes: $text;"
+      else
+        FACTS="$FACTS **no: $text**;"
+        BAD=1
+      fi
+    }
+    findings_ok() { jq -e '.findings | type == "array"' "${1:-results}/summaries/findings.json"; }
+    # What an upload step has to be able to do
+    uploadable() { (set -o pipefail && tar -cf - "$1" | cat > /dev/null); }
+    # The folder with the raw outputs is mode 0700, so this one looks with sudo
+    ran() {
+      sudo jq -e --arg t "$1" 'any(.tool_runs[]; .tool == $t and .state == "ran")' \
+        "${2:-results}/.scan_metadata.json"
+    }
+    none_failed() { sudo jq -e 'all(.tool_runs[]; .state != "failed")' results/.scan_metadata.json; }
+    # Exit 1 exactly when a finding is at HIGH or above
+    gate_agrees() {
+      local n
+      n=$(jq '[.findings[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' \
+        results/summaries/findings.json) || return 1
+      [ "$LAST" = "$((n > 0))" ]
+    }
+    # The number of scans in ./.jmo/history.db, read by the image itself
+    stored() {
+      [ "$(docker run --rm -v "$PWD/.jmo:/scan/.jmo" "$GHCR" history list --json | jq length)" = "$1" ]
+    }
+
+jobs:
+  docker-run:
+    name: Plain docker run samples
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      EXPECTED_ROWS: "23"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the trial's folder and functions
+        run: |
+          mkdir -p /tmp/guide-trial/rows /tmp/guide-trial/scripts /tmp/guide-trial/home1000
+          printf '%s\n' "$TRIAL_LIB" > /tmp/guide-trial/lib.sh
+          sudo chown 1000 /tmp/guide-trial/home1000
+          id
+          docker version
+          docker compose version
+
+      # docs/DOCKER_README.md:1278-1279, as written
+      - name: Build the image
+        timeout-minutes: 45
+        run: |
+          VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          docker build --build-arg JMO_VERSION="${VERSION:?could not read the version from pyproject.toml}" -t jmo-security:local .
+
+      # Docker and Compose use a local image of that name and do not pull
+      - name: Give the image the names the guides use
+        run: |
+          docker tag jmo-security:local "$GHCR"
+          docker tag jmo-security:local "$HUB"
+          docker tag jmo-security:local jmo-security:latest
+          df -h /
+
+      # README.md:76-77, as: uid1000. Changed: nothing. Every scanner runs, once in this job.
+      # The same command: QUICKSTART.md:46, docs/DOCKER_README.md:149 and 311, and, under the
+      # Docker Hub name, DOCKER_HUB_README.md:9
+      - name: README first scan, every scanner
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "README.md:76"
+          folder first 1000 all
+          step uid1000 scan <<'SAMPLE'
+          docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results --human-logs
+          SAMPLE
+          fact "findings.json is valid and readable" findings_ok
+          fact "dashboard.html is there" test -s results/summaries/dashboard.html
+          fact "SUMMARY.md is there" test -s results/summaries/SUMMARY.md
+          fact "no scanner failed" none_failed
+
+      # README.md:53, as: uid1000. Changed: nothing
+      - name: README one-line scan
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "README.md:53"
+          folder oneline 1000 'hadolint, gitleaks'
+          step uid1000 scan <<'SAMPLE'
+          docker run --rm -v $(pwd):/scan ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan
+          SAMPLE
+          fact "./results/summaries/findings.json is valid" findings_ok
+
+      # docs/DOCKER_README.md:320-321, as: uid1000. Changed: nothing
+      # The same command: docs/QUICK_REFERENCE.md:78, docs/DOCKER_README.md:1158
+      - name: Docker guide, quick check with three tools
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:320"
+          folder quick 1000 all
+          step uid1000 scan <<'SAMPLE'
+          docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results --tools trufflehog opengrep trivy --human-logs
+          SAMPLE
+          fact "findings.json is valid" findings_ok
+          fact "trufflehog ran" ran trufflehog
+          fact "opengrep ran" ran opengrep
+          fact "trivy ran" ran trivy
+
+      # docs/DOCKER_README.md:330-331, as: uid1000. Changed: --tools added, because the
+      # container's working folder is the image's own /scan, so no jmo.yml here is read
+      - name: Docker guide, several projects
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:330"
+          folder home1000/projects/one 1000 all
+          folder home1000/projects/two 1000 all
+          sudo chown 1000 /tmp/guide-trial/home1000/projects
+          step uid1000 scan <<'SAMPLE'
+          docker run --rm -v ~/projects:/repos ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repos-dir /repos --results-dir /repos/security-results --human-logs --tools hadolint gitleaks
+          SAMPLE
+          fact "findings.json is valid" findings_ok ../security-results
+
+      # docs/DOCKER_README.md:338-339, as: uid1000. Changed: nothing
+      - name: Docker guide, scan with CI gating
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:338"
+          folder gate 1000 'hadolint, gitleaks'
+          step uid1000 ci "0 1" <<'SAMPLE'
+          docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
+            ci --repo /scan --fail-on HIGH --profile
+          SAMPLE
+          fact "exit 1 exactly when a finding is HIGH or above" gate_agrees
+
+      # docs/DOCKER_README.md:519-534, as: uid1000. Changed: nothing
+      - name: Docker guide, custom jmo.yml
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:519"
+          folder config 1000 all
+          step uid1000 scan <<'SAMPLE'
+          cat > jmo.yml <<EOF
+          tools: [trufflehog, opengrep, trivy]
+          timeout: 300
+          threads: 8
+          per_tool:
+            opengrep:
+              flags: ["--exclude", "node_modules", "--exclude", "*.test.js"]
+            trivy:
+              flags: ["--severity", "HIGH,CRITICAL"]
+            zap:
+              flags: ["-config", "api.disablekey=true"]
+          EOF
+          docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results --human-logs
+          SAMPLE
+          fact "opengrep ran" ran opengrep
+          fact "trivy ran" ran trivy
+
+      # docs/DOCKER_README.md:543-554, as: uid1000. Changed: nothing
+      - name: Docker guide, Trivy database in a volume
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:543"
+          folder trivycache 1000 trivy
+          step uid1000 first <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd):/scan" \
+            -v trivy-cache:/home/jmo/.cache/trivy \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan
+          SAMPLE
+          fact "the first scan's trivy ran" ran trivy
+          fact "the volume holds the database" docker run --rm -v trivy-cache:/c --entrypoint test "$GHCR" -s /c/db/trivy.db
+          step uid1000 second <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd):/scan" \
+            -v trivy-cache:/home/jmo/.cache/trivy \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan
+          SAMPLE
+          fact "the second scan's trivy ran" ran trivy
+
+      # docs/DOCKER_README.md:606-616, as: uid1000. Changed: nothing. The folder gets a
+      # lockfile, so that osv-scanner has something to read. Downloads about 280 MB
+      - name: Docker guide, osv-scanner's databases in a volume
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:606"
+          folder osv 1000 osv-scanner
+          echo '{"name":"tiny","lockfileVersion":3,"packages":{"node_modules/lodash":{"version":"4.17.20"}}}' \
+            | sudo tee package-lock.json > /dev/null
+          step uid1000 update <<'SAMPLE'
+          docker run --rm \
+            -v jmo-home:/home/jmo/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            tools update
+          SAMPLE
+          step uid1000 scan <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd):/scan" \
+            -v jmo-home:/home/jmo/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results
+          SAMPLE
+          fact "osv-scanner ran" ran osv-scanner
+
+      # docs/DOCKER_README.md:656-658, as: runner. Changed: nothing
+      # The same command: docs/DOCKER_README.md:1232, docs/TROUBLESHOOTING.md:110
+      - name: Docker guide, run as the current user
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:656"
+          folder asuser "$(id -u)" 'opengrep, hadolint'
+          step runner scan <<'SAMPLE'
+          docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
+            -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results
+          SAMPLE
+          fact "opengrep ran" ran opengrep
+          fact "findings.json belongs to the runner's user" test -O results/summaries/findings.json
+          fact "the history is stored" test -r .jmo/history.db
+
+      # docs/DOCKER_README.md:667-671, as: uid1000. Changed: nothing
+      - name: Docker guide, resource limits
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:667"
+          folder limits 1000 'hadolint, gitleaks'
+          step uid1000 scan <<'SAMPLE'
+          docker run --rm \
+            --memory="2g" \
+            --cpus="2.0" \
+            -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results
+          SAMPLE
+          fact "findings.json is valid" findings_ok
+
+      # docs/DOCKER_README.md:746-831, as: uid1000. Changed: the two placeholder scan ids.
+      # The same flow: docs/examples/wizard-examples.md:789, docs/TRENDS_GUIDE.md:608
+      - name: Docker guide, trends step by step
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:746"
+          folder trends 1000 'hadolint, gitleaks'
+          step uid1000 "first scan" <<'SAMPLE'
+          mkdir -p .jmo
+          docker run --rm \
+            -v "$(pwd):/scan" \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results-baseline
+          SAMPLE
+          step uid1000 "second scan" <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd):/scan" \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results-current
+          SAMPLE
+          fact "two scans are in ./.jmo/history.db" stored 2
+          step uid1000 analyze <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --days 30
+          SAMPLE
+          step uid1000 list <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            history list --limit 10
+          SAMPLE
+          step uid1000 regressions <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends regressions --last 7
+          SAMPLE
+          step uid1000 score <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends score
+          SAMPLE
+          docker run --rm -v "$PWD/.jmo:/scan/.jmo" "$GHCR" history list --json \
+            | jq -r '.[0:2][].id' > /tmp/guide-trial/ids
+          step uid1000 compare <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            -v "$(pwd)/results:/results" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends compare $(cat /tmp/guide-trial/ids)
+          SAMPLE
+
+      # docs/DOCKER_README.md:839-843, as: uid1000. Changed: nothing. It goes on in the
+      # folder of the step before, where the guide's own steps made no ./results
+      - name: Docker guide, trend export without a results folder
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:839 after :746"
+          cd /tmp/guide-trial/trends
+          step uid1000 html <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            -v "$(pwd)/results:/results" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --export-html /results/trends-report.html
+          SAMPLE
+          fact "results/trends-report.html is there" test -s results/trends-report.html
+
+      # docs/DOCKER_README.md:839-880, as: uid1000. Changed: nothing. Prepared: ./results
+      # exists and is the user's, as after the guide's first scan
+      - name: Docker guide, the four trend exports
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:839-880, ./results exists"
+          cd /tmp/guide-trial/trends
+          sudo mkdir -p results
+          sudo chown 1000 results
+          step uid1000 exports <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            -v "$(pwd)/results:/results" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --export-html /results/trends-report.html
+          docker run --rm \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            -v "$(pwd)/results:/results" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --export-json /results/trends-data.json
+          docker run --rm \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            -v "$(pwd)/results:/results" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --export-csv /results/trends-data.csv
+          docker run --rm \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            -v "$(pwd)/results:/results" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --export-prometheus /results/metrics.prom
+          SAMPLE
+          fact "the HTML report is there" test -s results/trends-report.html
+          fact "the JSON export is valid" jq -e . results/trends-data.json
+          fact "the CSV export is there" test -s results/trends-data.csv
+          fact "the metrics name jmo_security_score" grep -q jmo_security_score results/metrics.prom
+
+      # docs/examples/ci-cd-trends.md:1114-1296, as: uid1000. Changed: nothing
+      - name: CI trends guide, the single commands
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/ci-cd-trends.md:1116-1296"
+          cd /tmp/guide-trial/trends
+          step uid1000 "metrics and Grafana" <<'SAMPLE'
+          mkdir -p metrics
+          docker run --rm \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            -v $(pwd)/metrics:/metrics \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --export-prometheus /metrics/jmo.prom
+          mkdir -p dashboards
+          docker run --rm \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            -v $(pwd)/dashboards:/dashboards \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --export-grafana /dashboards/jmo.json
+          SAMPLE
+          fact "the dashboard has the keys dashboard and overwrite" \
+            jq -e 'has("dashboard") and has("overwrite")' dashboards/jmo.json
+          step uid1000 "prune and optimize" <<'SAMPLE'
+          docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            history prune --older-than 90d --force
+          docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            history optimize
+          SAMPLE
+          step uid1000 "stats and insights" <<'SAMPLE'
+          docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            history stats
+          docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends insights --branch main
+          SAMPLE
+          step uid1000 "last 20 and JSON" <<'SAMPLE'
+          docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --last 20 --format terminal
+          mkdir -p reports
+          docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" -v $(pwd)/reports:/reports \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --export-json /reports/trends.json
+          SAMPLE
+          fact "reports/trends.json is valid" jq -e . reports/trends.json
+
+      # docs/QUICK_REFERENCE.md:82-86, as: uid1000. Changed: nothing. The guide does not
+      # make .jmo first. The same: docs/FAQ.md:131, docs/TROUBLESHOOTING.md:124
+      - name: Quick reference, history without making .jmo first
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/QUICK_REFERENCE.md:82"
+          folder nojmo 1000 'hadolint, gitleaks'
+          step uid1000 scan <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd):/scan" \
+            -v "$(pwd)/.jmo:/scan/.jmo" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results
+          SAMPLE
+          fact "findings.json is valid" findings_ok
+          fact "the scan is in ./.jmo/history.db" stored 1
+
+      # docs/DOCKER_README.md:1056-1059, as: uid1000. Changed: nothing
+      - name: Docker guide, another history database
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:1056"
+          folder customdb 1000 'hadolint, gitleaks'
+          step uid1000 scan <<'SAMPLE'
+          docker run --rm \
+            -v "$(pwd):/scan" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --history-db /scan/.jmo/custom-history.db --log-level DEBUG
+          SAMPLE
+          fact ".jmo/custom-history.db is there" sudo test -s .jmo/custom-history.db
+
+      # docs/DOCKER_README.md:1342-1345, as: uid1000. Changed: nothing
+      - name: Docker guide, read-only source
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:1342"
+          folder readonly 1000 'hadolint, gitleaks'
+          step uid1000 scan <<'SAMPLE'
+          mkdir -p ~/jmo-results
+          docker run --rm -v "$(pwd):/scan:ro" -v ~/jmo-results:/results \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /results --no-store-history
+          SAMPLE
+          fact "findings.json is valid" findings_ok /tmp/guide-trial/home1000/jmo-results
+
+      # docs/examples/attestation-workflows.md:357-377, as: uid1000. Changed: nothing
+      # The first two commands are also docs/SLSA_GUIDE.md:404-409
+      - name: Attestation guide, scan, attest and verify
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/attestation-workflows.md:357"
+          folder attest 1000 'hadolint, gitleaks'
+          step uid1000 script <<'SAMPLE'
+          set -e
+
+          docker run --rm \
+            -v $PWD:/scan \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan
+
+          docker run --rm \
+            -v $PWD:/scan \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            attest /scan/results/summaries/findings.json
+
+          echo "Attestation generated: results/summaries/findings.json.att.json"
+
+          # Verify locally
+          docker run --rm \
+            -v $PWD/results:/results \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            verify /results/summaries/findings.json
+          SAMPLE
+          fact "the attestation is valid JSON" jq -e . results/summaries/findings.json.att.json
+
+      # docs/TROUBLESHOOTING.md:96-105, as: runner. Changed: the "..." is a scan. First
+      # the symptom, which has to show, then the guide's fix
+      - name: Troubleshooting, permission denied and its fix
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/TROUBLESHOOTING.md:96-105"
+          folder denied "$(id -u)" 'hadolint, gitleaks'
+          step runner "symptom (must fail)" "1 2" <<'SAMPLE'
+          docker run --rm -v $(pwd):/scan ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan
+          SAMPLE
+          step runner fix <<'SAMPLE'
+          mkdir -p results .jmo
+          chmod 777 results .jmo   # permissive; restrict in production
+          docker run --rm -v $(pwd):/scan ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan
+          SAMPLE
+          fact "findings.json is valid" findings_ok
+
+      # docs/examples/scan_from_tsv.md:117-123, as: uid1000. Changed: --tools added, for
+      # the reason of the "several projects" step. The list names one tiny public repository
+      - name: TSV guide, scan a list of repositories
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/scan_from_tsv.md:117"
+          folder tsv 1000 all
+          printf 'url\nhttps://github.com/octocat/Hello-World.git\n' | sudo tee repos.tsv > /dev/null
+          step uid1000 scan <<'SAMPLE'
+          mkdir -p repos-tsv results
+          docker run --rm \
+            -v "$PWD/repos.tsv:/repos.tsv:ro" \
+            -v "$PWD/repos-tsv:/repos-tsv" \
+            -v "$PWD/results:/results" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --tsv /repos.tsv --dest /repos-tsv --results-dir /results --tools gitleaks
+          SAMPLE
+          fact "the repository was cloned" test -d repos-tsv/octocat/Hello-World
+          fact "findings.json is valid" findings_ok
+
+      # docs/VERSION_MANAGEMENT.md:662-663 and docs/DOCKER_README.md:1285. Changed: nothing
+      - name: Help texts and the version label
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/VERSION_MANAGEMENT.md:662, docs/DOCKER_README.md:1285"
+          step runner help <<'SAMPLE'
+          docker run --rm ghcr.io/jimmy058910/jmo-security:latest --help
+          docker run --rm ghcr.io/jimmy058910/jmo-security:latest scan --help
+          SAMPLE
+          step runner label <<'SAMPLE'
+          docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' \
+            jmo-security:local > /tmp/guide-trial/label
+          SAMPLE
+          fact "the label is pyproject.toml's version" \
+            grep -qxF "version = \"$(cat /tmp/guide-trial/label)\"" "$SRC/pyproject.toml"
+
+      # docs/DOCKER_README.md:1295-1310, as: runner. Changed: my-custom-scanner is the small
+      # real package yamllint. The two files that it copies are made here
+      - name: Docker guide, custom image
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:1295"
+          mkdir -p /tmp/guide-trial/custom/my-scripts
+          cd /tmp/guide-trial/custom
+          echo 'tools: [hadolint]' > my-jmo.yml
+          echo 'echo hello' > my-scripts/hello.sh
+          fence docs/DOCKER_README.md my-custom-scanner | sed 's/my-custom-scanner/yamllint/' > Dockerfile
+          step runner build <<'SAMPLE'
+          docker build -t my-custom-security:latest .
+          SAMPLE
+          fact "the added tool starts" docker run --rm --entrypoint yamllint my-custom-security:latest --version
+          fact "the configuration is in the image" \
+            docker run --rm --entrypoint test my-custom-security:latest -s /opt/my-config/jmo.yml
+
+      # docs/RELEASE.md:893-899, as: uid1000. Changed: nothing (a maintainer's test case)
+      - name: Release guide, volume mount test
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/RELEASE.md:893"
+          folder release 1000 all
+          step uid1000 scan <<'SAMPLE'
+          docker run --rm \
+            -v $(pwd):/repo \
+            jmogaming/jmo-security:latest \
+            scan --repo /repo --tools trufflehog semgrep trivy --allow-missing-tools
+          ls results/
+          SAMPLE
+
+      - name: Write the table, and fail if a sample failed
+        if: always()
+        run: |
+          {
+            echo "## $GITHUB_JOB"
+            echo
+            echo "| Verdict | Sample | Commands | What decides |"
+            echo "|---|---|---|---|"
+            cat /tmp/guide-trial/rows/* 2> /dev/null || true
+          } | tee /tmp/guide-trial/table.md >> "$GITHUB_STEP_SUMMARY"
+          cat /tmp/guide-trial/table.md
+          rows=$(find /tmp/guide-trial/rows -type f 2> /dev/null | wc -l)
+          bad=$(grep -cE '^\| (\*\*FAILED\*\*|NO RESULT) ' /tmp/guide-trial/table.md || true)
+          same=yes
+          built=$(docker image inspect --format '{{.Id}}' jmo-security:local) || same=no
+          for name in "$GHCR" "$HUB" jmo-security:latest; do
+            [ "$(docker image inspect --format '{{.Id}}' "$name")" = "$built" ] || same=no
+          done
+          echo "Rows: $rows of $EXPECTED_ROWS. Failed: $bad. Every sample ran the image built here: $same." \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$rows" = "$EXPECTED_ROWS" ] && [ "$bad" = 0 ] && [ "$same" = yes ]
+
+  compose:
+    name: Docker Compose samples
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      EXPECTED_ROWS: "8"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the trial's folder and functions
+        run: |
+          mkdir -p /tmp/guide-trial/rows /tmp/guide-trial/scripts /tmp/guide-trial/home1000
+          printf '%s\n' "$TRIAL_LIB" > /tmp/guide-trial/lib.sh
+          sudo chown 1000 /tmp/guide-trial/home1000
+          id
+          docker version
+          docker compose version
+
+      # docs/DOCKER_README.md:1278-1279, as written
+      - name: Build the image
+        timeout-minutes: 45
+        run: |
+          VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          docker build --build-arg JMO_VERSION="${VERSION:?could not read the version from pyproject.toml}" -t jmo-security:local .
+
+      # Docker and Compose use a local image of that name and do not pull
+      - name: Give the image the names the guides use
+        run: |
+          docker tag jmo-security:local "$GHCR"
+          docker tag jmo-security:local "$HUB"
+          docker tag jmo-security:local jmo-security:latest
+          df -h /
+
+      # docs/examples/docker-compose.diff.yml:141, docs/DOCKER_README.md:719 and
+      # docs/examples/policy-workflows.md:518 call docker-compose with a hyphen. This step
+      # asks only whether the runner has it. The steps below use "docker compose"
+      - name: The command docker-compose exists
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docker-compose with a hyphen, docs/examples/docker-compose.diff.yml:141"
+          step runner version <<'SAMPLE'
+          docker-compose version
+          SAMPLE
+
+      # docs/DOCKER_README.md:680-722, as: uid1000. Changed: docker-compose is docker compose.
+      # The file is taken from the guide
+      - name: Docker guide, compose file with scan and ci
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:680-722"
+          folder compose 1000 'hadolint, gitleaks'
+          fence docs/DOCKER_README.md '# CI mode with gating' | sudo tee docker-compose.yml
+          step uid1000 scan <<'SAMPLE'
+          docker compose run --rm scan
+          SAMPLE
+          fact "findings.json is valid" findings_ok
+          step uid1000 ci "0 1" <<'SAMPLE'
+          docker compose run --rm ci
+          SAMPLE
+          fact "exit 1 exactly when a finding is HIGH or above" gate_agrees
+
+      # docs/DOCKER_README.md:900-917 with docs/examples/docker-compose.trends.yml, as: runner,
+      # with the chmod that the guide gives for a uid other than 1000. Changed: the curl
+      # download is a copy from the checkout
+      - name: Trends compose file, the guide's five commands
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:900-917"
+          folder composetrends "$(id -u)" 'hadolint, gitleaks'
+          cp "$SRC/docs/examples/docker-compose.trends.yml" .
+          step runner "make the folders" <<'SAMPLE'
+          mkdir -p .jmo results
+          chmod 777 .jmo results
+          SAMPLE
+          step runner scan-baseline <<'SAMPLE'
+          docker compose -f docker-compose.trends.yml run scan-baseline
+          SAMPLE
+          fact "baseline findings.json is valid" findings_ok results/baseline
+          step runner scan-current <<'SAMPLE'
+          docker compose -f docker-compose.trends.yml run scan-current
+          SAMPLE
+          fact "current findings.json is valid" findings_ok results/current
+          step runner analyze-trends <<'SAMPLE'
+          docker compose -f docker-compose.trends.yml run analyze-trends
+          SAMPLE
+          step runner export-html <<'SAMPLE'
+          docker compose -f docker-compose.trends.yml run export-html
+          SAMPLE
+          fact "the HTML report is there" test -s results/trends-report.html
+          step runner check-regressions <<'SAMPLE'
+          docker compose -f docker-compose.trends.yml run check-regressions
+          SAMPLE
+          # For reading, not for the verdict: which services depends_on started again, how
+          # they ended, and who owns .jmo now
+          docker compose -f docker-compose.trends.yml ps -a || true
+          ls -lan . .jmo || true
+
+      # docs/examples/docker-compose.trends.yml:299-313, as: runner. Changed: nothing
+      - name: Trends compose file, the other services
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/docker-compose.trends.yml:299-313"
+          cd /tmp/guide-trial/composetrends
+          step runner "three exports" <<'SAMPLE'
+          docker compose -f docker-compose.trends.yml run export-json
+          docker compose -f docker-compose.trends.yml run export-csv
+          docker compose -f docker-compose.trends.yml run export-prometheus
+          SAMPLE
+          fact "the JSON export is valid" jq -e . results/trends-data.json
+          fact "the CSV export is there" test -s results/trends-data.csv
+          fact "the metrics are there" test -s results/metrics.prom
+          step runner "history and score" <<'SAMPLE'
+          docker compose -f docker-compose.trends.yml run show-history
+          docker compose -f docker-compose.trends.yml run security-score
+          SAMPLE
+          step runner compare-scans <<'SAMPLE'
+          docker compose -f docker-compose.trends.yml run compare-scans
+          SAMPLE
+          step runner full-workflow <<'SAMPLE'
+          docker compose -f docker-compose.trends.yml run full-workflow
+          SAMPLE
+          fact "full-workflow's findings.json is valid" findings_ok results/latest
+
+      # docs/examples/docker-compose.diff.yml:12-15 and 107-116, as: uid1000. Changed:
+      # docker-compose is docker compose, and the clone of main is a copy with a
+      # Dockerfile without faults, so that the current state has new findings
+      - name: Diff compose file, usage and other formats
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/docker-compose.diff.yml:12-15, 107-116"
+          mkdir -p /tmp/guide-trial/diff
+          folder diff/repo-main 1000 'hadolint, gitleaks'
+          echo 'FROM ubuntu:24.04' | sudo tee Dockerfile
+          folder diff/repo 1000 'hadolint, gitleaks'
+          sudo cp "$SRC/docs/examples/docker-compose.diff.yml" .
+          sudo chown 1000 /tmp/guide-trial/diff
+          step uid1000 up <<'SAMPLE'
+          export BASELINE_SRC=../repo-main
+          mkdir -p ../jmo-diff/baseline-results ../jmo-diff/current-results ../jmo-diff/diff-output
+          docker compose -f docker-compose.diff.yml up
+          SAMPLE
+          fact "baseline findings.json is valid" findings_ok ../jmo-diff/baseline-results
+          fact "current findings.json is valid" findings_ok ../jmo-diff/current-results
+          fact "diff-report.html is there" test -s ../jmo-diff/diff-output/diff-report.html
+          step uid1000 "json and md" <<'SAMPLE'
+          export BASELINE_SRC=../repo-main
+          docker compose -f docker-compose.diff.yml run --rm diff-report \
+            diff /baseline /current --format json --output /output/diff.json
+          docker compose -f docker-compose.diff.yml run --rm diff-report \
+            diff /baseline /current --format md --severity CRITICAL,HIGH --output /output/diff.md
+          SAMPLE
+          fact "diff.json is valid" jq -e . ../jmo-diff/diff-output/diff.json
+          step uid1000 "clean up" <<'SAMPLE'
+          export BASELINE_SRC=../repo-main
+          docker compose -f docker-compose.diff.yml down -v
+          rm -rf ../jmo-diff/baseline-results/ ../jmo-diff/current-results/ ../jmo-diff/diff-output/
+          SAMPLE
+
+      # docs/examples/docker-compose.diff.yml:136-141, as: runner. Changed: docker-compose is
+      # docker compose. Prepared: the folders, with the chmod of lines 155-156. The question:
+      # does --abort-on-container-exit stop everything when the first scan ends?
+      - name: Diff compose file, the GitHub Actions line
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/docker-compose.diff.yml:141"
+          mkdir -p /tmp/guide-trial/diffci
+          folder diffci/repo-main "$(id -u)" 'hadolint, gitleaks'
+          folder diffci/repo "$(id -u)" 'hadolint, gitleaks'
+          cp "$SRC/docs/examples/docker-compose.diff.yml" .
+          step runner up <<'SAMPLE'
+          export BASELINE_SRC=../repo-main
+          mkdir -p ../jmo-diff/baseline-results ../jmo-diff/current-results ../jmo-diff/diff-output
+          (cd ../jmo-diff && chmod 777 baseline-results current-results diff-output)
+          docker compose -f docker-compose.diff.yml up --abort-on-container-exit
+          SAMPLE
+          fact "diff-report.html is there" test -s ../jmo-diff/diff-output/diff-report.html
+
+      # docs/examples/policy-workflows.md:492-518, as: uid1000. Changed: docker-compose is
+      # docker compose. The question: does "up" pass on the exit code of the gate?
+      - name: Policy guide, compose gate
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/policy-workflows.md:492-518"
+          folder composepolicy 1000 'hadolint, gitleaks'
+          fence docs/examples/policy-workflows.md 'jmo-security-scan:' | sudo tee docker-compose.yml
+          step uid1000 up "0 1" <<'SAMPLE'
+          docker compose up jmo-security-scan
+          SAMPLE
+          fact "findings.json is valid" findings_ok
+          inner=$(docker inspect --format '{{.State.ExitCode}}' "$(docker compose ps -aq jmo-security-scan)") || inner=unknown
+          fact "the container ended with 0 or 1 (it was $inner)" grep -qx '[01]' <<< "$inner"
+          fact "up passes on the container's exit code" test "$LAST" = "$inner"
+
+      # docs/examples/attestation-workflows.md:407-423, as: uid1000. Changed: nothing
+      - name: Attestation guide, compose
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/attestation-workflows.md:407-423"
+          folder composeattest 1000 'hadolint, gitleaks'
+          fence docs/examples/attestation-workflows.md '# docker-compose.security.yml' \
+            | sudo tee docker-compose.security.yml
+          step uid1000 "scan and attest" <<'SAMPLE'
+          docker compose -f docker-compose.security.yml run --rm jmo-scan && \
+            docker compose -f docker-compose.security.yml run --rm jmo-scan attest /scan/results/summaries/findings.json
+          SAMPLE
+          fact "the attestation is valid JSON" jq -e . results/summaries/findings.json.att.json
+
+      - name: Write the table, and fail if a sample failed
+        if: always()
+        run: |
+          {
+            echo "## $GITHUB_JOB"
+            echo
+            echo "| Verdict | Sample | Commands | What decides |"
+            echo "|---|---|---|---|"
+            cat /tmp/guide-trial/rows/* 2> /dev/null || true
+          } | tee /tmp/guide-trial/table.md >> "$GITHUB_STEP_SUMMARY"
+          cat /tmp/guide-trial/table.md
+          rows=$(find /tmp/guide-trial/rows -type f 2> /dev/null | wc -l)
+          bad=$(grep -cE '^\| (\*\*FAILED\*\*|NO RESULT) ' /tmp/guide-trial/table.md || true)
+          same=yes
+          built=$(docker image inspect --format '{{.Id}}' jmo-security:local) || same=no
+          for name in "$GHCR" "$HUB" jmo-security:latest; do
+            [ "$(docker image inspect --format '{{.Id}}' "$name")" = "$built" ] || same=no
+          done
+          echo "Rows: $rows of $EXPECTED_ROWS. Failed: $bad. Every sample ran the image built here: $same." \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$rows" = "$EXPECTED_ROWS" ] && [ "$bad" = 0 ] && [ "$same" = yes ]
+
+  ci-style:
+    name: CI-style samples
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    env:
+      EXPECTED_ROWS: "18"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Prepare the trial's folder and functions
+        run: |
+          mkdir -p /tmp/guide-trial/rows /tmp/guide-trial/scripts /tmp/guide-trial/home1000
+          printf '%s\n' "$TRIAL_LIB" > /tmp/guide-trial/lib.sh
+          sudo chown 1000 /tmp/guide-trial/home1000
+          id
+          docker version
+          docker compose version
+
+      # docs/DOCKER_README.md:1278-1279, as written
+      - name: Build the image
+        timeout-minutes: 45
+        run: |
+          VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          docker build --build-arg JMO_VERSION="${VERSION:?could not read the version from pyproject.toml}" -t jmo-security:local .
+
+      # Docker and Compose use a local image of that name and do not pull
+      - name: Give the image the names the guides use
+        run: |
+          docker tag jmo-security:local "$GHCR"
+          docker tag jmo-security:local "$HUB"
+          docker tag jmo-security:local jmo-security:latest
+          df -h /
+
+      # In this job ${{ github.workspace }} of a sample is $PWD, the sample folder, unless
+      # a step says more. Upload steps are not run: the row says whether the runner's
+      # user can read what they would upload.
+
+      # README.md:197-206, as: runner. Changed: the workspace only
+      - name: README, GitHub Actions
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "README.md:199"
+          folder readmeci "$(id -u)" 'hadolint, gitleaks'
+          step runner ci "0 1" <<'SAMPLE'
+          docker run --rm -v $PWD:/scan \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            ci --repo /scan --fail-on HIGH
+          SAMPLE
+          fact "findings.sarif is valid JSON" jq -e .runs results/summaries/findings.sarif
+
+      # docs/DOCKER_README.md:373-395, as: runner. Changed: nothing. The same form:
+      # docs/DOCKER_README.md:416 and 452, docs/SCHEDULE_GUIDE.md:698,
+      # docs/examples/github-actions-docker.yml:27, 71 and 259
+      - name: Docker guide, GitHub Actions basic scan
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:373"
+          folder basicci "$(id -u)" 'hadolint, gitleaks'
+          step runner ci "0 1" <<'SAMPLE'
+          # The image runs as uid 1000 and the runner as uid 1001:
+          # make the folders the container writes, and open them
+          mkdir -p results .jmo
+          chmod 777 results .jmo
+          docker run --rm \
+            -v "$PWD:/scan" \
+            -w /scan \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            ci --repo . --results-dir /scan/results --fail-on HIGH --profile
+          SAMPLE
+          fact "exit 1 exactly when a finding is HIGH or above" gate_agrees
+          fact "results/summaries/ can be uploaded" uploadable results/summaries
+          fact "findings.sarif is valid JSON" jq -e .runs results/summaries/findings.sarif
+          fact "the history is stored" stored 1
+
+      # docs/examples/github-actions-docker.yml:109-121, as: runner. Changed: nothing. Its first
+      # command has the form of DOCKER_HUB_README.md:82
+      - name: GitHub examples 3, scan and report
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/github-actions-docker.yml:109"
+          folder example3 "$(id -u)" 'hadolint, gitleaks'
+          step runner scan <<'SAMPLE'
+          mkdir -p results .jmo
+          chmod 777 results .jmo
+          docker run --rm -v "$PWD:/scan" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results --human-logs
+          SAMPLE
+          step runner report <<'SAMPLE'
+          docker run --rm -v "$PWD:/scan" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            report /scan/results --profile
+          SAMPLE
+          fact "findings.sarif is valid JSON" jq -e .runs results/summaries/findings.sarif
+
+      # docs/examples/github-actions-docker.yml:155-173, as: runner. Changed: the clones of
+      # org/repo1 and org/repo2 are copies of the fixture; --tools added, because the image's
+      # own working folder is not ours
+      - name: GitHub examples 4, several repositories
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/github-actions-docker.yml:155"
+          folder example4/repos/repo1 "$(id -u)" all
+          folder example4/repos/repo2 "$(id -u)" all
+          cd /tmp/guide-trial/example4
+          step runner "make the folders" <<'SAMPLE'
+          mkdir -p repos results
+          chmod 777 results
+          SAMPLE
+          step runner scan <<'SAMPLE'
+          docker run --rm \
+            -v "$PWD/repos:/repos:ro" \
+            -v "$PWD/results:/results" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repos-dir /repos --results-dir /results --human-logs --tools hadolint gitleaks
+          SAMPLE
+          fact "results/summaries/ can be uploaded" uploadable results/summaries
+
+      # docs/examples/github-actions-docker.yml:202-220, as: runner. Changed: GITHUB_OUTPUT is
+      # a file of the trial. No comment is posted
+      - name: GitHub examples 5, summary for a comment
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/github-actions-docker.yml:202"
+          folder example5 "$(id -u)" 'hadolint, gitleaks'
+          step runner scan <<'SAMPLE'
+          mkdir -p results .jmo
+          chmod 777 results .jmo
+          docker run --rm -v "$PWD:/scan" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            ci --repo /scan --results-dir /scan/results --human-logs || true
+          SAMPLE
+          step runner "read summary" <<'SAMPLE'
+          GITHUB_OUTPUT=/tmp/guide-trial/output5
+          if [ -f results/summaries/SUMMARY.md ]; then
+            {
+              echo 'summary<<EOF'
+              cat results/summaries/SUMMARY.md
+              echo EOF
+            } >> "$GITHUB_OUTPUT"
+          fi
+          SAMPLE
+          fact "the output holds the summary" grep -q '^summary<<EOF' /tmp/guide-trial/output5
+
+      # docs/examples/github-actions-docker.yml:310-353, as: runner. Changed: RUNNER_TEMP is a
+      # folder of the trial, and the second checkout is a Dockerfile without faults
+      - name: GitHub examples 7, differential scan
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/github-actions-docker.yml:310"
+          folder example7 "$(id -u)" 'hadolint, gitleaks'
+          export RUNNER_TEMP=/tmp/guide-trial/temp7
+          step runner "scan the branch" <<'SAMPLE'
+          mkdir -p "$RUNNER_TEMP/results-pr" "$RUNNER_TEMP/results-base"
+          chmod 777 "$RUNNER_TEMP/results-pr" "$RUNNER_TEMP/results-base"
+          docker run --rm \
+            -v "$PWD:/scan" \
+            -v "$RUNNER_TEMP/results-pr:/results-pr" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /results-pr --no-store-history --human-logs
+          SAMPLE
+          printf 'FROM ubuntu:24.04\n' > Dockerfile
+          step runner "scan the base" <<'SAMPLE'
+          docker run --rm \
+            -v "$PWD:/scan" \
+            -v "$RUNNER_TEMP/results-base:/results-base" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /results-base --no-store-history --human-logs
+          SAMPLE
+          step runner diff <<'SAMPLE'
+          docker run --rm \
+            -v "$RUNNER_TEMP/results-base:/results-base" \
+            -v "$RUNNER_TEMP/results-pr:/results-pr" \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            diff /results-base /results-pr --only new --format md --output /results-pr/pr-diff.md
+          SAMPLE
+          fact "pr-diff.md is there" test -s "$RUNNER_TEMP/results-pr/pr-diff.md"
+          fact "the new hadolint finding is in it" grep -q DL3 "$RUNNER_TEMP/results-pr/pr-diff.md"
+          fact "both summaries can be uploaded" uploadable "$RUNNER_TEMP/results-base/summaries"
+
+      # docs/examples/scheduled-scan-github-actions.yml:34-39, as: runner. Changed: --tools
+      # added, because the sample mounts /workspace and no jmo.yml of ours is read
+      - name: Scheduled scan sample
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/scheduled-scan-github-actions.yml:34"
+          folder scheduled "$(id -u)" all
+          step runner "open the folder" <<'SAMPLE'
+          mkdir -p results && chmod 777 results
+          SAMPLE
+          step runner scan <<'SAMPLE'
+          docker run --rm -v "$PWD:/workspace" ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /workspace --results-dir /workspace/results --human-logs --tools hadolint gitleaks
+          SAMPLE
+          fact "results/summaries/ can be uploaded" uploadable results/summaries
+
+      # docs/RESULTS_GUIDE.md:833-860, as: runner. Changed: nothing. The same form:
+      # docs/RESULTS_GUIDE.md:890, docs/RESULTS_QUICK_REFERENCE.md:223
+      - name: Results guide, scan as the runner's user and count
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/RESULTS_GUIDE.md:833"
+          folder resultsci "$(id -u)" 'opengrep, hadolint'
+          step runner scan <<'SAMPLE'
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results --human-logs
+          SAMPLE
+          fact "findings.json is valid" findings_ok
+          step runner "count (1 when there are any)" "0 1" <<'SAMPLE'
+          HIGH_COUNT=$(jq '[.findings[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' \
+            results/summaries/findings.json)
+
+          if [ "$HIGH_COUNT" -gt 0 ]; then
+            echo "Found $HIGH_COUNT HIGH/CRITICAL findings"
+            cat results/summaries/SUMMARY.md
+            exit 1
+          fi
+          SAMPLE
+          fact "exit 1 exactly when a finding is HIGH or above" gate_agrees
+
+      # docs/examples/attestation-workflows.md:385-400, as: runner. Changed: nothing
+      # The same two commands: docs/SLSA_GUIDE.md:434-441
+      - name: Attestation guide, Docker in CI
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/attestation-workflows.md:385"
+          folder attestci "$(id -u)" 'hadolint, gitleaks'
+          step runner script <<'SAMPLE'
+          set -e
+
+          [ ! -e results ] || { echo "results/ exists before the scan, refusing to attest it"; exit 1; }
+
+          # A GitHub runner's user is not the image's (uid 1000), which could not write into the checkout
+          docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
+            -v $PWD:/scan \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan
+
+          docker run --rm --user $(id -u):$(id -g) -e HOME=/tmp \
+            -v $PWD:/scan \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            attest /scan/results/summaries/findings.json
+
+          echo "Unsigned attestation: results/summaries/findings.json.att.json"
+          SAMPLE
+          fact "the attestation is valid JSON" jq -e . results/summaries/findings.json.att.json
+
+      # docs/DOCKER_README.md:953-993, as: runner. Changed: the workspace only. The cache step
+      # is imitated: after the hand-over the runner's user has to be able to read .jmo, and
+      # the same steps then run again on that .jmo, as after a restore
+      - name: Docker guide, GitHub Actions with trends, two runs
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:953"
+          folder trendsci "$(id -u)" 'hadolint, gitleaks'
+          for run in 1 2; do
+            step runner "scan $run" <<'SAMPLE'
+          mkdir -p .jmo results
+          sudo chown -R 1000 .jmo results  # the image runs as uid 1000
+          docker run --rm \
+            -v $PWD:/scan \
+            -v $PWD/.jmo:/scan/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results
+          SAMPLE
+            step runner "regressions $run" <<'SAMPLE'
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends regressions --last 2 --fail-on-any
+          SAMPLE
+            step runner "export $run" 0 always <<'SAMPLE'
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            -v $PWD/results:/results \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --export-html /results/trends-report.html
+          SAMPLE
+            fact "run $run: the report can be uploaded" uploadable results/trends-report.html
+            step runner "hand back $run" 0 always <<'SAMPLE'
+          sudo chown -R "$(id -u)" .jmo
+          SAMPLE
+            fact "run $run: the cache step can read .jmo" uploadable .jmo
+          done
+          # Read as root in the container: .jmo now belongs to the runner's user
+          fact "both scans are stored" sh -c \
+            "docker run --rm --user 0 -v '$PWD/.jmo:/scan/.jmo' '$GHCR' history list --json | jq -e 'length == 2'"
+
+      # docs/examples/ci-cd-trends.md:88-129, as: runner. Changed: the workspace only. The same
+      # form: docs/examples/wizard-examples.md:849-899, docs/examples/slack-notifications.md:251. The same
+      # shell lines, in the same order under the same kind of user, are the samples for CircleCI
+      # (lines 931-976) and Jenkins (594-651, prepared as line 577 says)
+      - name: CI trends guide, basic workflow
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/ci-cd-trends.md:88"
+          folder cibasic "$(id -u)" 'hadolint, gitleaks'
+          step runner scan <<'SAMPLE'
+          mkdir -p .jmo results reports
+          sudo chown -R 1000 .jmo results reports  # the image runs as uid 1000
+          docker run --rm \
+            -v $PWD:/scan \
+            -v $PWD/.jmo:/scan/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results
+          SAMPLE
+          step runner analyze <<'SAMPLE'
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --format terminal
+          SAMPLE
+          step runner regressions <<'SAMPLE'
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends regressions --last 2 --fail-on-any
+          SAMPLE
+          step runner export 0 always <<'SAMPLE'
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            -v $PWD/reports:/reports \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --export-html /reports/trends-report.html
+          SAMPLE
+          step runner "hand back" 0 always <<'SAMPLE'
+          sudo chown -R "$(id -u)" .jmo results reports
+          SAMPLE
+          fact "the cache step can read .jmo" uploadable .jmo
+          fact "the report can be uploaded" uploadable reports/trends-report.html
+
+      # docs/examples/ci-cd-trends.md:249-295 (gate) and 345-368 (audit), as: runner.
+      # Changed: the workspace only. The audit's own scan is the gate's, so it runs once
+      - name: CI trends guide, regression gate and weekly audit
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/ci-cd-trends.md:249, 345"
+          folder cigate "$(id -u)" 'hadolint, gitleaks'
+          step runner scan <<'SAMPLE'
+          mkdir -p .jmo results reports
+          sudo chown -R 1000 .jmo results reports  # the image runs as uid 1000
+          docker run --rm \
+            -v $PWD:/scan \
+            -v $PWD/.jmo:/scan/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results
+          SAMPLE
+          step runner score <<'SAMPLE'
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends score --branch main --last 5 > score.txt
+          SAMPLE
+          fact "score.txt is not empty" test -s score.txt
+          step runner "audit reports" <<'SAMPLE'
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            -v $PWD/reports:/reports \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --branch main --days 365 --export-html /reports/weekly-audit.html
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            -v $PWD/reports:/reports \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --export-prometheus /reports/metrics.prom
+          SAMPLE
+          step runner "hand back" 0 always <<'SAMPLE'
+          sudo chown -R "$(id -u)" .jmo results reports
+          SAMPLE
+          fact "the audit report is there" test -s reports/weekly-audit.html
+          fact "the metrics are there" test -s reports/metrics.prom
+
+      # docs/DOCKER_README.md:1016-1037, as: root, an IMITATION of a GitLab job in
+      # docker:latest. Changed: nothing
+      - name: Docker guide, GitLab with trends (imitated)
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:1016, GitLab imitated"
+          folder gitlab 0 'hadolint, gitleaks'
+          step root script <<'SAMPLE'
+          mkdir -p .jmo results
+          chown -R 1000 .jmo results  # the image runs as uid 1000
+          docker run --rm \
+            -v $PWD:/scan \
+            -v $PWD/.jmo:/scan/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            -v $PWD/results:/results \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends analyze --export-html /results/trends-report.html
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            trends regressions --last 2 --fail-on-any
+          SAMPLE
+          fact "the report is there" test -s results/trends-report.html
+
+      # docs/examples/ci-cd-trends.md:413-461, 503-505 and 522-535, as: root, an IMITATION of
+      # GitLab. Changed: ENVIRONMENT is dev; the score is printed and not posted, so apk and
+      # curl are left out
+      - name: CI trends guide, GitLab pipelines (imitated)
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/ci-cd-trends.md:413, 503, 522, GitLab imitated"
+          folder gitlabtrends 0 'hadolint, gitleaks'
+          step root "security-scan" <<'SAMPLE'
+          mkdir -p .jmo results
+          chown -R 1000 .jmo results  # the image runs as uid 1000
+          docker run --rm \
+            -v $PWD:/scan \
+            -v $PWD/.jmo:/scan/.jmo \
+            $JMO_IMAGE \
+            scan --repo /scan --results-dir /scan/results
+          SAMPLE
+          step root "trend-analysis" <<'SAMPLE'
+          mkdir -p .jmo reports
+          chown -R 1000 .jmo reports  # the image runs as uid 1000
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            $JMO_IMAGE \
+            trends analyze --format terminal
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            $JMO_IMAGE \
+            trends regressions --last 2 --fail-on-any
+          docker run --rm \
+            -v $PWD/.jmo:/scan/.jmo \
+            -v $PWD/reports:/reports \
+            $JMO_IMAGE \
+            trends analyze --export-html /reports/trends.html
+          SAMPLE
+          fact "the report is there" test -s reports/trends.html
+          step root "merge request score" <<'SAMPLE'
+          SCORE=$(docker run --rm -v $PWD/.jmo:/scan/.jmo $JMO_IMAGE \
+            trends analyze --format json | jq -er '.security_score.current_score')
+          echo "Security Score: ${SCORE}/100"
+          [ -n "$SCORE" ]
+          SAMPLE
+          step root "environment scan" <<'SAMPLE'
+          mkdir -p .jmo results-${ENVIRONMENT}
+          chown -R 1000 .jmo results-${ENVIRONMENT}  # the image runs as uid 1000
+          docker run --rm \
+            -v $PWD:/scan \
+            -v $PWD/.jmo:/scan/.jmo \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results-${ENVIRONMENT}
+          SAMPLE
+          fact "the environment's findings.json is valid" findings_ok results-dev
+
+      # docs/RESULTS_GUIDE.md:996-998, as: root, an IMITATION of GitLab. Changed: nothing
+      - name: Results guide, GitLab (imitated)
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/RESULTS_GUIDE.md:996, GitLab imitated"
+          folder gitlabresults 0 'hadolint, gitleaks'
+          step root script <<'SAMPLE'
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results
+          SAMPLE
+          fact "findings.sarif is valid JSON" jq -e .runs results/summaries/findings.sarif
+
+      # docs/DOCKER_README.md:465-471 (also README.md:212-217), an IMITATION of a GitLab job
+      # inside JMo's image with an empty entry point. GitLab's checkout is taken to be
+      # writable by every user
+      - name: GitLab job inside the image (imitated)
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/DOCKER_README.md:465, GitLab imitated"
+          folder gitlabinside 0 'hadolint, gitleaks'
+          sudo chmod -R a+rwX .
+          step runner "job" "0 1" <<'SAMPLE'
+          docker run --rm --entrypoint "" -v "$PWD:/builds/group/project" -w /builds/group/project \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            sh -e -c 'jmo ci --repo . --fail-on HIGH --profile'
+          SAMPLE
+          fact "exit 1 exactly when a finding is HIGH or above" gate_agrees
+
+      # docs/FAQ.md:153-161 (also docs/USER_GUIDE.md:2259 and docs/examples/wizard-examples.md:1099),
+      # an IMITATION of a GitHub job with "container:". A real one would pull the published
+      # image. The workspace belongs to the runner's user, as GitHub mounts it
+      - name: FAQ, GitHub job inside the image (imitated)
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/FAQ.md:153, container job imitated"
+          folder containerjob "$(id -u)" 'hadolint, gitleaks'
+          step runner "job" "0 1" <<'SAMPLE'
+          docker run --rm --entrypoint sh -v "$PWD:/__w/project/project" -w /__w/project/project \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            -e -c 'jmo ci --repo . --fail-on HIGH'
+          SAMPLE
+          fact "findings.sarif is valid JSON" jq -e .runs results/summaries/findings.sarif
+
+      # docs/examples/ci-cd-trends.md:847-888, as: runner, an IMITATION of Azure Pipelines.
+      # Changed: each Azure variable is a path or a name of the trial
+      - name: CI trends guide, Azure (imitated)
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          source /tmp/guide-trial/lib.sh
+          begin "docs/examples/ci-cd-trends.md:847, Azure imitated"
+          folder azure/s "$(id -u)" 'hadolint, gitleaks'
+          export JMO_CACHE=/tmp/guide-trial/azure/.jmo SOURCES=$PWD STAGING=/tmp/guide-trial/azure/a
+          step runner scan <<'SAMPLE'
+          mkdir -p $JMO_CACHE $SOURCES/results $STAGING/reports
+          # The image runs as uid 1000
+          sudo chown -R 1000 $JMO_CACHE $SOURCES/results $STAGING/reports
+          docker run --rm \
+            -v $SOURCES:/scan \
+            -v $JMO_CACHE:/scan/.jmo \
+            $GHCR \
+            scan --repo /scan --results-dir /scan/results
+          SAMPLE
+          step runner analyze <<'SAMPLE'
+          docker run --rm \
+            -v $JMO_CACHE:/scan/.jmo \
+            $GHCR \
+            trends analyze --branch main --format terminal
+          SAMPLE
+          step runner regressions <<'SAMPLE'
+          docker run --rm \
+            -v $JMO_CACHE:/scan/.jmo \
+            $GHCR \
+            trends regressions --last 2 --fail-on-any
+          SAMPLE
+          step runner export 0 always <<'SAMPLE'
+          docker run --rm \
+            -v $JMO_CACHE:/scan/.jmo \
+            -v $STAGING/reports:/reports \
+            $GHCR \
+            trends analyze --export-html /reports/trends.html
+          SAMPLE
+          step runner "hand back" 0 always <<'SAMPLE'
+          sudo chown -R "$(id -u)" $JMO_CACHE $SOURCES/results $STAGING/reports
+          SAMPLE
+          fact "the cache task can read .jmo" uploadable "$JMO_CACHE"
+          fact "the report can be published" uploadable "$STAGING/reports/trends.html"
+
+      - name: Write the table, and fail if a sample failed
+        if: always()
+        run: |
+          {
+            echo "## $GITHUB_JOB"
+            echo
+            echo "| Verdict | Sample | Commands | What decides |"
+            echo "|---|---|---|---|"
+            cat /tmp/guide-trial/rows/* 2> /dev/null || true
+          } | tee /tmp/guide-trial/table.md >> "$GITHUB_STEP_SUMMARY"
+          cat /tmp/guide-trial/table.md
+          rows=$(find /tmp/guide-trial/rows -type f 2> /dev/null | wc -l)
+          bad=$(grep -cE '^\| (\*\*FAILED\*\*|NO RESULT) ' /tmp/guide-trial/table.md || true)
+          same=yes
+          built=$(docker image inspect --format '{{.Id}}' jmo-security:local) || same=no
+          for name in "$GHCR" "$HUB" jmo-security:latest; do
+            [ "$(docker image inspect --format '{{.Id}}' "$name")" = "$built" ] || same=no
+          done
+          echo "Rows: $rows of $EXPECTED_ROWS. Failed: $bad. Every sample ran the image built here: $same." \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$rows" = "$EXPECTED_ROWS" ] && [ "$bad" = 0 ] && [ "$same" = yes ]
