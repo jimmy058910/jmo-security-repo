@@ -149,15 +149,17 @@ JMo Security orchestrates these security scanners:
 
 | Category | Tools |
 |----------|-------|
-| Secrets | TruffleHog |
-| SAST | Semgrep |
+| Secrets | TruffleHog, Gitleaks |
+| SAST | Opengrep |
 | SBOM | Syft |
 | SCA | Trivy, OSV-Scanner |
 | IaC | Checkov, Trivy |
 | DAST | OWASP ZAP, Nuclei |
 | Dockerfile | Hadolint |
 | Shell scripts | ShellCheck |
+| GitHub Actions | zizmor |
 | Malware | YARA-X |
+| Next.js, Supabase, Firebase | jmo-native (JMo's own checks) |
 
 OPA is the policy engine for [policy-as-code](POLICY_AS_CODE.md), installed with the scanners but not one of them.
 

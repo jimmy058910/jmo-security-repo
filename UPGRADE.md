@@ -4,7 +4,7 @@ Migration guide for users upgrading JMo Security. [Upgrading to v2.0.0](#upgradi
 
 ## Upgrading to v2.0.0
 
-v2.0.0 removes scan profiles, 17 tools and all but one Docker image, replaces Semgrep with opengrep, and replaces yara with YARA-X. There are no aliases and no deprecation period: a removed flag or subcommand now fails with an argument error (exit code 2).
+v2.0.0 removes scan profiles, 18 tools and all but one Docker image, replaces Semgrep with opengrep, and replaces yara with YARA-X. There are no aliases and no deprecation period: a removed flag or subcommand now fails with an argument error (exit code 2).
 
 ### Scan profiles are removed
 
@@ -91,7 +91,7 @@ opengrep, a fork of Semgrep's engine, is the code scanner. It is a single static
 
 ### yara is replaced by yara-x
 
-YARA-X is the malware-pattern scanner. Its engine is the `yara-x` Python package, a dependency of JMo, so it arrives with `pip install jmo-security`; yara-python is no longer used. Its rules are signature-base's, pinned and fetched by `jmo tools install yara-x`, in place of ReversingLabs' bundle, which matched nothing on nine test targets ([docs/TOOLS.md](docs/TOOLS.md#yara-x)).
+YARA-X is the malware-pattern scanner. Its engine is the `yara-x` Python package, the optional extra `jmo-security[yara]`, so install or upgrade with `pip install --upgrade "jmo-security[yara]"`; yara-python is no longer used. Its rules are signature-base's, pinned and fetched by `jmo tools install yara-x`, in place of ReversingLabs' bundle, which matched nothing on nine test targets ([docs/TOOLS.md](docs/TOOLS.md#yara-x)).
 
 - **The tool's name changed.** `--tools yara`, `--skip-tools yara`, a `yara` entry in `tools:` and `jmo tools install yara` fail with exit code 2, saying yara was removed in v2.0.0 and naming yara-x. Use `yara-x`. The raw output is `yara-x.json`, where it was `yara.json`.
 - **`per_tool.yara` becomes `per_tool.yara-x`.** A `jmo.yml` that still carries `per_tool.yara` loads, logs one warning saying to move it to `per_tool.yara-x`, and ignores the entry: your own `rules_path` stops applying until you move it.
@@ -136,7 +136,11 @@ Bandit remains this repository's own pre-commit hook and lint step; only bandit 
 
 `--tools`, `--skip-tools` and `jmo.yml`'s `tools:` split on commas as well as spaces. `--tools trivy,syft` now selects two tools. In v1.x it was one tool named `trivy,syft`, which ran nowhere.
 
-A name that is not in the matrix is a usage error, exit code 2, naming it. That includes the 17 removed tools, whose error says so. In v1.x, `--tools bandit` scanned with nothing and exited 1, and a typo selected nothing without a word.
+A name that is not in the matrix is a usage error, exit code 2, naming it. That includes the 18 removed tools, semgrep and yara, whose error says so. In v1.x, `--tools bandit` scanned with nothing and exited 1, and a typo selected nothing without a word.
+
+### A scan that nobody can answer installs missing scanners
+
+A scan that nobody can answer (CI, cron, a pipe) now downloads the scanners it is missing before it starts. v1.1.1 installed nothing then, and scanned with the tools it had. Pass `--no-install` to `jmo scan` or `jmo ci` to install nothing, as before. A scan in JMo's Docker image installs nothing.
 
 ### A scan that scans nothing exits 2
 
@@ -240,7 +244,7 @@ Each finding now carries `target`, the kind of target it was scanned from and th
 
 - **Every finding id changes, once.** A suppression in `jmo.suppress.yml` that names a finding by its id stops matching, and `jmo diff` against a scan made before the upgrade reports every one of them as new and every old finding as not checked: it names no target, or the old scan has no record of the targets it checked ([Diff Guide](docs/DIFF_GUIDE.md#resolved-and-not-checked)). `jmo history diff` and `jmo trends compare` say the same of two such scans. `jmo trends analyze` and `jmo history trends` give no trend (`insufficient_data`) for a window whose first or last scan was stored before the upgrade; `jmo trends analyze --last N` can begin the window after it. Suppress by rule or path instead where you can.
 - **Ids now change when a checkout directory is renamed**, because the directory's name is part of the id. Keep a repository's directory name stable between scans you mean to compare. For an image the name is its reference with the tag (`nginx:1.27` is `nginx_1.27`), so two tags of one image are two targets and share no id: `jmo diff` between tags shows the second tag's findings as new and the first's as not checked, "target not in the second scan".
-- `location.path` is unchanged: it is still relative to the target. The target is `properties.target` on a SARIF result, a `target` column in `findings.csv` (before `path`), and a column in the dashboard. A `csv.columns` list in `jmo.yml` is used as written, so add `target` to it.
+- `location.path` is unchanged: it is still relative to the target. The target is `properties.target` on a SARIF result, a `target` column in `findings.csv` (before `path`), and a column in the dashboard.
 
 ### Schedules
 
@@ -256,7 +260,7 @@ A copy generated before the upgrade still passes the old flag and will fail. Reg
 
 ## Scope
 
-The only pre-v1.0 release tag currently available is **v0.8.0** (2025-10). If you're on an earlier version (v0.3.x through v0.7.x), upgrade to v0.8.0 first — see [its release notes](https://github.com/jimmy058910/jmo-security-repo/releases/tag/v0.8.0) — then follow this guide.
+This migration starts from **v0.8.0** (2025-10). If you're on an earlier version (v0.3.x through v0.7.x), upgrade to v0.8.0 first — see [its release notes](https://github.com/jimmy058910/jmo-security-repo/releases/tag/v0.8.0) — then follow this guide.
 
 This guide is evidence-based: every migration step below is grounded in a diff between `v0.8.0` and the current `v1.0.x` tree. If you hit a behavior change that isn't covered here, please [open an issue](https://github.com/jimmy058910/jmo-security-repo/issues/new).
 
@@ -318,13 +322,13 @@ If you're upgrading in place:
 
 - You won't have a `.jmo/history.db` file. That's expected. The first v1.0.x scan creates it automatically.
 - If you want backfill, re-run historical scans (or just accept that history starts fresh from your v1.0.x adoption date).
-- The DB lives at `.jmo/history.db` by default. Docker users should mount the `.jmo/` directory to persist across container runs:
+- The DB lives at `.jmo/history.db` by default. Docker users should mount the `.jmo/` directory to persist across container runs (`:latest` is the newest release, not 1.0.1):
 
   ```bash
   docker run --rm \
     -v "$(pwd)/.jmo:/scan/.jmo" \
     -v "$(pwd):/scan" \
-    ghcr.io/jimmy058910/jmo-security:v1.0.1 scan --repo /scan
+    ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan
   ```
 
 No manual schema migration is required — the DB is versioned and auto-initialized on first use.
@@ -335,15 +339,13 @@ No manual schema migration is required — the DB is versioned and auto-initiali
 
 ### Image reference
 
-v0.8.0 was published as `jmo-security:v0.8.0`. v1.0.x uses the same registry but new tag format:
+v0.8.0 was published as `jmo-security:v0.8.0`. v1.0.x uses the same registry but new tag format: the v1.0.1 release workflow names its full image `1.0.1-full`. The tag `:latest` is the newest release:
 
 ```bash
 # Before
 docker pull ghcr.io/jimmy058910/jmo-security:v0.8.0
 
-# After — pin to a specific version
-docker pull ghcr.io/jimmy058910/jmo-security:v1.0.1
-# OR pull the latest tag for the :latest rolling pointer
+# After
 docker pull ghcr.io/jimmy058910/jmo-security:latest
 ```
 
@@ -367,8 +369,10 @@ Install/upgrade command is the same:
 
 ```bash
 pip install --upgrade jmo-security
-jmo --version  # should print 1.0.1
+jmo --version  # prints JMo Security v1.0.1 for that release
 ```
+
+When you upgrade to v2.0.0, use `pip install --upgrade "jmo-security[yara]"` to include YARA-X. The v1.x packages do not have this extra.
 
 ### New optional extras
 
@@ -431,9 +435,15 @@ See [docs/POLICY_AS_CODE.md](docs/POLICY_AS_CODE.md).
 Recurring scans via GitHub Actions, GitLab CI, or local cron:
 
 ```bash
-jmo schedule create --name weekly --cron "0 2 * * 1" --repos-dir ~/repos
+jmo schedule create --name weekly --cron "0 2 * * 1" --repos-dir ~/repos --backend gitlab-ci
 jmo schedule export weekly > .gitlab-ci.yml
 ```
+
+Before you use this GitLab export, change three things in it by hand:
+
+- `--repos-dir` holds the path of the machine that made the export. Give one that the runner has, or replace the option with `--repo .` to scan the project that the job checked out.
+- The image's entry point is `jmo`, not a shell. Replace the `image:` line with `image: {name: "ghcr.io/jimmy058910/jmo-security:latest", entrypoint: [""]}`.
+- Change `sast:` to `sarif:`. This needs GitLab 19.2 or newer on the Ultimate tier. On other tiers the file is kept as an ordinary artifact (`paths:`).
 
 See [docs/SCHEDULE_GUIDE.md](docs/SCHEDULE_GUIDE.md).
 
@@ -466,11 +476,11 @@ Run `jmo <command> --help` for each.
 
 ## Post-upgrade checklist
 
-- [ ] `jmo --version` prints `1.0.1` (or current)
+- [ ] `jmo --version` prints `JMo Security v1.0.1` (or current)
 - [ ] CI/CD configs updated: no `--profile <name>` or `--profile-name` on `scan` and `ci` subcommands
 - [ ] Docker volume mount for `.jmo/` directory if you want persistent history
 - [ ] First scan completes — history DB auto-creates at `.jmo/history.db`
-- [ ] Verify Docker pull: `docker pull ghcr.io/jimmy058910/jmo-security:v1.0.1`
+- [ ] Verify Docker pull: `docker pull ghcr.io/jimmy058910/jmo-security:latest`
 
 ---
 
