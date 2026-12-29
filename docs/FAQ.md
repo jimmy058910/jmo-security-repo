@@ -128,7 +128,7 @@ Pin to a version tag (e.g., `:2.0.0`) in CI for reproducibility. The per-profile
 Mount the `.jmo/` directory:
 
 ```bash
-# Make .jmo first: one that Docker creates is root's, and the image's user cannot write to it
+# Make .jmo first, writable by the image's user (uid 1000): one that Docker creates is root's
 mkdir -p .jmo
 docker run --rm \
   -v "$(pwd)/.jmo:/scan/.jmo" \

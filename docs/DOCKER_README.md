@@ -832,7 +832,7 @@ docker run --rm \
 
 ### Exporting Trend Reports
 
-Make the folder for the exports first: one that Docker creates is root's, and the image's user cannot write to it.
+Make the folder for the exports first, writable by the image's user (uid 1000): one that Docker creates is root's.
 
 ```bash
 mkdir -p results
