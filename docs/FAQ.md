@@ -156,6 +156,9 @@ Yes. Use the published image as a base, or write your own `Dockerfile` starting 
 jobs:
   security-scan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write  # Required for the SARIF upload
     steps:
       - uses: actions/checkout@v7
       - name: Security Scan
@@ -168,6 +171,7 @@ jobs:
             ghcr.io/jimmy058910/jmo-security:latest \
             ci --repo /scan --fail-on HIGH
       - uses: github/codeql-action/upload-sarif@v4
+        if: always()
         with:
           sarif_file: results/summaries/findings.sarif
 ```

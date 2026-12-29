@@ -2261,7 +2261,7 @@ jobs:
           sarif_file: results/summaries/findings.sarif
 ```
 
-To skip the install step, run the job in the Docker image instead (`container: ghcr.io/jimmy058910/jmo-security:latest`), which carries every tool. See [Docker Guide: CI/CD](DOCKER_README.md#cicd-integration).
+To skip the install step, run the Docker image, which carries every tool, in a step of the job: see [Docker Guide: CI/CD](DOCKER_README.md#cicd-integration). On a GitHub-hosted runner, a job that runs inside the image (`container:`) needs `options: --user root`, because GitHub's own steps cannot write their files as the image's user.
 
 **Failure Criteria:** HIGH severity findings (configurable)
 

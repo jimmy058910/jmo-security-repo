@@ -37,11 +37,13 @@ services:
       - ${BASELINE_SRC:?set it to a checkout of the main branch}:/scan:ro
       # Mount output directory for baseline results
       - ../jmo-diff/baseline-results:/results
+    # --no-store-history in both scans: .jmo would lie in the source, mounted read-only
     command: >
       scan
       --repo /scan
       --results-dir /results
       --human-logs
+      --no-store-history
     networks:
       - jmo-diff-net
 
@@ -60,6 +62,7 @@ services:
       --repo /scan
       --results-dir /results
       --human-logs
+      --no-store-history
     depends_on:
       baseline-scan:
         condition: service_completed_successfully
@@ -134,7 +137,9 @@ networks:
 #    rm -rf ../jmo-diff/baseline-results/ ../jmo-diff/current-results/ ../jmo-diff/diff-output/
 
 # CI/CD Integration (check out the main branch outside the workspace, set
-# BASELINE_SRC and create the output directories first, as in Usage):
+# BASELINE_SRC and create the output directories first, as in Usage). On a
+# GitHub-hosted runner, open the three to the image's user before Compose starts:
+#   (cd ../jmo-diff && chmod 777 baseline-results current-results diff-output)
 #
 # GitHub Actions:
 #   - name: Run Security Diff

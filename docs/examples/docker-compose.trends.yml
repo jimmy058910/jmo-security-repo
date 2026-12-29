@@ -329,8 +329,12 @@ networks:
 # Example 7: CI/CD Integration (GitLab CI)
 # -----------------------------------------
 # security-scan:
-#   image: docker/compose:latest
+#   image: docker:latest
+#   services:
+#     - docker:dind
 #   script:
+#     - mkdir -p .jmo results
+#     - chown -R 1000 .jmo results  # the image runs as uid 1000
 #     - docker compose -f docker-compose.trends.yml run scan-current
 #     - docker compose -f docker-compose.trends.yml run analyze-trends
 #     - docker compose -f docker-compose.trends.yml run export-html

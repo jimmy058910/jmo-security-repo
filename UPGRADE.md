@@ -340,6 +340,8 @@ If you're upgrading in place:
 - The DB lives at `.jmo/history.db` by default. Docker users should mount the `.jmo/` directory to persist across container runs (`:latest` is the newest release, not 1.0.1):
 
   ```bash
+  # Make .jmo first, writable by the image's user (uid 1000): one that Docker creates is root's
+  mkdir -p .jmo
   docker run --rm \
     -v "$(pwd)/.jmo:/scan/.jmo" \
     -v "$(pwd):/scan" \
