@@ -515,7 +515,7 @@ services:
 Run:
 
 ```bash
-docker-compose up jmo-security-scan
+docker compose up jmo-security-scan
 ```
 
 ---
