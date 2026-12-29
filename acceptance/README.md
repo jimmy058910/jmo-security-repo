@@ -249,7 +249,7 @@ order. Where the contract leaves a value open:
   `jmo history export FILE --include-findings` must write the findings (#1795).
   `jmo scan --attest` must write an attestation (#1050).
 - **[guides.toml](guides.toml) keeps the guides in reach.** It pins, for each guide
-  as dev had it at `68a839d0`, its commands, its syntax summaries, how many of its
+  as dev had it at `5253e082`, its commands, its syntax summaries, how many of its
   commands were wrong, and the issues that had commands in it. A row has a problem
   when one of its issue's guides leaves the set, loses more commands than were
   wrong in it, gains a syntax summary, or is not valid UTF-8. When dev's guides
