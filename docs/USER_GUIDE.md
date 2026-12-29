@@ -2261,7 +2261,7 @@ jobs:
           sarif_file: results/summaries/findings.sarif
 ```
 
-To skip the install step, run the Docker image, which carries every tool, in a step of the job: see [Docker Guide: CI/CD](DOCKER_README.md#cicd-integration). On a GitHub-hosted runner, a job that runs inside the image (`container:`) needs `options: --user root`, because GitHub's own steps cannot write their files as the image's user.
+To skip the install step, run the Docker image, which carries every tool, in a step of the job: see [Docker Guide: CI/CD](DOCKER_README.md#cicd-integration). On a GitHub-hosted runner, a job that ran inside the image (`container:`) stopped at the checkout step, which could not write its files as the image's user; with `options: --user root` under `container:` the same job ran through.
 
 **Failure Criteria:** HIGH severity findings (configurable)
 
