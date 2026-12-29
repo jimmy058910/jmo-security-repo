@@ -1,0 +1,84 @@
+---
+name: ZZ container job trial (temporary)
+
+# TEMPORARY, never merged. It runs one question once on a GitHub-hosted runner,
+# for a draft pull request that is closed after the run: does a job that runs
+# INSIDE the JMo image work? That is the form of the workflow the wizard writes
+# (scripts/cli/wizard_generators.py), of the sample in
+# docs/examples/wizard-examples.md and of the advice in docs/USER_GUIDE.md.
+#
+# The image is the published one, because a job's container is pulled before
+# any step can build one. Like the image built from this checkout, it runs as
+# the user jmo (uid 1000) in /scan with the entry point jmo.
+#
+# Job 1 is the wizard's job as generated. Job 2 is the same job with the
+# container started as root. Each ends with a step that prints who ran, whose
+# the folders are and whether the results are there.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/zz-container-job-trial.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zz-container-job-trial-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  wizard-form:
+    name: The wizard's job as generated
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/jimmy058910/jmo-security:latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: samples/fixtures/infra-demo
+
+      - name: Run Security Scan
+        run: |
+          jmo scan --results-dir results \
+            --repo .
+
+      - name: What happened
+        if: always()
+        run: |
+          id || true
+          echo "HOME=$HOME PWD=$PWD"
+          jmo --version || true
+          ls -ldn . results results/summaries "$HOME" || true
+          ls -n results/summaries || true
+          test -s results/summaries/findings.sarif && echo "RESULT: findings.sarif is there" \
+            || echo "RESULT: no findings.sarif"
+
+  user-root:
+    name: The same job with the container started as root
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/jimmy058910/jmo-security:latest
+      options: --user root
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: samples/fixtures/infra-demo
+
+      - name: Run Security Scan
+        run: |
+          jmo scan --results-dir results \
+            --repo .
+
+      - name: What happened
+        if: always()
+        run: |
+          id || true
+          echo "HOME=$HOME PWD=$PWD"
+          jmo --version || true
+          ls -ldn . results results/summaries "$HOME" || true
+          ls -n results/summaries || true
+          test -s results/summaries/findings.sarif && echo "RESULT: findings.sarif is there" \
+            || echo "RESULT: no findings.sarif"
