@@ -121,6 +121,8 @@ Keep `-e HOME=/tmp`: your UID may have no writable home in the container ([Docke
 **Fix:** Mount your project at `/scan`. If you mount it elsewhere, mount `.jmo/` at `/scan/.jmo` explicitly. This command does both:
 
 ```bash
+# Make .jmo first: one that Docker creates is root's, and the image's user cannot write to it
+mkdir -p .jmo
 docker run --rm \
   -v "$(pwd)/.jmo:/scan/.jmo" \
   -v "$(pwd):/scan" \

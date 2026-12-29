@@ -196,6 +196,10 @@ jmo report ./results
 ```yaml
 - name: Security Scan
   run: |
+    # The image runs as uid 1000 and the runner as uid 1001:
+    # make the folders the container writes, and open them
+    mkdir -p results .jmo
+    chmod 777 results .jmo
     docker run --rm -v ${{ github.workspace }}:/scan \
       ghcr.io/jimmy058910/jmo-security:latest \
       ci --repo /scan --fail-on HIGH

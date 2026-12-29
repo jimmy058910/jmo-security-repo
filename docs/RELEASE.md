@@ -891,9 +891,9 @@ echo "# Test" > README.md
 
 # Run scan with volume mount
 docker run --rm \
-  -v $(pwd):/repo \
+  -v $(pwd):/scan \
   jmogaming/jmo-security:latest \
-  scan --repo /repo --tools trufflehog semgrep trivy --allow-missing-tools
+  scan --repo /scan --results-dir /scan/results --tools trufflehog opengrep trivy --allow-missing-tools
 
 # Verify results created
 ls results/
@@ -901,7 +901,7 @@ ls results/
 
 **Success Criteria:**
 
-- [ ] Volume mount works (`/repo` accessible inside container)
+- [ ] Volume mount works (`/scan` accessible inside container)
 - [ ] Results written back to macOS filesystem
 - [ ] No permission errors
 

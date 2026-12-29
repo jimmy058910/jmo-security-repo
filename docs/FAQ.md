@@ -128,6 +128,8 @@ Pin to a version tag (e.g., `:2.0.0`) in CI for reproducibility. The per-profile
 Mount the `.jmo/` directory:
 
 ```bash
+# Make .jmo first: one that Docker creates is root's, and the image's user cannot write to it
+mkdir -p .jmo
 docker run --rm \
   -v "$(pwd)/.jmo:/scan/.jmo" \
   -v "$(pwd):/scan" \
@@ -154,11 +156,17 @@ Yes. Use the published image as a base, or write your own `Dockerfile` starting 
 jobs:
   security-scan:
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/jimmy058910/jmo-security:latest
     steps:
       - uses: actions/checkout@v7
-      - run: jmo ci --repo . --fail-on HIGH
+      - name: Security Scan
+        run: |
+          # The image runs as uid 1000 and the runner as uid 1001:
+          # make the folders the container writes, and open them
+          mkdir -p results .jmo
+          chmod 777 results .jmo
+          docker run --rm -v ${{ github.workspace }}:/scan \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            ci --repo /scan --fail-on HIGH
       - uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif

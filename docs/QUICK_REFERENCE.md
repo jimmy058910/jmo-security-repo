@@ -79,6 +79,8 @@ docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
   scan --repo /scan --results-dir /scan/results --tools trufflehog opengrep trivy
 
 # With history persistence
+# Make .jmo first: one that Docker creates is root's, and the image's user cannot write to it
+mkdir -p .jmo
 docker run --rm \
   -v "$(pwd):/scan" \
   -v "$(pwd)/.jmo:/scan/.jmo" \

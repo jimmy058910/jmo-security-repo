@@ -8,11 +8,11 @@
 # Usage: copy this file to the root of the checkout you want to scan (the
 # current state) and run the commands there. Set BASELINE_SRC to a second
 # checkout, of the state to compare with (e.g., the main branch). Every
-# docker-compose command on this file needs it.
+# docker compose command on this file needs it.
 #   git clone --branch main <repository-url> ../repo-main
 #   export BASELINE_SRC=../repo-main
 #   mkdir -p ../jmo-diff/baseline-results ../jmo-diff/current-results ../jmo-diff/diff-output
-#   docker-compose -f docker-compose.diff.yml up
+#   docker compose -f docker-compose.diff.yml up
 #
 # The workflow runs sequentially:
 #   baseline-scan → current-scan → diff-report
@@ -104,15 +104,15 @@ networks:
 # Advanced Usage Examples:
 #
 # 1. Generate all output formats:
-#    docker-compose -f docker-compose.diff.yml run --rm diff-report \
+#    docker compose -f docker-compose.diff.yml run --rm diff-report \
 #      diff /baseline /current --format json --output /output/diff.json
 #
 # 2. Filter by severity:
-#    docker-compose -f docker-compose.diff.yml run --rm diff-report \
+#    docker compose -f docker-compose.diff.yml run --rm diff-report \
 #      diff /baseline /current --format md --severity CRITICAL,HIGH --output /output/diff.md
 #
 # 3. Show only new findings:
-#    docker-compose -f docker-compose.diff.yml run --rm diff-report \
+#    docker compose -f docker-compose.diff.yml run --rm diff-report \
 #      diff /baseline /current --format html --only new --output /output/new-findings.html
 #
 # 4. Pin a release instead of latest (reproducible baselines):
@@ -124,13 +124,13 @@ networks:
 #    (baseline and current must use the same tool list for a meaningful diff)
 #
 # 6. Run only baseline scan:
-#    docker-compose -f docker-compose.diff.yml up baseline-scan
+#    docker compose -f docker-compose.diff.yml up baseline-scan
 #
 # 7. Run baseline + current scans (skip diff):
-#    docker-compose -f docker-compose.diff.yml up baseline-scan current-scan
+#    docker compose -f docker-compose.diff.yml up baseline-scan current-scan
 #
 # 8. Clean up results (check first that the three directories are this run's):
-#    docker-compose -f docker-compose.diff.yml down -v
+#    docker compose -f docker-compose.diff.yml down -v
 #    rm -rf ../jmo-diff/baseline-results/ ../jmo-diff/current-results/ ../jmo-diff/diff-output/
 
 # CI/CD Integration (check out the main branch outside the workspace, set
@@ -138,12 +138,12 @@ networks:
 #
 # GitHub Actions:
 #   - name: Run Security Diff
-#     run: docker-compose -f docker-compose.diff.yml up --abort-on-container-exit
+#     run: docker compose -f docker-compose.diff.yml up --abort-on-container-exit
 #
 # GitLab CI:
 #   security-diff:
 #     script:
-#       - docker-compose -f docker-compose.diff.yml up --abort-on-container-exit
+#       - docker compose -f docker-compose.diff.yml up --abort-on-container-exit
 #       - cp -r ../jmo-diff/diff-output .
 #     artifacts:
 #       paths:
@@ -156,7 +156,7 @@ networks:
 #    chmod 777 baseline-results current-results diff-output
 #
 # 2. Container fails to start:
-#    docker-compose -f docker-compose.diff.yml logs baseline-scan
+#    docker compose -f docker-compose.diff.yml logs baseline-scan
 #
 # 3. Diff report empty:
 #    - Check that summaries/ in baseline-results/ and current-results/ holds findings.json

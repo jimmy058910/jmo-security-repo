@@ -716,10 +716,10 @@ services:
 
 ```bash
 # Run a scan
-docker-compose run --rm scan
+docker compose run --rm scan
 
 # Run CI mode
-docker-compose run --rm ci
+docker compose run --rm ci
 ```
 
 ---
@@ -826,12 +826,17 @@ docker run --rm \
 # Two scans side by side: their ids are the ones `jmo history list` shows
 docker run --rm \
   -v "$(pwd)/.jmo:/scan/.jmo" \
-  -v "$(pwd)/results:/results" \
   ghcr.io/jimmy058910/jmo-security:latest \
   trends compare SCAN_ID_1 SCAN_ID_2
 ```
 
 ### Exporting Trend Reports
+
+Make the folder for the exports first: one that Docker creates is root's, and the image's user cannot write to it.
+
+```bash
+mkdir -p results
+```
 
 #### Export HTML Report (Interactive Dashboard)
 
