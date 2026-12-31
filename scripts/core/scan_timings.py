@@ -492,7 +492,8 @@ def read_scan_timings(target: Path, warn: Callable[..., None]) -> ScanTimings | 
     # `UnicodeDecodeError` is a `ValueError`, not a `JSONDecodeError`.
     except (OSError, ValueError) as e:
         warn(
-            "%s/%s cannot be read, so every tool output is reported: %s",
+            "%s/%s cannot be read, so every tool output that JMo can read is "
+            "reported: %s",
             target.name,
             timings.name,
             e,
@@ -513,7 +514,8 @@ def read_scan_timings(target: Path, warn: Callable[..., None]) -> ScanTimings | 
     entries = document.get("tools")
     if not isinstance(entries, list):
         warn(
-            "%s/%s has no list of tool rows, so every tool output is reported",
+            "%s/%s has no list of tool rows, so every tool output that JMo can read "
+            "is reported",
             target.name,
             timings.name,
         )
@@ -529,7 +531,7 @@ def read_scan_timings(target: Path, warn: Callable[..., None]) -> ScanTimings | 
     if entries and (stated is None or is_v1):
         warn(
             "%s/%s was written by JMo v1.x (%s); its rows name no state, so "
-            "every tool output is reported",
+            "every tool output that JMo can read is reported",
             target.name,
             timings.name,
             "no schema_version" if stated is None else f"schema_version {stated}",

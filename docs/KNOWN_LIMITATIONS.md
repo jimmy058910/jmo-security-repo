@@ -852,7 +852,9 @@ read, or JMo did not report, everything:
   ([above](#a-dependency-installed-from-git-is-not-checked-for-known-vulnerabilities)). A
   package that moved from the registry to git can lose its finding, which then reads as
   resolved.
-- The tool's output could not be parsed, so the report holds none of its findings.
+- JMo could not read the tool's output, or not all of it, so some or all of the tool's
+  findings are missing from the report. `meta.unread_outputs` in `findings.json` names the
+  file, and `jmo diff` does not look there.
 - The target's own configuration for the scanner (`.hadolint.yaml`, `.gitleaks.toml`,
   `osv-scanner.toml`) now hides the finding.
 - The finding is now suppressed in `jmo.suppress.yml`. Suppressed findings are taken out
@@ -904,6 +906,17 @@ listed as not checked. And when the name of a Kubernetes context has a backslash
 every finding of that target without a match stays not checked between two results
 directories, with the reason `the finding names no target`.
 
+A report treats the folders of an earlier scan in one of two ways. The one that `jmo scan` or
+`jmo ci` makes at its end leaves them out. It names each in a warning, in `SUMMARY.md` and in
+`meta.left_out_folders` of `findings.json` and `findings.yaml`. `jmo report` by itself reads
+every folder, and one warning names the first ten that the last scan did not write and counts
+the rest. JMo knows them by the list `target_folders` in `.scan_metadata.json`. Without that
+file it cannot tell the folders apart: it reads them all and says nothing. A copy can lack the
+file, because its name begins with a dot. JMo v1.x wrote the file without the list, and so does
+a scan in which an image that a GitLab project names failed before it had a folder. A scan
+whose list cannot be used reports every folder, as before: one with a target whose folder name
+is `.` or `..`, and on Windows one whose name holds a backslash.
+
 **What to do about it.** Give the targets in the same order each time, or scan each into a
 results directory of its own. Scan into an empty directory when you want to compare.
 
@@ -917,7 +930,8 @@ tell the truth:
 - Someone removed it by hand. The stopped scan then reads as a finished one.
 - Two scans ran into one results directory at the same time. JMo does not notice it. The
   first to finish can remove the file of the other, and the two can replace each other's
-  output.
+  output. The second can also replace the record of the first, `.scan_metadata.json`, before
+  the first one's report reads it. That report then leaves out its own scan's folders.
 - The scan finished and could not remove the file. It warns `Could not remove`, with the
   file and the reason, and then: `The scan did finish, but jmo diff and jmo report treat it
   as unfinished until that file is gone: remove it yourself.` The line is a warning, so
@@ -979,6 +993,62 @@ target's results folder, as it does for two URLs on one host. Under a file-syste
 which two different names on the disk read as one text (some multi-byte encodings, Big5 among
 them, have such names), JMo cannot tell those two apart, as no path given as text can.
 
+### Outputs of scanners that JMo no longer has are not reported, and no gate passes on them
+
+A results directory of v1.x can hold the output of a scanner that v2.0.0 removed
+([docs/TOOLS.md](TOOLS.md#removed-in-v200)), such as `semgrep.json`. JMo has no adapter for it,
+so its findings are not in the report. `jmo report` says so in a warning that
+`--log-level ERROR` does not hide, in `SUMMARY.md` under its title, and in
+`meta.unread_outputs` of `findings.json` and `findings.yaml`. The other report files, such as
+the dashboard, `simple-report.html`, `findings.sarif` and `findings.csv`, do not say what is
+missing.
+
+A severity threshold, or policies that are named and enforced, turn a report that would end
+with exit code 0 into one that ends with 1. Whether an output counts does not depend on what it
+holds, so the gate also fails when the old output held no findings. A file whose name begins
+with a dot, such as the `._hadolint.json` that macOS can leave beside a copied file, is no tool
+output: neither a warning nor a gate counts it.
+
+The report that `jmo scan` or `jmo ci` makes leaves out the folders of an earlier scan, so it
+meets such an output only in rare cases. One is an adapter that cannot be loaded, such as a
+broken one of your own in `~/.jmo/adapters`. Another is a scan that could not record its
+folders, in a directory that holds an old output. The gate does not pass there either.
+
+**What to do about it.** Scan again into a new results directory, or delete the old output or
+its folder. For `jmo report`, a scan into the same directory is not enough when the old output
+lies in the folder of another target, such as `individual-repos/unknown`: that folder stays,
+and `jmo report` reads it.
+
+### No gate passes on a tool output that JMo could not read
+
+A scanner can leave an output that JMo cannot load, for example because the disk was full, or
+because one of its flags in `jmo.yml` made it write a table. Its row says `ran` all the same,
+because the scan does not look at what the file holds. Some or all of the findings in it are
+then missing from the report. These outputs count:
+
+- A file that JMo could not open, or that was gone when the report came to it.
+- A file that is not JSON, that is cut off, that is nested too deeply, or that holds only
+  `null`, a text, a number, `true` or `false`.
+- An empty file. TruffleHog and Nuclei are the exception: they write one line for each
+  finding, so an empty file from them is a clean result.
+- A file of TruffleHog or Nuclei in which a line could not be parsed, or holds such a bare
+  value. The findings in its other lines are in the report.
+- A file on which JMo's adapter for the tool failed.
+
+The report says so in a warning that `--log-level ERROR` does not hide, in `SUMMARY.md` under
+its title, and in `meta.unread_outputs` of `findings.json` and `findings.yaml`, where the reason
+is `could not be read`. The dashboard, `simple-report.html`, `findings.sarif` and `findings.csv`
+do not say that anything is missing. A severity threshold, or policies that are named and
+enforced, turn an exit code of 0 into 1. That is so for `jmo report`, `jmo ci` and `jmo scan`.
+
+**What JMo does not notice.** JSON of another form than the scanner's. When `trivy.json` holds
+`{"foo": []}`, the report has no finding of Trivy and the gate passes. Only the outputs of
+Gitleaks, jmo-native, OSV-Scanner and zizmor count when they have no `runs` list.
+
+**What to do about it.** Find the line in the log that names the file, and scan again. If it
+happens again, check that scanner's version, its `per_tool` flags in `jmo.yml` and the free disk
+space.
+
 ### Two scans from the history database are compared less exactly
 
 `jmo diff --scan A --scan B`, `jmo history diff` and `jmo trends compare` read the
@@ -994,8 +1064,10 @@ every scanner that reported it, nor whether a secret scanner read git history. S
 - When the scanner that leads such a finding stops reporting it and another still does,
   the comparison shows the old one as resolved or not checked and the other's as new. The
   two results directories show one finding, unchanged or modified.
-- A finding that an earlier scan left in a reused results directory was stored with the
-  later scan, and is judged by the later scan's targets.
+- A finding that an earlier scan left in a reused results directory can be stored with the
+  later scan, and is then judged by the later scan's targets. That is so for a scan that an
+  earlier version stored, and for one stored with `jmo history store` after a `jmo report`
+  that read every folder.
 - A secret found only in git history reads as resolved when the second scan ran the
   scanner and did not read the history.
 - A database written by a development build of v2.0.0 can hold a scan of which one damaged

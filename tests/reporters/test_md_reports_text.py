@@ -12,6 +12,7 @@ import ast
 import json
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -129,6 +130,8 @@ OWN_VALUES = {
     "write_markdown": {"atomic_write_text(p, body)": READ},
     "to_markdown_summary": {
         "UNFINISHED_NOTICE": "a sentence of JMo's own",
+        "_unread_notice(unread_outputs)": READ,
+        "_unread_notice(damaged, could_not_be_read=True)": READ,
         "'\\n'.join(lines)": READ,
         "' | '.join(severity_badges)": READ,
         "', '.join(sev_parts)": READ,
@@ -161,6 +164,11 @@ OWN_VALUES = {
         "epss * 100:.1f": NUMBER,
         "percentile * 100:.0f": NUMBER,
         "percentage:.0f": NUMBER,
+    },
+    "_unread_notice": {
+        "', '.join(tools)": READ,
+        "count": COUNT,
+        "'s' if count > 1 else ''": WORD,
     },
     "_get_severity_emoji": {"SEV_EMOJI.get(severity, '⚪')": WORD},
     "_truncate_path": {"path": CUT, "path[:keep]": CUT, "path[-keep:]": CUT},
@@ -516,9 +524,31 @@ def _unanalysed(value: Value) -> list[tuple[str, str, str]]:
     return [(value("tool", n), paths[n - 1], value("reason", n)) for n in (1, 2, 3)]
 
 
-def _summary(folder: Path, value: Value) -> str:
+def _unread(value: Value) -> list[dict[str, str]]:
+    """Three files of two tools that no adapter reads."""
+    return [{"tool": value("unread", n)} for n in (2, 1, 1)]
+
+
+def _summary(folder: Path, value: Value, left_out: bool = False) -> str:
+    """With `left_out`, the summary of a scan that left out two folders of an
+    earlier one."""
     path = folder / "SUMMARY.md"
-    write_markdown(_findings(value), path, unanalysed=_unanalysed(value))
+    if left_out:
+        write_markdown(
+            _findings(value),
+            path,
+            unanalysed=_unanalysed(value),
+            left_out_folders=[value("folder", 1), value("folder", 2)],
+            unread_outputs=_unread(value),
+        )
+    else:
+        # Without the folders, so that the writer's own default is tested too.
+        write_markdown(
+            _findings(value),
+            path,
+            unanalysed=_unanalysed(value),
+            unread_outputs=_unread(value),
+        )
     return path.read_text(encoding="utf-8")
 
 
@@ -530,8 +560,10 @@ def _cell(text: str) -> Shown:
     return "span", _in_a_cell(text)
 
 
-def _expected_summary(value: Value) -> list[Shown]:
+def _expected_summary(value: Value, left_out: bool = False) -> list[Shown]:
     """Each of those values as the summary shows it, from top to bottom."""
+    folders = [value("folder", n) for n in (1, 2)] if left_out else []
+    command = ["jmo report <results dir>"] if left_out else []
 
     def path(n: int) -> str:
         """A path of more than 50 characters has three dots in its middle."""
@@ -547,6 +579,7 @@ def _expected_summary(value: Value) -> list[Shown]:
     tools = {n: value("tool", n) for n in (1, 2, 3)}
     reasons = {n: value("reason", n) for n in (1, 2, 3)}
     return [
+        *(_span(value("unread", 1)), _span(value("unread", 2))),
         *(_cell(path(1)), _cell(last_part(1))),
         *(_cell(path(3)), _cell(last_part(3))),
         *(_cell(path(2)), _cell(last_part(2))),
@@ -557,6 +590,7 @@ def _expected_summary(value: Value) -> list[Shown]:
         _span(last_part(3)),
         *(_span(last_part(3)), _span(LONG + rule(3))),
         *(_span(rule(1)), _span(rule(2)), _span(rule(4))),
+        *(_span(text) for text in command + folders),
         *(_cell(tools[1]), _cell(value("path", 1)), _cell(reasons[1])),
         *(_cell(tools[2]), _cell(value("path", 2)), _cell(reasons[2])),
         *(_cell(tools[3]), _cell(reasons[3])),
@@ -602,6 +636,10 @@ def _expected_policy_report(value: Value) -> list[Shown]:
 
 REPORTS = {
     "SUMMARY.md": (_summary, _expected_summary),
+    "SUMMARY.md-folders-left-out": (
+        partial(_summary, left_out=True),
+        partial(_expected_summary, left_out=True),
+    ),
     "POLICY_REPORT.md": (_policy_report, _expected_policy_report),
 }
 
@@ -698,6 +736,9 @@ def test_markup_in_a_value_is_shown_as_text(tmp_path: Path, report: str, text: s
 
 
 @pytest.mark.parametrize(
+    "left_out", [False, True], ids=["nothing-left-out", "folders-left-out"]
+)
+@pytest.mark.parametrize(
     "kind,n,text",
     [
         pytest.param("path", 1, f"{'a' * 20}{'`' * 6}b{'`' * 6}{'c' * 20}", id="path"),
@@ -711,7 +752,7 @@ def test_markup_in_a_value_is_shown_as_text(tmp_path: Path, report: str, text: s
     ],
 )
 def test_a_value_is_cut_before_it_is_written_as_code(
-    tmp_path: Path, kind: str, n: int, text: str
+    tmp_path: Path, kind: str, n: int, text: str, left_out: bool
 ):
     """So no cut falls inside a delimiter, and the characters of the value itself
     are counted."""
@@ -719,9 +760,9 @@ def test_a_value_is_cut_before_it_is_written_as_code(
     def value(*place: Any) -> str:
         return text if place == (kind, n) else _plain(*place)
 
-    summary = _summary(tmp_path, value)
-    assert _shown(summary) == _expected_summary(value)
-    assert _shown(summary) != _expected_summary(_plain)
+    summary = _summary(tmp_path, value, left_out)
+    assert _shown(summary) == _expected_summary(value, left_out)
+    assert _shown(summary) != _expected_summary(_plain, left_out)
 
 
 # ---------------------------------------------------------------------------
@@ -730,6 +771,10 @@ def test_a_value_is_cut_before_it_is_written_as_code(
 
 PLAIN_SUMMARY = """\
 # Security Summary
+
+> **Not every tool output could be read**, so this summary lacks what these hold: \
+`unread1` (2 files), `unread2` (1 file). JMo has no adapter that reads them; scan again \
+into a new results directory for a report of the scanners it has now.
 
 Total findings: 5 | 🔴 1 CRITICAL | 🔴 3 HIGH | 🟡 1 MEDIUM
 
@@ -876,8 +921,88 @@ def test_the_reports_of_plain_values(tmp_path: Path):
     summary = _summary(tmp_path, _plain)
     assert summary == PLAIN_SUMMARY.replace("{long}", LONG)
     unanalysed = basic_reporter._unanalysed_section(_unanalysed(_plain))
-    assert summary == to_markdown_summary(_findings(_plain)) + unanalysed
+    body = to_markdown_summary(_findings(_plain), unread_outputs=_unread(_plain))
+    assert summary == body + unanalysed
     assert _policy_report(tmp_path, _plain) == PLAIN_POLICY_REPORT
+
+
+NEXT_HEADING = "## Files that could not be analysed\n"
+PLAIN_SUMMARY_WITH_FOLDERS_LEFT_OUT = PLAIN_SUMMARY.replace(
+    NEXT_HEADING,
+    """\
+## Results folders left out
+
+An earlier scan wrote these folders, and what it found there is not in this summary. \
+`jmo report <results dir>` reports every folder. Delete a folder that you no longer need.
+
+- `folder1`
+- `folder2`
+
+"""
+    + NEXT_HEADING,
+)
+
+
+def test_the_reports_of_plain_values_with_folders_left_out(tmp_path: Path):
+    """The section of the folders comes between two others, and changes neither."""
+    summary = _summary(tmp_path, _plain, left_out=True)
+    assert summary == PLAIN_SUMMARY_WITH_FOLDERS_LEFT_OUT.replace("{long}", LONG)
+    unanalysed = basic_reporter._unanalysed_section(_unanalysed(_plain))
+    body = to_markdown_summary(
+        _findings(_plain),
+        left_out_folders=["folder1", "folder2"],
+        unread_outputs=_unread(_plain),
+    )
+    assert summary == body + unanalysed
+    assert _policy_report(tmp_path, _plain) == PLAIN_POLICY_REPORT
+
+
+SUMMARY_WITH_FOLDERS_LEFT_OUT = """\
+# Security Summary
+
+Total findings: 0
+
+## By Severity
+
+- 🔴 CRITICAL: 0
+- 🔴 HIGH: 0
+- 🟡 MEDIUM: 0
+- ⚪ LOW: 0
+- 🔵 INFO: 0
+
+## Top Rules
+
+
+## Results folders left out
+
+An earlier scan wrote these folders, and what it found there is not in this summary. \
+`jmo report <results dir>` reports every folder. Delete a folder that you no longer need.
+
+- `individual-repos/unknown`
+- `` individual-repos/a`<b> ``
+
+## Files that could not be analysed
+
+1 item(s) a tool reported it could not read. These are **not** clean results - they \
+were never scanned, and any finding they contain is absent from this report.
+
+| Tool | Path | Reason |
+| --- | --- | --- |
+| `tool1` | `path1` | `reason1` |
+"""
+
+
+def test_the_summary_with_two_folders_left_out(tmp_path: Path):
+    """Its section comes last, before the one of the files not analysed, and shows
+    each name as text."""
+    path = tmp_path / "SUMMARY.md"
+    write_markdown(
+        [],
+        path,
+        unanalysed=_unanalysed(_plain)[:1],
+        left_out_folders=["individual-repos/unknown", "individual-repos/a`<b>"],
+    )
+    assert path.read_text(encoding="utf-8") == SUMMARY_WITH_FOLDERS_LEFT_OUT
 
 
 REMOVE_ONE = (

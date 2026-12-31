@@ -71,7 +71,9 @@ jmo ci --repo . --policy zero-secrets --fail-on-policy-violation
 
 # Exit codes:
 #   0 = All policies passed
-#   1 = Policy violations found (when --fail-on-policy-violation set)
+#   1 = Policy violations found (when --fail-on-policy-violation set). With that
+#       flag also when all policies passed, but the report lacks a tool output
+#       that JMo could not read
 #   2 = Errors occurred, including a requested policy that could not be
 #       evaluated (OPA missing, unknown name, a user policy that cannot be
 #       read, evaluation error) when --fail-on-policy-violation is set

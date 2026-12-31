@@ -23,14 +23,18 @@ import logging
 import os
 import sys
 import time
-from collections.abc import Callable, Mapping
+import unicodedata
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
 from scripts.core.adapters.common import (
+    collect_not_read,
     normalize_finding_path,
+    note_not_read,
     scan_root_pattern,
     strip_scan_roots,
 )
@@ -399,7 +403,9 @@ def _scope_ids_to_targets(findings: list[dict[str, Any]]) -> None:
             finding["id"] = target_id(current, target["type"], target["name"])
 
 
-def collect_tool_diagnostics(results_dir: Path) -> list[ToolDiagnostic]:
+def collect_tool_diagnostics(
+    results_dir: Path, *, leave_out: Collection[str] = ()
+) -> list[ToolDiagnostic]:
     """What the tools said they could not analyse: files (#837), and what a tool
     left out of a file that it read (#1985).
 
@@ -412,6 +418,8 @@ def collect_tool_diagnostics(results_dir: Path) -> list[ToolDiagnostic]:
     the tool's row in the target's `scan-timings.json` (`ToolRun.left_out`), since
     osv-scanner says it only on stderr. A failed row is read too: its other runs
     worked. The path is then `<file>: <item>`.
+
+    ``leave_out`` is that of :func:`gather_results`.
 
     A file a tool could not read is not "clean" - it was never looked at - and
     before this nothing in the report distinguished the two. Measured: bandit
@@ -427,6 +435,8 @@ def collect_tool_diagnostics(results_dir: Path) -> list[ToolDiagnostic]:
         if not probe_exists(target_dir):
             continue
         for target in sorted(p for p in target_dir.iterdir() if probe_is_dir(p)):
+            if f"{target_dir.name}/{target.name}" in leave_out:
+                continue
             # Debug: `gather_results` says what it leaves out, once.
             for tool_output in _outputs_of_this_scan(target, logger.debug):
                 adapter_name = loader._tool_to_adapter_name(tool_of_output(tool_output))
@@ -546,6 +556,25 @@ def pair_history_with_tree(
     return [f for f in findings if id(f) not in dropped]
 
 
+def as_utf8(name: str) -> str:
+    """A name from the disk as text that every report can hold. One that is not
+    UTF-8 has a lone surrogate in it, which would end the report when written."""
+    return name.encode("utf-8", "backslashreplace").decode()
+
+
+def as_one_line(name: str) -> str:
+    """`as_utf8` of a name from the disk, for a line of the log: each control
+    character and each line or paragraph separator is written as its Python
+    escape. A line break in a folder's name began a line of its own under
+    `--human-logs`, which read as an entry of the log."""
+    return "".join(
+        char.encode("unicode_escape").decode()
+        if unicodedata.category(char) in ("Cc", "Zl", "Zp")
+        else char
+        for char in as_utf8(name)
+    )
+
+
 _TARGET_TYPES = {folder: kind for kind, folder in TARGET_FOLDERS.items()}
 
 
@@ -557,6 +586,82 @@ def _target_dirs(results_dir: Path) -> list[Path]:
     would go unreported in exactly the silent way #837 is about.
     """
     return [results_dir / folder for folder in TARGET_FOLDERS.values()]
+
+
+def _names_a_target_folder(entry: Any) -> bool:
+    """Whether an entry of `target_folders` is `<target folder>/<name>`, such as
+    `individual-repos/app`, where the name is one part of a path on this system.
+    Anything else could lead out of the results directory, which a file in it may
+    not. A backslash is part of a name (`corp\\prod_default`), except on Windows."""
+    if not isinstance(entry, str):
+        return False
+    target_folder, _, name = entry.partition("/")
+    return (
+        target_folder in TARGET_FOLDERS.values()
+        and name not in ("", ".", "..")
+        # One of the two separators is `/` on every system.
+        and not {"\0", os.sep, os.altsep} & {*name}
+    )
+
+
+def _recorded_target_folders(results_dir: Path) -> set[str]:
+    """The folders that the last scan recorded as its own (`target_folders` of
+    `.scan_metadata.json`), or none when there is no such record to go by. A list
+    with one entry that names no target folder is no record."""
+    try:
+        meta = json.loads(
+            (results_dir / ".scan_metadata.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return set()
+    folders = meta.get("target_folders") if isinstance(meta, dict) else None
+    if not isinstance(folders, list) or not all(map(_names_a_target_folder, folders)):
+        return set()
+    return set(folders)
+
+
+def folders_of_earlier_scans(results_dir: Path) -> list[str]:
+    """The target folders on the disk that the last scan here did not write, as
+    `individual-repos/app`, sorted.
+
+    A scan writes only the folders of its own targets, and a results directory
+    that is used again keeps the others. Without a record of the scan's own there
+    is no telling them apart, and nothing is returned: JMo v1.x wrote none, nor
+    does a scan that does not know the folder of every target.
+
+    Raises OSError as `gather_results` does, when a folder on the disk cannot be
+    checked.
+    """
+    own = _recorded_target_folders(results_dir)
+    if not own:
+        return []
+    others = {
+        f"{target_dir.name}/{target.name}": target
+        for target_dir in _target_dirs(results_dir)
+        if probe_is_dir(target_dir)
+        for target in target_dir.iterdir()
+        if probe_is_dir(target) and f"{target_dir.name}/{target.name}" not in own
+    }
+    if not others:
+        return []
+    # One folder can have two spellings: on Windows and macOS, `--repo ./App`
+    # writes into an `app` that is there. By its name alone, the scan's own
+    # findings would be left out.
+    written = []
+    for name in own:
+        # A folder that the system will not look up is not one of those above.
+        # The scan records one that could not be made too: a name can be too
+        # long (OSError), or not one that a path can hold (ValueError).
+        try:
+            written.append((results_dir / name).stat())
+        except (OSError, ValueError):
+            continue
+    earlier = []
+    for name, target in others.items():
+        found = target.stat()
+        if not any(os.path.samestat(found, its_own) for its_own in written):
+            earlier.append(name)
+    return sorted(earlier)
 
 
 def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]:
@@ -582,6 +687,10 @@ def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]
         rows = {row.tool: row for row in timings.rows}
     outputs: list[Path] = []
     for path in target.glob("*.json"):
+        # A tool's output begins with the tool's name. A hidden file, such as the
+        # `._hadolint.json` that macOS can leave beside a copied one, is no output.
+        if path.name.startswith("."):
+            continue
         # JMo's own scan-phase instrumentation, written by write_scan_timings
         # into the same directory as the tool outputs. It is not a tool result,
         # so no adapter exists for it and the registry lookup in the reader
@@ -622,8 +731,24 @@ def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]
     return outputs
 
 
+def _unread_entry(path: Path, reason: str) -> dict[str, str]:
+    """One output in the `unread` list of `gather_results`."""
+    target = path.parent
+    return {
+        "target": as_utf8(target.name),
+        "target_type": _TARGET_TYPES[target.parent.name],
+        "tool": as_utf8(tool_of_output(path)),
+        "file": as_utf8(path.name),
+        "reason": reason,
+    }
+
+
 def gather_results(
-    results_dir: Path, *, similarity_threshold: float | None = None
+    results_dir: Path,
+    *,
+    similarity_threshold: float | None = None,
+    leave_out: Collection[str] = (),
+    unread: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Every finding in the outputs this scan's tools wrote.
 
@@ -631,6 +756,17 @@ def gather_results(
     match by similarity. `jmo report` hands in its configuration's, which has
     JMO_DEDUP_THRESHOLD over jmo.yml over 0.65, and the variable is then not
     read here. Without one, it is the variable or 0.65, and never jmo.yml.
+
+    ``leave_out`` names target folders to pass over, as
+    :func:`folders_of_earlier_scans` does, with one warning for each. Their
+    outputs are not read, and the secrets are taken out of them all the same.
+
+    ``unread``, if given, is filled with the outputs that the report lacks, one
+    entry for each file, sorted by type, target and file. ``reason`` is ``no
+    adapter`` for one that no adapter reads, and ``could not be read`` for one that
+    its adapter could not load, or not whole: what was read of it is in the findings.
+    A file that is left out is not among them. ``target`` is the results folder's
+    name, as in a finding.
 
     Raises OSError when a results folder, or a target's folder in it, cannot be
     checked. Python 3.14's `is_dir()` and `exists()` return False there, which
@@ -643,9 +779,11 @@ def gather_results(
     registry = get_plugin_registry()
     loader = get_plugin_loader()
 
-    # Each load job, and the results folder it reads: the pairing keeps two
-    # targets' records apart (#1323), and every finding names its target (#1309).
-    jobs: dict[Future[list[dict[str, Any]]], tuple[str, str]] = {}
+    # Each load job, and the results folder and the file it reads: the pairing keeps
+    # two targets' records apart (#1323), and every finding names its target (#1309).
+    jobs: dict[
+        Future[tuple[list[dict[str, Any]], list[str]]], tuple[str, str, Path]
+    ] = {}
     target_of: dict[int, str] = {}
     max_workers = 8
     try:
@@ -694,6 +832,17 @@ def gather_results(
                 continue
 
             for target in sorted(p for p in target_dir.iterdir() if probe_is_dir(p)):
+                target_folder = f"{target_dir.name}/{target.name}"
+                if target_folder in leave_out:
+                    logger.warning(
+                        "%s/%s is not reported: this scan did not write this folder, "
+                        "so its outputs are an earlier scan's; jmo report %s reports "
+                        "every folder, and a folder you no longer need can be deleted",
+                        results_dir,
+                        as_one_line(target_folder),
+                        results_dir,
+                    )
+                    continue
                 # Discover the tool outputs this scan produced, through the
                 # plugin registry
                 for tool_output in _outputs_of_this_scan(target, logger.warning):
@@ -707,20 +856,31 @@ def gather_results(
                     # Get plugin for this tool
                     plugin_class = registry.get(adapter_name)
                     if plugin_class is None:
+                        # A directory has such a name too, and nothing is missing
+                        # then. `os.path.isdir` never raises: what the system does
+                        # not tell of counts as a file, and no gate passes on it.
+                        is_file = not os.path.isdir(tool_output)
                         logger.warning(
-                            f"No adapter plugin found for: {tool_name} ({tool_output})"
+                            "No adapter plugin found for: %s (%s)%s",
+                            as_one_line(tool_name),
+                            as_one_line(str(tool_output)),
+                            ", so what it holds is MISSING from this report"
+                            if is_file
+                            else "",
                         )
+                        if unread is not None and is_file:
+                            unread.append(_unread_entry(tool_output, "no adapter"))
                         continue
 
                     # Submit job to load findings using plugin
                     future = ex.submit(
-                        _safe_load_plugin, plugin_class, tool_output, profiling
+                        _load_output, plugin_class, tool_output, profiling
                     )
-                    jobs[future] = (target_dir.name, target.name)
+                    jobs[future] = (target_dir.name, target.name, tool_output)
         for fut in as_completed(jobs):
+            folder, name, path = jobs[fut]
             try:
-                loaded = fut.result()
-                folder, name = jobs[fut]
+                loaded, not_read = fut.result()
                 for finding in loaded:
                     target_of[id(finding)] = f"{folder}/{name}"
                     # From where `jmo scan` put the output, never from the
@@ -744,7 +904,18 @@ def gather_results(
                 # clause that cannot fire is a claim about behaviour that is not
                 # true. This generic one stays as a genuine backstop, because a
                 # future can fail for reasons unrelated to its callable.
-                logger.error(f"Unexpected error loading findings: {e}", exc_info=True)
+                logger.error(
+                    "Unexpected error loading findings from %s: %s",
+                    as_one_line(str(path)),
+                    e,
+                    exc_info=True,
+                )
+                not_read = [f"the load job failed: {e}"]
+            # Once for each file, however many notes it has. A directory is no output.
+            if not_read and unread is not None and not os.path.isdir(path):
+                unread.append(_unread_entry(path, "could not be read"))
+        if unread is not None:
+            unread.sort(key=itemgetter("target_type", "target", "file"))
 
     # Every output has been read: take the secrets out of the secret scanners'
     # raw outputs, an earlier scan's withheld ones included (#1329). Each secret
@@ -933,10 +1104,22 @@ def _rate_malicious_packages(findings: list[dict[str, Any]]) -> None:
             finding["remediation"] += f"\n\nWhat the scanner says:\n\n{remediation}"
 
 
+def _load_output(
+    plugin_class, path: Path, profiling: bool
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The findings in one tool output, and a note for each thing that could not be
+    read in it, none when all of it was."""
+    with collect_not_read() as not_read:
+        return _safe_load_plugin(plugin_class, path, profiling), not_read
+
+
 def _safe_load_plugin(
     plugin_class, path: Path, profiling: bool = False
 ) -> list[dict[str, Any]]:
     """Load findings using plugin architecture (v0.9.0+).
+
+    A file that cannot be loaded gives none. That is logged, and noted for
+    `_load_output`.
 
     Args:
         plugin_class: AdapterPlugin class (not instance)
@@ -972,8 +1155,9 @@ def _safe_load_plugin(
             # Convert Finding objects to dicts
             return [f.to_dict() for f in findings]
 
-    except FileNotFoundError:
-        logger.debug(f"Tool output not found: {path}")
+    except FileNotFoundError as e:
+        logger.warning("Tool output not found: %s", as_one_line(str(path)))
+        note_not_read(f"the file does not exist: {e}")
         return []
     except AdapterParseException as e:
         # WARNING, not DEBUG. `configure_scan_logging` sets the `scripts` logger
@@ -999,14 +1183,17 @@ def _safe_load_plugin(
             e.path,
             e.reason,
         )
+        note_not_read(f"the adapter could not parse it: {e.reason}")
         return []
     except (OSError, PermissionError) as e:
-        logger.debug(f"Failed to read tool output {path}: {e}")
+        logger.warning("Failed to read tool output %s: %s", as_one_line(str(path)), e)
+        note_not_read(f"the file could not be opened: {e}")
         return []
     except (
         Exception
     ) as e:  # Acceptable: file scanning safety — skip unreadable tool outputs
         logger.error(f"Unexpected error loading {path}: {e}", exc_info=True)
+        note_not_read(f"the adapter raised {type(e).__name__}: {e}")
         return []
 
 

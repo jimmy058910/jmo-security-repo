@@ -242,6 +242,7 @@ class DiscoveredImages:
         self._lock = threading.Lock()
         self._claimed: dict[str, str] = dict(scanned or {})
         self._found: dict[str, list[tuple[str, TargetRows]]] = {}
+        self._folders: dict[str, str] = {}
 
     def claim(self, image: str, by: str) -> str | None:
         """None when `by` is the first to name `image`, which it then scans;
@@ -252,15 +253,24 @@ class DiscoveredImages:
             self._claimed[image] = by
             return None
 
-    def add(self, found_in: str, image: str, rows: TargetRows) -> None:
-        """Record the rows of an image the GitLab target `found_in` named."""
+    def add(
+        self, found_in: str, image: str, rows: TargetRows, folder: str = ""
+    ) -> None:
+        """Record the rows of an image the GitLab target `found_in` named, and
+        its results folder, "" when it failed before it was given one."""
         with self._lock:
             self._found.setdefault(found_in, []).append((image, rows))
+            self._folders[image] = folder
 
     def found_in(self, target: str) -> list[tuple[str, TargetRows]]:
         """The (reference, rows) of each image `target` named and scanned."""
         with self._lock:
             return list(self._found.get(target, ()))
+
+    def folder_of(self, image: str) -> str:
+        """The results folder of an image that was recorded, or ""."""
+        with self._lock:
+            return self._folders.get(image, "")
 
 
 def _git_clone(
@@ -590,6 +600,7 @@ def _scan_named_images(
     image this job claimed gets rows, since no other target will scan it.
     """
     mine: list[str] = []
+    folders: dict[str, str] = {}
     error = "its scan did not finish"
     try:
         found = sorted(_discover_container_images(clone_path, full_path))
@@ -616,10 +627,11 @@ def _scan_named_images(
                 )
         # Each folder is unique in the scan: its GitLab target's folder is,
         # and two references in one repository can sanitize alike (#1312).
-        folders = unique_names(
+        names = unique_names(
             [f"{gitlab_folder}__{_sanitize_path_component(i)}" for i in mine]
         )
-        for image, folder in zip(mine, folders, strict=True):
+        folders = dict(zip(mine, names, strict=True))
+        for image, folder in folders.items():
             started = time.perf_counter()
             # Checked quietly: the WARNING below is the one line it gets, where
             # the validator would add an ERROR for an outcome that is not one.
@@ -678,7 +690,7 @@ def _scan_named_images(
                         Reason.SCANNER_ERROR,
                         detail=f"{type(e).__name__}: {e}",
                     )
-            images.add(full_path, image, rows)
+            images.add(full_path, image, rows, folder)
     except Exception as e:
         error = f"{type(e).__name__}: {e}"
         logger.error(
@@ -699,6 +711,7 @@ def _scan_named_images(
                     rows_without_running(
                         tools, "image", Reason.SCANNER_ERROR, detail=error
                     ),
+                    folders.get(image, ""),
                 )
 
 

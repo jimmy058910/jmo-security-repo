@@ -20,12 +20,15 @@ than assumed -- `validator_for` is part of the oracle.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import jsonschema
 import pytest
 
+from scripts.core.reporters.diff_sarif_reporter import _convert_location_to_sarif
 from scripts.core.reporters.sarif_reporter import SARIF_SCHEMA_URI, to_sarif
 
 SCHEMA_PATH = Path(__file__).parent.parent / "fixtures" / "schemas" / "sarif-2.1.0.json"
@@ -182,3 +185,108 @@ class TestSarifRegressions:
         assert "azurewebsites.net" not in SARIF_SCHEMA_URI
         assert to_sarif([])["$schema"] == SARIF_SCHEMA_URI
         assert SARIF_SCHEMA_URI.startswith("https://")
+
+
+# --- the address of a finding ----------------------------------------------------
+
+# RFC 3986, `path-noscheme`, written out here and not taken from the reporter: a
+# first segment of one or more characters without a colon, then any segments. A
+# character is one of these or a `%` with two upper-case hexadecimal digits.
+RELATIVE_URI = re.compile(
+    r"(?:[A-Za-z0-9._~!$&'()*+,;=@-]|%[0-9A-F]{2})+"
+    r"(?:/(?:[A-Za-z0-9._~!$&'()*+,;=:@-]|%[0-9A-F]{2})*)*"
+)
+
+UNCHANGED_PATHS = [
+    "src/app.py",
+    "deploy.sh",
+    "a-b_c.d~e/f",
+    "k/!$&'()*+,;=:@.py",
+    "dir/x:y.sh",
+    "../up.sh",
+    "lib/apk/db/installed",
+    "Node.js",
+    "ClusterRole/system:node",
+]
+
+CHANGED_PATHS = [
+    ("alpine:3.20 (alpine 3.20.10)", "alpine%3A3.20%20(alpine%203.20.10)"),
+    (
+        "localhost:5000/a/b:1 (debian 12.5)",
+        "localhost%3A5000/a/b:1%20(debian%2012.5)",
+    ),
+    (
+        "git::https:/github.com/o/m?ref=v1/main.tf",
+        "git%3A%3Ahttps%3A/github.com/o/m%3Fref=v1/main.tf",
+    ),
+    ("https://example.com/a%20b", "https%3A//example.com/a%2520b"),
+    ("https://example.com/p?q=1#f", "https%3A//example.com/p%3Fq=1%23f"),
+    ("example.com:443", "example.com%3A443"),
+    ("malware:Rule", "malware%3ARule"),
+    (
+        "default/Deployment/web/nginx:1.27 (debian 12.5)",
+        "default/Deployment/web/nginx:1.27%20(debian%2012.5)",
+    ),
+    ("app/[id]/x.sh", "app/%5Bid%5D/x.sh"),
+    ("C:/other/x.sh", "C%3A/other/x.sh"),
+    ("//srv/share/x.sh", "%2F/srv/share/x.sh"),
+    ("/abs/x.sh", "%2Fabs/x.sh"),
+    ("/a:b/c:d", "%2Fa%3Ab/c:d"),
+    ("a\\b.sh", "a%5Cb.sh"),
+    ("old/\u00e4.env", "old/%C3%A4.env"),
+    ("100%.sh", "100%25.sh"),
+    ("a\ud800.sh", "a%ED%A0%80.sh"),  # half of a surrogate pair
+    ('k/"<>^`{|}\t.sh', "k/%22%3C%3E%5E%60%7B%7C%7D%09.sh"),
+]
+
+
+def _address_in_findings_sarif(location: dict[str, Any]) -> str:
+    finding = {"ruleId": "R", "message": "m", "severity": "LOW", "location": location}
+    (result,) = to_sarif([finding])["runs"][0]["results"]
+    return result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+
+
+def _address_in_a_diff(location: dict[str, Any]) -> str:
+    physical = _convert_location_to_sarif(location)["physicalLocation"]
+    return physical["artifactLocation"]["uri"]
+
+
+@pytest.mark.parametrize(
+    "address_of",
+    [_address_in_findings_sarif, _address_in_a_diff],
+    ids=["findings.sarif", "diff"],
+)
+class TestAddressIsARelativeUri:
+    """GitHub refused the whole file of an image scan: it read the address
+    `alpine:3.20 (alpine 3.20.10)` as a URI of the scheme `alpine`."""
+
+    @pytest.mark.parametrize(
+        ("path", "address"),
+        [*((path, path) for path in UNCHANGED_PATHS), *CHANGED_PATHS],
+    )
+    def test_an_address_is_the_path_percent_encoded_once(
+        self, address_of, path, address
+    ):
+        written = address_of({"path": path})
+
+        assert written == address
+        assert RELATIVE_URI.fullmatch(written)
+        assert unquote(written, errors="surrogatepass") == path
+
+    @pytest.mark.parametrize(
+        "location", [{"path": ""}, {"path": None}, {}], ids=["empty", "null", "missing"]
+    )
+    def test_a_finding_without_a_path_has_the_address_unknown(
+        self, address_of, location
+    ):
+        assert address_of(location) == "unknown"
+
+    def test_a_path_that_is_not_text_does_not_stop_the_writer(self, address_of):
+        """Some adapters pass on the path as the tool's JSON has it."""
+        assert address_of({"path": 5}) == "5"
+
+
+@pytest.mark.parametrize("path", [path for path, _ in CHANGED_PATHS])
+def test_the_grammar_refuses_each_path_that_needs_encoding(path):
+    """Negative control: `RELATIVE_URI` does not match everything."""
+    assert not RELATIVE_URI.fullmatch(path)
