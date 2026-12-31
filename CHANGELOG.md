@@ -734,6 +734,29 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **For `<<`, JMo finds the same images in a GitLab repository with PyYAML 6.0.3, 6.0.4 and
+  6.0.5.** A scan of a GitLab repository also scans the images that its compose files and
+  Kubernetes manifests name. Where such a file uses `<<`, the installed PyYAML decided which
+  images those were. JMo now applies `<<` there by the rule that `jmo.yml` has. Each `<<` of a
+  mapping counts, a later one over an earlier one. In a `<<` list the earlier mapping wins, and a
+  key that a mapping sets itself beats a merged one.
+  - **With PyYAML 6.0.5, only the last of several `<<` in one mapping counted.** A service or a
+    container could lose its image, which was then not scanned and not named. A service could
+    also lose its `build:`, and its own image name was then scanned.
+  - **Behaviour change with PyYAML 6.0.4:** in a `<<` list, the earlier mapping's image now
+    counts where the later one's did.
+  - With 6.0.4 and 6.0.5, a key written once with an anchor and used again by its alias
+    (`&k image` and `*k`) could take its value from the wrong mapping. With 6.0.4, a key that a
+    merged mapping sets itself could lose to the one that `<<` brought into it also where no key
+    has an anchor.
+  - **A scan can therefore cover other images than before,** and so report other findings, or
+    exit 1 on an image that cannot be pulled.
+  - A file with a broken `<<`, such as `<<: 7`, or with another value that cannot be built, was
+    read before in some cases. It can now be skipped, and its images are then not scanned.
+  - A file whose mappings merge one another in a chain about a thousand deep can be skipped,
+    because JMo follows each `<<` into the mapping it names, and how deep that goes depends on
+    which mappings it visited before. Its images are then not scanned. PyYAML 6.0.5 read some
+    such files, depending on the order of a `<<` list.
 - **No gate passes on tool JSON of a form that JMo does not read.** A scanner of another version
   than JMo installs can write its results in another form. JMo then read no findings in the file,
   or made findings of defaults from it, and for most scanners it said nothing. So `jmo report`
