@@ -1,0 +1,46 @@
+# A trial, not to be merged: which forms of a SARIF address GitHub's code scanning
+# accepts. Each file under sarif-trial/sarif/ holds one result with one address.
+name: 'SARIF address trial'
+'on':
+  pull_request:
+    paths:
+    - .github/workflows/trial-sarif-addresses.yml
+permissions:
+  contents: read
+  actions: read
+  security-events: write
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        form:
+        - 01-image-today
+        - 02-image-encoded
+        - 03-image-trivys-own
+        - 04-url-today
+        - 05-url-encoded
+        - 06-url-no-scheme
+        - 07-host-port-encoded
+        - 08-empty
+        - 09-unknown
+        - 10-space-today
+        - 11-space-encoded
+        - 12-bracket-today
+        - 13-bracket-encoded
+        - 14-letter-today
+        - 15-letter-encoded
+        - 16-percent-today
+        - 17-percent-encoded
+        - 18-leading-slash-encoded
+        - 19-parent-folder
+        - 20-cluster-place
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+    - name: Upload one SARIF file
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: sarif-trial/sarif/${{ matrix.form }}.sarif
+        category: address-trial-${{ matrix.form }}
