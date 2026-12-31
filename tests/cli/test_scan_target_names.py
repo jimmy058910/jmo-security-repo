@@ -16,8 +16,8 @@ something two targets can share, the host and the file's stem, so two targets
 wrote into one folder and the last writer's output stood for both.
 
 These run the real scan jobs through ``jmo scan``. Only the tool runner is
-fake: every invocation "succeeds" and writes the file it was told to, naming
-the command it was given, so an overwritten file names the wrong target.
+fake: every invocation "succeeds" and writes the file it was told to, naming the
+command it was given where it can, so an overwritten file names the wrong target.
 Mocking a job instead would hide the defect: a mocked job returns whatever
 name the test chose.
 """
@@ -52,6 +52,7 @@ from scripts.cli.scan_session import SESSION_FILE
 from scripts.core.diff_engine import DiffEngine
 from scripts.core.scan_record import ResultsRecord
 from scripts.core.scan_timings import TARGET_FOLDERS, ToolRun
+from scripts.core.tool_descriptors import DESCRIPTORS
 from scripts.core.tool_runner import ToolResult, clear_stop, request_stop
 from scripts.dev.reconcile_scan_accounting import reconcile
 from tests.conftest import IS_WINDOWS, needs_permissions, path_mode, unix_only
@@ -74,8 +75,10 @@ JOB_MODULES = (
 
 
 class _WritingRunner:
-    """Stands in for `ToolRunner`: every invocation succeeds and writes its
-    output file, naming the command it was given."""
+    """Stands in for `ToolRunner`: every invocation succeeds and writes what its
+    tool leaves when it finds nothing, the `stub` of its descriptor. Where that is an
+    object that is not empty, it also names the command it was given. A list or a text
+    has no place for one, and `{}` with a key is not a form that the report reads."""
 
     def __init__(self, tools, progress_callback=None):
         self._definitions = tools
@@ -84,7 +87,11 @@ class _WritingRunner:
         results = []
         for d in self._definitions:
             if d.output_file is not None:
-                d.output_file.write_bytes(json.dumps({"command": d.command}).encode())
+                stub = DESCRIPTORS[d.name].stub
+                if stub and isinstance(stub, dict):
+                    stub = {**stub, "command": d.command}
+                held = stub if isinstance(stub, str) else json.dumps(stub)
+                d.output_file.write_bytes(held.encode())
             results.append(
                 ToolResult(
                     tool=d.name,

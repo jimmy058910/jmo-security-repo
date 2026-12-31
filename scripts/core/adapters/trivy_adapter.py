@@ -105,7 +105,12 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from scripts.core.adapters.common import dependency_record, safe_load_json_file
+from scripts.core.adapters.common import (
+    dependency_record,
+    is_list_of_objects,
+    safe_load_json_file,
+    wrong_form,
+)
 from scripts.core.common_finding import (
     extract_code_snippet,
     normalize_severity,
@@ -218,6 +223,19 @@ def _tool_version(data: dict[str, Any]) -> str:
     meta = data.get("Trivy")
     version = meta.get("Version") if isinstance(meta, dict) else None
     return str(version or data.get("Version") or "unknown")
+
+
+def _is_report(data: Any) -> bool:
+    """Whether a document has the form of a trivy report: ``Results``, and
+    ``Resources`` of ``trivy k8s``, are lists of objects. One that has neither, or
+    null for it, is taken for a report on which trivy found nothing when it has the
+    ``SchemaVersion`` of a report or the ``ClusterName`` of a cluster's."""
+    if not isinstance(data, dict):
+        return False
+    lists = [data[key] for key in ("Results", "Resources") if data.get(key) is not None]
+    if lists:
+        return all(is_list_of_objects(listed) for listed in lists)
+    return any(data.get(key) is not None for key in ("SchemaVersion", "ClusterName"))
 
 
 def _has_secret_result(data: dict[str, Any]) -> bool:
@@ -693,6 +711,12 @@ class TrivyAdapter(AdapterPlugin):
             List of Finding objects following CommonFinding schema v1.2.0
         """
         data = safe_load_json_file(output_path, default=None)
+        if isinstance(data, (dict, list)) and not _is_report(data):
+            wrong_form(
+                output_path,
+                "an object whose `Results` or `Resources` is a list of objects, or "
+                "one with a `SchemaVersion` or a `ClusterName` and neither list",
+            )
         if not isinstance(data, dict):
             return []
         # Before any item becomes a finding's `raw` (#1624).
@@ -703,7 +727,7 @@ class TrivyAdapter(AdapterPlugin):
         # results name their own place.
         results: Iterator[tuple[Any, dict[str, Any] | None]]
         resources = data.get("Resources")
-        if "Results" not in data and isinstance(resources, list):
+        if data.get("Results") is None and isinstance(resources, list):
             results = (
                 (r, resource)
                 for resource in resources

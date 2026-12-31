@@ -58,7 +58,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from scripts.core.adapters.common import safe_load_ndjson_file
+from scripts.core.adapters.common import safe_load_ndjson_file, wrong_form
 from scripts.core.common_finding import fingerprint, map_tool_severity
 from scripts.core.plugin_api import (
     AdapterPlugin,
@@ -142,8 +142,10 @@ def _load_nuclei_internal(path: str | Path) -> list[dict[str, Any]]:
         - Returns [] if file doesn't exist
         - Returns [] if file is empty
         - Skips malformed JSON lines (NDJSON format)
+        - Reports a record without a template id through `wrong_form`
     """
     out: list[dict[str, Any]] = []
+    all_known = True
 
     # Nuclei outputs NDJSON (one JSON object per line)
     for item in safe_load_ndjson_file(path):
@@ -167,9 +169,9 @@ def _load_nuclei_internal(path: str | Path) -> list[dict[str, Any]]:
         #   "type": "http"
         # }
 
-        template_id = str(
-            item.get("template-id") or item.get("templateID") or "UNKNOWN"
-        )
+        known_as = item.get("template-id") or item.get("templateID")
+        all_known = all_known and bool(known_as)
+        template_id = str(known_as or "UNKNOWN")
         info = item.get("info", {})
         if not isinstance(info, dict):
             info = {}
@@ -267,4 +269,6 @@ def _load_nuclei_internal(path: str | Path) -> list[dict[str, Any]]:
 
         out.append(finding)
 
+    if not all_known:
+        wrong_form(path, "records, each with a `template-id`")
     return out

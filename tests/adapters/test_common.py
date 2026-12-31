@@ -627,3 +627,26 @@ class TestWhatTheReportIsTold:
         with collect_not_read() as outer:
             self._notes(safe_load_json_file, tmp_path / "missing.json")
         assert outer == []
+
+    def test_a_form_that_the_adapter_does_not_read(self, tmp_path, caplog) -> None:
+        """`wrong_form` logs one line that names the file and the form, and makes one
+        note. Without an open list it only logs."""
+        from scripts.core.adapters.common import wrong_form
+
+        path = tmp_path / "tool.json"
+        expected = "an object whose `results` is a list of objects"
+
+        def tell(path: Path) -> list[None]:
+            wrong_form(path, expected)
+            return []
+
+        (note,) = self._notes(tell, path)
+        tell(path)
+
+        assert expected in note
+        line = (
+            f"{path} is JSON, but not of the form JMo reads (expected {expected}) - any "
+            "findings it should have carried are MISSING from this report"
+        )
+        said = [(r.levelno, r.getMessage()) for r in caplog.records]
+        assert said == [(logging.WARNING, line)] * 2

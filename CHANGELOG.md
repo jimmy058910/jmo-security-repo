@@ -734,6 +734,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **No gate passes on tool JSON of a form that JMo does not read.** A scanner of another version
+  than JMo installs can write its results in another form. JMo then read no findings in the file,
+  or made findings of defaults from it, and for most scanners it said nothing. So `jmo report`
+  and `jmo ci` could exit 0 with `--fail-on HIGH` or an enforced policy.
+  - **Behaviour change: such an output now counts as one that could not be read,** and a pipeline
+    that passed on it exits 1. A warning in the log names the file and the form that JMo expects.
+    `SUMMARY.md` and `meta.unread_outputs` name the output, as for a file that could not be
+    loaded. The findings that JMo could still read stay in the report.
+  - **What to do:** check that scanner's version against the one that JMo installs
+    (`jmo tools check` shows both) and its `per_tool` flags in `jmo.yml`, and scan again.
+  - A cluster report of Trivy whose `Results` is `null` is now read from its `Resources`.
+    Before, its findings were missing from the report.
+  - JMo asks for the list of results, and for some scanners for the name of the rule in each
+    entry, and for nothing else
+    ([Known limitations](docs/KNOWN_LIMITATIONS.md#no-gate-passes-on-a-tool-output-that-jmo-could-not-read)).
 - **No gate passes on a tool output that JMo could not load.** A scanner can leave an output
   that is empty, cut off or no JSON, for example when the disk is full. The report then lacked
   some or all of that scanner's findings, and went on as if there were none. So `jmo report` and
@@ -745,8 +760,7 @@ All notable changes to JMo Security will be documented in this file.
   - **The report says what it lacks,** in a warning that no log level hides, in `SUMMARY.md` and
     in `meta.unread_outputs`, where the reason is `could not be read`. The findings that JMo
     could read in such a file stay in the report.
-  - An empty file from TruffleHog or Nuclei still counts as clean. JSON of another form than the
-    scanner's is not noticed
+  - An empty file from TruffleHog or Nuclei still counts as clean
     ([Known limitations](docs/KNOWN_LIMITATIONS.md#no-gate-passes-on-a-tool-output-that-jmo-could-not-read)).
 - **A report names the outputs that it has no reader for, and no gate passes on them.** This
   version has no adapter for semgrep, yara and the 18 other tools it removed, and a results

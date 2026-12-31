@@ -28,7 +28,11 @@ import logging
 from pathlib import Path
 from typing import Any, ClassVar
 
-from scripts.core.adapters.common import safe_load_json_file
+from scripts.core.adapters.common import (
+    is_list_of_objects,
+    safe_load_json_file,
+    wrong_form,
+)
 from scripts.core.common_finding import fingerprint, normalize_severity
 from scripts.core.plugin_api import (
     AdapterPlugin,
@@ -143,16 +147,38 @@ def _load_checkov_internal(path: str | Path) -> list[dict[str, Any]]:
     # (terraform 467, dockerfile 2, secrets 5, github_actions 3) normalized to
     # **0** findings. checkov ran, wrote its output, and reported success.
     if isinstance(raw, dict):
-        reports = [raw]
+        reports: list[Any] = [raw]
     elif isinstance(raw, list):
-        reports = [r for r in raw if isinstance(r, dict)]
+        reports = raw
     else:
         return []
 
+    if not all(_is_report(report) for report in reports):
+        wrong_form(
+            path,
+            "one report or a list of them, each with a `results.failed_checks` list "
+            "of objects, or with a `resource_count` and no `results`",
+        )
+
     out: list[dict[str, Any]] = []
     for report in reports:
-        out.extend(_parse_checkov_report(report))
+        if isinstance(report, dict):
+            out.extend(_parse_checkov_report(report))
     return out
+
+
+def _is_report(report: Any) -> bool:
+    """Whether an entry has the form of a checkov report: ``results.failed_checks``
+    is a list of objects. One that has no ``results`` at all is taken for a report on
+    which checkov found nothing to check when it has its counts."""
+    if not isinstance(report, dict):
+        return False
+    if "results" not in report:
+        return "resource_count" in report
+    results = report["results"]
+    return isinstance(results, dict) and is_list_of_objects(
+        results.get("failed_checks")
+    )
 
 
 def _parse_checkov_report(data: dict[str, Any]) -> list[dict[str, Any]]:

@@ -1033,6 +1033,10 @@ then missing from the report. These outputs count:
   finding, so an empty file from them is a clean result.
 - A file of TruffleHog or Nuclei in which a line could not be parsed, or holds such a bare
   value. The findings in its other lines are in the report.
+- JSON of a form that JMo does not read, for example because another version of the scanner
+  wrote it. JMo asks for the list that holds the scanner's results, and for Hadolint,
+  ShellCheck, YARA-X, TruffleHog and Nuclei also for the name of the rule or the detector in
+  each entry. The findings that it could still read are in the report.
 - A file on which JMo's adapter for the tool failed.
 
 The report says so in a warning that `--log-level ERROR` does not hide, in `SUMMARY.md` under
@@ -1041,9 +1045,15 @@ is `could not be read`. The dashboard, `simple-report.html`, `findings.sarif` an
 do not say that anything is missing. A severity threshold, or policies that are named and
 enforced, turn an exit code of 0 into 1. That is so for `jmo report`, `jmo ci` and `jmo scan`.
 
-**What JMo does not notice.** JSON of another form than the scanner's. When `trivy.json` holds
-`{"foo": []}`, the report has no finding of Trivy and the gate passes. Only the outputs of
-Gitleaks, jmo-native, OSV-Scanner and zizmor count when they have no `runs` list.
+**What JMo does not notice.** JMo looks at nothing else inside an entry. When a severity is
+missing, for example, the finding gets a default one. Two reports without a list count as clean,
+because JMo takes them for what the scanner writes when it finds nothing: one of Trivy with a
+`SchemaVersion` or a `ClusterName` and neither `Results` nor `Resources`, and one of Checkov with
+a `resource_count` and no `results`. So the gate passes when `trivy.json` holds
+`{"SchemaVersion": 2, "Findings": [...]}`, or when Checkov's report has only its counts and a
+`failed` above 0. An empty object, `{}`, from ShellCheck or YARA-X counts as clean too, because
+JMo writes it itself for one that did not run. An adapter of your own in `~/.jmo/adapters` that
+returns no findings and says nothing cannot be told from one whose scanner found nothing.
 
 **What to do about it.** Find the line in the log that names the file, and scan again. If it
 happens again, check that scanner's version, its `per_tool` flags in `jmo.yml` and the free disk
