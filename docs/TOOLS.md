@@ -224,7 +224,7 @@ See [POLICY_AS_CODE.md](POLICY_AS_CODE.md) for writing and applying policies.
 
 ## Removed in v2.0.0
 
-These tools are no longer installed, run or parsed. A `per_tool` block for one of them in `jmo.yml` has nothing left to configure, and loading the file logs one warning that names it. Naming one in `--tools`, `--skip-tools` or `tools:` is a usage error (exit code 2) that says it was removed.
+These tools are no longer installed, run or parsed. A `per_tool` block for one of them in `jmo.yml` has nothing left to configure, and loading the file logs one warning that names it. Naming one in `--tools`, `--skip-tools` or `tools:` is a usage error (exit code 2) that says it was removed. The findings of an output that one of them left in a v1.x results directory are not reported: `jmo report` says that they are missing, and a gate on that report does not pass ([Known limitations](KNOWN_LIMITATIONS.md#outputs-of-scanners-that-jmo-no-longer-has-are-not-reported-and-no-gate-passes-on-them)).
 
 | Tool | What it did | Why it was removed |
 |------|-------------|--------------------|

@@ -514,7 +514,7 @@ class TestAResultsDirWrittenByV1x:
     ):
         """No release wrote one without a version (v1.0.x wrote no
         `scan-timings.json`, v1.1.x wrote 2), but one that lacks it, edited by
-        hand, say, is read whole like v1.x's rather than withheld."""
+        hand, say, is read without rows like v1.x's rather than withheld."""
         out = _scan_wrote(
             tmp_path, {}, {"shellcheck.json": _shellcheck(1)}, timings=False
         )

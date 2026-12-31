@@ -27,6 +27,7 @@ import unicodedata
 from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
@@ -684,6 +685,10 @@ def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]
         rows = {row.tool: row for row in timings.rows}
     outputs: list[Path] = []
     for path in target.glob("*.json"):
+        # A tool's output begins with the tool's name. A hidden file, such as the
+        # `._hadolint.json` that macOS can leave beside a copied one, is no output.
+        if path.name.startswith("."):
+            continue
         # JMo's own scan-phase instrumentation, written by write_scan_timings
         # into the same directory as the tool outputs. It is not a tool result,
         # so no adapter exists for it and the registry lookup in the reader
@@ -729,6 +734,7 @@ def gather_results(
     *,
     similarity_threshold: float | None = None,
     leave_out: Collection[str] = (),
+    unread: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Every finding in the outputs this scan's tools wrote.
 
@@ -740,6 +746,12 @@ def gather_results(
     ``leave_out`` names target folders to pass over, as
     :func:`folders_of_earlier_scans` does, with one warning for each. Their
     outputs are not read, and the secrets are taken out of them all the same.
+
+    ``unread``, if given, is filled with the outputs that no adapter reads, one
+    entry for each file, sorted by type, target and file. What such a file holds is
+    not in the findings, and JMo cannot tell whether it holds any. A file that is
+    left out is not among them. ``target`` is the results folder's name, as in a
+    finding.
 
     Raises OSError when a results folder, or a target's folder in it, cannot be
     checked. Python 3.14's `is_dir()` and `exists()` return False there, which
@@ -827,9 +839,28 @@ def gather_results(
                     # Get plugin for this tool
                     plugin_class = registry.get(adapter_name)
                     if plugin_class is None:
+                        # A directory has such a name too, and nothing is missing
+                        # then. `os.path.isdir` never raises: what the system does
+                        # not tell of counts as a file, and no gate passes on it.
+                        is_file = not os.path.isdir(tool_output)
                         logger.warning(
-                            f"No adapter plugin found for: {tool_name} ({tool_output})"
+                            "No adapter plugin found for: %s (%s)%s",
+                            as_one_line(tool_name),
+                            as_one_line(str(tool_output)),
+                            ", so what it holds is MISSING from this report"
+                            if is_file
+                            else "",
                         )
+                        if unread is not None and is_file:
+                            unread.append(
+                                {
+                                    "target": as_utf8(target.name),
+                                    "target_type": _TARGET_TYPES[target_dir.name],
+                                    "tool": as_utf8(tool_name),
+                                    "file": as_utf8(tool_output.name),
+                                    "reason": "no adapter",
+                                }
+                            )
                         continue
 
                     # Submit job to load findings using plugin
@@ -837,6 +868,8 @@ def gather_results(
                         _safe_load_plugin, plugin_class, tool_output, profiling
                     )
                     jobs[future] = (target_dir.name, target.name)
+        if unread is not None:
+            unread.sort(key=itemgetter("target_type", "target", "file"))
         for fut in as_completed(jobs):
             try:
                 loaded = fut.result()
