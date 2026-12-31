@@ -1512,6 +1512,12 @@ did not ask, such as `normalize_and_report.py` run by itself or an earlier versi
 [Known limitations](KNOWN_LIMITATIONS.md#a-scan-that-did-not-finish-is-known-by-a-file-it-leaves)
 says when a scan counts as unfinished.
 
+A results directory that is used again keeps the target folders of the earlier scan. The report
+that `jmo scan` or `jmo ci` makes leaves them out, and `meta.left_out_folders` in `findings.json`
+and `findings.yaml` lists them, for example `["individual-repos/unknown"]`. `SUMMARY.md` lists
+them under "Results folders left out". The key is absent when no folder was left out. `jmo report`
+by itself reads every folder, so it never writes the key.
+
 ### Format Summary
 
 | Format | File | Use Case | Size (1000 findings) |

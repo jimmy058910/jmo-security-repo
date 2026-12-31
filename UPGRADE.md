@@ -209,11 +209,16 @@ Each target's `scan-timings.json` is at `schema_version` 6. It has one row for *
 | (none) | `own_config`: the target's own configuration files that the tool read, `null` when it read none |
 | (none) | `left_out`: what the tool said it did not check in the files it read, each with its file and why, `null` when it said nothing of the kind |
 
-`.scan_metadata.json` loses `stubbed_tools` and gains `tool_runs`, the same rows for every target.
+`.scan_metadata.json` loses `stubbed_tools` and gains `tool_runs`, the same rows for every target, and `target_folders`, the results folders that the scan wrote.
 
 Two outcomes changed with it. A repository with no files outside the excluded directories now fails every tool that reads it (`failed:no files to scan`), where v1.x graded the tools a success. So does a tool whose own output reports 0 files examined (`failed:examined 0 files`), except opengrep run with `--baseline-commit`, which has nothing to read when the commit changed no file it scans (`skipped:no changed file opengrep reads since the baseline commit`).
 
-`jmo report` reads a tool's output only when the target's `scan-timings.json` has a row for that tool that ran or kept findings, so a results directory reused from an earlier scan no longer reports that scan's findings. A target folder without that file (v1.0.x wrote none) is read whole, as before. So is one v1.1.x wrote, whose rows name no `state`, with a warning per target naming its version, unless it lists no tools at all: a scan that failed before its tools ran leaves nothing to read by, so that folder's outputs are withheld.
+`jmo report` reads a tool's output only when the target's `scan-timings.json` has a row for that tool that ran or kept findings. A target folder without that file (v1.0.x wrote none) is read whole, as before. So is one v1.1.x wrote, whose rows name no `state`, with a warning per target naming its version, unless it lists no tools at all: a scan that failed before its tools ran leaves nothing to read by, so that folder's outputs are withheld.
+
+A results directory that is used again keeps the target folders of the earlier scan. The report of a scan, which `jmo scan` and `jmo ci` make at their end, now holds only that scan's targets and names each folder that it leaves out. `jmo report` by itself reads every folder, and warns about those that the last scan did not write. This matters in two cases:
+
+- **After an upgrade.** `--repo .` was `unknown` in v1.1.1, and is now named after its directory. If you scanned that way, a results directory from before the upgrade holds an `unknown` folder that can be deleted. Delete it if you run `jmo report` as its own step: it still reads that folder, and its gate can fail on it.
+- **When several scans share one results directory.** The report and the gate of the last `jmo scan` or `jmo ci` now cover only its own targets. End with `jmo report <dir> --fail-on <severity>` to gate on all of them.
 
 ### One Docker image
 

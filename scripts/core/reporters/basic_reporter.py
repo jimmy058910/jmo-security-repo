@@ -43,6 +43,7 @@ def _generate_metadata(
     target_count: int | None = None,
     own_config: list[dict[str, Any]] | None = None,
     scan_unfinished: bool | None = None,
+    left_out_folders: list[str] | None = None,
 ) -> dict[str, Any]:
     """Generate metadata block for findings output.
 
@@ -56,6 +57,8 @@ def _generate_metadata(
             when there are none
         scan_unfinished: Whether the report treats the scan as unfinished
             (#1998); the key is left out when nobody asked (None)
+        left_out_folders: The target folders of an earlier scan, which the
+            report does not cover; the key is left out when there are none
 
     Returns:
         Metadata dictionary with output version, jmo version, timestamp, etc.,
@@ -78,6 +81,8 @@ def _generate_metadata(
         metadata["scan_unfinished"] = scan_unfinished
     if own_config:
         metadata["own_config"] = own_config
+    if left_out_folders:
+        metadata["left_out_folders"] = left_out_folders
     return metadata
 
 
@@ -302,7 +307,9 @@ UNFINISHED_NOTICE = (
 
 
 def to_markdown_summary(
-    findings: list[dict[str, Any]], scan_unfinished: bool = False
+    findings: list[dict[str, Any]],
+    scan_unfinished: bool = False,
+    left_out_folders: list[str] | None = None,
 ) -> str:
     """Generate enhanced markdown summary with actionable insights."""
     total = len(findings)
@@ -611,6 +618,20 @@ def to_markdown_summary(
             lines.append(f"- {code_span(rule)}: {count}")
     lines.append("")
 
+    # The target folders of an earlier scan, which this report does not cover
+    if left_out_folders:
+        lines.append("## Results folders left out")
+        lines.append("")
+        lines.append(
+            "An earlier scan wrote these folders, and what it found there is not in "
+            "this summary. `jmo report <results dir>` reports every folder. Delete a "
+            "folder that you no longer need."
+        )
+        lines.append("")
+        for name in left_out_folders:
+            lines.append(f"- {code_span(name)}")
+        lines.append("")
+
     return "\n".join(lines)
 
 
@@ -619,6 +640,7 @@ def write_markdown(
     out_path: str | Path,
     unanalysed: list[tuple[str, str, str]] | None = None,
     scan_unfinished: bool = False,
+    left_out_folders: list[str] | None = None,
 ) -> None:
     """Write findings to Markdown SUMMARY.md file.
 
@@ -634,6 +656,8 @@ def write_markdown(
             The section is omitted entirely when there are none.
         scan_unfinished: The report treats the scan as unfinished (#1998); a
             notice under the title then says so.
+        left_out_folders: The target folders of an earlier scan, which the
+            report does not cover. The section is omitted when there are none.
 
     Returns:
         None (writes file to disk)
@@ -656,7 +680,7 @@ def write_markdown(
     """
     p = Path(out_path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    body = to_markdown_summary(findings, scan_unfinished)
+    body = to_markdown_summary(findings, scan_unfinished, left_out_folders)
     if unanalysed:
         body += _unanalysed_section(unanalysed)
     atomic_write_text(p, body)

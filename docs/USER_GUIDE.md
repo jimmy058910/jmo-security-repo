@@ -699,6 +699,8 @@ jobs:
           path: results/summaries/dashboard.html
 ```
 
+Each of these scans also writes a report of its own, which holds only that scan's targets and names the folders of the earlier scans that it leaves out. The final `jmo report` holds the targets of all four, and so does its `--fail-on` gate. It warns that the last scan did not write some of the folders, which is as it should be here.
+
 ### Advanced Multi-Target Workflows
 
 #### Scenario 1: Complete Infrastructure Audit

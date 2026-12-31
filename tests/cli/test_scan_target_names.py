@@ -33,7 +33,7 @@ import sqlite3
 import subprocess
 import sys
 import types
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
@@ -55,7 +55,14 @@ from scripts.core.scan_timings import TARGET_FOLDERS, ToolRun
 from scripts.core.tool_runner import ToolResult, clear_stop, request_stop
 from scripts.dev.reconcile_scan_accounting import reconcile
 from tests.conftest import IS_WINDOWS, needs_permissions, path_mode, unix_only
-from tests.scan_records import Scans, finding, write_findings, write_metadata
+from tests.scan_records import (
+    Scans,
+    finding,
+    ran,
+    write_findings,
+    write_metadata,
+    write_target,
+)
 
 JOB_MODULES = (
     "repository_scanner",
@@ -494,11 +501,13 @@ class TestTheDiffReadsWhatAScanWrites:
             key = (run["target_type"], run["target"])
             rows.setdefault(key, []).append(ToolRun.from_dict(run))
         assert len(rows) == 3
-        write_metadata(tmp_path, rows)
+        folders = {target: folder for folder, target in _timings(done).items()}
+        write_metadata(tmp_path, rows, folders)
         ours = json.loads((tmp_path / ".scan_metadata.json").read_bytes())
         assert set(ours) == set(scanned)
         assert ours["tool_runs"] == scanned["tool_runs"]
         assert ours["target_count"] == scanned["target_count"]
+        assert ours["target_folders"] == scanned["target_folders"]
         assert ours["tools"] == sorted(scanned["tools"])
 
     def test_a_url_that_changed_folders_is_found_again(self, env):
@@ -3174,3 +3183,226 @@ class TestTheScanHoldsItsToolsToOneBudget:
         with pytest.raises(SystemExit) as exit_:
             self._held(env, monkeypatch, "--memory-budget", "0")
         assert exit_.value.code == 2
+
+
+class _HadolintRunner(_WritingRunner):
+    """hadolint reports one thing in each repository's Dockerfile: of HIGH severity
+    in the repository `other`, and of MEDIUM in any other."""
+
+    @staticmethod
+    def output(level: str) -> bytes:
+        found = {"code": "DL3020", "level": level, "message": "m"}
+        place = {"file": "Dockerfile", "line": 1, "column": 1}
+        return json.dumps([found | place]).encode()
+
+    def run_all_parallel(self) -> list[ToolResult]:
+        results = super().run_all_parallel()
+        for d in self._definitions:
+            level = "error" if d.output_file.parent.name == "other" else "warning"
+            d.output_file.write_bytes(self.output(level))
+        return results
+
+
+class TestAScansReportHoldsOnlyItsOwnFolders:
+    """A scan writes the folders of its own targets, and those of an earlier scan
+    into the same directory stay. The report of the scan held their findings, and
+    its gate could fail on one that is gone. What a report says on a directory
+    made by hand is in `test_report_reused_folder.py`."""
+
+    ARGV = ("--repo", ".", "--tools", "hadolint")
+
+    @pytest.fixture
+    def hadolint(self, env, tmp_path, monkeypatch):
+        """Two repositories with a Dockerfile, the shell in one of them, and every
+        report that tells of a folder left out."""
+        monkeypatch.setattr(
+            "scripts.cli.scan_jobs.repository_scanner.ToolRunner", _HadolintRunner
+        )
+        (tmp_path / "other").mkdir()
+        for repo in (env.project, tmp_path / "other"):
+            (repo / "Dockerfile").write_bytes(b"FROM scratch\nADD a b\n")
+        config = {"outputs": ["json", "md", "yaml"]}
+        (tmp_path / "jmo.yml").write_bytes(yaml.safe_dump(config).encode())
+        monkeypatch.chdir(env.project)
+
+    @staticmethod
+    def _unknown_of_v1(results: Path) -> str:
+        """The folder JMo v1.1.1 left for `--repo .`, with a HIGH finding."""
+        folder = results / "individual-repos" / "unknown"
+        folder.mkdir(parents=True)
+        (folder / "hadolint.json").write_bytes(_HadolintRunner.output("error"))
+        row = {"tool": "hadolint", "status": "success", "returncode": 1, "attempts": 1}
+        row |= {"duration": 0.41, "error_message": None, "timed_out": False}
+        document = {"schema_version": 2, "target": "unknown", "target_type": "repo"}
+        document |= {"wall_seconds": 2.4, "outcome": "completed", "error": None}
+        (folder / "scan-timings.json").write_bytes(
+            json.dumps(document | {"tools": [row]}).encode()
+        )
+        return "unknown"
+
+    @staticmethod
+    def _other_of_this_version(env) -> str:
+        """The folder a scan of another repository left."""
+        assert env.run("--repo", "../other", "--tools", "hadolint") == 0
+        return "other"
+
+    @staticmethod
+    def _report(results: Path) -> dict:
+        return json.loads((results / "summaries" / "findings.json").read_bytes())
+
+    @pytest.mark.parametrize("older", ["v1.1.1", "this version"])
+    def test_and_names_the_one_an_earlier_scan_left(self, env, hadolint, caplog, older):
+        if older == "v1.1.1":
+            name = self._unknown_of_v1(env.results)
+        else:
+            name = self._other_of_this_version(env)
+        left = env.results / "individual-repos" / name
+        before = _files(left)
+        caplog.clear()
+
+        assert env.run(*self.ARGV) == 0
+
+        report = self._report(env.results)
+        summaries = env.results / "summaries"
+        in_yaml = yaml.safe_load((summaries / "findings.yaml").read_bytes())
+        assert [f["target"]["name"] for f in report["findings"]] == ["myproj"]
+        for meta in (report["meta"], in_yaml["meta"]):
+            assert meta["left_out_folders"] == [f"individual-repos/{name}"]
+            assert meta["target_count"] == 1
+        summary = (summaries / "SUMMARY.md").read_text(encoding="utf-8")
+        assert "## Results folders left out" in summary
+        assert f"- `individual-repos/{name}`" in summary.splitlines()
+        assert [m for m in caplog.messages if "this folder" in m] == [
+            f"{env.results}/individual-repos/{name} is not reported: this scan did "
+            "not write this folder, so its outputs are an earlier scan's; jmo report "
+            f"{env.results} reports every folder, and a folder you no longer need "
+            "can be deleted"
+        ]
+        with closing(sqlite3.connect(env.db)) as con:
+            stored = con.execute(
+                "SELECT severity FROM findings WHERE scan_id = ?",
+                (report["meta"]["scan_id"],),
+            ).fetchall()
+        assert stored == [("MEDIUM",)]
+        assert _files(left) == before, "nothing there is deleted or changed"
+
+        assert env.run(*self.ARGV, "--fail-on", "HIGH", command="ci") == 0
+
+    def test_and_a_later_report_holds_those_of_every_scan(self, env, hadolint):
+        """docs/USER_GUIDE.md: several scans into one directory, then one report
+        with the gate for all of them."""
+        self._other_of_this_version(env)
+        assert env.run(*self.ARGV) == 0
+        config = str(env.results.parent / "jmo.yml")
+        gate = ("--config", config, "--fail-on", "HIGH")
+
+        assert Scans.jmo("report", str(env.results), *gate) == 1
+
+        found = self._report(env.results)["findings"]
+        assert sorted(f["target"]["name"] for f in found) == ["myproj", "other"]
+
+    def test_the_record_names_the_folders_of_every_kind(self, env, monkeypatch):
+        """A folder and not a label: two targets can share the start of a name."""
+        files = {
+            "Dockerfile": b"FROM registry/app:1\n",
+            "web.Dockerfile": b"FROM registry_app:1\n",
+        }
+        monkeypatch.setattr(
+            "scripts.cli.scan_jobs.gitlab_scanner._git_clone", _clone_holding(files)
+        )
+        argv = ["--repo", "myproj", "--image", "nginx:1.27", "--url", A, "--url", B]
+        argv += ["--terraform-state", "myproj/main.tf", *GITLAB]
+        argv += ["--k8s-context", "ctx", "--k8s-namespace", "ns"]
+
+        assert env.run(*argv, "--tools", "trivy", "zap") == 0
+
+        recorded = self._recorded(env.results)
+        assert recorded == sorted(_timings(env.results))
+        assert {folder.partition("/")[0] for folder in recorded} == {
+            *TARGET_FOLDERS.values()
+        }
+        assert {
+            "individual-web/h.test-2",
+            "individual-images/group_app__registry_app_1",
+            "individual-images/group_app__registry_app_1-2",
+        } < {*recorded}
+
+    @staticmethod
+    def _recorded(results: Path) -> list[str] | None:
+        metadata = json.loads((results / ".scan_metadata.json").read_bytes())
+        return metadata.get("target_folders")
+
+    def test_the_record_of_a_resumed_scan_names_what_it_did_not_scan_again(
+        self, env, scan
+    ):
+        assert scan(*TWO_URLS, stop_at=2).rc == 130
+        assert scan(*TWO_URLS, "--resume").scanned == ["h.test-2"]
+
+        assert self._recorded(env.results) == [
+            "individual-web/h.test",
+            "individual-web/h.test-2",
+        ]
+
+    def test_a_session_that_does_not_know_a_folder_leaves_nothing_out(
+        self, env, scan, monkeypatch
+    ):
+        """An earlier build of 2.0.0 wrote no folder for an image it found. Its
+        findings would be missing, with the scan's others there."""
+        monkeypatch.setattr(
+            "scripts.cli.scan_jobs.gitlab_scanner._git_clone",
+            _clone_holding({"Dockerfile": b"FROM alpine:3.19\n"}),
+        )
+        argv = (*GITLAB, "--k8s-context", "ctx", "--tools", "trivy")
+        assert scan(*argv, stop_at=3).rc == 130
+        session = _session(env.results)
+        (image,) = [t for t in session["targets"].values() if t["found_in"]]
+        assert image["folder"] == "group_app__alpine_3.19"
+        output = env.results / "individual-images" / image["folder"] / "trivy.json"
+        flaw = {"VulnerabilityID": "CVE-2024-1", "PkgName": "p", "Severity": "HIGH"}
+        flaw["InstalledVersion"] = "1"
+        output.write_bytes(
+            json.dumps({"Results": [{"Vulnerabilities": [flaw]}]}).encode()
+        )
+        image["folder"] = ""
+        (env.results / SESSION_FILE).write_bytes(json.dumps(session).encode())
+
+        assert scan(*argv, "--resume").rc == 0
+
+        assert self._recorded(env.results) is None
+        report = self._report(env.results)
+        assert [f["ruleId"] for f in report["findings"]] == ["CVE-2024-1"]
+        assert "left_out_folders" not in report["meta"]
+
+    @pytest.mark.parametrize(
+        ("fault", "recorded"),
+        [
+            ("unique_names", None),
+            (
+                "image_reference_problem",
+                [
+                    "individual-gitlab/group_app",
+                    "individual-images/group_app__alpine_3.19",
+                ],
+            ),
+        ],
+        ids=["before-it-has-a-folder", "after"],
+    )
+    def test_an_image_whose_scan_fails(self, env, monkeypatch, fault, recorded):
+        """Before it has a folder, the scan cannot name its own, and the report
+        reads every one. A folder that was given and never made is no harm."""
+        write_target(env.results, [ran("hadolint")], name="old")
+        monkeypatch.setattr(
+            "scripts.cli.scan_jobs.gitlab_scanner._git_clone",
+            _clone_holding({"Dockerfile": b"FROM alpine:3.19\n"}),
+        )
+
+        def fail(*args):
+            raise RuntimeError("no")
+
+        monkeypatch.setattr(f"scripts.cli.scan_jobs.gitlab_scanner.{fault}", fail)
+
+        assert env.run(*GITLAB, "--tools", "trivy") == 1
+
+        assert self._recorded(env.results) == recorded
+        left_out = self._report(env.results)["meta"].get("left_out_folders")
+        assert left_out == (recorded and ["individual-repos/old"])
