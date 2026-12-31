@@ -43,6 +43,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from scripts.cli import jmo
 from scripts.cli.wizard_generators import (
@@ -433,69 +434,274 @@ def test_a_known_bad_command_is_actually_rejected():
 
 
 # --------------------------------------------------------------------------
-# The wizard's GitHub Actions workflow names its target, in both modes (#1554)
+# Every file the wizard writes names its target, in both modes (#1554)
 # --------------------------------------------------------------------------
 
 _URL_WITH_METACHARACTERS = "https://app.example.test/search?q=1&next=$(id)"
+_IMAGE = {"image": ["registry.example.test/app:1.0"]}
+_URL = {"url": [_URL_WITH_METACHARACTERS]}
+_SPEC_ADDRESS = {**_URL, "api_spec": "https://app.example.test/openapi.json"}
+_GITLAB = {"gitlab_repo": "team/app", "gitlab_url": "https://gitlab.example.test"}
+_K8S_ONE = {"k8s_context": "prod", "k8s_namespace": "payments"}
+_K8S_ALL = {"k8s_context": "prod", "k8s_all_namespaces": True}
 
-# target type -> (fields set on the wizard's TargetConfig, {parsed dest: value})
-_WORKFLOW_TARGETS: dict[str, tuple[dict[str, object], dict[str, object]]] = {
-    "repo": ({"repo_mode": "repo", "repo_path": "."}, {"repo": "."}),
+# Every way to give the wizard a target -> (fields set on its TargetConfig, then
+# the target options its scan command must set, exactly: in the workflow of both
+# modes, which runs on a checkout; in the native script and Makefile target; and
+# in the Docker ones, where a file has its name inside the container). None: the
+# wizard refuses it.
+_WAYS: dict[str, tuple[dict, dict, dict, dict | None]] = {
+    "repo": (
+        {"type": "repo", "repo_mode": "repo", "repo_path": "."},
+        {"repo": "."},
+        {"repo": "."},
+        {"repo": "/scan"},
+    ),
+    "repos-dir": (
+        {"type": "repo", "repo_mode": "repos-dir", "repo_path": "repos"},
+        {"repo": "."},
+        {"repos_dir": "repos"},
+        {"repos_dir": "/scan"},
+    ),
+    "targets": (
+        {"type": "repo", "repo_mode": "targets", "repo_path": "repos.txt"},
+        {"repo": "."},
+        {"targets": "repos.txt"},
+        None,
+    ),
+    "tsv": (
+        {
+            "type": "repo",
+            "repo_mode": "tsv",
+            "tsv_path": "repos.tsv",
+            "tsv_dest": "clones",
+        },
+        {"repo": "."},
+        {"tsv": "repos.tsv", "dest": "clones"},
+        {"tsv": "/repos.tsv", "dest": "/repos-tsv"},
+    ),
     "image": (
-        {"image_name": "registry.example.test/app:1.0"},
-        {"image": "registry.example.test/app:1.0"},
+        {"type": "image", "image_name": "registry.example.test/app:1.0"},
+        _IMAGE,
+        _IMAGE,
+        _IMAGE,
     ),
-    "url": (
-        {"url": _URL_WITH_METACHARACTERS},
-        {"url": _URL_WITH_METACHARACTERS},
+    "images-file": (
+        {"type": "image", "images_file": "lists/images.txt"},
+        {"images_file": "lists/images.txt"},
+        {"images_file": "lists/images.txt"},
+        {"images_file": "/images.txt"},
     ),
-    "iac": (
-        {"iac_type": "terraform", "iac_path": "infra/prod.tfstate"},
+    "terraform": (
+        {"type": "iac", "iac_type": "terraform", "iac_path": "infra/prod.tfstate"},
         {"terraform_state": "infra/prod.tfstate"},
+        {"terraform_state": "infra/prod.tfstate"},
+        {"terraform_state": "/scan/iac-file"},
     ),
-    "gitlab": (
-        {"gitlab_repo": "team/app", "gitlab_url": "https://gitlab.example.test"},
-        {"gitlab_repo": "team/app", "gitlab_url": "https://gitlab.example.test"},
+    "cloudformation": (
+        {"type": "iac", "iac_type": "cloudformation", "iac_path": "infra/stack.yaml"},
+        {"cloudformation": "infra/stack.yaml"},
+        {"cloudformation": "infra/stack.yaml"},
+        {"cloudformation": "/scan/iac-file"},
     ),
-    "k8s": (
-        {"k8s_context": "prod", "k8s_namespace": "payments"},
-        {"k8s_context": "prod", "k8s_namespace": "payments"},
+    "k8s-manifest": (
+        {"type": "iac", "iac_type": "k8s-manifest", "iac_path": "infra/app.yaml"},
+        {"k8s_manifest": "infra/app.yaml"},
+        {"k8s_manifest": "infra/app.yaml"},
+        {"k8s_manifest": "/scan/iac-file"},
     ),
+    "url": ({"type": "url", "url": _URL_WITH_METACHARACTERS}, _URL, _URL, _URL),
+    "urls-file": (
+        {"type": "url", "urls_file": "lists/urls.txt"},
+        {"urls_file": "lists/urls.txt"},
+        {"urls_file": "lists/urls.txt"},
+        {"urls_file": "/urls.txt"},
+    ),
+    "api-spec-file": (
+        {
+            "type": "url",
+            "url": _URL_WITH_METACHARACTERS,
+            "api_spec": "api/openapi.yaml",
+        },
+        {**_URL, "api_spec": "api/openapi.yaml"},
+        {**_URL, "api_spec": "api/openapi.yaml"},
+        {**_URL, "api_spec": "/api-spec.yaml"},
+    ),
+    "api-spec-address": (
+        {
+            "type": "url",
+            "url": _URL_WITH_METACHARACTERS,
+            "api_spec": _SPEC_ADDRESS["api_spec"],
+        },
+        _SPEC_ADDRESS,
+        _SPEC_ADDRESS,
+        _SPEC_ADDRESS,
+    ),
+    "gitlab": ({"type": "gitlab", **_GITLAB}, _GITLAB, _GITLAB, _GITLAB),
+    "k8s-namespace": ({"type": "k8s", **_K8S_ONE}, _K8S_ONE, _K8S_ONE, _K8S_ONE),
+    "k8s-all": ({"type": "k8s", **_K8S_ALL}, _K8S_ALL, _K8S_ALL, _K8S_ALL),
 }
 
+# What a generated scan command sets besides its target.
+_NOT_A_TARGET = {"results_dir", "history_db", "allow_missing_tools", "human_logs"}
 
-def _workflow_jmo_line(target_type: str, use_docker: bool) -> str:
-    """The one `jmo scan` line of the wizard's workflow, continuations joined."""
+both_modes = pytest.mark.parametrize(
+    "use_docker", [False, True], ids=["native", "docker"]
+)
+
+
+def _way_config(way: str, use_docker: bool):
     from scripts.cli.wizard_flows.config_models import WizardConfig
 
     config = WizardConfig()
     config.use_docker = use_docker
-    config.target.type = target_type
-    for name, value in _WORKFLOW_TARGETS[target_type][0].items():
+    for name, value in _WAYS[way][0].items():
+        assert hasattr(config.target, name), name
         setattr(config.target, name, value)
+    return config
+
+
+def _workflow_jmo_line(way: str, use_docker: bool) -> str:
+    """The one `jmo scan` line of the wizard's workflow, continuations joined."""
+    workflow = yaml.safe_load(generate_github_actions(_way_config(way, use_docker)))
+    (job,) = workflow["jobs"].values()
     lines = [
         line.strip()
-        for line in _logical_lines(generate_github_actions(config))
+        for step in job["steps"]
+        for line in _logical_lines(step.get("run", ""))
         if re.match(r"\s*jmo (scan|ci)\b", line)
     ]
     assert len(lines) == 1, lines
     return lines[0]
 
 
-@pytest.mark.parametrize("use_docker", [False, True], ids=["native", "docker"])
-@pytest.mark.parametrize("target_type", sorted(_WORKFLOW_TARGETS))
-def test_the_workflow_scans_the_wizards_target(target_type, use_docker):
-    """Docker mode named a target only for repo, image and url: a GitLab, IaC
-    or K8s workflow ran `jmo scan` on nothing. Read through the shell and the
-    real parser, so a dropped flag or a value the shell splits both fail."""
-    words = shlex.split(_workflow_jmo_line(target_type, use_docker))
-    parsed = jmo.build_parser().parse_args(words[1:])
-    for dest, value in _WORKFLOW_TARGETS[target_type][1].items():
-        got = getattr(parsed, dest)
-        assert (got[-1] if isinstance(got, list) else got) == value, (dest, words)
+def _command_words(way: str, output: str, use_docker: bool) -> list[str]:
+    """The scan command of one generated file, as its shell splits it."""
+    from scripts.cli.wizard import generate_command
+
+    if output == "workflow":
+        return shlex.split(_workflow_jmo_line(way, use_docker))
+    config = _way_config(way, use_docker)
+    command = generate_command(config)
+    if output == "script":
+        return shlex.split(generate_shell_script(config, command).splitlines()[-1])
+    makefile = generate_makefile_target(config, command)
+    recipe = makefile.split("\nsecurity-scan:\n")[1].split("\n\n")[0]
+    return shlex.split(recipe.splitlines()[-1].replace("$$", "$"))
 
 
-@pytest.mark.parametrize("use_docker", [False, True], ids=["native", "docker"])
+def _jmo_argv(words: list[str]) -> list[str]:
+    """What `jmo` receives, natively or as the arguments of its image."""
+    from scripts.cli.wizard_generators import JMO_DOCKER_IMAGE_FULL
+
+    if words[0] == "jmo":
+        return words[1:]
+    assert words[:2] == ["docker", "run"], words
+    return words[words.index(JMO_DOCKER_IMAGE_FULL) + 1 :]
+
+
+def _target_options(argv: list[str]) -> dict[str, object]:
+    """Every option the real parser reads from `argv` that a bare `jmo scan` does
+    not set, so an option too many shows as well as one too few."""
+    parser = jmo.build_parser()
+    bare = vars(parser.parse_args(["scan"]))
+    return {
+        dest: value
+        for dest, value in vars(parser.parse_args(argv)).items()
+        if dest not in _NOT_A_TARGET and value != bare[dest]
+    }
+
+
+@both_modes
+@pytest.mark.parametrize("output", ["workflow", "script", "make"])
+@pytest.mark.parametrize("way", _WAYS)
+def test_every_output_names_exactly_the_wizards_target(
+    way, output, use_docker, tmp_path, monkeypatch
+):
+    """The workflow dropped a file of images, a file of URLs and an API
+    definition: its scan had no target, or not the one the user chose. Docker
+    mode once named only repo, image and url targets (#1554)."""
+    monkeypatch.chdir(tmp_path)
+    _fields, workflow, native, docker = _WAYS[way]
+    expected = workflow if output == "workflow" else docker if use_docker else native
+
+    if expected is None:
+        with pytest.raises(ValueError, match="container"):
+            _command_words(way, output, use_docker)
+        return
+    argv = _jmo_argv(_command_words(way, output, use_docker))
+
+    assert argv[0] == "scan"
+    assert _target_options(argv) == expected, argv
+    # The parser keeps one of two equal options, so they are counted too.
+    for dest in expected:
+        option = "--" + dest.replace("_", "-")
+        if option == "--terraform-state" and output != "workflow":
+            option = "--terraform"  # the short form the command builder writes
+        assert argv.count(option) == 1, (option, argv)
+
+
+@both_modes
+@pytest.mark.parametrize("way", _WAYS)
+def test_the_workflow_spells_its_options_in_full(way, use_docker):
+    """The parser takes an unambiguous prefix too, until it is ambiguous (#1019)."""
+    argv = _jmo_argv(_command_words(way, "workflow", use_docker))
+    options = {word for word in argv if word.startswith("--")}
+
+    assert options
+    assert options <= _scan_option_strings(argv)
+
+
+@both_modes
+@pytest.mark.parametrize(
+    ("given", "named"),
+    [("./-a.txt", "./-a.txt"), ("a/~b.txt", "a/~b.txt"), ("a~.txt", "a~.txt")],
+    ids=["dash", "tilde-in-a-folder", "tilde-later"],
+)
+@pytest.mark.parametrize(
+    ("way", "field_name", "dest"),
+    [
+        ("images-file", "images_file", "images_file"),
+        ("urls-file", "urls_file", "urls_file"),
+        ("api-spec-file", "api_spec", "api_spec"),
+        ("terraform", "iac_path", "terraform_state"),
+    ],
+)
+def test_a_path_with_a_leading_dash_or_a_later_tilde_names_its_file(
+    way, field_name, dest, given, named, use_docker, tmp_path, monkeypatch
+):
+    """`-a.txt` is an option to the parser. A `~` means a home folder only at the
+    start of a path, where the wizard refuses it."""
+    monkeypatch.chdir(tmp_path)
+    fields, expected, *rest = _WAYS[way]
+    expected = {**expected, dest: named}
+    monkeypatch.setitem(_WAYS, way, ({**fields, field_name: given}, expected, *rest))
+    argv = _jmo_argv(_command_words(way, "workflow", use_docker))
+
+    assert _target_options(argv) == expected
+    assert argv[argv.index("--" + dest.replace("_", "-")) + 1] == named
+
+
+@pytest.mark.parametrize(
+    ("way", "file", "inside", "mode"),
+    [
+        ("images-file", "lists/images.txt", "/images.txt", ""),
+        ("urls-file", "lists/urls.txt", "/urls.txt", ""),
+        ("api-spec-file", "api/openapi.yaml", "/api-spec.yaml", ":ro"),
+    ],
+)
+def test_the_docker_script_mounts_the_file_its_option_names(
+    way, file, inside, mode, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    words = _command_words(way, "script", True)
+    mounts = [words[i + 1] for i, word in enumerate(words) if word == "-v"]
+
+    assert f"{(tmp_path / file).resolve()}:{inside}{mode}" in mounts
+    assert inside in _target_options(_jmo_argv(words)).values()
+
+
+@both_modes
 def test_workflow_values_reach_the_shell_quoted(use_docker):
     """`&` backgrounded the scan and `$(...)` ran a command: the URL went into
     the `run:` block bare. Tokenised as a shell does, no operator may appear."""
