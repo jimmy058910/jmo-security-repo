@@ -2307,7 +2307,9 @@ All notable changes to JMo Security will be documented in this file.
   the same key hides is still read, so a broken `<<` inside it is an error, as it is
   with 6.0.3, where 6.0.4 could skip it. A `fail_on` written twice in a mapping that
   supplies top-level settings, and a key written twice in a `policy:` section that JMo
-  checks, are still refused.
+  checks, are still refused. PyYAML 6.0.5 applies only the last of several `<<` in one
+  mapping. With 6.0.5, as with 6.0.3 and 6.0.4, JMo applies each of them, where it does
+  not refuse the file for them.
 - **The Docker image carries each scanner's licence files (#1830).** The build copied
   twelve scanner binaries into the image and left their licences behind. Each now has
   its licence files in `/usr/share/doc/jmo-security/scanners/<tool>/`: from the release

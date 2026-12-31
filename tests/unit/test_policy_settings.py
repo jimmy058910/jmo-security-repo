@@ -525,59 +525,68 @@ def test_a_shared_merge_list_is_stored_once():
 
 
 @pytest.mark.parametrize(
-    "text",
+    ("text", "expected"),
     [
-        pytest.param("", id="empty"),
-        pytest.param("# only a comment\n", id="comment"),
+        pytest.param("", {}, id="empty"),
+        pytest.param("# only a comment\n", {}, id="comment"),
         pytest.param(
             "base: &base {fail_on_violation: false}\n"
             "policy:\n  <<: *base\n  fail_on_violation: true\n",
+            {"fail_on_violation": True},
             id="overrides-a-merged-key",
         ),
         pytest.param(
             "a: &a {enabled: true}\nb: &b {fail_on_violation: true}\n"
             "policy:\n  <<: [*a, *b]\n",
+            {"fail_on_violation": True},
             id="merges-a-list",
         ),
         pytest.param(
             "policy:\n  enabled: true\n  opa: {enabled: true}\n",
+            {},
             id="same-name-in-two-mappings",
         ),
         pytest.param(
             "opa: &opa {timeout: 5}\npolicy: {opa: *opa, other: *opa}\n",
+            {},
             id="same-alias-twice",
         ),
         pytest.param(
             "base: &base {policy: {enabled: false}}\n"
             "<<: *base\npolicy: {enabled: true}\n",
+            {},
             id="overrides-a-merged-section",
         ),
         pytest.param(
             TWO_SECTIONS + "<<: *x\n<<: *y\npolicy: {enabled: true}\n",
+            {},
             id="overrides-two-merged-sections",
         ),
         pytest.param(
             "base: &base {policy: {enabled: true, enabled: false}}\n"
             "<<: *base\npolicy: {enabled: true}\n",
+            {},
             id="repeats-a-key-in-a-section-that-is-not-used",
         ),
         pytest.param(
             "a: &a {policy: {enabled: false}}\nb: &b {threads: 2}\n<<: *a\n<<: *b\n",
+            {"enabled": False},
             id="only-one-of-two-merges-has-a-section",
         ),
         pytest.param(
             "policy: {other: !!pairs [{[1]: 2}, {[1]: 3}]}\n",
+            {},
             id="a-list-where-a-key-would-be",
         ),
         pytest.param(
-            "threads: 2\nthreads: 4\npolicy: {enabled: true}\n", id="outside-policy"
+            "threads: 2\nthreads: 4\npolicy: {enabled: true}\n", {}, id="outside-policy"
         ),
     ],
 )
-def test_a_file_that_repeats_no_policy_key_loads_as_before(text, tmp_path):
-    """Keys repeated elsewhere in the file are still allowed."""
-    expected = (yaml.safe_load(text) or {}).get("policy", {})
-
+def test_a_file_that_repeats_no_policy_key_loads_as_before(text, expected, tmp_path):
+    """Keys repeated elsewhere in the file are still allowed. The switches that are
+    not at their default are written out, not read with `yaml.safe_load`: PyYAML's
+    versions differ on two `<<` in one mapping (6.0.5 applies only the last)."""
     policy = load(tmp_path, text)
 
     assert policy.invalid == []
