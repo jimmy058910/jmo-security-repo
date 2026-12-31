@@ -1499,8 +1499,8 @@ def store_scan(
         commit_hash: Git commit hash (optional, auto-detected if None)
         branch: Git branch name (optional, auto-detected if None)
         tag: Git tag (optional, auto-detected if None)
-        jmo_version: JMo Security version (default: resolved via
-            get_jmo_version(), which reads installed distribution metadata)
+        jmo_version: JMo Security version (default: the running version,
+            from get_jmo_version())
         duration_seconds: Total scan duration in seconds. Defaults to the value
             the scan phase recorded in `.scan_metadata.json`; pass one only if
             you have a better measurement than the scan's own wall clock. The
@@ -1623,8 +1623,8 @@ def store_scan(
     # default of "1.0.0" in the signature, and neither production caller
     # overrode it -- so every scan in the reference database claimed 1.0.0
     # across 2025-11-13 to 2026-08-17 and every release through v1.0.8 (#895).
-    # get_jmo_version() is the same resolver the `jmo diff` artifacts use, and
-    # returns "unknown" rather than a wrong number when it cannot tell.
+    # get_jmo_version() is what the `jmo diff` artifacts use too, and it gives
+    # the version that `jmo --version` prints.
     if jmo_version is None:
         jmo_version = get_jmo_version()
     is_dirty = git_ctx.get("is_dirty", 0) if git_ctx else 0
