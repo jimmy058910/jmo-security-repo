@@ -748,6 +748,26 @@ All notable changes to JMo Security will be documented in this file.
   - An empty file from TruffleHog or Nuclei still counts as clean. JSON of another form than the
     scanner's is not noticed
     ([Known limitations](docs/KNOWN_LIMITATIONS.md#no-gate-passes-on-a-tool-output-that-jmo-could-not-read)).
+- **Every address in `findings.sarif` and in the SARIF file of `jmo diff` is a relative URI.**
+  Both gave a finding's `location.path` as its address, and not every such path is a URI.
+  GitHub refused the whole file, with all its findings, for one address of these kinds: an
+  image's packages (`alpine:3.20 (alpine 3.20.10)`, which it read as a URI of the scheme
+  `alpine`), a URL, a finding without a place, and a file name with a bare `%`.
+  - **Characters that a relative URI cannot hold are now percent-encoded.** The packages above
+    have the address `alpine%3A3.20%20(alpine%203.20.10)`. Decoding an address once gives the
+    finding's `location.path`. A finding without a place has the address `unknown`.
+  - **An address with a space or another encoded character differs from the one in an earlier
+    file.** An address such as `src/app.py` is the same as before.
+- **The dashboard no longer ships an `es-toolkit` that a high-rated advisory covers.** The
+  advisory ([GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877)) covers
+  `es-toolkit` from 1.26.0 up to but not including 1.53.1. The package comes in through
+  `recharts`, which draws the dashboard's charts, and part of its code is in the dashboard
+  that ships in the wheel. The dashboard is now built with 1.54.0 instead of 1.46.1; no other
+  package moved. Whether the fault could be reached through a JMo dashboard was not examined.
+  The new version keeps its attribution for the code derived from Lodash in a `NOTICE` file,
+  which the build did not copy. The build now writes the `NOTICE` text of a bundled package
+  below its licence in `THIRD_PARTY_NOTICES.md`, so the notices that ship with the wheel
+  carry it.
 - **A report names the outputs that it has no reader for, and no gate passes on them.** This
   version has no adapter for semgrep, yara and the 18 other tools it removed, and a results
   directory of v1.x holds their outputs, such as `semgrep.json` or `bandit.json`. `jmo report`
@@ -2339,7 +2359,9 @@ All notable changes to JMo Security will be documented in this file.
   the same key hides is still read, so a broken `<<` inside it is an error, as it is
   with 6.0.3, where 6.0.4 could skip it. A `fail_on` written twice in a mapping that
   supplies top-level settings, and a key written twice in a `policy:` section that JMo
-  checks, are still refused.
+  checks, are still refused. PyYAML 6.0.5 applies only the last of several `<<` in one
+  mapping. With 6.0.5, as with 6.0.3 and 6.0.4, JMo applies each of them, where it does
+  not refuse the file for them.
 - **The Docker image carries each scanner's licence files (#1830).** The build copied
   twelve scanner binaries into the image and left their licences behind. Each now has
   its licence files in `/usr/share/doc/jmo-security/scanners/<tool>/`: from the release

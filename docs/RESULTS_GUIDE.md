@@ -981,6 +981,8 @@ JMo Security outputs `findings.sarif` (SARIF 2.1.0) for seamless integration.
 - Auto-dismiss findings when fixed
 - Track trends over time
 
+**The address of a finding:** In `findings.sarif` and in the SARIF file of `jmo diff`, an address (`artifactLocation.uri`) is a relative URI. Characters that it cannot hold are percent-encoded, so decoding it once gives the finding's `location.path`. The packages of an image, for example, have the address `alpine%3A3.20%20(alpine%203.20.10)` for the path `alpine:3.20 (alpine 3.20.10)`. A finding without a place has the address `unknown`. An image's packages, a URL and a cluster resource are not files of your repository.
+
 **Required permissions:**
 
 ```yaml

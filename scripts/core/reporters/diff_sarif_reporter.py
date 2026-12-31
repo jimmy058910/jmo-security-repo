@@ -92,7 +92,7 @@ from typing import Any
 from scripts.core.diff_engine import DiffResult
 from scripts.core.jmo_version import get_jmo_version
 from scripts.core.reporters.atomic_write import atomic_write_text
-from scripts.core.reporters.sarif_reporter import _as_sarif_line
+from scripts.core.reporters.sarif_reporter import _as_sarif_line, _as_sarif_uri
 from scripts.core.scan_record import reasons_text
 
 logger = logging.getLogger(__name__)
@@ -273,7 +273,7 @@ def _map_severity_to_sarif(severity: str) -> str:
 
 
 def _or_unknown(value: Any) -> Any:
-    """A rule id or a path, which SARIF requires, or `unknown` for null."""
+    """A rule id, which SARIF requires, or `unknown` for null."""
     return "unknown" if value is None else value
 
 
@@ -293,7 +293,7 @@ def _convert_location_to_sarif(location: dict[str, Any]) -> dict[str, Any]:
     """
     location = location or {}
     physical: dict[str, Any] = {
-        "artifactLocation": {"uri": _or_unknown(location.get("path"))}
+        "artifactLocation": {"uri": _as_sarif_uri(location.get("path"))}
     }
     start_line = _as_sarif_line(location.get("startLine"))
     if start_line is not None:

@@ -12,6 +12,7 @@ import logging
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from scripts.core.jmo_version import get_jmo_version
 from scripts.core.reporters.atomic_write import atomic_write_text
@@ -74,6 +75,26 @@ def _as_sarif_line(value: Any) -> int | None:
             return None
         return n if n >= 1 else None
     return None
+
+
+def _as_sarif_uri(path: Any) -> str:
+    """Return a finding's `location.path` as a SARIF `artifactLocation.uri`.
+
+    SARIF requires a URI reference (RFC 3986), and a path is not one. GitHub
+    refused a whole file for `alpine:3.20 (alpine 3.20.10)`, whose first colon
+    ends a scheme, for a `%` that begins no escape and for an empty address.
+
+    Decoding the address once gives the path back. A finding without a path has
+    the address `unknown`.
+    """
+    # `quote` also keeps letters, digits and `-._~`. The report must not stop at a
+    # lone surrogate, from a file name that is not UTF-8, nor at a number that a
+    # damaged tool output has for a path.
+    uri = quote(str(path or "unknown"), safe="/!$&'()*+,;=:@", errors="surrogatepass")
+    if uri.startswith("/"):  # `//srv/x` would name a host
+        uri = "%2F" + uri[1:]
+    first, slash, rest = uri.partition("/")
+    return first.replace(":", "%3A") + slash + rest
 
 
 _CWE = re.compile(r"CWE-(\d+)", re.IGNORECASE)
@@ -144,7 +165,9 @@ def to_sarif(findings: list[dict[str, Any]]) -> dict[str, Any]:
         # that has no line number -- 93 of 242 on a real scan. A region is
         # optional, so omit what is not known rather than inventing line 0.
         physical: dict[str, Any] = {
-            "artifactLocation": {"uri": f.get("location", {}).get("path", "")},
+            "artifactLocation": {
+                "uri": _as_sarif_uri(f.get("location", {}).get("path"))
+            },
         }
         region: dict[str, Any] = {}
 

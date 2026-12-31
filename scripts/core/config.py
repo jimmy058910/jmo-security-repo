@@ -662,7 +662,7 @@ _NAMED_REPEATS = 10
 
 # Someone will follow these, so none may tell them to drop a setting. Settings
 # merge, but sections replace each other whole, so "keep one" is wrong for them.
-# None says which copy wins: PyYAML 6.0.4 does not always use the last.
+# None says which copy wins: PyYAML 6.0.4 and 6.0.5 do not always use the last.
 _ONE_KEY = "Only one is used, which can turn the policy gate off. Keep the one you want"
 _ONE_VALUE = (
     "All of them apply, but only one value is used where they set the same key, "
@@ -720,9 +720,10 @@ def _repeated_policy_keys(loader: Any, path: Path) -> list[str]:
         return keys, merges
 
     # Which `policy:` sections can be used. The file's own hides any that `<<`
-    # brings in. In a mapping merged into the file, PyYAML 6.0.4 can use one
-    # that `<<` brings in instead of its own, so look at both there. A list of
-    # mappings to merge is a node too, so a list used often is stored once.
+    # brings in. In a mapping merged into the file, PyYAML 6.0.4 and 6.0.5 can
+    # use one that `<<` brings in instead of its own, so look at both there. A
+    # list of mappings to merge is a node too, so a list used often is stored
+    # once.
     root = loader.get_single_node()
     sections: list[Any] = []
     has_policy: list[int] = []
@@ -820,11 +821,18 @@ if yaml is not None:
             The mapping is built from its pairs in order, and the last of two
             equal keys is kept. So, as YAML's merge rule says, a mapping's own
             key beats a merged one, and in a ``<<`` list the earlier mapping
-            beats a later one. This is PyYAML 6.0.3's code, but keeps one copy
-            of each pair. PyYAML 6.0.4 uses the later mapping of a list, and
-            in a mapping that is itself merged in, it can use a key that ``<<``
-            brought into that mapping over the mapping's own. Either could turn
-            the policy gate off (#1799), so the installed PyYAML is not called.
+            beats a later one. Several ``<<`` in one mapping are applied in
+            turn, a later one over an earlier one. This is PyYAML 6.0.3's code,
+            but keeps one copy of each pair.
+
+            PyYAML 6.0.4 uses the later mapping of a list, except where two of
+            its mappings share one key node (``&k threads`` and ``*k``). 6.0.5
+            uses the later one only where they share one. In a mapping that is
+            itself merged in, both can use a key that ``<<`` brought into that
+            mapping over the mapping's own, where the two are one key node. Of
+            several ``<<`` in one mapping, 6.0.5 applies only the last. Each of
+            these could turn the policy gate off (#1799), so PyYAML's merge is
+            not called. PyYAML still parses the file and builds the values.
             """
             merge_tag = "tag:yaml.org,2002:merge"
             # On a mapping's first visit, before its `<<` is taken out below.
