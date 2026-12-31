@@ -115,7 +115,7 @@ def _generate_html_template(
         rule_id = _escape_html(f.get("ruleId", "unknown"))
         location = f.get("location", {})
         path = _escape_html(location.get("path", "unknown"))
-        start_line = location.get("startLine", "?")
+        start_line = _escape_html(location.get("startLine", "?"))
         message = _escape_html(_truncate_text(f.get("message", "No message"), 100))
 
         # Tool info (handle consensus findings)

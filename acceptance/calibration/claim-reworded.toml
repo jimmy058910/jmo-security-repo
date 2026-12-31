@@ -1,10 +1,6 @@
 row = "J16.c"
 problem = "show-not-decrypted"
-leaves = [
-  "show-not-decrypted",
-  "query-not-decrypted",
-]
-breaks = "A partial fix for #1800: `jmo history export` decrypts, and the claim about `show` and `query` is reworded, while they still do not decrypt. A reworded claim is no fix"
+breaks = "`jmo history export` decrypts, and `show` and `query` do not. The history guide claims in other words that they do, and nothing in it says that their findings stay encrypted. A reworded claim is no fix"
 
 [[change]]
 file = "scripts/cli/history_commands.py"
@@ -23,5 +19,20 @@ replace = '''            from scripts.core.history_db import decrypt_raw_finding
 
 [[change]]
 file = "docs/HISTORY_GUIDE.md"
-find = '''# Findings are automatically decrypted when queried'''
-replace = '''# When you query them, findings come back decrypted'''
+find = '''**No decryption on retrieval:**
+
+Even with `JMO_ENCRYPTION_KEY` set, wherever `jmo history export`, `jmo history show` or `jmo history query` puts a `raw_finding` in its output, it is still encrypted, as it was stored.'''
+replace = '''**Decryption on retrieval:**
+
+With `JMO_ENCRYPTION_KEY` set, `jmo history export`, `jmo history show` and `jmo history query` give each `raw_finding` back decrypted.'''
+
+[[change]]
+file = "docs/HISTORY_GUIDE.md"
+find = ''' No `jmo` command in this release decrypts a stored finding.'''
+replace = ''''''
+
+[[change]]
+file = "docs/HISTORY_GUIDE.md"
+find = '''- You want to read `raw_finding` back through `jmo`: no `jmo` command decrypts it
+'''
+replace = ''''''

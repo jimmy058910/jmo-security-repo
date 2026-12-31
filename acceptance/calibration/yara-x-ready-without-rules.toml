@@ -1,9 +1,6 @@
 row = "J03.1696"
 problem = "no-yara-rules"
-leaves = [
-  "no-yara-rules",
-]
-breaks = "A partial fix for #1696: `jmo tools check` says that YARA-X is ready, and its rules are still not installed"
+breaks = "JMo takes YARA-X for ready without looking for its rules. So `jmo tools check` says that it is, and a bare `jmo tools install`, which since the fix for #1696 fetches the rules of a YARA-X that is not ready, skips it and installs none"
 
 [[change]]
 file = "scripts/cli/tool_manager.py"

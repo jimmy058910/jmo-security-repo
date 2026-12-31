@@ -12,8 +12,11 @@ Test coverage target: ≥85%
 
 from __future__ import annotations
 
+import ast
 import json
 import time
+from contextlib import closing
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -34,7 +37,10 @@ from scripts.core.history_db import (
     get_timeline_data,
     init_database,
     search_findings,
+    store_scan,
 )
+from tests.scan_records import finding as finding_of
+from tests.scan_records import ran, write_scan
 
 # ============================================================================
 # Fixtures
@@ -604,6 +610,46 @@ class TestMCPServerHelpers:
         # No findings appear 100 times
         recurring = get_recurring_findings(conn, "main", min_occurrences=100)
         assert len(recurring) == 0
+
+    def test_the_guides_samples_have_the_keys_that_are_returned(self, tmp_path):
+        """docs/HISTORY_GUIDE.md showed `unchanged_findings_count`, `priority_sorted`
+        and `finding`, which nothing returns, and left out `context`, `path`, `severity`
+        and `message` (#2039)."""
+
+        def sample(function: str) -> ast.expr:
+            """The value that the guide shows under the function's heading."""
+            guide = Path(__file__).resolve().parents[2] / "docs" / "HISTORY_GUIDE.md"
+            section = guide.read_text(encoding="utf-8").partition(f"#### `{function}(")
+            block = section[2].partition("```python\n")[2].partition("```")[0]
+            shown = ast.parse(block).body[-1]
+            assert isinstance(shown, ast.Expr)
+            return shown.value
+
+        def entries(shown: ast.expr) -> dict[str, ast.expr]:
+            assert isinstance(shown, ast.Dict)
+            names = [ast.literal_eval(key) for key in shown.keys if key]
+            return dict(zip(names, shown.values, strict=True))
+
+        database = tmp_path / "history.db"
+        stays, comes = finding_of("stays", "trivy"), finding_of("comes", "trivy")
+        scans = []
+        for number, findings in enumerate(([stays], [stays], [stays, comes])):
+            folder = write_scan(
+                tmp_path / str(number), findings, {"app": [ran("trivy")]}
+            )
+            scans.append(store_scan(folder, ["trivy"], db_path=database, branch="main"))
+        with closing(get_connection(database)) as conn:
+            diff = get_scan_diff_for_ai(conn, scans[0], scans[-1])
+            (recurring,) = get_recurring_findings(conn, "main", min_occurrences=3)
+
+        shown = entries(sample("get_scan_diff_for_ai"))
+        assert set(shown) == set(diff)
+        assert set(entries(shown["context"])) == set(diff["context"])
+        assert [new["fingerprint"] for new in diff["new_findings"]] == ["comes"]
+
+        listed = sample("get_recurring_findings")
+        assert isinstance(listed, ast.List)
+        assert set(entries(listed.elts[0])) == set(recurring)
 
 
 # ============================================================================

@@ -26,7 +26,7 @@ JMo Security ships one Docker image that bundles 14 scanners plus OPA, the polic
 
 ### 1. Ubuntu Base Image
 
-Our Docker images use Ubuntu 22.04 LTS as the base. Kernel header vulnerabilities may appear but do not affect container security in practice since the runtime kernel is provided by the Docker host.
+Our Docker images use Ubuntu 24.04 LTS as the base. Kernel header vulnerabilities may appear but do not affect container security in practice since the runtime kernel is provided by the Docker host.
 
 **Mitigation:**
 
@@ -47,7 +47,7 @@ OWASP ZAP is included in the Docker image. ZAP's Java dependencies are controlle
 
 **Mitigation:**
 
-- ZAP runs in **headless API mode** in our Docker image (reduces attack surface)
+- JMo runs ZAP **headless, from the command line** (`-cmd`, one automation plan per target), not as a daemon (reduces attack surface)
 - ZAP runs only on `--url` targets, so a repository scan never starts it
 
 ---
@@ -60,7 +60,7 @@ Our Python code:
 
 - Uses **minimal runtime dependencies**
 - CI enforces **Bandit** (Python security linter) and **Ruff** (lint and format)
-- Test coverage 87%+ enforced by CI (minimum 85%)
+- CI enforces at least 85% test coverage
 
 ---
 
@@ -68,7 +68,7 @@ Our Python code:
 
 JMo Security uses a centralized version management system:
 
-- **versions.yaml:** Central registry for every tool version
+- **versions.yaml:** Central registry for tool versions (YARA-X's is in `pyproject.toml`)
 - **Automated CI checks:** Detect outdated tools
 - **Update scripts:** `python scripts/dev/update_versions.py --sync`
 - **Critical tool updates:** Within 7 days of upstream releases
@@ -98,7 +98,7 @@ jmo wizard  # Installs only the tools you need
 **Cons:**
 
 - Requires tool installation on host
-- Platform-specific setup (Linux/macOS/WSL)
+- Platform-specific setup (Linux/macOS/Windows/WSL)
 
 ### Option 2: Custom Tool Configuration
 
@@ -106,7 +106,7 @@ Narrow the tool list via jmo.yml (or `--tools` / `--skip-tools` on the command l
 
 ```yaml
 # jmo.yml
-tools: [trufflehog, semgrep, trivy]  # Only 3 tools
+tools: [trufflehog, opengrep, trivy]  # Only 3 tools
 timeout: 300
 ```
 
@@ -138,8 +138,9 @@ timeout: 300
 ### 1. Run with Least Privilege
 
 ```bash
-# Docker: Use read-only filesystem where possible
-docker run --read-only --tmpfs /tmp ghcr.io/jimmy058910/jmo-security:latest \
+# Docker: Use read-only filesystem where possible (-e HOME=/tmp: a writable home)
+docker run --read-only --tmpfs /tmp -e HOME=/tmp -v "$(pwd):/scan" \
+  ghcr.io/jimmy058910/jmo-security:latest \
   scan --repo /scan --results-dir /scan/results
 
 # Native: Run as non-root user
@@ -150,7 +151,7 @@ jmo scan --repo ~/repos
 
 ```bash
 # Docker: Use --network=none if scanning local files only
-docker run --network=none ghcr.io/jimmy058910/jmo-security:latest \
+docker run --network=none -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
   scan --repo /scan --results-dir /scan/results
 ```
 
@@ -189,10 +190,10 @@ jmo tools update
 
 **A:** Inspect our CI pipeline:
 
-1. View [.github/workflows/ci.yml](.github/workflows/ci.yml) - Bandit/Ruff checks
-2. Check test coverage (87%+)
+1. View [.github/workflows/ci.yml](.github/workflows/ci.yml) (Ruff) and [.github/workflows/scheduled.yml](.github/workflows/scheduled.yml) (Bandit, nightly)
+2. Check test coverage (at least 85%)
 3. Review our minimal dependency footprint in `pyproject.toml`
-4. Audit our source code (100% Python, no compiled binaries)
+4. Audit our source code (Python, plus a TypeScript dashboard whose built page is `scripts/dashboard/dist/index.html`)
 
 ---
 

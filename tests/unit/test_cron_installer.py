@@ -66,8 +66,8 @@ def test_install_to_crontab(sample_schedule):
     with patch("subprocess.run") as mock_run:
         # Mock crontab -l (empty)
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout=""),  # crontab -l
-            MagicMock(returncode=0),  # crontab -
+            MagicMock(returncode=0, stdout=b"", stderr=b""),  # crontab -l
+            MagicMock(returncode=0, stderr=b""),  # crontab -
         ]
 
         installer = CronInstaller()
@@ -78,7 +78,7 @@ def test_install_to_crontab(sample_schedule):
 
         # Verify crontab - was called with correct content
         install_call = mock_run.call_args_list[1]
-        cron_content = install_call[1]["input"]
+        cron_content = install_call[1]["input"].decode()
 
         assert "# JMo Security Schedule: test-schedule" in cron_content
         assert "0 2 * * *" in cron_content
@@ -102,8 +102,10 @@ def test_uninstall_from_crontab(sample_schedule):
     with patch("subprocess.run") as mock_run:
         # Mock crontab -l (with existing schedule)
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout=existing_crontab),  # crontab -l
-            MagicMock(returncode=0),  # crontab -
+            MagicMock(
+                returncode=0, stdout=existing_crontab.encode(), stderr=b""
+            ),  # crontab -l
+            MagicMock(returncode=0, stderr=b""),  # crontab -
         ]
 
         installer = CronInstaller()
@@ -114,7 +116,7 @@ def test_uninstall_from_crontab(sample_schedule):
 
         # Verify schedule was removed
         install_call = mock_run.call_args_list[1]
-        cron_content = install_call[1]["input"]
+        cron_content = install_call[1]["input"].decode()
 
         assert "test-schedule" not in cron_content
         assert "0 2 * * *" not in cron_content
@@ -135,7 +137,9 @@ def test_list_installed_schedules():
 """
 
     with patch("subprocess.run") as mock_run:
-        mock_run.return_value = MagicMock(returncode=0, stdout=existing_crontab)
+        mock_run.return_value = MagicMock(
+            returncode=0, stdout=existing_crontab.encode(), stderr=b""
+        )
 
         installer = CronInstaller()
         schedules = installer.list_installed()
@@ -155,8 +159,10 @@ def test_prevent_duplicates(sample_schedule):
     with patch("subprocess.run") as mock_run:
         # Mock crontab -l (with existing schedule)
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout=existing_crontab),  # crontab -l
-            MagicMock(returncode=0),  # crontab -
+            MagicMock(
+                returncode=0, stdout=existing_crontab.encode(), stderr=b""
+            ),  # crontab -l
+            MagicMock(returncode=0, stderr=b""),  # crontab -
         ]
 
         installer = CronInstaller()
@@ -166,7 +172,7 @@ def test_prevent_duplicates(sample_schedule):
 
         # Verify old entry was replaced (not duplicated)
         install_call = mock_run.call_args_list[1]
-        cron_content = install_call[1]["input"]
+        cron_content = install_call[1]["input"].decode()
 
         # Should only appear once
         assert cron_content.count("# JMo Security Schedule: test-schedule") == 1
@@ -192,8 +198,10 @@ def test_marker_based_removal():
 
     with patch("subprocess.run") as mock_run:
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout=existing_crontab),  # crontab -l
-            MagicMock(returncode=0),  # crontab -
+            MagicMock(
+                returncode=0, stdout=existing_crontab.encode(), stderr=b""
+            ),  # crontab -l
+            MagicMock(returncode=0, stderr=b""),  # crontab -
         ]
 
         installer = CronInstaller()
@@ -203,7 +211,7 @@ def test_marker_based_removal():
 
         # Verify correct removal
         install_call = mock_run.call_args_list[1]
-        cron_content = install_call[1]["input"]
+        cron_content = install_call[1]["input"].decode()
 
         # "remove-me" should be gone
         assert "remove-me" not in cron_content
@@ -246,9 +254,9 @@ def test_cron_install_error(sample_schedule):
     with patch("subprocess.run") as mock_run:
         # crontab -l succeeds, crontab - fails
         mock_run.side_effect = [
-            MagicMock(returncode=0, stdout=""),  # crontab -l
+            MagicMock(returncode=0, stdout=b"", stderr=b""),  # crontab -l
             subprocess.CalledProcessError(
-                1, "crontab", stderr="Permission denied"
+                1, "crontab", stderr=b"Permission denied"
             ),  # crontab -
         ]
 
@@ -257,4 +265,4 @@ def test_cron_install_error(sample_schedule):
         with pytest.raises(CronInstallError) as excinfo:
             installer.install(sample_schedule)
 
-        assert "Failed to install crontab" in str(excinfo.value)
+        assert str(excinfo.value) == "Failed to install crontab: Permission denied"

@@ -73,6 +73,8 @@ def _run_inline_tool_update(drift_list: list[dict]) -> bool:
             else:
                 print(f"FAILED ({result.message})")
                 fail_count += 1
+            if result.warning:
+                print(f"    [WARN] {tool_name}: {result.warning}")
 
         print(f"\nUpdate complete: {success_count} succeeded, {fail_count} failed")
         return fail_count == 0

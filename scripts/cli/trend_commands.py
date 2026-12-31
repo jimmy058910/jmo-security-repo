@@ -17,7 +17,9 @@ Commands:
 
 from __future__ import annotations
 
+import logging
 import sys
+from contextlib import closing, suppress
 from pathlib import Path
 
 from scripts.cli.trend_formatters import (
@@ -33,6 +35,7 @@ from scripts.core.history_db import (
     get_connection,
     get_scan_by_id,
 )
+from scripts.core.scan_record import NotChecked, reasons_text
 from scripts.core.trend_analyzer import (
     TrendAnalyzer,
     validate_trend_significance,
@@ -45,9 +48,25 @@ from scripts.core.trend_exporters import (
 )
 from scripts.core.unicode_utils import safe_write
 
+logger = logging.getLogger(__name__)
+
 # ============================================================================
 # Command 1: jmo trends analyze
 # ============================================================================
+
+
+def _write_progress(text: str, output_format: str) -> None:
+    """Write a line that `analyze` prints beside its result.
+
+    With JSON, stdout holds the JSON and nothing else: the line goes to stderr,
+    or nowhere when stderr is closed (Python then sets sys.stderr to None, and
+    safe_write() would take stdout) or cannot be written.
+    """
+    if output_format != "json":
+        safe_write(text)
+    elif sys.stderr is not None:
+        with suppress(OSError, ValueError):
+            safe_write(text, sys.stderr)
 
 
 def cmd_trends_analyze(args) -> int:
@@ -113,18 +132,20 @@ def cmd_trends_analyze(args) -> int:
 
         is_empty = analysis["metadata"].get("status") == "no_data"
 
+        output_format = getattr(args, "format", "terminal")
+
         # Statistical validation (if requested)
         if validate_stats and "severity_trends" in analysis:
-            sys.stdout.write(
-                "\nRunning statistical validation (Mann-Kendall test)...\n"
+            _write_progress(
+                "\nRunning statistical validation (Mann-Kendall test)...\n",
+                output_format,
             )
             severity_trends_data = analysis["severity_trends"]["by_severity"]
             validation_results = validate_trend_significance(severity_trends_data)
             analysis["statistical_validation"] = validation_results
 
         # Output formatting (Phase 4: Enhanced with rich visualizations)
-        output_format = getattr(args, "format", "terminal")
-
+        #
         # An empty result is still a result. A caller that asked for JSON gets
         # JSON describing the emptiness, not an English sentence it cannot
         # parse -- and the empty path is the default invocation whenever the
@@ -171,13 +192,13 @@ def cmd_trends_analyze(args) -> int:
             export_path = Path(args.export_json)
             with open(export_path, "w", encoding="utf-8") as f:
                 f.write(format_json_report(analysis))
-            safe_write(f"\n✅ Exported JSON to: {export_path}\n")
+            _write_progress(f"\n✅ Exported JSON to: {export_path}\n", output_format)
 
         if getattr(args, "export_html", None):
             export_path = Path(args.export_html)
             with open(export_path, "w", encoding="utf-8") as f:
                 f.write(format_html_report(analysis))
-            safe_write(f"\n✅ Exported HTML to: {export_path}\n")
+            _write_progress(f"\n✅ Exported HTML to: {export_path}\n", output_format)
 
         # Additional export formats. These four were read here and declared by
         # no parser until #915, so every getattr() below returned None for
@@ -185,22 +206,28 @@ def cmd_trends_analyze(args) -> int:
         if getattr(args, "export_csv", None):
             export_path = Path(args.export_csv)
             export_to_csv(analysis, export_path)
-            safe_write(f"\n✅ Exported CSV to: {export_path}\n")
+            _write_progress(f"\n✅ Exported CSV to: {export_path}\n", output_format)
 
         if getattr(args, "export_prometheus", None):
             export_path = Path(args.export_prometheus)
             export_to_prometheus(analysis, export_path)
-            safe_write(f"\n✅ Exported Prometheus metrics to: {export_path}\n")
+            _write_progress(
+                f"\n✅ Exported Prometheus metrics to: {export_path}\n", output_format
+            )
 
         if getattr(args, "export_grafana", None):
             export_path = Path(args.export_grafana)
             export_to_grafana(analysis, export_path)
-            safe_write(f"\n✅ Exported Grafana dashboard to: {export_path}\n")
+            _write_progress(
+                f"\n✅ Exported Grafana dashboard to: {export_path}\n", output_format
+            )
 
         if getattr(args, "export_dashboard", None):
             export_path = Path(args.export_dashboard)
             export_for_dashboard(analysis, export_path)
-            safe_write(f"\n✅ Exported dashboard data to: {export_path}\n")
+            _write_progress(
+                f"\n✅ Exported dashboard data to: {export_path}\n", output_format
+            )
 
         return 0
 
@@ -234,33 +261,34 @@ def _context_window(
     Returns:
         The window including the target, ordered oldest first. Fewer than
         ``2 * context_size + 1`` entries near either end of the timeline.
+        Of the scans of the target's own second, those stored before it are
+        before it and those stored later are after it.
     """
     where = "branch = ?" if branch else "1=1"
-    prefix: tuple = (branch,) if branch else ()
+    params = [*([branch] if branch else []), scan["id"], context_size]
+    target = "(SELECT timestamp, rowid FROM scans WHERE id = ?)"
 
-    # Security: `where` is one of two internal literals, never user input.
+    # Security: `where` and `target` are internal literals, never user input.
     before = conn.execute(
         f"""
         SELECT * FROM scans
-        WHERE {where} AND timestamp <= ? AND id != ?
-        ORDER BY timestamp DESC
+        WHERE {where} AND (timestamp, rowid) < {target}
+        ORDER BY timestamp DESC, rowid DESC
         LIMIT ?
-        """,  # nosec B608 - internal literal, values parameterized
-        prefix + (scan["timestamp"], scan["id"], context_size),
+        """,  # nosec B608 - internal literals, values parameterized
+        params,
     ).fetchall()
     after = conn.execute(
         f"""
         SELECT * FROM scans
-        WHERE {where} AND timestamp > ? AND id != ?
-        ORDER BY timestamp ASC
+        WHERE {where} AND (timestamp, rowid) > {target}
+        ORDER BY timestamp ASC, rowid ASC
         LIMIT ?
-        """,  # nosec B608 - internal literal, values parameterized
-        prefix + (scan["timestamp"], scan["id"], context_size),
+        """,  # nosec B608 - internal literals, values parameterized
+        params,
     ).fetchall()
 
-    window = [dict(r) for r in before] + [dict(scan)] + [dict(r) for r in after]
-    window.sort(key=lambda s: s["timestamp"])
-    return window
+    return [dict(row) for row in (*reversed(before), scan, *after)]
 
 
 def cmd_trends_show(args) -> int:
@@ -545,6 +573,12 @@ def _score_to_grade(score: int) -> str:
 # ============================================================================
 
 
+def _write_left_out(findings: list[dict]) -> None:
+    """Say how many findings a list of ten leaves out, as `jmo history diff` does."""
+    if len(findings) > 10:
+        sys.stdout.write(f"  ... and {len(findings) - 10} more\n")
+
+
 def cmd_trends_compare(args) -> int:
     """
     Compare two specific scans side-by-side.
@@ -568,28 +602,23 @@ def cmd_trends_compare(args) -> int:
         return 1
 
     try:
-        conn = get_connection(db_path, read_only=True)
+        with closing(get_connection(db_path, read_only=True)) as conn:
+            # Get both scans
+            scan1 = get_scan_by_id(conn, scan_id_1)
+            scan2 = get_scan_by_id(conn, scan_id_2)
 
-        # Get both scans
-        scan1 = get_scan_by_id(conn, scan_id_1)
-        scan2 = get_scan_by_id(conn, scan_id_2)
+            if not scan1:
+                sys.stderr.write(f"Error: Scan 1 not found: {scan_id_1}\n")
+                return 1
+            if not scan2:
+                sys.stderr.write(f"Error: Scan 2 not found: {scan_id_2}\n")
+                return 1
 
-        if not scan1:
-            sys.stderr.write(f"Error: Scan 1 not found: {scan_id_1}\n")
-            conn.close()
-            return 1
-        if not scan2:
-            sys.stderr.write(f"Error: Scan 2 not found: {scan_id_2}\n")
-            conn.close()
-            return 1
+            scan1 = dict(scan1)
+            scan2 = dict(scan2)
 
-        scan1 = dict(scan1)
-        scan2 = dict(scan2)
-
-        # Compute diff, with the whole ids the short ones resolved to
-        diff = compute_diff(conn, scan1["id"], scan2["id"])
-
-        conn.close()
+            # Compute diff, with the whole ids the short ones resolved to
+            diff = compute_diff(conn, scan1["id"], scan2["id"])
 
         verbose = getattr(args, "verbose", False)
 
@@ -597,6 +626,7 @@ def cmd_trends_compare(args) -> int:
         diff_dict = {
             "new_count": len(diff["new"]),
             "resolved_count": len(diff["resolved"]),
+            "unchecked_count": len(diff["unchecked"]),
             "unchanged_count": len(diff["unchanged"]),
         }
 
@@ -613,6 +643,7 @@ def cmd_trends_compare(args) -> int:
                     sys.stdout.write(
                         f"  + {f['severity']:8s} {f['rule_id']:30s} {f['path']}\n"
                     )
+                _write_left_out(diff["new"])
                 sys.stdout.write("\n")
 
             if diff["resolved"]:
@@ -622,18 +653,32 @@ def cmd_trends_compare(args) -> int:
                     sys.stdout.write(
                         f"  - {f['severity']:8s} {f['rule_id']:30s} {f['path']}\n"
                     )
+                _write_left_out(diff["resolved"])
+                sys.stdout.write("\n")
+
+            if diff["unchecked"]:
+                safe_write("📋 Not Checked Findings (top 10):\n")
+                sys.stdout.write("-" * 80 + "\n")
+                for f in diff["unchecked"][:10]:
+                    reasons = reasons_text(NotChecked(**n) for n in f["not_checked"])
+                    sys.stdout.write(
+                        f"  ? {f['severity']:8s} {f['rule_id']:30s} {f['path']}\n"
+                        f"      {reasons}\n"
+                    )
+                _write_left_out(diff["unchecked"])
                 sys.stdout.write("\n")
 
         return 0
 
-    except AmbiguousScanIdError as e:
+    except ValueError as e:
+        # A short id of several scans, or a scan whose rows on its scanners
+        # cannot be read.
         sys.stderr.write(f"Error: {e}\n")
         return 1
     except Exception as e:
-        sys.stderr.write(f"Error comparing scans: {e}\n")
-        import traceback
-
-        traceback.print_exc()
+        # No raw traceback, as in `jmo history diff`: the detail is at DEBUG.
+        sys.stderr.write(f"Error comparing scans: {type(e).__name__}: {e}\n")
+        logger.debug("trends compare failed", exc_info=True)
         return 1
 
 
@@ -804,17 +849,23 @@ def cmd_trends_explain(args) -> int:
 **How trends are determined:**
   1. Calculate weighted change:
      weighted_change = (CRITICAL × 10) + (HIGH × 3) + total
+     Each is the last scan's count minus the first's. A finding that
+     the last scan did not check again counts as still open.
 
   2. Classify:
      - weighted_change < -5: **IMPROVING**
      - weighted_change > +5: **DEGRADING**
      - otherwise: **STABLE**
+     - **INSUFFICIENT DATA**, and every change is 0: <2 scans, or a first
+       and a last scan that cannot be compared. One has no record of which
+       scanners ran, or a finding that the comparison could not account
+       for, or one with a severity that JMo does not know, or they could
+       not be read.
 
 **Confidence Levels:**
   - High: ≥10 scans
   - Medium: 5-9 scans
-  - Low: 2-4 scans
-  - Insufficient: <2 scans
+  - Low: 2-4 scans, and always when the trend is INSUFFICIENT DATA
 
 **Statistical Validation:**
   Use --validate-statistics flag to run Mann-Kendall test

@@ -27,7 +27,6 @@ import logging
 import re
 import ssl
 import subprocess
-import sys
 import tomllib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -41,7 +40,9 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 import yaml
 
 from scripts.core import osv_database, rule_bundle
-from scripts.core.scan_timings import Reason
+from scripts.core.program_start import run_program
+from scripts.core.scan_timings import LeftOut, Reason
+from scripts.core.search_path import import_path_entries, own_interpreter
 from scripts.core.stat_probe import probe_exists
 
 logger = logging.getLogger(__name__)
@@ -341,7 +342,7 @@ def read_history(root: Path) -> tuple[bool, str]:
     except OSError as exc:
         return False, f"its .git could not be checked: {exc}"
     try:
-        result = subprocess.run(
+        result = run_program(
             ["git", "-C", str(root), "rev-parse", "--is-shallow-repository"],
             capture_output=True,
             text=True,
@@ -375,6 +376,10 @@ class Invocation:
     output_file: Path
     capture_stdout: bool
     ok_return_codes: tuple[int, ...]
+    # Whether a run with another exit code finished too, from that code and its
+    # stderr, for a tool whose one code means several things (osv-scanner's 127).
+    # Not set: no other code is accepted.
+    accepts: Callable[[int, str], bool] | None = None
     # zap.bat resolves its jar against the working directory: run from anywhere
     # else, it fails with "Unable to access jarfile zap-2.17.0.jar" (measured).
     # checkov runs from its target, so the target's path is not an argument.
@@ -389,7 +394,8 @@ class Invocation:
     # What to run instead when this invocation fails in one known way.
     fallback: Fallback | None = None
     # The files it was handed, `/`-separated and relative to `cwd`, for a row
-    # to name the ones the tool could not read (`ToolDescriptor.unread_inputs`).
+    # to name the ones the tool could not read (`ToolDescriptor.unread_inputs`)
+    # and what it did not check in the others (`ToolDescriptor.left_out`).
     inputs: tuple[str, ...] = ()
     # What the row is when this run examined 0 files, if the command line is
     # what limits it to a set that can be empty (opengrep's `--baseline-commit`).
@@ -467,6 +473,10 @@ class NothingRead:
 # says so only on stderr.
 UnreadInputs = Callable[[str, Sequence[str]], dict[str, str]]
 
+# `(stderr, the folder it ran in, the files it was handed)` -> what the tool says
+# it did not check in those files. Asked after the run, of each run that worked.
+LeftOutOf = Callable[[str, Path, Sequence[str]], tuple[LeftOut, ...]]
+
 Builder = Callable[[ScanContext], list[Invocation]]
 Trigger = Callable[[ScanContext], Reason | None]
 Precheck = Callable[[ScanContext], Shortfall | None]
@@ -529,6 +539,10 @@ class ToolDescriptor:
     # row says it (zap: a site its scope leaves out; osv-scanner's npm note,
     # #1472, went when 2.7.1 checked those packages again).
     partly_read: Callable[[ScanContext], dict[str, str]] | None = None
+    # What it left unchecked in the files it read, from its stderr and those
+    # files. Each is a WARNING and an entry of the row and of the report
+    # (osv-scanner: a dependency installed from git, #1985).
+    left_out: LeftOutOf | None = None
     # Files in the scanned repository's root that the tool reads as its own
     # configuration. The repository then decides part of its own audit, so the
     # scan says so (#1363, as for gitleaks' `.gitleaks.toml`).
@@ -628,40 +642,73 @@ class ToolDescriptor:
 # --- content triggers ---------------------------------------------------------
 
 
+_TERRAFORM_SUFFIXES = (".tf", ".tf.json", ".hcl")
 _CFN_SUFFIXES = frozenset({".yaml", ".yml", ".json", ".template"})
-_CFN_MARKERS = (b"AWSTemplateFormatVersion", b"AWS::")
-_CFN_HEAD_BYTES = 8192
+# In each Unicode form: checkov detects the encoding of a file that is not
+# UTF-8, and Windows PowerShell 5.1 writes UTF-16 with `>`.
+_CFN_MARKERS = tuple(
+    marker.encode(form)
+    for marker in ("AWSTemplateFormatVersion", "AWS::")
+    for form in ("utf-8", "utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be")
+)
+_CFN_PIECE_BYTES = 1024 * 1024
 
 
-def _is_iac(path: Path) -> bool:
-    """Terraform or CloudFormation.
+def _is_terraform(path: Path) -> bool:
+    """A name that checkov's Terraform frameworks read. The name alone decides
+    and nothing is opened, so a link or a special file counts too. So does
+    every `.hcl` file, a lock file, Terragrunt's and Packer's included: checkov
+    may find nothing there, which costs time, but an exception could leave a
+    file unread without a word."""
+    return path.name.endswith(_TERRAFORM_SUFFIXES)
 
-    checkov's trigger (Phase 4, Task Z2): the Phase 3 cut folded checkov-cicd
-    into checkov, so `.github/workflows` was checkov's until this task handed
-    it to zizmor. **Not Helm either**: `Chart.yaml` used to count, but no helm
-    binary exists on the host or in the image and checkov disables the
-    framework silently, so a chart-only repository reading checkov `ran`
-    reported nothing. The trigger now fires only on what checkov's narrowed
-    `--framework terraform terraform_json cloudformation` (the repository
-    invocation) actually reads. CloudFormation has no file name of its own, so
-    a YAML or JSON file counts when its first 8 KB name an `AWS::` type or the
-    template version.
+
+def _is_cloudformation(path: Path, piece_bytes: int = _CFN_PIECE_BYTES) -> bool:
+    """A YAML, JSON or `.template` file with a CloudFormation marker anywhere
+    in it, since CloudFormation has no file name of its own. The bytes are
+    searched as they are, for each marker in each Unicode form.
+
+    The file is searched until a marker is found or it ends, with no limit on
+    its size: a template past a limit would be missed without a word. It is
+    read in pieces, so memory stays flat, and the end of each is kept in front
+    of the next, so a marker across the border is found. Only a regular file,
+    or a link to one, is opened: opening or reading a FIFO can block without
+    end. A file that cannot be asked about or opened, or that fails to be read
+    before a marker is found, does not count (`scan_record.SKIP_MEANS_CHECKED`
+    allows for that).
     """
-    name = path.name
-    if name.endswith((".tf", ".tf.json")):
-        return True
-    if path.suffix in _CFN_SUFFIXES:
-        try:
-            with path.open("rb") as fh:
-                head = fh.read(_CFN_HEAD_BYTES)
-        except OSError:
+    if path.suffix not in _CFN_SUFFIXES:
+        return False
+    overlap = max(map(len, _CFN_MARKERS)) - 1
+    kept = b""
+    try:
+        if not path.is_file():
             return False
-        return any(marker in head for marker in _CFN_MARKERS)
+        with path.open("rb") as fh:
+            while piece := fh.read(piece_bytes):
+                window = kept + piece
+                if any(marker in window for marker in _CFN_MARKERS):
+                    return True
+                kept = window[-overlap:]
+    except OSError:
+        return False
     return False
 
 
 def _iac_trigger(ctx: ScanContext) -> Reason | None:
-    return None if ctx.any_file(_is_iac) else Reason.NO_IAC
+    """Terraform or CloudFormation: what checkov's narrowed `--framework
+    terraform terraform_json cloudformation` (the repository invocation) reads.
+
+    Names are asked of the whole tree first, so a repository with one `.tf`
+    file never has its JSON read. Not `.github/workflows`, which is zizmor's
+    since Phase 4 (Task Z2). **Not Helm either**: `Chart.yaml` used to count,
+    but no helm binary exists on the host or in the image and checkov disables
+    the framework silently, so a chart-only repository reading checkov `ran`
+    reported nothing.
+    """
+    if ctx.any_file(_is_terraform) or ctx.any_file(_is_cloudformation):
+        return None
+    return Reason.NO_IAC
 
 
 def _native_trigger(ctx: ScanContext) -> Reason | None:
@@ -1198,15 +1245,15 @@ def _trivy_k8s(ctx: ScanContext) -> list[Invocation]:
     info = ctx.target
     context = str(info.get("context", ""))
     namespace = str(info.get("namespace", ""))
-    # Two producers build this dict and they disagree: live discovery writes
-    # namespace="*" for every namespace and sets no all_namespaces key.
+    # Discovery writes "*" for --k8s-all-namespaces, and "" when the user named
+    # no namespace. It sets no all_namespaces key.
     all_namespaces = (
         str(info.get("all_namespaces", "False")) == "True" or namespace == "*"
     )
     command = [ctx.binary, "k8s", "-q", "-f", "json", *ctx.flags]
-    # trivy scans every namespace unless told otherwise; "default" is the
-    # sentinel discovery writes when the user named none.
-    if not all_namespaces and namespace not in ("", "*", "default"):
+    # trivy scans every namespace unless told otherwise. One the user named is
+    # passed on as it is, `default` like any other.
+    if not all_namespaces and namespace:
         command += ["--include-namespaces", namespace]
     command += ["-o", str(Path(ctx.output).absolute())]
     # The context is POSITIONAL (`trivy kubernetes [flags] [CONTEXT]`).
@@ -1226,7 +1273,7 @@ def _trivy_k8s(ctx: ScanContext) -> list[Invocation]:
 # checkov's default (no `--framework`) evaluates every framework it ships,
 # including `secrets` (195.8 s alone on one measured repository) and
 # `github_actions` -- ground zizmor now owns. Narrowed to exactly what
-# `_is_iac` triggers on.
+# `_iac_trigger` looks for.
 # This narrowing is for the REPOSITORY invocation (`-d`) only. The
 # single-file `iac` invocation (`-f`, for --terraform-state/--cloudformation/
 # --k8s-manifest) keeps every framework -- the user named the file, and
@@ -1439,11 +1486,123 @@ def _zizmor_repo(ctx: ScanContext) -> list[Invocation]:
     ]
 
 
-# osv-scanner exits 127 for every error. This line is its own for a lockfile it
-# could not extract (2.6.0), the one failure a run per lockfile recovers from.
-# A database it cannot load exits 127 too (measured: a lone pom.xml with no
-# Maven database), and split, every run would fail the same way.
+# osv-scanner exits 127 for every error, and one kind of it is a run that finished
+# (`_osv_accepts`). This line is its own for a lockfile it could not extract
+# (2.6.0), the one failure a run per lockfile recovers from. A database it cannot
+# load exits 127 too (measured: a lone pom.xml with no Maven database), and split,
+# every run would fail the same way.
 _OSV_UNREADABLE_LOCKFILE = "extraction failed on specified lockfile"
+
+# What osv-scanner 2.7.1 prints, twice, for a dependency installed from git: it is
+# looked up in OSV's `GIT` database, which JMo does not download (#1985). It names
+# no package and no lockfile. The rest is still checked: beside a vulnerable package
+# the run exits 1 with the finding, and with none it exits 127 with an empty report
+# (both recorded in tests/fixtures/osv_scanner_git).
+_OSV_NO_GIT_DATABASE = (
+    "could not load db for GIT ecosystem: unable to fetch OSV database: "
+    "no offline version of the OSV database is available"
+)
+_OSV_GIT_LINES = frozenset(
+    {
+        _OSV_NO_GIT_DATABASE,
+        "Error during extraction: (extracting as vulnmatch/osvlocal) "
+        + _OSV_NO_GIT_DATABASE,
+    }
+)
+# The other lines of those runs. They hold paths, so they are known by their form
+# before any word in them counts: a folder can be named `errors`.
+_OSV_PROGRESS_LINE = re.compile(
+    r"(?:Starting filesystem walk for root:|End status:|Loaded ).*"
+    r"|Scanned .+ file and found [0-9]+ packages?"
+)
+_OSV_TROUBLE = (
+    *("error", "failed", "failure", "could not", "cannot", "unable", "invalid"),
+    *("panic", "fatal", "no offline version"),
+)
+
+
+def _osv_lines(stderr: str) -> list[str]:
+    return [line.strip() for line in stderr.split("\n")]
+
+
+def _osv_harmless(line: str) -> bool:
+    if _OSV_PROGRESS_LINE.fullmatch(line):
+        return True
+    return not any(word in line.lower() for word in _OSV_TROUBLE)
+
+
+def _osv_wrote_a_report(output: Path) -> bool:
+    """Whether a run left a whole SARIF report, one with no finding included."""
+    try:
+        document = json.loads(output.read_bytes())
+    # A `UnicodeDecodeError` and a `JSONDecodeError` are each a `ValueError`.
+    except (OSError, ValueError, RecursionError):
+        return False
+    runs = document.get("runs") if isinstance(document, dict) else None
+    return (
+        isinstance(runs, list)
+        and bool(runs)
+        and all(
+            isinstance(run, dict) and isinstance(run.get("results"), list)
+            for run in runs
+        )
+    )
+
+
+def _osv_accepts(output: Path) -> Callable[[int, str], bool]:
+    """Whether a run that writes to `output` finished though it exited 127: the
+    missing `GIT` database is all that went wrong, and its report is there.
+    Any other line of trouble, or one in doubt, keeps the failure."""
+
+    def accepts(returncode: int, stderr: str) -> bool:
+        lines = _osv_lines(stderr)
+        return (
+            returncode == 127
+            and not _OSV_GIT_LINES.isdisjoint(lines)
+            and all(line in _OSV_GIT_LINES or _osv_harmless(line) for line in lines)
+            and _osv_wrote_a_report(output)
+        )
+
+    return accepts
+
+
+def _osv_left_out(
+    stderr: str, folder: Path, lockfiles: Sequence[str]
+) -> tuple[LeftOut, ...]:
+    """The dependencies installed from git that a run did not check (#1985).
+
+    osv-scanner says that there is one and not which, and a lockfile alone does not
+    show that it was passed over. So the run's stderr decides whether anything is
+    said, and the lockfiles give the names. With no name in any of them, it is said
+    of each lockfile whose names JMo cannot read, or of every one when there is no
+    such lockfile.
+    """
+    if _OSV_GIT_LINES.isdisjoint(_osv_lines(stderr)):
+        return ()
+    read = {f: osv_database.git_dependencies(folder / f) for f in lockfiles}
+    named = tuple(
+        LeftOut(
+            item,
+            lockfile,
+            "it was installed from git, and JMo has no vulnerability database for "
+            "git dependencies" + (f" (source: {source})" if source else ""),
+        )
+        for lockfile, dependencies in read.items()
+        for item, source in dependencies or ()
+    )
+    if named:
+        return named
+    unread = [f for f, dependencies in read.items() if dependencies is None]
+    return tuple(
+        LeftOut(
+            "a git dependency",
+            lockfile,
+            "osv-scanner reported a dependency installed from git, for which JMo "
+            "has no vulnerability database; it does not say which, and this "
+            "lockfile may hold it",
+        )
+        for lockfile in unread or lockfiles
+    )
 
 
 def _osv_scanner_repo(ctx: ScanContext) -> list[Invocation]:
@@ -1492,10 +1651,12 @@ def _osv_scanner_repo(ctx: ScanContext) -> list[Invocation]:
             output_file=output,
             capture_stdout=False,
             ok_return_codes=(0, 1),  # 1 = findings
+            accepts=_osv_accepts(output),
             cwd=root,
             label=label,
             env=env,
             fallback=fallback,
+            inputs=tuple(files),
         )
 
     if len(lockfiles) == 1:
@@ -1722,51 +1883,24 @@ def own_interpreter_env() -> dict[str, str]:
 
     PYTHONSAFEPATH leaves PYTHONPATH alone. So each entry of the PYTHONPATH
     JMo inherits is handed on as Python made it when JMo started, after JMo's
-    root where it goes first: an absolute entry as it is, and a relative one
-    made absolute against the working folder, so a scan by hand started with
-    `PYTHONPATH=../scanner-libs` keeps that folder. Three kinds are left off:
-    - an empty entry, which is the working folder itself, the folder
-      PYTHONSAFEPATH is there to leave out;
-    - an entry whose absolute form is the working folder (`.`, `./`,
-      `src/..`): the same folder by another name;
-    - an entry whose absolute form holds the path separator, as `../libs`
-      from `/srv/T10:30/proj` is `/srv/T10:30/libs`: PYTHONPATH cannot quote
-      the separator, so the child's Python would split it into `/srv/T10`
-      and the relative `30/libs`, which it looks for in the working folder.
-      An inherited absolute entry cannot hold it, for the same reason.
-    JMo's root is left off for that last reason too when it holds the
-    separator. Then the children import `scripts` from a JMo installed on
-    this interpreter, if it has one, and otherwise do not start. The root
-    and the last two kinds are named in a warning, once per process. With
-    nothing left, PYTHONPATH is set empty, which Python reads as unset, so
-    the inherited value does not reach the child as it is.
+    root where it goes first, so a scan by hand started with
+    `PYTHONPATH=../scanner-libs` keeps that folder. `import_path_entries`
+    (scripts/core/search_path.py) says which are left off. A `jmo` command has
+    asked it already, for every child, and has named those entries: here it
+    then leaves off none.
+    JMo's root is left off too when it holds the path separator, which
+    PYTHONPATH cannot quote. Then the children import `scripts` from a JMo
+    installed on this interpreter, if it has one, and otherwise do not start.
+    The root and each entry left off that is not empty are named in a warning,
+    once per process. With nothing left, PYTHONPATH is set empty, which Python
+    reads as unset, so the inherited value does not reach the child as it is.
     """
     import os
     import site
 
     global _left_off_said
     said: list[str] = []
-    left_off: list[str] = []
-    kept: list[str] = []
-    for entry in os.environ.get("PYTHONPATH", "").split(os.pathsep):
-        if not entry:
-            continue
-        if os.path.isabs(entry):
-            kept.append(entry)
-            continue
-        # os.path.abspath, which the cron line does not use for the launcher
-        # (it takes `..` away as text, and so can name another file): here it
-        # is what Python itself does to each PYTHONPATH entry when it starts
-        # (site.py's makepath), so the child gets the folder this JMo
-        # already imports from. The children have no working folder of their
-        # own: theirs is this process's.
-        absolute = os.path.abspath(entry)
-        if os.path.normcase(absolute) == os.path.normcase(os.getcwd()):
-            left_off.append(f"{entry!r}, which is the working folder")
-        elif os.pathsep in absolute:
-            left_off.append(f"{entry!r}, which is {absolute} and holds {os.pathsep!r}")
-        else:
-            kept.append(absolute)
+    kept, left_off = import_path_entries(os.environ.get("PYTHONPATH", ""))
     # The folder the running JMo imported `scripts` from, as it imported it.
     root = Path(__file__).absolute().parents[2]
     sites = (*site.getsitepackages(), site.getusersitepackages())
@@ -2663,7 +2797,7 @@ DESCRIPTORS: dict[str, ToolDescriptor] = {
             version_probe=VersionProbe(
                 re.compile(r"jmo-native\s+v?(\d+\.\d+\.\d+)"),
                 command=[
-                    sys.executable,
+                    own_interpreter(),
                     "-m",
                     "scripts.core.native_checks",
                     "--version",
@@ -2691,7 +2825,7 @@ DESCRIPTORS: dict[str, ToolDescriptor] = {
                 # yara-x, a dependency of JMo: import it, then read its version
                 # from the installed distribution (the module carries none).
                 command=[
-                    sys.executable,
+                    own_interpreter(),
                     "-c",
                     "import yara_x, importlib.metadata as m; print(m.version('yara-x'))",
                 ],
@@ -2735,6 +2869,7 @@ DESCRIPTORS: dict[str, ToolDescriptor] = {
             own_config=("osv-scanner.toml",),
             own_config_dirs=_osv_own_config_dirs,
             own_config_detail=_osv_own_config_detail,
+            left_out=_osv_left_out,
             flag_grammar=FlagGrammar.GO_FLAG,
             # Where and how it writes: `-format table` took 40 findings to 0
             # (measured, 2.6.0). `--output` is `--output-file`'s deprecated

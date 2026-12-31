@@ -29,7 +29,7 @@ This guide demonstrates how to integrate JMo Security trend analysis into variou
 
 Trend analysis in CI/CD enables:
 
-- **Regression detection** - Block deployments with new HIGH/CRITICAL findings
+- **Regression detection** - Block deployments on a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count
 - **Historical tracking** - Build security posture trends over time
 - **Compliance reporting** - Generate audit-ready trend reports
 
@@ -38,9 +38,14 @@ Trend analysis in CI/CD enables:
 1. **History database persistence** - Use caching or artifacts to preserve `.jmo/history.db`
 2. **Branch isolation** - Separate trend data by branch to avoid contamination
 
-The examples run JMo's image, which runs as the user `jmo` (uid 1000): they assume that every folder they mount can be written by uid 1000.
+The examples run JMo's image, which runs as the user `jmo` (uid 1000): uid 1000 must be able to write to each folder that a container writes to. JMo makes `.jmo/history.db` readable and writable by its owner only (mode `0600`), so a step that runs as another user cannot read it, a step that saves the folder in a cache included.
 
-The examples that pass `--branch` assume that the job checks out a named branch: a scan stores the branch that git reports for the scanned checkout, and `--branch` matches only the scans stored under that name.
+- The GitHub, Azure and CircleCI examples hand these folders to uid 1000 before the first container, and back to the user the job runs as before a step of the job reads them.
+- The GitLab examples hand them to uid 1000 with `chown`, which their jobs can run as root, the user of the image `docker:latest`.
+- The Jenkins examples each say what they assume.
+- The single commands under [Best Practices](#best-practices) and [Troubleshooting](#troubleshooting) assume that uid 1000 can read and write the folders they mount.
+
+The examples that pass `--branch` assume that the job checks out a named branch: a scan stores the branch that git reports for the scanned checkout, and `--branch` matches only the scans stored under that name. A detached checkout, which has a commit checked out and no branch, is stored under the name `HEAD`. Where your job makes one, leave `--branch` out if its history holds the scans of one branch only, as the first two GitHub examples and the GitLab examples do.
 
 ---
 
@@ -69,19 +74,21 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Restore history database from cache
+      # Restore history database from cache. A saved cache never changes, so each run
+      # saves under a key of its own and starts from the newest earlier one of the branch
       - name: Restore JMo history cache
         uses: actions/cache@v6
         with:
           path: .jmo
-          key: jmo-history-${{ github.repository }}-${{ github.ref_name }}
+          key: jmo-history-${{ github.repository }}-${{ github.ref_name }}-${{ github.run_id }}
           restore-keys: |
-            jmo-history-${{ github.repository }}-
+            jmo-history-${{ github.repository }}-${{ github.ref_name }}-
 
       # Run security scan
       - name: Run JMo Security scan
         run: |
-          mkdir -p .jmo
+          mkdir -p .jmo results reports
+          sudo chown -R 1000 .jmo results reports  # the image runs as uid 1000
           docker run --rm \
             -v ${{ github.workspace }}:/scan \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
@@ -94,7 +101,7 @@ jobs:
           docker run --rm \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends analyze --branch ${{ github.ref_name }} --format terminal
+            trends analyze --format terminal
 
       # Check for regressions (fail on a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count, between the two newest stored scans)
       - name: Check for regressions
@@ -108,12 +115,18 @@ jobs:
       - name: Export trend report
         if: always()
         run: |
-          mkdir -p reports
           docker run --rm \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             -v ${{ github.workspace }}/reports:/reports \
             ghcr.io/jimmy058910/jmo-security:latest \
             trends analyze --export-html /reports/trends-report.html
+
+      # The history database is readable by its owner alone: hand the folders back to
+      # the runner's user, whose cache step reads it when the job ends. The upload
+      # below reads the reports
+      - name: Hand the folders back
+        if: always()
+        run: sudo chown -R "$(id -u)" .jmo results reports
 
       # Upload reports as artifacts
       - name: Upload trend report
@@ -159,27 +172,27 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .jmo
-          key: jmo-${{ github.repository }}-${{ github.ref_name }}-${{ hashFiles('**/*.py', '**/*.js') }}
+          key: jmo-history-${{ github.repository }}-${{ github.ref_name }}-${{ github.run_id }}
           restore-keys: |
-            jmo-${{ github.repository }}-${{ github.ref_name }}-
-            jmo-${{ github.repository }}-
+            jmo-history-${{ github.repository }}-${{ github.ref_name }}-
 
       - name: Run scan
         run: |
-          mkdir -p .jmo
+          mkdir -p .jmo results
+          sudo chown -R 1000 .jmo results  # the image runs as uid 1000
           docker run --rm \
             -v ${{ github.workspace }}:/scan \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
             scan --repo /scan --results-dir /scan/results
 
-      # Analyze with branch context
+      # Analyze the scans in this branch's cache
       - name: Analyze trends
         run: |
           docker run --rm \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends analyze --branch ${{ github.ref_name }} --last 10 --format terminal
+            trends analyze --last 10 --format terminal
 
       # Score history of this branch
       - name: Branch score history
@@ -188,13 +201,19 @@ jobs:
           docker run --rm \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             ghcr.io/jimmy058910/jmo-security:latest \
-            trends score --branch ${{ github.ref_name }}
+            trends score
+
+      # The history database is readable by its owner alone: hand the folders back to
+      # the runner's user, whose cache step reads it when the job ends
+      - name: Hand the folders back
+        if: always()
+        run: sudo chown -R "$(id -u)" .jmo results
 ```
 
 **Cache Strategy:**
 
-- **Primary key:** `jmo-{repo}-{branch}-{hash}` (changes invalidate cache)
-- **Restore keys:** Fallback to branch cache, then repo cache
+- **Primary key:** `jmo-history-{repo}-{branch}-{run id}` (new for each run: GitHub never changes a saved cache, so a fixed key would keep the first run's history only)
+- **Restore keys:** Fallback to the branch's newest cache
 - **Benefit:** Prevents cross-contamination between branches
 
 ### Regression Gating
@@ -223,11 +242,14 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .jmo
-          key: jmo-history-${{ github.repository }}-main
+          key: jmo-history-${{ github.repository }}-main-${{ github.run_id }}
+          restore-keys: |
+            jmo-history-${{ github.repository }}-main-
 
       - name: Run scan
         run: |
-          mkdir -p .jmo
+          mkdir -p .jmo results
+          sudo chown -R 1000 .jmo results  # the image runs as uid 1000
           docker run --rm \
             -v ${{ github.workspace }}:/scan \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
@@ -265,6 +287,12 @@ jobs:
               repo: context.repo.repo,
               body: `## 🔒 Security Trends\n\n${score}`
             });
+
+      # The history database is readable by its owner alone: hand the folders back to
+      # the runner's user, whose cache step reads it when the job ends
+      - name: Hand the folders back
+        if: always()
+        run: sudo chown -R "$(id -u)" .jmo results
 ```
 
 **Deployment Gate Logic:**
@@ -300,11 +328,14 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .jmo
-          key: jmo-history-${{ github.repository }}-main
+          key: jmo-history-${{ github.repository }}-main-${{ github.run_id }}
+          restore-keys: |
+            jmo-history-${{ github.repository }}-main-
 
       - name: Run comprehensive scan
         run: |
-          mkdir -p .jmo reports
+          mkdir -p .jmo results reports
+          sudo chown -R 1000 .jmo results reports  # the image runs as uid 1000
           docker run --rm \
             -v ${{ github.workspace }}:/scan \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
@@ -329,13 +360,20 @@ jobs:
             ghcr.io/jimmy058910/jmo-security:latest \
             trends analyze --export-prometheus /reports/metrics.prom
 
+      # The history database is readable by its owner alone: hand the folders back to
+      # the runner's user, whose cache step reads it when the job ends. The upload
+      # below reads the reports
+      - name: Hand the folders back
+        if: always()
+        run: sudo chown -R "$(id -u)" .jmo results reports
+
       # Upload comprehensive audit package
       - name: Upload audit reports
         uses: actions/upload-artifact@v7
         with:
           name: weekly-security-audit-${{ github.run_number }}
           path: reports/
-          retention-days: 365  # Keep for 1 year (compliance)
+          retention-days: 365  # Keep for 1 year (compliance): private repositories only, a public one allows 90 at most
 ```
 
 **Audit Features:**
@@ -344,7 +382,7 @@ jobs:
 - Full scan (every applicable scanner)
 - 52-week trend analysis (1 year)
 - Prometheus metrics export
-- 365-day artifact retention
+- 365-day artifact retention (private repositories; GitHub allows 90 days at most in a public one)
 
 ---
 
@@ -373,7 +411,8 @@ security-scan:
     paths:
       - .jmo/
   script:
-    - mkdir -p .jmo
+    - mkdir -p .jmo results
+    - chown -R 1000 .jmo results  # the image runs as uid 1000
     # Run scan
     - |
       docker run --rm \
@@ -399,12 +438,14 @@ trend-analysis:
       - .jmo/
     policy: pull  # Read-only
   script:
+    - mkdir -p .jmo reports
+    - chown -R 1000 .jmo reports  # the image runs as uid 1000
     # Analyze trends
     - |
       docker run --rm \
         -v $PWD/.jmo:/scan/.jmo \
         $JMO_IMAGE \
-        trends analyze --branch ${CI_COMMIT_REF_NAME} --format terminal
+        trends analyze --format terminal
     # Check regressions
     - |
       docker run --rm \
@@ -412,7 +453,6 @@ trend-analysis:
         $JMO_IMAGE \
         trends regressions --last 2 --fail-on-any
     # Export HTML report
-    - mkdir -p reports
     - |
       docker run --rm \
         -v $PWD/.jmo:/scan/.jmo \
@@ -450,16 +490,19 @@ mr-security-check:
       - .jmo/
     policy: pull
   script:
-    # Score history of the target branch (this job runs no scan)
+    - apk add --no-cache curl jq  # the image docker:latest has neither
+    - mkdir -p .jmo
+    - chown -R 1000 .jmo  # the image runs as uid 1000
+    # Score history of the target branch, from its cache (this job runs no scan)
     - |
       docker run --rm \
         -v $PWD/.jmo:/scan/.jmo \
         $JMO_IMAGE \
-        trends score --branch ${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}
+        trends score
     # Post results to MR (requires GitLab API token)
     - |
       SCORE=$(docker run --rm -v $PWD/.jmo:/scan/.jmo $JMO_IMAGE \
-        trends analyze --branch ${CI_MERGE_REQUEST_TARGET_BRANCH_NAME} --format json | jq -er '.security_score.current_score')
+        trends analyze --format json | jq -er '.security_score.current_score')
       curl -X POST \
         "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/merge_requests/${CI_MERGE_REQUEST_IID}/notes" \
         -H "PRIVATE-TOKEN: ${GITLAB_API_TOKEN}" \
@@ -477,7 +520,8 @@ Track trends per environment (dev/staging/prod):
   services:
     - docker:dind
   script:
-    - mkdir -p .jmo
+    - mkdir -p .jmo results-${ENVIRONMENT}
+    - chown -R 1000 .jmo results-${ENVIRONMENT}  # the image runs as uid 1000
     - |
       docker run --rm \
         -v $PWD:/scan \
@@ -529,6 +573,8 @@ scan-prod:
 ## Jenkins
 
 ### Declarative Pipeline
+
+This pipeline assumes that uid 1000 can write to the workspace; where the agent runs as another user, make `.jmo`, `results` and `reports` before the scan and run `sudo chown -R 1000` on them.
 
 `Jenkinsfile`:
 
@@ -628,7 +674,7 @@ pipeline {
 
 ### Scripted Pipeline
 
-For complex workflows:
+For complex workflows. This pipeline assumes that the user its containers run as, which is uid 1000 when nothing sets another, can write to the workspace:
 
 ```groovy
 node {
@@ -691,7 +737,7 @@ node {
 
 ### Multibranch Pipeline
 
-Track trends per branch automatically:
+Track trends per branch automatically. This pipeline assumes that uid 1000 can write to `JMO_CACHE` and to the workspace; where the agent runs as another user, make `JMO_CACHE`, `results` and `reports` before the scan and run `sudo chown -R 1000` on them:
 
 ```groovy
 pipeline {
@@ -787,7 +833,9 @@ steps:
   # Restore history cache
   - task: Cache@2
     inputs:
-      key: 'jmo-history | "$(Build.Repository.Name)" | "$(Build.SourceBranchName)"'
+      key: 'jmo-history | "$(Build.Repository.Name)" | "$(Build.SourceBranchName)" | "$(Build.BuildId)"'
+      restoreKeys: |
+        jmo-history | "$(Build.Repository.Name)" | "$(Build.SourceBranchName)"
       path: $(JMO_CACHE)
     displayName: 'Restore JMo history cache'
 
@@ -797,7 +845,9 @@ steps:
 
   # Run security scan
   - script: |
-      mkdir -p $(JMO_CACHE)
+      mkdir -p $(JMO_CACHE) $(Build.SourcesDirectory)/results $(Build.ArtifactStagingDirectory)/reports
+      # The image runs as uid 1000
+      sudo chown -R 1000 $(JMO_CACHE) $(Build.SourcesDirectory)/results $(Build.ArtifactStagingDirectory)/reports
       docker run --rm \
         -v $(Build.SourcesDirectory):/scan \
         -v $(JMO_CACHE):/scan/.jmo \
@@ -824,13 +874,19 @@ steps:
 
   # Export trend report
   - script: |
-      mkdir -p $(Build.ArtifactStagingDirectory)/reports
       docker run --rm \
         -v $(JMO_CACHE):/scan/.jmo \
         -v $(Build.ArtifactStagingDirectory)/reports:/reports \
         $(JMO_IMAGE) \
         trends analyze --export-html /reports/trends.html
     displayName: 'Generate trend report'
+    condition: always()
+
+  # The history database is readable by its owner alone: hand the folders back to
+  # the agent's user, whose cache task reads it when the job ends. The publish task
+  # below reads the reports
+  - script: sudo chown -R "$(id -u)" $(JMO_CACHE) $(Build.SourcesDirectory)/results $(Build.ArtifactStagingDirectory)/reports
+    displayName: 'Hand the folders back'
     condition: always()
 
   # Publish reports
@@ -847,36 +903,36 @@ steps:
 
 ## CircleCI
 
+This pipeline needs the machine executor, because with the Docker executor a folder of the job cannot be mounted into a container.
+
 `.circleci/config.yml`:
 
 ```yaml
 version: 2.1
 
 executors:
-  docker-executor:
-    docker:
-      - image: docker:latest
-    working_directory: /workspace
+  machine-executor:
+    machine:
+      image: ubuntu-2404:current
 
 jobs:
   security-scan:
-    executor: docker-executor
+    executor: machine-executor
     steps:
       - checkout
-      - setup_remote_docker
 
       # Restore history cache
       - restore_cache:
           keys:
-            - jmo-history-{{ .Branch }}-{{ checksum "requirements.txt" }}
+            - jmo-history-{{ .Branch }}-{{ .BuildNum }}
             - jmo-history-{{ .Branch }}-
-            - jmo-history-
 
       # Run scan
       - run:
           name: Run security scan
           command: |
-            mkdir -p .jmo
+            mkdir -p .jmo results reports
+            sudo chown -R 1000 .jmo results reports  # the image runs as uid 1000
             docker run --rm \
               -v $(pwd):/scan \
               -v $(pwd)/.jmo:/scan/.jmo \
@@ -905,7 +961,6 @@ jobs:
       - run:
           name: Generate trend report
           command: |
-            mkdir -p reports
             docker run --rm \
               -v $(pwd)/.jmo:/scan/.jmo \
               -v $(pwd)/reports:/reports \
@@ -913,9 +968,16 @@ jobs:
               trends analyze --export-html /reports/trends.html
           when: always
 
+      # The history database is readable by its owner alone: hand the folders back to
+      # the job's user, whose steps below save the history and store the report
+      - run:
+          name: Hand the folders back
+          command: sudo chown -R "$(id -u)" .jmo results reports
+          when: always
+
       # Save cache
       - save_cache:
-          key: jmo-history-{{ .Branch }}-{{ checksum "requirements.txt" }}
+          key: jmo-history-{{ .Branch }}-{{ .BuildNum }}
           paths:
             - .jmo
 
@@ -946,39 +1008,62 @@ workflows:
 **Solution:** Use branch-specific cache keys
 
 ```yaml
-# GitHub Actions
-cache:
-  key: jmo-history-${{ github.repository }}-${{ github.ref_name }}
+# GitHub Actions (inputs of actions/cache): a new key for each run, and a prefix
+# that finds the branch's newest cache
+key: jmo-history-${{ github.repository }}-${{ github.ref_name }}-${{ github.run_id }}
+restore-keys: |
+  jmo-history-${{ github.repository }}-${{ github.ref_name }}-
+```
 
+```yaml
 # GitLab CI
 cache:
   key: jmo-history-${CI_PROJECT_ID}-${CI_COMMIT_REF_NAME}
+```
 
-# Jenkins
+```groovy
+// Jenkins
 JMO_CACHE = "${JENKINS_HOME}/jmo-cache/${JOB_NAME}/${BRANCH_NAME}"
 ```
 
 ### 2. Cache Invalidation Strategy
 
+These are for GitHub Actions. A prefix that matches no saved cache starts an empty history, so the first scan with it has no earlier scan to be compared with.
+
 **Option 1: Time-based (recommended for main branch)**
 
 ```yaml
-# Invalidate cache weekly (force fresh baseline)
-key: jmo-history-main-${{ github.run_number }}-week-${{ format('{0:yyyyMMdd}', pipeline.startTime) / 7 }}
+# Start a new history each week (force fresh baseline)
+# A step before the cache step
+- id: week
+  run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+# The cache step
+- uses: actions/cache@v6
+  with:
+    path: .jmo
+    key: jmo-history-${{ github.repository }}-main-${{ steps.week.outputs.week }}-${{ github.run_id }}
+    restore-keys: |
+      jmo-history-${{ github.repository }}-main-${{ steps.week.outputs.week }}-
 ```
 
-**Option 2: Content-based (recommended for feature branches)**
+**Option 2: Content-based**
 
 ```yaml
-# Invalidate when code changes
-key: jmo-history-${{ github.ref_name }}-${{ hashFiles('**/*.py', '**/*.js') }}
+# Keep a separate history for each content of jmo.yml. Going back to earlier content
+# can take up that earlier history again, if its cache still exists
+key: jmo-history-${{ github.repository }}-${{ github.ref_name }}-${{ hashFiles('jmo.yml') }}-${{ github.run_id }}
+restore-keys: |
+  jmo-history-${{ github.repository }}-${{ github.ref_name }}-${{ hashFiles('jmo.yml') }}-
 ```
 
 **Option 3: Manual invalidation**
 
 ```bash
 # Delete cache from CI platform UI or API
-gh cache delete jmo-history-main  # GitHub CLI
+gh cache list  # GitHub CLI: shows the keys
+# Each cache whose key begins with the branch's prefix, by its whole key
+gh cache delete "jmo-history-OWNER/REPO-main-RUN_ID"
 ```
 
 ### 3. Regression Severity Thresholds
@@ -1008,6 +1093,8 @@ trends regressions || true  # Never fail
 - **Release branches:** 90 days
 - **Feature branches:** 30 days
 - **PR branches:** 7 days
+
+GitHub keeps an artifact for at most 90 days in a public repository and 400 days in a private one.
 
 ```yaml
 # GitHub Actions
@@ -1046,7 +1133,7 @@ docker run --rm \
   trends analyze --export-grafana /dashboards/jmo.json
 ```
 
-The file is a JSON object with the keys `dashboard` and `overwrite`. The dashboard has five panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation" and "Tool Effectiveness".
+The file is a JSON object with the keys `dashboard` and `overwrite`. The dashboard has six panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation", "Not Checked" and "Top Rules".
 
 ---
 
@@ -1054,11 +1141,11 @@ The file is a JSON object with the keys `dashboard` and `overwrite`. The dashboa
 
 ### Cache Not Persisting
 
-**Symptoms:** "No scans found in history database" on every run
+**Symptoms:** "History database not found" or "No scans found for the specified criteria" on every run
 
 **Causes:**
 
-1. **Cache key mismatch** - Changing cache key invalidates history
+1. **Cache key mismatch** - A prefix that matches no saved cache starts an empty history, and with a fixed key GitHub keeps the first run's history only
 2. **Cache size limit** - Some platforms have cache size limits
 3. **Permission issues** - Container can't write to cache directory
 
@@ -1067,9 +1154,10 @@ The file is a JSON object with the keys `dashboard` and `overwrite`. The dashboa
 1. **Verify cache key consistency:**
 
    ```yaml
-   # Use stable cache key without volatile data
-   key: jmo-history-${{ github.repository }}-${{ github.ref_name }}
-   # NOT: jmo-history-${{ github.run_number }}  # Changes every run!
+   # A key that is new for each run, and a stable prefix that finds the newest earlier one
+   key: jmo-history-${{ github.repository }}-${{ github.ref_name }}-${{ github.run_id }}
+   restore-keys: |
+     jmo-history-${{ github.repository }}-${{ github.ref_name }}-
    ```
 
 2. **Check cache size:**
@@ -1078,8 +1166,13 @@ The file is a JSON object with the keys `dashboard` and `overwrite`. The dashboa
    # GitHub Actions: Check cache size (max 10 GB per repo)
    gh cache list
 
-   # Compress history database if needed
-   gzip .jmo/history.db
+   # Make the history database smaller if needed
+   docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" \
+     ghcr.io/jimmy058910/jmo-security:latest \
+     history prune --older-than 90d --force
+   docker run --rm -v "$(pwd)/.jmo:/scan/.jmo" \
+     ghcr.io/jimmy058910/jmo-security:latest \
+     history optimize
    ```
 
 3. **Fix permissions:**
@@ -1087,16 +1180,16 @@ The file is a JSON object with the keys `dashboard` and `overwrite`. The dashboa
    ```bash
    # Ensure cache directory is writable
    mkdir -p .jmo
-   chmod 755 .jmo
+   chmod 777 .jmo  # the image runs as uid 1000, which is not the folder's owner on most CI runners
    ```
 
 ### Trends Not Showing Statistical Significance
 
-**Symptoms:** "No significant trends detected" despite multiple scans
+**Symptoms:** "[X] Not significant" with `--validate-statistics` despite multiple scans
 
 **Causes:**
 
-1. **Insufficient scan history** - Need ≥5 scans for Mann-Kendall test
+1. **Insufficient scan history** - The Mann-Kendall test runs from 3 scans, but fewer than 5 can never be significant
 2. **No actual trend** - Data is stable (not improving/worsening)
 3. **High variability** - Noisy data obscures trends
 

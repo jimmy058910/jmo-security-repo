@@ -33,6 +33,7 @@ from scripts.core.history_db import (
 from .conftest import create_test_finding
 
 
+@pytest.mark.benchmark
 def test_store_scan_1000_findings_fast(
     tmp_path: Path, benchmark_findings: list[dict[str, Any]]
 ):
@@ -124,6 +125,7 @@ def test_store_scan_1000_findings_fast(
     )
 
 
+@pytest.mark.benchmark
 def test_query_10k_scans_fast(large_database: Path):
     """
     Performance Test 2: Query 10,000 scans in <500ms.
@@ -153,6 +155,7 @@ def test_query_10k_scans_fast(large_database: Path):
     )
 
 
+@pytest.mark.benchmark
 def test_batch_insert_10k_findings(tmp_path: Path, large_database: Path):
     """
     Performance Test 3: Batch insert 10,000 findings in <5 seconds.

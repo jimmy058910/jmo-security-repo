@@ -99,7 +99,7 @@ class TestTrendArgs:
 
     def test_field_count(self):
         """Test TrendArgs has expected number of fields."""
-        assert len(fields(TrendArgs)) == 5
+        assert len(fields(TrendArgs)) == 6
 
 
 # ========== Category 2: CompareArgs Dataclass ==========
@@ -557,6 +557,8 @@ class TestExplainMetricsInteractive:
             assert (
                 "REMEDIATION" in captured.out.upper() or "TREND" in captured.out.upper()
             )
+            # The three lists of `jmo trends compare`, which has none of modified ones
+            assert "Shows new, resolved and not-checked findings" in captured.out
 
 
 # ========== Category 8: explore_trends_interactive() ==========
@@ -594,7 +596,7 @@ class TestExploreTrendsInteractive:
             ) as mock_run,
         ):
             explore_trends_interactive(tmp_path)
-            mock_run.assert_called_once_with(tmp_path, "analyze", last_n=30)
+            mock_run.assert_called_once_with(tmp_path, "analyze", days=30)
 
     def test_dispatches_compare(self, tmp_path: Path):
         """Test option 4 dispatches to _compare_scans_interactive."""

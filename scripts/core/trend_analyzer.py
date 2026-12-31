@@ -22,10 +22,11 @@ from typing import Any
 
 from scripts.core.history_db import (
     DEFAULT_DB_PATH,
+    compute_window_change,
     get_connection,
-    get_findings_for_scan,
     get_scan_by_id,
     list_scans,
+    read_top_rules,
 )
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,7 @@ def _describe_filters(
     days: int | None,
     scan_ids: list[str] | None,
     last_n: int | None,
+    all_time: bool,
 ) -> str:
     """Render the filters that were actually applied, for an empty result.
 
@@ -71,6 +73,8 @@ def _describe_filters(
     parts = [f"branch={branch!r}" if branch else "all branches"]
     if last_n is not None:
         parts.append(f"last {last_n} scans")
+    elif all_time:
+        parts.append("all time")
     else:
         parts.append(f"last {days if days is not None else DEFAULT_WINDOW_DAYS} days")
     return ", ".join(parts)
@@ -130,6 +134,7 @@ class TrendAnalyzer:
         days: int | None = None,
         scan_ids: list[str] | None = None,
         last_n: int | None = None,
+        all_time: bool = False,
     ) -> dict[str, Any]:
         """
         Analyze security trends over time.
@@ -142,6 +147,9 @@ class TrendAnalyzer:
             days: Number of days to analyze
             scan_ids: Specific scan IDs to analyze
             last_n: Last N scans to analyze
+            all_time: Analyze every scan, however old. It takes no days, scan_ids
+                or last_n beside it. With none of the four, the window is the last
+                DEFAULT_WINDOW_DAYS days.
 
         Returns:
             Dictionary with comprehensive trend analysis:
@@ -159,7 +167,7 @@ class TrendAnalyzer:
             raise RuntimeError("TrendAnalyzer not initialized. Use context manager.")
 
         # 1. Get scans based on filters
-        scans = self._get_scans(branch, days, scan_ids, last_n)
+        scans = self._get_scans(branch, days, scan_ids, last_n, all_time)
 
         if not scans:
             return {
@@ -169,7 +177,7 @@ class TrendAnalyzer:
                     "status": "no_data",
                     "message": (
                         f"No scans found for the specified criteria "
-                        f"({_describe_filters(branch, days, scan_ids, last_n)})"
+                        f"({_describe_filters(branch, days, scan_ids, last_n, all_time)})"
                     ),
                     "filters": {
                         "branch": branch,
@@ -249,9 +257,11 @@ class TrendAnalyzer:
         days: int | None,
         scan_ids: list[str] | None,
         last_n: int | None,
+        all_time: bool = False,
     ) -> list[dict[str, Any]]:
         """
-        Get scans based on filters.
+        Get scans based on filters, oldest first. Scans of one second are in the
+        order in which they were stored.
 
         Priority order:
         1. scan_ids (explicit scan list)
@@ -259,36 +269,52 @@ class TrendAnalyzer:
         3. days (last N days)
         4. Default to last 30 days
 
+        `all_time` takes every scan. Beside one of the first three it is an error,
+        because one of the two would be ignored.
+
         `last_n` and `days` are tested against None rather than truthiness, so
         an explicit 0 is rejected as invalid instead of being indistinguishable
         from an omitted flag.
 
         Raises:
-            ValueError: If last_n or days is not >= 1.
+            ValueError: If last_n or days is not >= 1, or all_time is given with
+                scan_ids, last_n or days.
         """
+        if all_time and (days, scan_ids, last_n) != (None, None, None):
+            raise ValueError(
+                "all_time cannot be combined with days, scan_ids or last_n"
+            )
         if last_n is not None and last_n < 1:
             raise ValueError(f"--last must be >= 1, got {last_n}")
         if days is not None and days < 1:
             raise ValueError(f"--days must be >= 1, got {days}")
 
         if scan_ids:
-            # Get specific scans by ID
-            scans = []
+            # Get specific scans by ID. Two ids can name one scan, whole and
+            # short, and one scan is no window.
+            named = set()
             for scan_id in scan_ids:
                 scan = get_scan_by_id(self.conn, scan_id)  # type: ignore[arg-type]  # Connection validated in __enter__
                 if scan:
-                    scans.append(dict(scan))
-            # Sort by timestamp
-            scans.sort(key=lambda s: s["timestamp"])
-            return scans
+                    named.add(scan["id"])
+            placeholders = ",".join("?" * len(named))
+            # Security: placeholders are "?" characters, values are parameterized
+            rows = self.conn.execute(  # type: ignore[union-attr]  # Connection validated in __enter__
+                f"""
+                SELECT * FROM scans
+                WHERE id IN ({placeholders})
+                ORDER BY timestamp ASC, rowid ASC
+                """,  # nosec B608 - only placeholders are formatted
+                list(named),
+            )
+            return [dict(row) for row in rows]
 
         # Use list_scans with appropriate filters
         if last_n is not None:
-            scans = list(
-                map(dict, list_scans(self.conn, branch=branch, limit=last_n))  # type: ignore[arg-type]  # Connection validated in __enter__
-            )
-            # Sort by timestamp (oldest first) for regression detection
-            scans.sort(key=lambda s: s["timestamp"])
+            scans = list_scans(self.conn, branch=branch, limit=last_n)  # type: ignore[arg-type]  # Connection validated in __enter__
+            # Oldest first, for regression detection. Reversed and not sorted by
+            # time: a sort would leave the scans of one second newest first.
+            scans.reverse()
             return scans
 
         # A time window returns every scan inside it. It previously carried a
@@ -296,19 +322,17 @@ class TrendAnalyzer:
         # byte-identical results on a 2214-scan database and reported the
         # truncation point as the window's start date.
         window_days = days if days is not None else DEFAULT_WINDOW_DAYS
-        since = int(time.time()) - (window_days * 86400)
-        scans = list(
-            map(dict, list_scans(self.conn, branch=branch, since=since, limit=None))  # type: ignore[arg-type]  # Connection validated in __enter__
-        )
+        since = None if all_time else int(time.time()) - (window_days * 86400)
+        scans = list_scans(self.conn, branch=branch, since=since, limit=None)  # type: ignore[arg-type]  # Connection validated in __enter__
         if len(scans) > LARGE_RESULT_WARN_THRESHOLD:
             logger.warning(
-                "Analysing %d scans over %d days; this may be slow. "
+                "Analysing %d scans over %s; this may be slow. "
                 "Narrow the window with --days or --last, or filter with --branch.",
                 len(scans),
-                window_days,
+                "all time" if all_time else f"{window_days} days",
             )
-        # Sort by timestamp (oldest first) for regression detection
-        scans.sort(key=lambda s: s["timestamp"])
+        # Oldest first, as above
+        scans.reverse()
         return scans
 
     def _calculate_severity_trends(self, scans: list[dict[str, Any]]) -> dict[str, Any]:
@@ -344,61 +368,42 @@ class TrendAnalyzer:
         """
         Compute improvement metrics comparing first and last scan.
 
+        Every change counts a finding that the last scan did not check as still
+        open (`compute_window_change`), and `trend` and `percentage_change` are
+        computed from those changes.
+
         Returns:
             {
                 "trend": "improving" | "degrading" | "stable" | "insufficient_data",
                 "total_change": int,
+                "net_change": int (the same number),
+                "resolved": int,
+                "introduced": int,
+                "unchecked": int,
                 "critical_change": int,
                 "high_change": int,
                 "medium_change": int,
                 "low_change": int,
                 "info_change": int,
+                "unchecked_by_severity": {"CRITICAL": int, ...},
+                "unchecked_reasons": [{"tool", "reason", "findings"}, ...],
                 "percentage_change": float,
-                "confidence": "low" | "medium" | "high"
+                "confidence": "low" | "medium" | "high",
+                "scan_count": int,
+                "counted": False (only when "resolved" and "introduced" are no
+                    counts, and 0),
+                "message": str (only with "insufficient_data": why)
             }
         """
-        if len(scans) < 2:
-            return {
-                "trend": "insufficient_data",
-                "total_change": 0,
-                "net_change": 0,
-                "resolved": 0,
-                "introduced": 0,
-                "critical_change": 0,
-                "high_change": 0,
-                "medium_change": 0,
-                "low_change": 0,
-                "info_change": 0,
-                "percentage_change": 0.0,
-                "confidence": "low",
-                "message": "Need at least 2 scans for trend analysis",
-            }
-
-        first_scan = scans[0]
-        last_scan = scans[-1]
-
-        total_change = last_scan["total_findings"] - first_scan["total_findings"]
-        critical_change = last_scan["critical_count"] - first_scan["critical_count"]
-        high_change = last_scan["high_count"] - first_scan["high_count"]
-        medium_change = last_scan["medium_count"] - first_scan["medium_count"]
-        low_change = last_scan["low_count"] - first_scan["low_count"]
-        info_change = last_scan["info_count"] - first_scan["info_count"]
-
-        # Calculate percentage change
-        if first_scan["total_findings"] > 0:
-            percentage_change = (total_change / first_scan["total_findings"]) * 100
-        else:
-            percentage_change = 0.0
+        change = compute_window_change(self.conn, scans)
+        total_change = change["total_change"]
 
         # Determine trend (focus on CRITICAL and HIGH)
-        weighted_change = (critical_change * 10) + (high_change * 3) + total_change
-
-        if weighted_change < -5:
-            trend = "improving"
-        elif weighted_change > 5:
-            trend = "degrading"
-        else:
-            trend = "stable"
+        weighted_change = (
+            (change["critical_change"] * 10)
+            + (change["high_change"] * 3)
+            + total_change
+        )
 
         # Confidence based on scan count
         if len(scans) >= 10:
@@ -408,54 +413,23 @@ class TrendAnalyzer:
         else:
             confidence = "low"
 
-        # `net_change` is an alias for `total_change`, and `resolved` /
-        # `introduced` are counted from the findings themselves. All three
-        # were read by the terminal report, the CSV export and three
-        # Prometheus metrics, and produced by nothing -- so the headline read
-        # "+0 findings ... STABLE" on a window where findings fell 90%.
-        resolved, introduced = self._count_resolved_and_introduced(scans)
+        if "message" in change:
+            trend, confidence = "insufficient_data", "low"
+        elif weighted_change < -5:
+            trend = "improving"
+        elif weighted_change > 5:
+            trend = "degrading"
+        else:
+            trend = "stable"
 
         return {
             "trend": trend,
-            "total_change": total_change,
+            # An alias for `total_change`, which the reports and exports read.
             "net_change": total_change,
-            "resolved": resolved,
-            "introduced": introduced,
-            "critical_change": critical_change,
-            "high_change": high_change,
-            "medium_change": medium_change,
-            "low_change": low_change,
-            "info_change": info_change,
-            "percentage_change": round(percentage_change, 2),
+            **change,
             "confidence": confidence,
             "scan_count": len(scans),
         }
-
-    def _count_resolved_and_introduced(
-        self, scans: list[dict[str, Any]]
-    ) -> tuple[int, int]:
-        """Count findings present in the first scan but not the last, and vice versa.
-
-        Fingerprint-level, because a net count cannot distinguish 'nothing
-        changed' from 'ten fixed and ten introduced'.
-
-        Returns (0, 0) rather than raising when the window holds fewer than
-        two scans, or when the findings cannot be read -- these are display
-        metrics and must not take down an analysis.
-        """
-        if len(scans) < 2 or not self.conn:
-            return 0, 0
-        try:
-            first = get_findings_for_scan(self.conn, scans[0]["id"])
-            last = get_findings_for_scan(self.conn, scans[-1]["id"])
-        except sqlite3.Error:
-            logger.debug(
-                "Could not read findings for remediation counts", exc_info=True
-            )
-            return 0, 0
-        first_fps = {f["fingerprint"] for f in first}
-        last_fps = {f["fingerprint"] for f in last}
-        return len(first_fps - last_fps), len(last_fps - first_fps)
 
     def _get_top_rules(
         self, scans: list[dict[str, Any]], limit: int = 10
@@ -480,9 +454,10 @@ class TrendAnalyzer:
 
         placeholders = ",".join("?" * len(scan_ids))
         # Security: placeholders are "?" characters, scan_ids from internal DB query
-        cursor = self.conn.execute(  # type: ignore[union-attr]  # Connection validated in __enter__
+        rows = read_top_rules(
+            self.conn,  # type: ignore[arg-type]  # Connection validated in __enter__
             f"""
-            SELECT rule_id, severity, tool, COUNT(*) as count
+            SELECT CAST(rule_id AS TEXT) as rule_id, severity, tool, COUNT(*) as count
             FROM findings
             WHERE scan_id IN ({placeholders})
             GROUP BY rule_id, severity, tool
@@ -499,7 +474,7 @@ class TrendAnalyzer:
                 "tool": row[2],
                 "count": row[3],
             }
-            for row in cursor.fetchall()
+            for row in rows
         ]
 
     def _detect_regressions(self, scans: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -577,22 +552,47 @@ class TrendAnalyzer:
             insights.append("ℹ️  Need at least 2 scans to generate meaningful insights")
             return insights
 
-        # Insight 1: Overall trend
+        # Insight 1: Overall trend. The trend weighs CRITICAL and HIGH findings,
+        # so it can differ from the direction of the total: then the sentence
+        # says what each of them did, and claims no fall of a total that rose.
         trend = improvement_metrics["trend"]
         total_change = improvement_metrics["total_change"]
         pct_change = improvement_metrics["percentage_change"]
+        signed = f"{total_change:+d} ({pct_change:+.1f}%)"
 
-        if trend == "improving":
+        if trend == "improving" and total_change < 0:
             insights.append(
-                f"✅ Security posture is IMPROVING: {abs(total_change)} fewer findings ({pct_change:.1f}% reduction)"
+                f"✅ Security posture is IMPROVING: {abs(total_change)} fewer findings ({abs(pct_change):.1f}% reduction)"
             )
-        elif trend == "degrading":
+        elif trend == "improving":
+            insights.append(
+                "✅ Security posture is IMPROVING by severity: CRITICAL or HIGH "
+                f"findings went down, while the total changed by {signed}"
+            )
+        elif trend == "degrading" and total_change > 0:
             insights.append(
                 f"⚠️  Security posture is DEGRADING: {total_change} more findings ({pct_change:.1f}% increase)"
             )
+        elif trend == "degrading":
+            insights.append(
+                "⚠️  Security posture is DEGRADING by severity: CRITICAL or HIGH "
+                f"findings went up, while the total changed by {signed}"
+            )
+        elif trend == "insufficient_data":
+            insights.append(f"❓ No trend: {improvement_metrics['message']}")
         else:
             insights.append(
-                f"➡️  Security posture is STABLE: {abs(total_change)} findings change"
+                f"➡️  Security posture is STABLE: {total_change:+d} findings change"
+            )
+
+        unchecked = improvement_metrics.get("unchecked", 0)
+        if unchecked:
+            scanners = dict.fromkeys(
+                r["tool"] for r in improvement_metrics["unchecked_reasons"]
+            )
+            insights.append(
+                f"❔ {unchecked} finding(s) of the first scan not checked in the "
+                f"last: {', '.join(scanners)}"
             )
 
         # Insight 2: Critical/High specific
@@ -910,10 +910,19 @@ def format_trend_summary(analysis: dict[str, Any], verbose: bool = False) -> str
     }.get(trend, "❓")
 
     lines.append(f"Trend:            {trend_icon} {trend.upper()}")
-    lines.append(f"Total change:     {total_change:+d} findings ({pct_change:+.1f}%)")
-    lines.append(f"Confidence:       {confidence.upper()}")
-    lines.append(f"CRITICAL change:  {metrics.get('critical_change', 0):+d}")
-    lines.append(f"HIGH change:      {metrics.get('high_change', 0):+d}")
+    if trend == "insufficient_data":
+        # A change of 0 is no finding here: nothing could be compared.
+        lines.append(f"                  {metrics['message']}")
+        lines.append(f"Confidence:       {confidence.upper()}")
+    else:
+        lines.append(
+            f"Total change:     {total_change:+d} findings ({pct_change:+.1f}%)"
+        )
+        lines.append(f"Confidence:       {confidence.upper()}")
+        lines.append(f"CRITICAL change:  {metrics.get('critical_change', 0):+d}")
+        lines.append(f"HIGH change:      {metrics.get('high_change', 0):+d}")
+    if metrics.get("unchecked"):
+        lines.append(f"Not checked:      {metrics['unchecked']}")
     lines.append("")
 
     # Security score

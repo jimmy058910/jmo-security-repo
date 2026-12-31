@@ -33,6 +33,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from scripts.core.home_folder import home_folder_refusal
 from scripts.core.plugin_api import AdapterPlugin, PluginMetadata
 
 if TYPE_CHECKING:
@@ -173,10 +174,11 @@ class PluginLoader:
             registry: Plugin registry (creates new if None)
         """
         self.registry = registry or PluginRegistry()
-        self.search_paths = [
-            Path.home() / ".jmo" / "adapters",  # User adapters (hot-reload)
-            Path(__file__).parent / "adapters",  # Built-in adapters
-        ]
+        self.search_paths = [Path(__file__).parent / "adapters"]  # Built-in adapters
+        # Built at import, before a command can refuse such a home folder.
+        if home_folder_refusal() is None:
+            # User adapters (hot-reload)
+            self.search_paths.insert(0, Path.home() / ".jmo" / "adapters")
 
         # Lazy loading state: maps adapter name to file path
         self._adapter_paths: dict[str, Path] = {}

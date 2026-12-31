@@ -864,6 +864,29 @@ def _passed(cmd: list[str]) -> list[str]:
     return [cmd[i + 1] for i in range(image) if cmd[i] == "-e"]
 
 
+def _docker_command_script_and_makefile(config: WizardConfig) -> list[list[str]]:
+    """The Docker command, as the wizard runs it and as its script and its
+    Makefile hold it."""
+    from scripts.cli.wizard import generate_command
+    from scripts.cli.wizard_generators import (
+        generate_makefile_target,
+        generate_shell_script,
+    )
+
+    command = generate_command(config)
+    written = [
+        shlex.split(line.strip())
+        for text in (
+            generate_shell_script(config, command),
+            generate_makefile_target(config, command),
+        )
+        for line in text.splitlines()
+        if line.strip().startswith("docker run ")
+    ]
+    assert len(written) == 2
+    return [build_command_parts(config), *written]
+
+
 def test_docker_passes_the_four_policy_variables_by_name_and_native_none(tmp_path):
     """A native scan reads the four from its environment; a Docker-mode scan
     got none of them, so a gate the user turned on that way was off in the
@@ -892,31 +915,14 @@ def test_docker_command_script_and_makefile_pass_all_four_names_alone(
     passing only what is set when they are written would pass nothing; and a
     value written into them would be used wherever they run.
     """
-    from scripts.cli.wizard import generate_command
-    from scripts.cli.wizard_generators import (
-        generate_makefile_target,
-        generate_shell_script,
-    )
-
     for name in POLICY_VARIABLES:
         if is_set:
             monkeypatch.setenv(name, f"value-of-{name.lower()}")
         else:
             monkeypatch.delenv(name, raising=False)
     config = _docker_config(tmp_path, "repo")
-    command = generate_command(config)
-    written = [
-        shlex.split(line.strip())
-        for text in (
-            generate_shell_script(config, command),
-            generate_makefile_target(config, command),
-        )
-        for line in text.splitlines()
-        if line.strip().startswith("docker run ")
-    ]
-    assert len(written) == 2
 
-    for cmd in [build_command_parts(config), *written]:
+    for cmd in _docker_command_script_and_makefile(config):
         passed = _passed(cmd)
         assert all(name in passed for name in POLICY_VARIABLES)
         assert not any("=" in one for one in passed)
@@ -940,3 +946,31 @@ def test_docker_keeps_policy_names_off_the_command_line(tmp_path, monkeypatch):
     assert all(name in _passed(cmd) for name in POLICY_VARIABLES)
     assert "--policy" not in cmd
     assert not any("zz-from-the" in part for part in cmd)
+
+
+# ========== The dedup threshold reaches a Docker-mode scan (#2044) ==========
+
+
+@pytest.mark.parametrize("skip_policies", [False, True], ids=["no-flag", "skip"])
+@pytest.mark.parametrize("is_set", [False, True], ids=["unset", "set"])
+def test_docker_command_script_and_makefile_pass_the_dedup_threshold_by_name(
+    tmp_path, monkeypatch, is_set, skip_policies
+):
+    """The guides offer JMO_DEDUP_THRESHOLD to merge more or fewer findings. A
+    native scan reads it, and a Docker-mode scan got none of it: the same scan
+    had another number of findings, and nothing said why.
+
+    It goes by name alone, set or not, because the script and the Makefile
+    target run later, with what is set where they run. It is no policy
+    setting, so `--skip-policies` leaves it in.
+    """
+    if is_set:
+        monkeypatch.setenv("JMO_DEDUP_THRESHOLD", "0.55")
+    else:
+        monkeypatch.delenv("JMO_DEDUP_THRESHOLD", raising=False)
+    config = _docker_config(tmp_path, "repo")
+    config.skip_policies = skip_policies
+
+    for cmd in _docker_command_script_and_makefile(config):
+        assert _passed(cmd).count("JMO_DEDUP_THRESHOLD") == 1
+        assert sum("JMO_DEDUP_THRESHOLD" in part for part in cmd) == 1

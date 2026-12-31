@@ -745,6 +745,22 @@ def test_parse_args_no_store_raw_findings():
         assert args.no_store_raw_findings is True
 
 
+@pytest.fixture
+def no_version_probe(monkeypatch):
+    """Answer the pre-flight's version check without starting the tool.
+
+    `_check_scan_tools` asks `ToolManager.check_tool` about each tool that is
+    present, and that runs `<tool> --version` wherever the tool is installed.
+    These tests are about the prompt, so any version will do. The rest of
+    `check_tool` stays real: it only looks at the disk.
+    """
+    monkeypatch.setattr(
+        "scripts.cli.tool_manager.ToolManager._get_tool_version",
+        lambda self, tool_name, binary_path: ("1.0.0", None),
+    )
+
+
+@pytest.mark.usefixtures("no_version_probe")
 class TestScanPreflightAtEOF:
     """A scan must not cancel itself because nobody was there to answer.
 
@@ -855,6 +871,7 @@ class TestScanPreflightAtEOF:
         assert available is None
 
 
+@pytest.mark.usefixtures("no_version_probe")
 class TestScanPreflightHonoursNonInteractive:
     """A console is not a person.
 

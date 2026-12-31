@@ -1,0 +1,32 @@
+row = "J02.1587"
+problem = "other-file-exit"
+breaks = "A fix for #1587 that looks only at the format and the size of the ShellCheck in the archive, and not at the archive"
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''
+                if failure:
+                    return InstallResult(
+'''
+replace = '''
+                if failure and tool_name != "shellcheck":
+                    return InstallResult(
+'''
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''
+                dlls: list[Path] = []
+'''
+replace = '''
+                if tool_name == "shellcheck":
+                    content = binary_path.read_bytes()
+                    if content[:4] != b"\x7fELF" or len(content) < 1_000_000:
+                        return InstallResult(
+                            tool_name=tool_name,
+                            success=False,
+                            method="binary",
+                            message="binary verification failed",
+                        )
+                dlls: list[Path] = []
+'''

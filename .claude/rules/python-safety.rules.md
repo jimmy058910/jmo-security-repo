@@ -18,8 +18,14 @@ references:
 **CORRECT: List arguments (`shell=False` is default)**
 
 ```python
-subprocess.run(["trivy", "image", image_name], capture_output=True, timeout=60)
+run_program(["trivy", "image", image_name], capture_output=True, timeout=60)
 ```
+
+A program known by its name is started with `run_program` or `open_program`
+(`scripts/core/program_start.py`): they take what `subprocess.run` and
+`subprocess.Popen` take, and start it by its absolute path. `subprocess.run` is for
+JMo's own interpreter or a path from `find_tool`. `tests/cli/test_program_start.py`
+reads the source for this, outside `scripts/dev/`.
 
 **WRONG: String with `shell=True` — SECURITY VULNERABILITY (CWE-78)**
 

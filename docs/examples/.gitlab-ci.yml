@@ -15,7 +15,9 @@ stages:
 
 # Template for JMo Security scans
 .jmo_scan_template:
-  image: ${JMO_IMAGE}
+  image:
+    name: ${JMO_IMAGE}
+    entrypoint: [""]  # The image starts jmo; GitLab's runner needs a shell
   before_script:
     - echo "Starting JMo Security scan"
   artifacts:
@@ -23,12 +25,10 @@ stages:
     paths:
       - results/summaries/
     reports:
-      sast: results/summaries/findings.sarif
+      # Needs GitLab 19.2 or newer on the Ultimate tier. On other tiers the
+      # file is kept as an ordinary artifact, through the paths above.
+      sarif: results/summaries/findings.sarif
     expire_in: 30 days
-  cache:
-    key: jmo-${CI_COMMIT_REF_SLUG}
-    paths:
-      - .jmo-cache/
 
 # Quick scan for feature branches (pre-merge validation), narrowed with --tools
 security:pr-scan:
@@ -53,7 +53,7 @@ security:scan:
   stage: security
   script:
     - jmo scan --repo . --results-dir results --human-logs
-    - jmo report results --fail-on ${JMO_FAIL_ON} --profile --human-logs
+    - jmo report results --fail-on "${JMO_FAIL_ON}" --profile --human-logs
   only:
     - main
     - master
@@ -72,19 +72,18 @@ security:multi-target-scan:
         --terraform-state infrastructure/main.tf \
         --results-dir results \
         --human-logs
-    - jmo report results --fail-on ${JMO_FAIL_ON} --profile --human-logs
+    - jmo report results --fail-on "${JMO_FAIL_ON}" --profile --human-logs
   only:
     - schedules
 
-# Compliance reporting (generate framework mappings)
+# Compliance reporting (keep the framework mappings that security:scan wrote)
 compliance:report:
   extends: .jmo_scan_template
   stage: compliance
   dependencies:
     - security:scan
   script:
-    - jmo report results --profile --human-logs
-    - echo "Compliance reports generated:"
+    - echo "Compliance reports from security:scan:"
     - ls -lh results/summaries/COMPLIANCE_SUMMARY.md
     - ls -lh results/summaries/PCI_DSS_COMPLIANCE.md
     - ls -lh results/summaries/attack-navigator.json

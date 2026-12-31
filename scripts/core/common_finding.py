@@ -273,6 +273,26 @@ def package_of(dependency: Any) -> str | None:
     return None
 
 
+def named_advisories(finding: dict[str, Any]) -> list[str]:
+    """Every id a finding names its advisory by, as written and each once: its
+    ``ruleId``, then its dependency's ``aliases`` in their order. What is not
+    text is no id."""
+    dependency = finding.get("dependency")
+    aliases = dependency.get("aliases") if isinstance(dependency, dict) else None
+    ids = [finding.get("ruleId"), *(aliases if isinstance(aliases, list) else [])]
+    return list(dict.fromkeys(i for i in ids if isinstance(i, str) and i))
+
+
+def malicious_package_id(finding: dict[str, Any]) -> str | None:
+    """The first id that says the finding's package is malware, or ``None`` (#1984).
+
+    OSV starts such an id with ``MAL-``, in capitals. Only the id decides: a
+    title or a text that speaks of malware does not.
+    """
+    ids = named_advisories(finding)
+    return next((i for i in ids if i.startswith("MAL-")), None)
+
+
 def fingerprint(
     tool: str,
     rule_id: str | None,

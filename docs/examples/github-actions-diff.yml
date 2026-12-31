@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # The SARIF upload needs it in a private repository
   pull-requests: write  # Post PR comments
   security-events: write  # Upload SARIF to Code Scanning
 
@@ -41,31 +42,37 @@ jobs:
           pip install --upgrade pip
           pip install jmo-security
 
+      # Both results directories are outside the checkout: a scan leaves out only
+      # its own, so the second scan would read the first one's files.
       - name: Scan baseline (main branch)
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
           echo "📊 Scanning baseline (main branch)..."
-          git checkout ${{ github.base_ref }}
-          jmo scan --repo . --tools trufflehog opengrep trivy --results-dir baseline-results/
+          git checkout "$BASE_REF"
+          jmo scan --repo . --results-dir "$RUNNER_TEMP/baseline-results" --tools trufflehog opengrep trivy
           echo "✅ Baseline scan complete"
 
       - name: Scan current (PR branch)
+        env:
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           echo "📊 Scanning current (PR branch)..."
-          git checkout ${{ github.head_ref }}
-          jmo scan --repo . --tools trufflehog opengrep trivy --results-dir current-results/
+          git checkout "$HEAD_REF"
+          jmo scan --repo . --results-dir "$RUNNER_TEMP/current-results" --tools trufflehog opengrep trivy
           echo "✅ Current scan complete"
 
       - name: Generate diff report (Markdown)
         run: |
           echo "🔍 Generating diff report..."
-          jmo diff baseline-results/ current-results/ \
+          jmo diff "$RUNNER_TEMP/baseline-results" "$RUNNER_TEMP/current-results" \
             --format md \
             --output pr-diff.md \
             --severity CRITICAL,HIGH,MEDIUM
 
       - name: Generate diff report (JSON for gating)
         run: |
-          jmo diff baseline-results/ current-results/ \
+          jmo diff "$RUNNER_TEMP/baseline-results" "$RUNNER_TEMP/current-results" \
             --format json \
             --output diff.json
 
@@ -121,7 +128,7 @@ jobs:
         if: always()
         run: |
           echo "📋 Generating SARIF report for Code Scanning..."
-          jmo diff baseline-results/ current-results/ \
+          jmo diff "$RUNNER_TEMP/baseline-results" "$RUNNER_TEMP/current-results" \
             --format sarif \
             --output diff.sarif
 
@@ -155,6 +162,9 @@ jobs:
             echo "✅ PASSED: No new CRITICAL/HIGH findings"
           fi
 
+      # summaries/ only: the full results directories hold the tools' raw output.
+      # A later `jmo diff` on two downloaded artifacts has no record of which
+      # scanners ran, and lists every finding without a match as "not checked".
       - name: Upload diff reports as artifacts
         uses: actions/upload-artifact@v7
         if: always()
@@ -164,8 +174,8 @@ jobs:
             pr-diff.md
             diff.json
             diff.sarif
-            baseline-results/summaries/
-            current-results/summaries/
+            ${{ runner.temp }}/baseline-results/summaries/
+            ${{ runner.temp }}/current-results/summaries/
           retention-days: 30
 
       - name: Summary

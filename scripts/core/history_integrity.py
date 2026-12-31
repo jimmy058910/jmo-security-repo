@@ -22,18 +22,25 @@ Usage:
 
 from __future__ import annotations
 
+import hashlib
+import itertools
+import json
 import logging
 import os
-import shutil
 import sqlite3
 import stat
-import tempfile
+import string
 import time
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import closing
+from functools import partial
 from pathlib import Path
-from typing import Any
+from shutil import SpecialFileError, copyfileobj
+from typing import Any, BinaryIO
 
+from scripts.core.diff_engine import read_stored_scan
 from scripts.core.history_db import (
+    SEVERITIES,
     _enforce_database_permissions,
     get_connection,
     init_database,
@@ -198,15 +205,451 @@ def _shared_columns(
     return [columns[i] for i in keep], kept_rows, left
 
 
+# What a repair copies. A table of the old database that is not here is named.
+_COPIED_TABLES = (
+    "scans",
+    "findings",
+    "schema_version",
+    "scan_tool_runs",
+    "scan_metadata",
+)
+
+# What the trigger `update_scan_counts_on_insert` adds to, in the scan of a new finding.
+_COUNTS = {"total_findings", *(f"{severity.lower()}_count" for severity in SEVERITIES)}
+
+_TO_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+def _fold(name: str) -> str:
+    """A name as SQLite compares it: without regard to the case of the ASCII letters."""
+    return name.translate(_TO_LOWER)
+
+
+def _leave_out(
+    left_out: list[dict[str, Any]],
+    table: str,
+    reason: str,
+    rows: int | None = None,
+    scans: Sequence[str] = (),
+) -> None:
+    """Warn of what is not copied, and keep it for the result of the repair.
+
+    `reason` never quotes a stored value but the id of a recovered scan: a target
+    can be a URL with a query string, and SQLite's message on a value it could
+    not decode holds that value.
+    """
+    logger.warning("Repair: %s%s", reason, "" if rows is None else f" ({rows} row(s))")
+    left_out.append(
+        {"table": table, "reason": reason, "rows": rows, "scans": list(scans)}
+    )
+
+
+# The scans, the findings and the schema versions are repaired as they were before the
+# two tables below were copied too. So nothing from here on may end a repair: each function
+# that `recover_database` calls has a guard around all that it does, and an error ends that
+# step only.
+
+
+def _read_table(
+    conn: sqlite3.Connection, table: str, left_out: list[dict[str, Any]]
+) -> tuple[list[str], list[Any]] | None:
+    """The columns and rows of a table, none when an older database lacks it, and None
+    when it cannot be read whole.
+
+    Whether it is there is asked first: a missing table and a value that cannot
+    be decoded are both an `OperationalError`, and only the second is a loss.
+    """
+    try:
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master "
+            "WHERE type = 'table' AND name = ? COLLATE NOCASE",
+            (table,),
+        ).fetchone():
+            return [], []
+        # Security: `table` is a literal at the call sites, never user input.
+        cursor = conn.execute(f"SELECT * FROM {table}")  # nosec B608
+        return [column[0] for column in cursor.description], cursor.fetchall()
+    except Exception as exc:  # Acceptable: said, and the scans are still recovered
+        _leave_out(
+            left_out,
+            table,
+            f"{table} cannot be read whole ({type(exc).__name__}), so no row of it "
+            "is copied",
+        )
+        return None
+
+
+def _name_other_tables(
+    conn: sqlite3.Connection, left_out: list[dict[str, Any]]
+) -> None:
+    """Name each table that the repair does not copy, such as `attestations`.
+    SQLite's own (`sqlite_stat1`, which ANALYZE leaves) are no loss."""
+    try:
+        names = [
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+            )
+        ]
+        if not all(isinstance(name, str) for name in names):
+            _leave_out(
+                left_out,
+                "sqlite_master",
+                "sqlite_master, the list of tables, has a name that cannot be read, so "
+                "that table is not copied unless it holds the scans, the findings or "
+                "the schema versions",
+            )
+        for name in names:
+            if (
+                not isinstance(name, str)
+                or _fold(name) in _COPIED_TABLES
+                or _fold(name).startswith("sqlite_")
+            ):
+                continue
+            quoted = name.replace('"', '""')
+            rows = None
+            try:
+                # Security: a name from sqlite_master, quoted as an identifier.
+                rows = conn.execute(f'SELECT COUNT(*) FROM "{quoted}"').fetchone()[0]  # nosec B608
+            except Exception as exc:  # Acceptable: only the count is lost
+                logger.debug(f"Rows of {name} not counted: {type(exc).__name__}")
+            _leave_out(
+                left_out,
+                name,
+                f"{name} is not a table that a repair copies, so look for it in the "
+                "backup",
+                rows,
+            )
+    except Exception as exc:  # Acceptable: said, and the repair copies what it can
+        _leave_out(
+            left_out,
+            "sqlite_master",
+            f"sqlite_master, the list of tables, cannot be read ({type(exc).__name__}), "
+            "so a table that is not copied is not named",
+        )
+
+
+def _digest(read: dict[str, Any]) -> bytes:
+    """The same for the same finding, or row: 7, 7.0, '7' and bytes are four values.
+    Only a column holds bytes and only a payload a mapping, never under one key, so the
+    form of bytes here is that of no other value."""
+    form = json.dumps(
+        read, sort_keys=True, default=lambda value: {"bytes": value.hex()}
+    )
+    return hashlib.sha256(form.encode("ascii")).digest()
+
+
+_AsCompared = tuple[list[bytes], list[bytes], dict[str, bytes]]
+
+
+def _as_compared(conn: sqlite3.Connection, scan_id: str) -> _AsCompared:
+    """What a comparison reads of a scan, to be held against what it reads later: a
+    digest of each row on its scanners, of each finding, and of the finding that holds
+    each identity.
+
+    The holder is compared and not the order of the findings: a healthy database can
+    give them back in another order, and where no two of them claim one identity, a
+    comparison says the same.
+    """
+    runs, findings, holders = read_stored_scan(conn, scan_id)
+    digests = {id(finding): _digest(finding) for finding in findings}
+    return (
+        sorted(map(_digest, runs)),
+        sorted(digests.values()),
+        {identity: digests[id(finding)] for identity, finding in holders.items()},
+    )
+
+
+def _ask_before(
+    conn: sqlite3.Connection, scans: list[Any]
+) -> dict[str, _AsCompared | str] | Exception:
+    """What a comparison reads of each scan in the old database, by its id, or the kind
+    of error when it declines the scan. An error that is not about one scan is returned:
+    it ends the copy of the scanner rows. Nothing can write to `conn` from here on."""
+    asked: dict[str, _AsCompared | str] = {}
+    try:
+        # Only an id that is text names a scan to a comparison.
+        for scan_id in sorted({r["id"] for r in scans if isinstance(r["id"], str)}):
+            try:
+                conn.execute("PRAGMA query_only = ON")
+                asked[scan_id] = _as_compared(conn, scan_id)
+            except Exception as exc:  # Acceptable: whatever a comparison raises
+                asked[scan_id] = type(exc).__name__
+    except Exception as exc:  # Acceptable: `_insert_tool_runs` raises it under a guard
+        return exc
+    return asked
+
+
+def _current_names(
+    conn: sqlite3.Connection, table: str, columns: list[str]
+) -> list[str]:
+    """`columns` as the current schema writes them: `SCAN_ID` is `scan_id` to SQLite.
+
+    Not `own_config`. The comparison's reader finds it only as it is written
+    (`_has_own_config`), so the values of an `OWN_CONFIG` would be new to it.
+    """
+    # Security: `table` is a literal at the call sites, never user input.
+    current = {
+        _fold(row[1]): row[1] for row in conn.execute(f"PRAGMA table_info({table})")
+    }
+    current.pop("own_config", None)
+    return [current.get(_fold(name), name) for name in columns]
+
+
+def _insert_together(
+    conn: sqlite3.Connection, table: str, columns: list[str], rows: list[Any]
+) -> str | None:
+    """Insert these rows all together, or none of them: then the kind of error. An
+    error on the way back is raised, and ends the copy of the whole table."""
+    conn.execute("SAVEPOINT together")
+    error = None
+    try:
+        # Security: `table` is a literal at the call sites and `columns` are names of
+        # the current schema; the values are bound.
+        conn.executemany(
+            f"INSERT INTO {table} ({', '.join(columns)}) "  # nosec B608
+            f"VALUES ({', '.join('?' * len(columns))})",
+            rows,
+        )
+    except Exception as exc:  # Acceptable: no row of these two tables ends the repair
+        conn.execute("ROLLBACK TO together")
+        error = type(exc).__name__
+    conn.execute("RELEASE together")
+    return error
+
+
+# What is left out of a table that is copied: the reason, the rows and the scans.
+_Said = list[tuple[str, int, list[str]]]
+
+
+def _insert_tool_runs(
+    asked: dict[str, _AsCompared | str] | Exception,
+    conn: sqlite3.Connection,
+    columns: list[str],
+    of_scan: dict[str, list[Any]],
+    said: _Said,
+) -> int:
+    """Insert the rows on the scanners of each recovered scan, and return how many stay.
+
+    A comparison judges a scanner by the targets it has here, so a missing row can
+    make a finding of its target read as resolved (#1979). Without any row of a scan,
+    nothing is resolved by it. So a scan keeps its rows only when a comparison was
+    asked about it before and did not decline it, all of them went in, and it reads
+    back the same.
+    """
+    if isinstance(asked, Exception):
+        raise asked
+    inserted = 0
+    for scan_id, rows in of_scan.items():
+        before = asked.get(scan_id)
+        if before is None:
+            why = f"scan {scan_id} did not have this id as text in the old database"
+        elif isinstance(before, str):
+            why = f"scan {scan_id} cannot be read as a comparison reads it ({before})"
+        elif not rows and not before[0]:
+            continue  # It had no record, and has lost none.
+        elif rows and (
+            refused := _insert_together(conn, "scan_tool_runs", columns, rows)
+        ):
+            why = f"a row of scan {scan_id} is refused ({refused})"
+        elif _reads_as(conn, scan_id, before):
+            inserted += len(rows)
+            continue
+        else:
+            conn.execute("DELETE FROM scan_tool_runs WHERE scan_id = ?", (scan_id,))
+            why = f"scan {scan_id} does not read back the same"
+        said.append((f"{why}, so no row of this scan is copied", len(rows), [scan_id]))
+    return inserted
+
+
+def _reads_as(conn: sqlite3.Connection, scan_id: str, before: _AsCompared) -> bool:
+    try:
+        return _as_compared(conn, scan_id) == before
+    except Exception:  # Acceptable: a comparison did not decline it before
+        return False
+
+
+def _insert_metadata(
+    conn: sqlite3.Connection,
+    columns: list[str],
+    of_scan: dict[str, list[Any]],
+    said: _Said,
+) -> int:
+    """Insert the metadata, and return how many rows went in. It decides nothing in a
+    comparison, so a row that cannot go in is left out by itself."""
+    inserted = 0
+    refused: dict[str, list[str]] = {}
+    for scan_id, rows in of_scan.items():
+        for row in rows:
+            if error := _insert_together(conn, "scan_metadata", columns, [row]):
+                refused.setdefault(error, []).append(scan_id)
+            else:
+                inserted += 1
+    for error, ids in refused.items():
+        scans = list(dict.fromkeys(ids))
+        why = f"rows of scan {', '.join(scans)} are refused ({error})"
+        said.append((f"{why}, so they are not copied", len(ids), scans))
+    return inserted
+
+
+def _copy_table(
+    db_path: Path,
+    table: str,
+    read: tuple[list[str], list[Any]] | None,
+    insert: Callable[[sqlite3.Connection, list[str], dict[str, list[Any]], _Said], int],
+    left_out: list[dict[str, Any]],
+) -> int:
+    """Copy one of the two tables into the new database, where the scans and the
+    findings are stored already, and return how many of its rows are there afterwards.
+
+    An error, whatever it is, leaves the whole table out. One entry says so then, and
+    none is made for a single scan beside it. An older database that lacks the table
+    has nothing to leave out.
+    """
+    if read is None:
+        return 0  # It could not be read whole, which is said.
+    columns, rows = read
+    scans: list[str] = []
+    said: _Said = []
+    try:
+        with closing(get_connection(db_path)) as conn:
+            # A scan is recovered, and can be named, by the id that it has here now.
+            stored = [row[0] for row in conn.execute("SELECT id FROM scans")]
+            of_scan: dict[str, list[Any]] = {
+                scan_id: [] for scan_id in stored if isinstance(scan_id, str)
+            }
+            at = [i for i, name in enumerate(columns) if _fold(name) == "scan_id"]
+            ids = [row[at[0]] if at else None for row in rows]
+            with_rows = set(ids)
+            scans = [scan_id for scan_id in of_scan if scan_id in with_rows]
+            names = _current_names(conn, table, columns)
+            kept, cut_rows, lost = _shared_columns(conn, table, names, rows)
+            unmatched = 0
+            for scan_id, row in zip(ids, cut_rows, strict=True):
+                if scan_id in of_scan:
+                    of_scan[scan_id].append(row)
+                else:
+                    unmatched += 1
+            if unmatched:
+                said.append(("rows of no recovered scan are not copied", unmatched, []))
+            conn.execute("BEGIN")
+            inserted = insert(conn, kept, of_scan, said)
+            conn.commit()
+    except Exception as exc:  # Acceptable: said, and the scans are recovered already
+        if columns:
+            reason = (
+                f"{table} cannot be copied ({type(exc).__name__}), so no row of it is"
+            )
+            if scans:
+                reason += f". It had rows of scan {', '.join(scans)}"
+            _leave_out(left_out, table, reason, len(rows), scans)
+        return 0
+    if lost:
+        logger.warning(
+            "Repair: not in the current schema, so not carried over: %s",
+            ", ".join(lost),
+        )
+    for why, count, named in said:
+        _leave_out(left_out, table, f"{table}: {why}", count, named)
+    return inserted
+
+
+def _seen(source: str) -> dict[str, tuple[int, int, int] | None]:
+    """The size, the modification time and the inode of the database and of the two files
+    that SQLite reads with it, by what is added to its name. None for an absent one."""
+    seen: dict[str, tuple[int, int, int] | None] = {}
+    for suffix in ("", "-wal", "-journal"):
+        try:
+            found = os.stat(source + suffix)
+        except FileNotFoundError:
+            seen[suffix] = None
+        else:
+            seen[suffix] = (found.st_size, found.st_mtime_ns, found.st_ino)
+    return seen
+
+
+def _create_private(path: Path) -> BinaryIO:
+    """A new file, of mode 0600 from its first instant. Whatever has the name already,
+    also a link that leads nowhere, is a `FileExistsError`."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    return open(os.open(path, flags, 0o600), "wb")
+
+
+def _free_names(db_path: Path) -> Iterator[Path]:
+    """`<name>.backup`, `<name>.backup.2`, `<name>.backup.3` and so on, where nothing is.
+
+    A `-wal` that an earlier backup left beside such a name counts too: SQLite would read
+    it as part of the new one.
+    """
+    for number in itertools.count(1):
+        name = f"{db_path.name}.backup" + (f".{number}" if number > 1 else "")
+        path = db_path.with_name(name)
+        beside = ("", "-wal", "-journal", "-shm")
+        if not any(os.path.lexists(f"{path}{suffix}") for suffix in beside):
+            yield path
+
+
+def _back_up(db_path: Path) -> list[Path]:
+    """Copy the files of the database, byte for byte, to the first free name, and return
+    the copies: the main file, then its `-wal` and its `-journal` where they hold anything.
+
+    Call it before anything opens the database: closing a connection moves the changes in
+    the `-wal` into the main file. The copy is not left to SQLite, which refuses a database
+    that it cannot read, and that one is to be kept too. An error or Ctrl-C leaves no file
+    of this backup behind. No other file is written to or removed.
+    """
+    if not stat.S_ISREG(os.stat(db_path).st_mode):
+        raise SpecialFileError(f"{db_path} is not a regular file")
+    # SQLite follows a link, and has the `-wal` beside the file that the link leads to.
+    source = os.path.realpath(db_path)
+    before = _seen(source)
+    side_files = [
+        suffix for suffix, seen in before.items() if suffix and seen and seen[0]
+    ]
+    names = _free_names(db_path)
+    while True:
+        backup = next(names)
+        made: list[Path] = []
+        try:
+            for suffix in (*side_files, ""):
+                path = Path(f"{backup}{suffix}")
+                with (
+                    open(source + suffix, "rb") as original,
+                    _create_private(path) as copy,
+                ):
+                    made.append(path)
+                    copyfileobj(original, copy)
+            if _seen(source) != before:
+                raise RuntimeError("the database changed while it was copied")
+            _enforce_database_permissions(backup)  # Of its side files too.
+            return [backup, *made[:-1]]
+        except BaseException as exc:
+            for path in made:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as error:
+                    logger.warning(f"Unfinished backup {path} not removed: {error}")
+            # Another process can take the name after it was looked at.
+            if not isinstance(exc, FileExistsError):
+                raise
+
+
 def recover_database(db_path: Path) -> dict[str, Any]:
     """
     Recover corrupted database by dump/reimport.
 
     This function:
-    1. Creates a backup of the corrupted database (<name>.backup, beside it)
-    2. Dumps all data to SQL statements
+    1. Creates a backup of the corrupted database beside it, under the first
+       free name of <name>.backup, <name>.backup.2 and so on. It holds the
+       files as they are on disk, the -wal and the -journal too. No earlier
+       backup is replaced
+    2. Reads the scans, their findings, the record of the scanners
+       (`scan_tool_runs`), the metadata and the schema versions
     3. Creates a fresh database with init_database()
-    4. Reimports all data from dump
+    4. Inserts what it read, with the columns that both schemas have. What it
+       cannot copy of the scanners' record and the metadata, and any other
+       table but SQLite's own, is left out and reported. The record of a scan's
+       scanners is carried over whole or not at all
     5. Verifies recovery integrity
 
     Args:
@@ -215,9 +658,17 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     Returns:
         Dict with recovery results:
         - success: bool (True if recovery succeeded)
-        - backup_path: Path to backup file
+        - backup_path: Path to the main file of the backup (None if none was made)
+        - backup_files: List of the paths of every file of the backup: the main file,
+          then its -wal and its -journal if the database had them
+        - database_replaced: bool (True from the moment the old database is deleted)
         - errors: List of error messages (empty if success)
-        - rows_recovered: Dict of table → row count
+        - rows_recovered: Dict of table → count of the rows inserted
+        - left_out: List with one entry for each warning about rows or a table
+          that was left out: table, reason, rows (None when not known) and scans
+          (the ids of the recovered scans it is about). A repair that fails
+          returns what it had by then. It does not change success. Columns that
+          are not carried over have a warning of their own and no entry
         - recovery_time_sec: Time taken for recovery
 
     Example:
@@ -227,57 +678,35 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     """
     start_time = time.time()
     errors: list[str] = []
+    left_out: list[dict[str, Any]] = []
 
     logger.info(f"Starting database recovery: {db_path}")
 
+    backup_files: list[Path] = []
+    replaced = False
+
+    def outcome(rows_recovered: dict[str, int]) -> dict[str, Any]:
+        return {
+            "success": not errors,
+            "backup_path": str(backup_files[0]) if backup_files else None,
+            "backup_files": [str(path) for path in backup_files],
+            "database_replaced": replaced,
+            "errors": errors,
+            "rows_recovered": rows_recovered,
+            "left_out": left_out,
+            "recovery_time_sec": time.time() - start_time,
+        }
+
     # 1. Create backup
-    backup_path = db_path.with_name(db_path.name + ".backup")
     try:
-        if os.name == "nt":
-            shutil.copy2(db_path, backup_path)
-        else:
-            src_st = os.stat(db_path)
-            if not stat.S_ISREG(src_st.st_mode):
-                raise shutil.SpecialFileError(f"{db_path} is not a regular file")
-            with db_path.open("rb") as src:
-                if backup_path.exists() and os.path.samefile(db_path, backup_path):
-                    raise shutil.SameFileError(
-                        f"{db_path} and {backup_path} are the same file"
-                    )
-                tmp_path: str | None = None
-                try:
-                    with tempfile.NamedTemporaryFile(
-                        mode="wb",
-                        dir=backup_path.parent,
-                        prefix=f".{backup_path.name}.",
-                        suffix=".tmp",
-                        delete=False,
-                    ) as dst:
-                        tmp_path = dst.name
-                        os.fchmod(dst.fileno(), 0o600)
-                        shutil.copyfileobj(src, dst)
-                    os.replace(tmp_path, backup_path)
-                    tmp_path = None
-                finally:
-                    if tmp_path is not None:
-                        try:
-                            Path(tmp_path).unlink(missing_ok=True)
-                        except OSError:
-                            pass
-        _enforce_database_permissions(backup_path)
-        logger.info(f"Created backup: {backup_path}")
+        backup_files = _back_up(db_path)
+        logger.info(f"Created backup: {backup_files[0]}")
     except (
         Exception
     ) as e:  # Acceptable: backup failure is fatal for recovery — return early
         errors.append(f"Backup failed: {e}")
         logger.error(f"Backup creation failed: {e}")
-        return {
-            "success": False,
-            "backup_path": None,
-            "errors": errors,
-            "rows_recovered": {},
-            "recovery_time_sec": time.time() - start_time,
-        }
+        return outcome({})
 
     # 2. Dump data from corrupted database
     conn_old: sqlite3.Connection | None = None
@@ -296,6 +725,10 @@ def recover_database(db_path: Path) -> dict[str, Any]:
         findings_columns = [
             row[1] for row in conn_old.execute("PRAGMA table_info(findings)").fetchall()
         ]
+        runs = _read_table(conn_old, "scan_tool_runs", left_out)
+        metadata = _read_table(conn_old, "scan_metadata", left_out)
+        _name_other_tables(conn_old, left_out)
+        asked = _ask_before(conn_old, scans) if runs else {}
 
         logger.info(
             f"Dumped {len(scans)} scans, {len(findings)} findings, {len(schema_versions)} schema versions"
@@ -305,13 +738,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     ) as e:  # Acceptable: dump failure is fatal for recovery — return early
         errors.append(f"Data dump failed: {e}")
         logger.error(f"Data dump failed: {e}")
-        return {
-            "success": False,
-            "backup_path": str(backup_path),
-            "errors": errors,
-            "rows_recovered": {},
-            "recovery_time_sec": time.time() - start_time,
-        }
+        return outcome({})
     finally:
         # Close connection before file operations (required on Windows)
         if conn_old is not None:
@@ -320,6 +747,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     # 3. Create fresh database (delete old one first)
     try:
         db_path.unlink()  # Delete corrupted database
+        replaced = True
         init_database(db_path)  # Create fresh schema
         _enforce_database_permissions(db_path)
         logger.info(f"Created fresh database: {db_path}")
@@ -328,13 +756,7 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     ) as e:  # Acceptable: fresh DB creation failure is fatal — return early
         errors.append(f"Fresh database creation failed: {e}")
         logger.error(f"Fresh database creation failed: {e}")
-        return {
-            "success": False,
-            "backup_path": str(backup_path),
-            "errors": errors,
-            "rows_recovered": {},
-            "recovery_time_sec": time.time() - start_time,
-        }
+        return outcome({})
 
     # 4. Reimport data
     conn_new: sqlite3.Connection | None = None
@@ -364,6 +786,16 @@ def recover_database(db_path: Path) -> dict[str, Any]:
                 "Repair: not in the current schema, so not carried over: %s",
                 ", ".join(left),
             )
+
+        # The trigger on `findings` adds one to these for each finding that goes back,
+        # so with the counts that a scan had it ended with twice its findings.
+        scans = [
+            tuple(
+                0 if column in _COUNTS else value
+                for column, value in zip(scans_columns, row, strict=True)
+            )
+            for row in scans
+        ]
 
         # Import scans
         # Security: scans_columns from PRAGMA table_info (internal schema metadata),
@@ -408,17 +840,23 @@ def recover_database(db_path: Path) -> dict[str, Any]:
     ) as e:  # Acceptable: import failure is fatal for recovery — return early
         errors.append(f"Data import failed: {e}")
         logger.error(f"Data import failed: {e}")
-        return {
-            "success": False,
-            "backup_path": str(backup_path),
-            "errors": errors,
-            "rows_recovered": {},
-            "recovery_time_sec": time.time() - start_time,
-        }
+        return outcome({})
     finally:
         if conn_new is not None:
             conn_new.close()
         _enforce_database_permissions(db_path)
+
+    runs_in = _copy_table(
+        db_path,
+        "scan_tool_runs",
+        runs,
+        partial(_insert_tool_runs, asked),
+        left_out,
+    )
+    metadata_in = _copy_table(
+        db_path, "scan_metadata", metadata, _insert_metadata, left_out
+    )
+    logger.info(f"Imported {runs_in} scanner rows, {metadata_in} metadata rows")
 
     # 5. Verify recovery
     try:
@@ -441,6 +879,8 @@ def recover_database(db_path: Path) -> dict[str, Any]:
         "schema_versions": (
             len(schema_versions_to_import) if schema_versions_to_import else 0
         ),
+        "scan_tool_runs": runs_in,
+        "scan_metadata": metadata_in,
     }
 
     recovery_time = time.time() - start_time
@@ -452,10 +892,4 @@ def recover_database(db_path: Path) -> dict[str, Any]:
             f"⚠️  Database recovery completed with warnings in {recovery_time:.2f}s"
         )
 
-    return {
-        "success": len(errors) == 0,
-        "backup_path": str(backup_path),
-        "errors": errors,
-        "rows_recovered": rows_recovered,
-        "recovery_time_sec": recovery_time,
-    }
+    return outcome(rows_recovered)

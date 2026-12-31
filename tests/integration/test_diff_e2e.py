@@ -6,6 +6,8 @@ import sys
 
 import pytest
 
+from tests.scan_records import as_scanned
+
 
 @pytest.fixture
 def temp_workspace(tmp_path):
@@ -83,6 +85,8 @@ def test_e2e_directory_diff_json(temp_workspace, sample_findings):
 
     baseline_json.write_text(json.dumps(baseline_findings, indent=2))
     current_json.write_text(json.dumps(current_findings, indent=2))
+
+    as_scanned(temp_workspace["baseline"], temp_workspace["current"])
 
     # Run diff
     output_path = temp_workspace["workspace"] / "diff.json"
@@ -540,6 +544,8 @@ def test_e2e_sarif_output(temp_workspace, sample_findings):
 
     baseline_json.write_text(json.dumps(baseline_findings, indent=2))
     current_json.write_text(json.dumps(current_findings, indent=2))
+
+    as_scanned(temp_workspace["baseline"], temp_workspace["current"])
 
     # Run diff with SARIF output
     output_path = temp_workspace["workspace"] / "diff.sarif"

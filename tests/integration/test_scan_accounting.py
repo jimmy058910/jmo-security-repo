@@ -19,9 +19,9 @@ environment-independent - it holds with no tools installed (every row
 ``failed:not installed``), with a full local install (mixed), and inside a
 Docker image (mostly ``ran``). Only the *distribution* moves. Marking it
 ``requires_tools`` would exclude it from every CI job and forfeit the
-protection entirely; ``slow`` keeps it in the PR shards
-(``-m "not smoke and not requires_tools and not docker"``) while excusing it
-from the quick coverage gate, which adds ``not slow``.
+protection entirely; ``slow`` keeps it in the PR's Linux shards, which
+deselect the timing tests (``benchmark``, ``stress``) but not the slow ones,
+while excusing it from the Windows jobs, which add ``not slow``.
 
 **Why the child runs in container mode.** The host pre-flight probes each
 tool's version, a real subprocess per tool that this test does not need.

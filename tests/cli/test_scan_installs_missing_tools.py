@@ -15,7 +15,8 @@ engine can be installed without the pinned rules JMo fetches for it: the rules
 are installed with the rest, and YARA-X is never called "not installed".
 
 The `ToolManager` is the real one, status cache included; only its probes of
-the disk are replaced, by `tools.disk`. The installer is always a stand-in that
+the disk are replaced, by `tools.disk`, and so is the lookup of the scan itself,
+which decides what the line after a failed install says (#2004). The installer is always a stand-in that
 records what it was asked, so nothing is downloaded. Where something must not
 be called, its stand-in calls `pytest.fail`, whose exception is not an
 `Exception`: the pre-flight's own `except Exception` cannot turn it into
@@ -48,8 +49,8 @@ LONG_REASON = (
 
 @pytest.fixture
 def tools(monkeypatch):
-    """What is on disk, as the real ToolManager sees it: each name in `disk` is
-    installed, and yara-x has its pinned rules when `rules` holds it."""
+    """What is on disk, as the real ToolManager and the scan see it: each name in
+    `disk` is installed, and yara-x has its pinned rules when `rules` holds it."""
     state = SimpleNamespace(disk=set(), rules=set())
 
     def find_binary(_self, name):
@@ -65,6 +66,10 @@ def tools(monkeypatch):
         return True, None, []
 
     monkeypatch.setattr(ToolManager, "_find_binary", find_binary)
+    monkeypatch.setattr(
+        "scripts.cli.scan_jobs.tool_loop.find_tool",
+        lambda name: find_binary(None, name),
+    )
     monkeypatch.setattr(ToolManager, "_get_tool_version", version)
     monkeypatch.setattr(ToolManager, "_verify_execution", verify)
     monkeypatch.setattr(ToolManager, "_check_preinstall_deps", lambda _s, _n: [])
@@ -306,6 +311,53 @@ def test_a_failed_install_is_named_with_its_whole_reason(
     ), "the reason was cut short, or not given"
 
 
+@pytest.mark.parametrize("found", ["nothing", "a copy", "an error"])
+def test_the_line_after_a_failed_install_says_what_the_scan_will_do(
+    monkeypatch, capsys, tools, installer, found
+):
+    """The check before the install asks for `zap.sh`, and the scan then for `zap`
+    as well: with ZAP on PATH as `zap` the scan said that it went on without ZAP,
+    counted it as not installed, and ran it."""
+    installer.fail = {"zap": "Download failed.", "nuclei": "Download failed"}
+    if found == "a copy":
+        tools.disk.add("zap")
+    elif found == "an error":
+        denied = MagicMock(side_effect=PermissionError(13, "Permission denied"))
+        monkeypatch.setattr("scripts.cli.scan_jobs.tool_loop.find_tool", denied)
+    at(monkeypatch, terminal=False)
+    never_asked(monkeypatch)
+
+    got, _ = preflight(["zap", "nuclei"])
+
+    assert installer.asked == ["zap", "nuclei"], "the scan did not go on"
+    left = ["nuclei"] if found == "a copy" else ["zap", "nuclei"]
+    assert got == (["zap", "nuclei"], left)
+    ends = dict.fromkeys(left, "The scan goes on without it.")
+    ends.setdefault("zap", "The scan uses the copy at /stand-in/zap.")
+    said = [line for line in lines(capsys) if "could not be installed" in line]
+    assert [line.partition("Download failed. ")[2] for line in said] == [
+        ends["zap"],
+        ends["nuclei"],
+    ]
+
+
+def test_an_installer_that_does_not_start_leaves_what_the_scan_finds(
+    monkeypatch, capsys, tools
+):
+    """Both tools were counted as not installed, and the scan then ran that ZAP."""
+    broken = MagicMock(side_effect=RuntimeError("no versions.yaml"))
+    monkeypatch.setattr("scripts.cli.tool_installer.ToolInstaller", broken)
+    tools.disk.add("zap")  # on PATH, and not as `zap.sh`
+    at(monkeypatch, terminal=False)
+    never_asked(monkeypatch)
+
+    got, _ = preflight(["zap", "nuclei"])
+
+    assert got == (["zap", "nuclei"], ["nuclei"])
+    [said] = [line for line in lines(capsys) if "did not start" in line]
+    assert "nothing was installed: no versions.yaml" in said
+
+
 def test_ctrl_c_during_the_install_cancels(monkeypatch, capsys, tools, installer):
     installer.interrupt = "hadolint"
     at(monkeypatch, terminal=False)
@@ -469,8 +521,7 @@ def scan(tmp_path: Path, monkeypatch, tools):
         full = [
             "jmo",
             command,
-            "--repo",
-            str(project),
+            *(() if "--url" in argv else ("--repo", str(project))),
             *argv,
             "--results-dir",
             str(results),
@@ -588,3 +639,30 @@ def test_a_tool_whose_install_failed_is_recorded_and_the_scan_goes_on(
     said = "\n".join(lines(capsys))
     assert LONG_REASON in said
     assert "will not run: trivy" in said
+
+
+def test_a_tool_that_the_scan_finds_all_the_same_is_not_said_to_be_missing(
+    monkeypatch, capsys, scan, installer
+):
+    """ZAP is on PATH as `zap`, and its install fails: the scan runs that ZAP. Two
+    lines then said that it was not installed and would not run."""
+    installer.fail = {"zap": "Download failed", "nuclei": "Download failed"}
+    monkeypatch.setattr(
+        "scripts.cli.scan_jobs.tool_loop.find_tool",
+        lambda name: "/stand-in/zap" if name == "zap" else None,
+    )
+    runner = MagicMock()
+    runner.return_value.run_all_parallel.return_value = []
+    monkeypatch.setattr("scripts.cli.scan_jobs.url_scanner.ToolRunner", runner)
+    at(monkeypatch, terminal=False)
+    never_asked(monkeypatch)
+
+    scan.run("scan", "--url", "http://localhost:9/", "--tools", "zap", "nuclei")
+
+    assert installer.asked == ["zap", "nuclei"]
+    [started] = [call.kwargs["tools"] for call in runner.call_args_list]
+    assert [tool.command[0] for tool in started] == ["/stand-in/zap"]
+    said = "\n".join(lines(capsys))
+    assert "The scan uses the copy at /stand-in/zap." in said
+    assert "1 requested tool(s) are not installed and will not run: nuclei" in said
+    assert "(1 not installed: nuclei)" in said

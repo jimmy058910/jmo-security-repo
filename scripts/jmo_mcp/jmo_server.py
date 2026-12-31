@@ -47,9 +47,11 @@ import hashlib
 import logging
 import os
 import re
+import sys
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
+from typing import Any
 
 # NOTE: This import will fail until mcp[cli] is installed
 # To install: pip install "mcp[cli]" or uv add "mcp[cli]"
@@ -59,7 +61,7 @@ from pathlib import Path
 # compatibility shim, so the old path raises ModuleNotFoundError on 2.x.
 try:
     from mcp.server import MCPServer
-except ImportError:
+except ImportError as missing:
     # Say what is installed. With mcp 1.29.0 in the venv (a scanner pinned it,
     # #1101) this used to raise "MCP SDK not installed ... >=1.0.0", wrong
     # twice: it was installed, and 1.29.0 already satisfies >=1.0.0, so the
@@ -82,7 +84,7 @@ except ImportError:
             "  uv add 'mcp[cli]>=2.2.0'\n"
             "If a scanner pinned it down, install "
             "that scanner with `jmo tools install`, which isolates it."
-        )
+        ) from missing
     raise ImportError(
         "MCP SDK not installed. Install with:\n"
         "  pip install 'jmo-security[mcp]'\n"
@@ -90,13 +92,25 @@ except ImportError:
         "  pip install 'mcp[cli]>=2.2.0'\n"
         "or:\n"
         "  uv add 'mcp[cli]>=2.2.0'"
-    )
+    ) from missing
 
 from scripts.core.exceptions import ConfigurationException
+from scripts.core.home_folder import home_folder_refusal
+from scripts.core.jmo_version import get_jmo_version
+from scripts.core.reporters.diff_md_reporter import _remediation_text
+from scripts.core.search_path import settle_search_paths
 from scripts.core.suppress import append_suppression, load_suppressions
 from scripts.jmo_mcp.utils.findings_loader import FindingsLoader
 from scripts.jmo_mcp.utils.rate_limiter import RateLimiter
 from scripts.jmo_mcp.utils.source_context import SourceContextExtractor
+
+# Here and not under `__main__`: `mcp run` and `mcp dev` import this file and start
+# the server object it defines.
+_refusal = home_folder_refusal()
+if _refusal:
+    print(_refusal, file=sys.stderr)
+    raise SystemExit(2)
+settle_search_paths()
 
 # Configure logging.
 #
@@ -265,21 +279,6 @@ def _existing_expiry(config_path: Path, finding_id: str) -> str | None:
     """
     rule = load_suppressions(str(config_path)).get(finding_id)
     return str(rule.expires) if rule is not None and rule.expires else None
-
-
-def _server_version() -> str:
-    """Report the installed jmo-security version.
-
-    ``get_server_info`` returned a hardcoded "1.0.0" for every release through
-    1.0.8 -- the same shape as the frozen ``jmo_version`` chunk 14 found in the
-    history writer. Resolved from package metadata so it cannot drift again.
-    """
-    try:
-        from importlib.metadata import PackageNotFoundError, version
-
-        return version("jmo-security")
-    except (ImportError, PackageNotFoundError):  # pragma: no cover - packaging edge
-        return "unknown"
 
 
 def require_rate_limit(func):
@@ -513,7 +512,7 @@ def get_security_findings(
         logger.error(f"Findings file not found: {e}")
         raise ValueError(
             "No scan results found. Run a scan first: jmo scan --repo <path>"
-        )
+        ) from e
     except Exception as e:
         logger.error(f"Error querying findings: {e}", exc_info=True)
         raise
@@ -880,10 +879,10 @@ def query_findings_db(
 
     except QuerySecurityError as e:
         logger.warning(f"query_findings_db: security violation: {e}")
-        raise ValueError(f"Query rejected: {e}")
+        raise ValueError(f"Query rejected: {e}") from e
     except QueryTimeoutError as e:
         logger.warning(f"query_findings_db: timeout: {e}")
-        raise ValueError(f"Query timeout: {e}")
+        raise ValueError(f"Query timeout: {e}") from e
     except ValueError as e:
         logger.error(f"query_findings_db: {e}")
         raise
@@ -895,6 +894,32 @@ def query_findings_db(
 # ============================================================================
 # MCP Resources (Data access via URIs)
 # ============================================================================
+
+
+def _remediation_guidance(remediation: Any) -> tuple[str, list[str]]:
+    """The text and the links of a finding's `remediation`, whatever it holds.
+
+    The adapters write a string, and opengrep an object for a rule that has a fix. A
+    findings.json from elsewhere can hold anything. Of an object, only the keys that
+    the schema names count, and only with a value of the type that it gives them.
+    """
+    if isinstance(remediation, str):
+        return remediation, []
+    if not isinstance(remediation, dict):
+        return "", []
+    texts = {
+        key: remediation[key]
+        for key in ("summary", "fix")
+        if isinstance(remediation.get(key), str)
+    }
+    lists = {
+        key: remediation[key]
+        for key in ("steps", "references")
+        if isinstance(remediation.get(key), list)
+        and all(isinstance(entry, str) for entry in remediation[key])
+    }
+    references = lists.pop("references", [])
+    return _remediation_text({**texts, **lists}), references
 
 
 @mcp.resource("finding://{finding_id}")
@@ -926,8 +951,10 @@ def get_finding_context(finding_id: str) -> dict:
             - start_line: First line of context
             - end_line: Last line of context
         - remediation: Fix guidance
-            - description: How to fix the issue
-            - references: Links to OWASP, CWE, documentation
+            - description: How to fix the issue, as one text: the finding's own
+              text, or the summary, fix and steps of a remediation that is an
+              object. Empty when the finding has none
+            - references: The links of a remediation that is an object, else []
             - cwe: CWE identifier
             - owasp: OWASP Top 10 mappings
         - related_findings: Other findings in same file/CWE (coming in Phase 2)
@@ -957,9 +984,10 @@ def get_finding_context(finding_id: str) -> dict:
         )
 
         # Build remediation guidance
+        description, references = _remediation_guidance(finding.get("remediation"))
         remediation = {
-            "description": finding.get("remediation", {}).get("description", ""),
-            "references": finding.get("remediation", {}).get("references", []),
+            "description": description,
+            "references": references,
             "cwe": finding.get("risk", {}).get("cwe"),
             "owasp": finding.get("compliance", {}).get("owaspTop10_2021", []),
         }
@@ -1003,7 +1031,7 @@ def get_server_info() -> dict:
 
     Returns:
         Dictionary with:
-        - version: installed jmo-security version
+        - version: the running JMo's version, as `jmo --version` prints it
         - results_dir: Path to results directory
         - repo_root: Path to repository root
         - total_findings: Total findings in current scan
@@ -1022,7 +1050,7 @@ def get_server_info() -> dict:
         loader = get_findings_loader()
 
         return {
-            "version": _server_version(),
+            "version": get_jmo_version(),
             "results_dir": str(RESULTS_DIR.resolve()),
             "repo_root": str(REPO_ROOT.resolve()),
             "total_findings": loader.get_total_count(),
@@ -1034,7 +1062,7 @@ def get_server_info() -> dict:
 
     except FileNotFoundError:
         return {
-            "version": _server_version(),
+            "version": get_jmo_version(),
             "results_dir": str(RESULTS_DIR.resolve()),
             "repo_root": str(REPO_ROOT.resolve()),
             "total_findings": 0,

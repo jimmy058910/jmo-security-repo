@@ -29,8 +29,15 @@ from pathlib import Path
 
 import pytest
 
+from scripts.core.cron_installer import CronInstaller
+from scripts.core.schedule_manager import ScanSchedule, ScheduleManager
 from tests.conftest import IS_WINDOWS, scanner_states
-from tests.unit.test_cron_entry_folder_and_launcher import cron_reads
+from tests.unit.test_cron_entry_folder_and_launcher import (
+    _job_line,
+    _schedule,
+    cron_reads,
+)
+from tests.unit.test_cron_installer_keeps_other_jobs import only_the_stand_in
 from tests.unit.test_own_children_import_path import plant
 
 pytestmark = pytest.mark.skipif(
@@ -99,23 +106,22 @@ class Machine:
             "#!/bin/sh\n"
             'case "$1" in\n'
             f'  -l) [ -f {kept} ] || {{ echo "no crontab" >&2; exit 1; }}\n'
-            f"      cat {kept} ;;\n"
-            f"  -)  cat > {kept} ;;\n"
-            f'  *)  cat "$1" > {kept} ;;\n'
+            f"      /bin/cat {kept} ;;\n"
+            f"  -)  /bin/cat > {kept} ;;\n"
+            f'  *)  /bin/cat "$1" > {kept} ;;\n'
             "esac\n",
         )
 
     def env(self, *path: Path, **more: str) -> dict[str, str]:
-        """The child's environment: the stand-in `crontab` first on PATH, then
-        the given folders, then cron's."""
+        """The child's environment: on PATH the stand-in `crontab` and the
+        given folders. Not /usr/bin or /bin, which hold the user's own: `jmo
+        schedule` starts no other program that it needs."""
         env = {
             "HOME": str(self.home),
-            "PATH": os.pathsep.join([str(self.cron_bin), *map(str, path), CRON_PATH]),
+            "PATH": os.pathsep.join([str(self.cron_bin), *map(str, path)]),
             **more,
         }
-        # Never the user's own crontab.
-        found = shutil.which("crontab", path=env["PATH"])
-        assert found == str(self.cron_bin / "crontab"), found
+        only_the_stand_in(self.cron_bin / "crontab", env["PATH"])
         return env
 
     def jmo(
@@ -200,7 +206,9 @@ class Machine:
 
 @pytest.fixture
 def machine(tmp_path: Path) -> Machine:
-    return Machine(tmp_path)
+    made = Machine(tmp_path)
+    made.env()  # fails here, before the test, unless `crontab` is the stand-in
+    return made
 
 
 def _project(root: Path, config: bytes | None = None) -> Path:
@@ -362,6 +370,80 @@ def test_run_as_python_m_the_line_calls_plain_jmo_and_says_so(tmp_path, machine)
     assert "/usr/bin:/bin unless the crontab sets another" in said
 
 
+def test_a_schedule_that_stores_null_for_an_option_installs(tmp_path, machine):
+    """The Python interface stores `null` for an API definition that is not
+    given. Such a schedule always installed, with this line."""
+    project = _project(tmp_path / "project")
+    launcher = _launcher(tmp_path / "bin" / "jmo")
+    given = {"backend": "local-cron", "url": "https://example.test", "api_spec": None}
+    schedule = ScanSchedule.from_simple_args("optional", "5 1 * * *", **given)
+    ScheduleManager(config_dir=machine.home / ".jmo").create(schedule)
+
+    installed = machine.jmo([str(launcher), "schedule", "install", "optional"], project)
+
+    assert installed.returncode == 0, installed.stderr
+    folder, jmo = shlex.quote(str(project.resolve())), shlex.quote(str(launcher))
+    assert machine.crontab.read_text(encoding="utf-8") == (
+        "# JMo Security Schedule: optional\n"
+        f"5 1 * * * cd {folder} && PYTHONPATH= {jmo} scan"
+        " --url https://example.test --api-spec ''"
+        ' --results-dir "$HOME"/jmo-results/$(date +\\%Y-\\%m-\\%d)'
+        ' --history-db "$HOME"/.jmo/history.db\n'
+        "# End JMo Schedule\n"
+    )
+
+
+# Where a schedule can hold `null` or empty text, and the line that JMo wrote for either
+# before #1868 changed how a `%` is written, copied from a run of that JMo. It refused a
+# URL that is either, and a results folder that is `null`.
+EMPTY_VALUES = {
+    "repo": lambda value: {"repositories": {"repo": value}},
+    "repos_dir": lambda value: {"repositories": {"repos_dir": value}},
+    "terraform_state": lambda value: {"iac": {"terraform_state": value}},
+    "cloudformation": lambda value: {"iac": {"cloudformation": value}},
+    "k8s_manifest": lambda value: {"iac": {"k8s_manifest": value}},
+    "api_spec": lambda value: {
+        "web": {"urls": ["https://h.example"], "api_spec": value}
+    },
+    "gitlab_url": lambda value: {"gitlab": {"url": value, "repo": "group/project"}},
+    "gitlab_repo": lambda value: {"gitlab": {"repo": value}},
+}
+EMPTY_LINES = r"""
+repo: 0 2 * * * jmo scan --repo '' --results-dir "$HOME"/jmo-results/$(date +\%Y-\%m-\%d)
+repos_dir: 0 2 * * * jmo scan --repos-dir '' --results-dir "$HOME"/jmo-results/$(date +\%Y-\%m-\%d)
+terraform_state: 0 2 * * * jmo scan --terraform-state '' --results-dir "$HOME"/jmo-results/$(date +\%Y-\%m-\%d)
+cloudformation: 0 2 * * * jmo scan --cloudformation '' --results-dir "$HOME"/jmo-results/$(date +\%Y-\%m-\%d)
+k8s_manifest: 0 2 * * * jmo scan --k8s-manifest '' --results-dir "$HOME"/jmo-results/$(date +\%Y-\%m-\%d)
+api_spec: 0 2 * * * jmo scan --url https://h.example --api-spec '' --results-dir "$HOME"/jmo-results/$(date +\%Y-\%m-\%d)
+gitlab_url: 0 2 * * * jmo scan --gitlab-repo group/project --results-dir "$HOME"/jmo-results/$(date +\%Y-\%m-\%d)
+gitlab_repo: 0 2 * * * jmo scan --gitlab-repo '' --results-dir "$HOME"/jmo-results/$(date +\%Y-\%m-\%d)
+results: 0 2 * * * jmo scan --repos-dir /srv/repos --results-dir ''/$(date +\%Y-\%m-\%d)
+results under home: 0 2 * * * jmo scan --repos-dir /srv/repos --results-dir "$HOME"/$(date +\%Y-\%m-\%d)
+"""
+EMPTY_LINE = dict(one.split(": ", 1) for one in EMPTY_LINES.strip().splitlines())
+
+
+@pytest.mark.parametrize("value", [None, ""], ids=["null", "empty"])
+@pytest.mark.parametrize("where", list(EMPTY_VALUES))
+def test_a_value_stored_as_null_or_empty_is_written_as_it_always_was(where, value):
+    schedule = _schedule()
+    schedule.spec.jobTemplate.targets = EMPTY_VALUES[where](value)
+
+    entry = CronInstaller()._generate_cron_entry(schedule)
+    assert _job_line(entry) == EMPTY_LINE[where]
+
+
+@pytest.mark.parametrize(
+    ("where", "folder"), [("results", ""), ("results under home", "~")]
+)
+def test_an_empty_results_folder_is_written_as_it_always_was(where, folder):
+    schedule = _schedule()
+    schedule.spec.jobTemplate.results = {"base_dir": folder}
+
+    entry = CronInstaller()._generate_cron_entry(schedule)
+    assert _job_line(entry) == EMPTY_LINE[where]
+
+
 def test_the_confirmation_names_the_folder_and_the_command(tmp_path, machine):
     """So a user who reinstalls from the wrong folder can see it."""
     project = _project(tmp_path / "project")
@@ -411,7 +493,7 @@ def test_a_current_folder_that_cannot_be_read_is_an_error_not_a_traceback(
         [
             "/bin/sh",
             "-c",
-            'rmdir "$PWD" && exec "$0" schedule install nightly',
+            '/bin/rmdir "$PWD" && exec "$0" schedule install nightly',
             str(launcher),
         ],
         doomed,
@@ -421,6 +503,52 @@ def test_a_current_folder_that_cannot_be_read_is_an_error_not_a_traceback(
     assert "current folder" in installed.stderr
     assert "Traceback" not in installed.stderr
     assert not machine.crontab.exists()
+
+
+@pytest.mark.parametrize("command", ["install", "uninstall"])
+def test_a_crontab_that_cannot_be_read_is_reported_and_not_replaced(
+    command, tmp_path, machine
+):
+    """`crontab -` replaces the whole crontab, so after a failed `crontab -l`
+    the user's other jobs were gone (#1868). The user is told what it said."""
+    project = _project(tmp_path / "project")
+    launcher = _launcher(tmp_path / "bin" / "jmo")
+    machine.create([str(launcher)], project)
+    jobs = b"0 1 * * * /usr/bin/backup.sh\n"
+    machine.crontab.write_bytes(jobs)
+    _write(
+        machine.cron_bin / "crontab",
+        "#!/bin/sh\n"
+        '[ "$1" = -l ] && { echo "tester: Permission denied" >&2; exit 1; }\n'
+        f"/bin/cat > {shlex.quote(str(machine.crontab))}\n",
+    )
+
+    done = machine.jmo([str(launcher), "schedule", command, "nightly"], project)
+
+    assert done.returncode == 1, done.stderr
+    assert "tester: Permission denied" in done.stderr
+    assert "Nothing was changed" in done.stderr
+    assert "Traceback" not in done.stderr
+    assert machine.crontab.read_bytes() == jobs
+
+
+def test_a_schedule_name_that_ends_in_a_new_line_is_not_stored(tmp_path, machine):
+    """`$` in the name's pattern also matched before a last new line. Such a
+    schedule was installed again beside itself, and not found by its name."""
+    launcher = _launcher(tmp_path / "bin" / "jmo")
+
+    created = machine.jmo(
+        [
+            *(str(launcher), "schedule", "create", "--name", "nightly\n"),
+            *("--cron", "0 2 * * *", "--repos-dir", "/srv/repos"),
+        ],
+        _project(tmp_path / "project"),
+    )
+
+    assert created.returncode == 1, created.stderr
+    assert "Invalid schedule name" in created.stderr
+    stored = (machine.home / ".jmo" / "schedules.json").read_text(encoding="utf-8")
+    assert "nightly" not in stored
 
 
 @pytest.fixture
@@ -627,13 +755,13 @@ def test_a_real_scheduled_scan_from_a_folder_with_a_percent_runs_under_busybox_c
     shell: as it is written, with no reading of `%` or backslashes.
 
     The project folder is `100% coverage`, and its jmo.yml names jmo-native.
-    The schedule's repositories are outside it: a `%` in a path given in the
-    schedule itself is written as it was before this change.
+    The schedule's repositories are in another folder with a space and a `%`,
+    which the line names too (#1868).
     """
     project = tmp_path / "100% coverage"
     project.mkdir()
     (project / "jmo.yml").write_bytes(b"tools:\n  - jmo-native\n")
-    repos = tmp_path / "repos"
+    repos = tmp_path / "all 100% repos"
     (repos / "app").mkdir(parents=True)
     (repos / "app" / "index.js").write_bytes(b"console.log('hello')\n")
     launcher = _launcher(tmp_path / "bin" / "jmo")

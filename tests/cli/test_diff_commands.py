@@ -14,6 +14,7 @@ from scripts.cli.diff_commands import (
     cmd_diff,
 )
 from scripts.core.diff_engine import DiffResult, DiffSource
+from tests.scan_records import as_scanned, record_tool_runs
 
 
 @pytest.fixture
@@ -169,6 +170,8 @@ def sample_scan_directories(tmp_path):
         json.dumps(current_findings, indent=2)
     )
 
+    as_scanned(baseline_root, current_root)
+
     return baseline_root, current_root
 
 
@@ -226,6 +229,7 @@ def sample_sqlite_db(tmp_path):
         """)
 
     conn.commit()
+    record_tool_runs(conn, ["baseline123", "current456"])
     conn.close()
 
     return db_path

@@ -28,6 +28,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.cli import tool_manager
+from scripts.cli.installers.models import InstallResult
 from scripts.cli.tool_manager import ToolManager
 from scripts.cli.wizard_flows.tool_checker import check_tools_for_matrix
 
@@ -313,10 +314,7 @@ def stand_ins(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
             made.installs.append(list(tools))
             return SimpleNamespace(
                 results=[
-                    SimpleNamespace(
-                        tool_name=name, success=True, method="binary", message=""
-                    )
-                    for name in tools
+                    InstallResult(name, success=True, method="binary") for name in tools
                 ]
             )
 

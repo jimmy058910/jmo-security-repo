@@ -35,9 +35,15 @@ from __future__ import annotations
 
 import argparse
 import ast
+import csv
+import io
 import json
+import os
+import re
 import sqlite3
+import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -649,6 +655,188 @@ def test_each_export_flag_writes_a_non_empty_file(
     assert rc == 0
     assert out.exists(), f"{flag} produced no file"
     assert out.stat().st_size > 0, f"{flag} produced an empty file"
+
+
+def _output_options() -> list[str]:
+    """The switches and the export options of `analyze`, from the real parser."""
+    parser = _parser()
+    for command in ("trends", "analyze"):
+        (subcommands,) = (
+            a for a in parser._actions if isinstance(a, argparse._SubParsersAction)
+        )
+        parser = subcommands.choices[command]
+    return [
+        a.option_strings[0]
+        for a in parser._actions
+        if isinstance(a, argparse._StoreTrueAction) or a.dest.startswith("export_")
+    ]
+
+
+OUTPUT_OPTIONS = _output_options()
+VALIDATING = "\nRunning statistical validation (Mann-Kendall test)...\n"
+EXPORTED = {
+    "--export-json": "JSON",
+    "--export-html": "HTML",
+    "--export-csv": "CSV",
+    "--export-prometheus": "Prometheus metrics",
+    "--export-grafana": "Grafana dashboard",
+    "--export-dashboard": "dashboard data",
+}
+OPTION_SETS = {
+    **{option: [option] for option in OUTPUT_OPTIONS},
+    "validate and export": ["--validate-statistics", "--export-json"],
+    "all": OUTPUT_OPTIONS,
+}
+each_option_set = pytest.mark.parametrize(
+    "options", OPTION_SETS.values(), ids=OPTION_SETS.keys()
+)
+CLOSED = io.StringIO()
+CLOSED.close()
+# A whole second, and just before midnight: before every scan of `mixed_db`, and
+# after every one.
+MOMENTS = [
+    "2020-02-29T12:00:00",
+    "2020-12-31T23:59:59.995000",
+    "2099-02-28T12:00:00",
+    "2099-12-31T23:59:59.995000",
+]
+# What holds the time of the analysis.
+DATED = {"stdout", "--export-json", "--export-html", "--export-dashboard"}
+
+
+def _analyze(output_format: str, options: list[str], db: Path) -> dict[str, Path]:
+    """Run `analyze` with these options; return the file of each export option."""
+    files = {o: db.parent / f"out{o}" for o in options if o.startswith("--export-")}
+    argv = []
+    for option in options:
+        argv += [option, str(files[option])] if option in files else [option]
+    args = _parse("analyze", "--format", output_format, *argv, "--history-db", str(db))
+    assert cmd_trends_analyze(args) == 0
+    return files
+
+
+def _announced(files: dict[str, Path]) -> str:
+    """The line of each exported file, whole and in the order they are written."""
+    return "".join(f"\n✅ Exported {EXPORTED[o]} to: {p}\n" for o, p in files.items())
+
+
+def test_the_output_options_are_read_from_the_parser() -> None:
+    """The tests below cover no option that this list misses."""
+    assert {*EXPORT_FLAGS, "--validate-statistics", "--verbose"} <= set(OUTPUT_OPTIONS)
+
+
+@each_option_set
+def test_json_is_alone_on_stdout(options: list[str], mixed_db: Path, capsys) -> None:
+    """A caller parses stdout, so what else the command says goes to stderr."""
+    files = _analyze("json", options, mixed_db)
+
+    out, err = capsys.readouterr()
+    assert json.loads(out)["metadata"]["scan_count"] == len(BRANCH_MIX)
+    validating = VALIDATING if "--validate-statistics" in options else ""
+    assert err == validating + _announced(files)
+
+
+def _hold_the_clock(monkeypatch, moment: str) -> list[str]:
+    """Make every analysis at this moment, so that two runs can be compared whole.
+
+    Returns the readings so far. The clock always answers: an error of its own could
+    be caught by the program and hide what the program does with the time.
+    """
+    readings: list[str] = []
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            readings.append(moment)
+            return cls.fromisoformat(moment).replace(tzinfo=tz)
+
+    monkeypatch.setattr("scripts.core.trend_analyzer.datetime", Clock)
+    return readings
+
+
+@pytest.mark.parametrize("stderr", [None, CLOSED], ids=["none", "unwritable"])
+@each_option_set
+def test_json_and_exports_need_no_stderr(
+    options: list[str], stderr, mixed_db: Path, capsys, monkeypatch
+) -> None:
+    """`2>&-` closes stderr, and then sys.stderr is None.
+
+    The lines that go to stderr are dropped. They stop no export, and they do
+    not land on stdout, which is where safe_write() puts a line for None.
+    """
+
+    def run() -> dict[str, bytes]:
+        """What one run writes: stdout, and the file of each export option."""
+        files = _analyze("json", options, mixed_db)
+        written = {"stdout": capsys.readouterr().out.encode("utf-8")}
+        for option, path in files.items():
+            written[option] = path.read_bytes()
+            path.unlink()
+        # Two files with the same wrong bytes are equal, so each is read too.
+        texts = {name: data.decode("utf-8") for name, data in written.items()}
+        assert all(texts.values()), "an export is empty"
+        if "--export-json" in texts:
+            # The file holds what stdout holds, without the newline at the end.
+            exported = texts["--export-json"].replace(os.linesep, "\n")
+            assert exported + "\n" == texts["stdout"]
+        return written
+
+    timeless = []
+    for moment in MOMENTS:
+        readings = _hold_the_clock(monkeypatch, moment)
+        with_stderr = run()
+        # One in each run: a held clock hides the time between two readings.
+        assert len(readings) == 1
+        with monkeypatch.context() as patched:
+            patched.setattr(sys, "stderr", stderr)
+            without = run()
+        assert len(readings) == 2
+        assert without == with_stderr
+
+        stamp = f"{moment}+00:00"
+        # Text, because json.loads() skips a byte-order mark in bytes.
+        metadata = json.loads(without["stdout"].decode("utf-8"))["metadata"]
+        assert metadata["scan_count"] == len(BRANCH_MIX)
+        assert metadata["analysis_timestamp"] == stamp
+        dated = {name for name, data in without.items() if stamp.encode() in data}
+        assert dated == DATED & without.keys()
+        timeless.append({n: d.replace(stamp.encode(), b"") for n, d in without.items()})
+    # A file holds the time of its run in this form or not at all.
+    assert timeless == [timeless[0]] * len(MOMENTS)
+
+
+def test_the_terminal_format_says_everything_on_stdout(mixed_db: Path, capsys) -> None:
+    files = _analyze("terminal", OUTPUT_OPTIONS, mixed_db)
+
+    out, err = capsys.readouterr()
+    assert out.startswith(VALIDATING)
+    assert out.count("Exported ") == len(files) >= len(EXPORT_FLAGS)
+    assert out.endswith(_announced(files))
+    assert err == ""
+
+
+def test_the_csv_holds_the_scores_that_the_score_command_shows(
+    mixed_db: Path, capsys
+) -> None:
+    """The CSV had a formula of its own, from 0 to 10, beside the score of 0 to 100."""
+    conn = sqlite3.connect(mixed_db)
+    conn.executemany(
+        "UPDATE scans SET critical_count = ?, high_count = ?, medium_count = ?"
+        " WHERE id = ?",
+        [(12, 0, 0, "scan-0000"), (0, 6, 0, "scan-0001"), (0, 0, 3, "scan-0002")],
+    )
+    conn.commit()
+    conn.close()
+
+    assert cmd_trends_score(_parse("score", "--history-db", str(mixed_db))) == 0
+    shown = re.findall(r"(?m)^[\d-]{10} +(\d+)/100 \[", capsys.readouterr().out)
+    path = _analyze("terminal", ["--export-csv"], mixed_db)["--export-csv"]
+    with open(path, newline="", encoding="utf-8") as f:
+        column = [row["Security Score"] for row in csv.DictReader(f)]
+
+    assert column == shown
+    assert len(column) == len(BRANCH_MIX)
+    assert column[:4] == ["0", "82", "97", "81"]
 
 
 # ---------------------------------------------------------------------------

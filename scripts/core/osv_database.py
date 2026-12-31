@@ -11,6 +11,10 @@ a time, atomically. `ToolInstaller._post_install` calls them when osv-scanner
 is installed, and `cmd_tools_update` calls them on every `jmo tools update`
 (decision 6) -- never a scan, and never the image build.
 
+`git_dependencies` names what no database here covers: osv-scanner looks up a
+dependency installed from git in OSV's `GIT` database, which is not one of
+LOCKFILE_ECOSYSTEMS and is not downloaded (#1985).
+
 `core`, and imports nothing from JMo: `tool_descriptors` imports it, and
 `paths` sits on an import chain that leads back to `tool_descriptors`. That is
 also why `FETCH_TIMEOUT_SECONDS` below is its own constant rather than
@@ -21,13 +25,17 @@ importing `install_config` from here would close that cycle.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import tempfile
+import unicodedata
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePath
+from typing import Any
 
 import requests
 
@@ -124,6 +132,105 @@ def present_ecosystems(
         except OSError:
             continue
     return frozenset(present)
+
+
+# npm's two lockfiles, which have one format: the only ones whose git dependencies
+# JMo can name.
+_NPM_LOCKFILES = frozenset({"package-lock.json", "npm-shrinkwrap.json"})
+_GIT_PREFIXES = ("git+", "git:")
+_COMMIT = re.compile(r"[0-9a-fA-F]{7,64}")
+
+
+def _printable(text: str) -> str:
+    """`text` with one space for each control character, each line or paragraph
+    separator and each lone surrogate. A lockfile is the scanned target's, and what
+    it says is printed: a line break would forge a log line, and a lone surrogate
+    cannot be written as UTF-8, which would end the report."""
+    return "".join(
+        " " if unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") else c for c in text
+    )
+
+
+def git_source(address: str) -> str:
+    """A git dependency's address as it may be shown, or "" when it may not be.
+
+    An address can hold a password or a token, and what is shown reaches the log
+    and the report. So the part before the host goes, up to the last `@` before the
+    next `/`. A password can hold a `/` itself, and then an `@` is left: nothing is
+    shown. The query goes too, and the fragment unless it is a commit.
+    """
+    start = address.find("://") + 3 if "://" in address else 0
+    host, slash, path = address[start:].partition("/")
+    shown = address[:start] + host.rpartition("@")[2] + slash + path
+    if "@" in shown:
+        return ""
+    shown, _, fragment = shown.partition("#")
+    shown = shown.partition("?")[0]
+    if _COMMIT.fullmatch(fragment):
+        shown += f"#{fragment}"
+    return _printable(shown)
+
+
+def _nested(dependencies: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Every entry of a version 1 lockfile, with those nested in it."""
+    for name, entry in dependencies.items():
+        if isinstance(entry, dict):
+            yield name, entry
+            below = entry.get("dependencies")
+            if isinstance(below, dict):
+                yield from _nested(below)
+
+
+def _git_entries(document: Any) -> Iterator[tuple[str, object, str]]:
+    """The name, version and address of each git dependency of an npm lockfile.
+    Raises ValueError for a document that is not one."""
+    if not isinstance(document, dict):
+        raise ValueError("not an object")
+    # Version 1 has no `packages`, and version 2 has both.
+    key = "packages" if "packages" in document else "dependencies"
+    entries = document.get(key, {})
+    if not isinstance(entries, dict):
+        raise ValueError(f"`{key}` is not an object")
+    if key == "dependencies":
+        for name, entry in _nested(entries):
+            address = entry.get("version")
+            if isinstance(address, str) and address.startswith(
+                (*_GIT_PREFIXES, "github:")
+            ):
+                yield name, None, address
+        return
+    for place, entry in entries.items():
+        address = entry.get("resolved") if isinstance(entry, dict) else None
+        if isinstance(address, str) and address.startswith(_GIT_PREFIXES):
+            name = entry.get("name")
+            if not isinstance(name, str) or not name:
+                name = place.rpartition("node_modules/")[2]
+            yield name, entry.get("version"), address
+
+
+def git_dependencies(lockfile: Path) -> tuple[tuple[str, str], ...] | None:
+    """The dependencies that an npm lockfile installs from git, in its order: each
+    as `name@version`, or the name alone, with its source (`git_source`). The same
+    one from the same source is there once.
+
+    None when JMo cannot read their names there: another kind of lockfile, one
+    that cannot be read, or one of another shape. An entry of the wrong type is
+    passed over. It never raises.
+    """
+    if lockfile.name not in _NPM_LOCKFILES:
+        return None
+    try:
+        entries = list(_git_entries(json.loads(lockfile.read_bytes())))
+    # A `UnicodeDecodeError` and a `JSONDecodeError` are each a `ValueError`.
+    except (OSError, ValueError, RecursionError):
+        return None
+    found: dict[tuple[str, str], None] = {}
+    for name, version, address in entries:
+        if not name:
+            continue
+        item = f"{name}@{version}" if isinstance(version, str) and version else name
+        found[_printable(item), git_source(address)] = None
+    return tuple(found)
 
 
 # The bucket osv-scanner's own database format is hosted at (measured, O1's

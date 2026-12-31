@@ -119,7 +119,8 @@ class WizardConfig:
         export_trends_json: Export trends as JSON
         policies_enabled: Whether OPA policy evaluation is enabled
         policies: The `--policy` names, kept when policy evaluation is
-            enabled. Only a native command carries them
+            enabled. A native command carries them, and a GitHub Actions
+            workflow in both modes; a `docker run` command does not
         skip_policies: `--skip-policies` was given. Read by a Docker-mode
             command only, which then passes no policy setting
         _custom_db_path: Custom database path (internal, set via set_db_path)

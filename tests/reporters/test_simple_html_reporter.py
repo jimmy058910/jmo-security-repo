@@ -1,5 +1,7 @@
 """Tests for simple HTML reporter (email-compatible static HTML table)."""
 
+from html.parser import HTMLParser
+
 from scripts.core.reporters.simple_html_reporter import (
     _escape_html,
     _truncate_text,
@@ -424,3 +426,34 @@ def test_write_simple_html_tools_list(tmp_path):
     assert "semgrep" in html
     assert "trivy" in html
     assert "bandit" in html
+
+
+def test_line_number_is_written_as_text(tmp_path):
+    """A line number that holds markup adds no element to the report."""
+    line = '7<i title="x">&amp;</i>'
+    finding = {
+        "severity": "HIGH",
+        "ruleId": "R1",
+        "tool": {"name": "tool1"},
+        "location": {"path": "a.js", "startLine": line},
+        "message": "Test",
+    }
+    out_path = tmp_path / "report.html"
+    write_simple_html([finding], out_path)
+
+    elements: list[str] = []
+    texts: list[str] = []
+
+    class Page(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            elements.append(tag)
+
+        def handle_data(self, data):
+            texts.append(data)
+
+    page = Page()
+    page.feed(out_path.read_text(encoding="utf-8"))
+    page.close()
+
+    assert "i" not in elements
+    assert f"a.js:{line}" in "".join(texts)

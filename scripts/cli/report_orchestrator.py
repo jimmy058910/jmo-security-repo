@@ -36,6 +36,7 @@ from scripts.core.reporters.sarif_reporter import write_sarif
 from scripts.core.reporters.simple_html_reporter import write_simple_html
 from scripts.core.reporters.suppression_reporter import write_suppression_report
 from scripts.core.reporters.yaml_reporter import write_yaml
+from scripts.core.scan_timings import scan_unfinished
 from scripts.core.suppress import (
     SuppressionSummary,
     filter_suppressed_with_summary,
@@ -74,17 +75,25 @@ def fail_code(threshold: str | None, counts: dict) -> int:
     """Determine exit code based on severity threshold.
 
     Args:
-        threshold: Minimum severity level to fail on (CRITICAL/HIGH/MEDIUM/LOW/INFO)
+        threshold: Minimum severity level to fail on (CRITICAL/HIGH/MEDIUM/LOW/INFO),
+            in upper or lower case. None or "" is no threshold.
         counts: Dictionary mapping severity levels to finding counts
 
     Returns:
         1 if any findings at or above threshold severity, 0 otherwise
+
+    Raises:
+        ValueError: The threshold is not a severity. A 0 would look like a gate
+            that passed.
     """
     if not threshold:
         return 0
     thr = threshold.upper()
     if thr not in SEV_ORDER:
-        return 0
+        raise ValueError(
+            f"{threshold!r} is not a severity threshold. "
+            f"Use one of {', '.join(SEV_ORDER)}"
+        )
     idx = SEV_ORDER.index(thr)
     severities = SEV_ORDER[: idx + 1]
     return 1 if any(counts.get(s, 0) > 0 for s in severities) else 0
@@ -110,36 +119,6 @@ def _warn_unknown_outputs(cfg, args, _log_fn) -> list[str]:
         # user-facing record is `_log_fn`; keep the module logger at DEBUG.
         logger.debug("Unknown output format %r in config 'outputs'", name)
     return unknown
-
-
-def _warn_unknown_threshold(threshold, args, _log_fn) -> str | None:
-    """Report a `--fail-on` / `fail_on:` value that gates nothing.
-
-    Returns the unrecognised value, so callers can assert on it.
-
-    `fail_code` returns 0 for any threshold outside SEV_ORDER, which is the
-    same exit code as "nothing at or above the threshold". A typo therefore
-    turns the CI gate off and looks exactly like a clean run: `--fail-on HIGHH`
-    exited 0 on a scan holding HIGH findings, and the only record at any level
-    was the summary line reporting `threshold=HIGHH` as though it had applied.
-    """
-    if not threshold:
-        return None
-    if str(threshold).upper() in SEV_ORDER:
-        return None
-    bad = str(threshold)
-    _log_fn(
-        args,
-        "WARN",
-        f"Unrecognized severity threshold {bad!r}; no threshold applied and "
-        f"the run cannot fail on findings. Valid values: "
-        f"{', '.join(SEV_ORDER)}",
-    )
-    # Same two-systems rule as `_warn_unknown_outputs` above: `_log_fn` carries
-    # the user-facing record, the module logger stays at DEBUG so the line is
-    # not printed twice.
-    logger.debug("Unrecognized severity threshold %r", bad)
-    return bad
 
 
 def _nothing_to_report(results_dir: Path) -> str | None:
@@ -173,13 +152,14 @@ def _nothing_to_report(results_dir: Path) -> str | None:
 
 
 def settings_refused(cfg: Config, args, _log_fn) -> bool:
-    """Log each setting JMo refuses: a repeated `fail_on`, each policy setting
-    JMo could not understand or that `jmo.yml` repeats, and the keys of `policy:`
-    it does not read. True if there is one.
+    """Log each setting JMo refuses: a `fail_on` that is repeated or is not a
+    severity, each policy setting JMo could not understand or that `jmo.yml`
+    repeats, and the keys of `policy:` it does not read. True if there is one.
 
     The caller then exits 2. A policy setting might be what turns a gate on, and a
-    gate left off looks like one that passed (#1757, #1771, #1772). A second
-    `fail_on` could loosen the severity gate (#1803).
+    gate left off looks like one that passed (#1757, #1771, #1772). So does a
+    `fail_on` that names no severity, and a second one could loosen the severity
+    gate (#1803).
     """
     problems = [*cfg.invalid, *cfg.policy.invalid, *cfg.policy.unread]
     for problem in problems:
@@ -204,15 +184,23 @@ def config_file_refused(args, _log_fn) -> bool:
     return problem is not None
 
 
-def cmd_report(args, _log_fn) -> int:
+def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
     """Run report command: aggregate findings and generate outputs.
 
     Args:
         args: Parsed CLI arguments with results_dir, config, fail_on, etc.
-        _log_fn: Logging function (args, level, message) -> None
+        _log_fn: Logging function (args, level, message, always=False) -> None
+        scan_ended: The caller ran the scan, and it has ended. By default the
+            report asks (`scan_unfinished`), and then a scan that ended but
+            could not remove its session file counts as unfinished.
 
     Returns:
-        Exit code (0 for success, 1 if threshold exceeded, 2 for errors)
+        Exit code. 0 for success. 1 if a finding is at or above the severity
+        threshold, if an enforced policy fails, or if a history write fails
+        under `--fail-on-store-error`. 2 if a check that was asked for could
+        not be made, or a setting is refused. When the scan counts as
+        unfinished, a threshold, or policies that are named and enforced, turn
+        a 0 into a 1; every other code is as for a finished scan.
     """
     if config_file_refused(args, _log_fn):
         return 2
@@ -239,6 +227,21 @@ def cmd_report(args, _log_fn) -> int:
     if refusal:
         _log_fn(args, "ERROR", refusal)
         return 2
+    # Asked once, after the directory has been accepted as a results directory and
+    # before anything of a scan is read from it (#1998). The report is still
+    # written. `always`: with `outputs: [html]` this line can be the only thing
+    # that says so, and `--log-level ERROR` would hide it.
+    unfinished = not scan_ended and scan_unfinished(results_dir)
+    if unfinished:
+        _log_fn(
+            args,
+            "WARN",
+            f"{results_dir}: the scan in this directory did not finish, so this "
+            "report holds only what is in the directory (scanners and targets that "
+            "the scan had not reached are missing, or are there from an earlier "
+            "scan); finish it with `jmo scan --resume`, or scan again",
+            always=True,
+        )
     out_dir = Path(args.out) if args.out else results_dir / "summaries"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -260,7 +263,9 @@ def cmd_report(args, _log_fn) -> int:
 
     # Gather and process findings
     start = time.perf_counter()
-    findings = gather_results(results_dir)
+    findings = gather_results(
+        results_dir, similarity_threshold=cfg.deduplication.similarity_threshold
+    )
     elapsed = time.perf_counter() - start
 
     # Files the tools said they could not analyse (#837). WARNING, not INFO:
@@ -320,17 +325,19 @@ def cmd_report(args, _log_fn) -> int:
     # Collect scan metadata
     scan_id = str(uuid.uuid4())
 
-    # Read the tools the scan ran from its metadata, if available
+    # Read the tools the scan ran from its metadata, if available. A scan writes
+    # it at its end, so when the scan counts as unfinished it can be an earlier
+    # scan's, and nothing here is taken from it (#1998).
     scan_metadata_path = results_dir / ".scan_metadata.json"
     tools_from_scan: list[str] = []
     # True when the scan's rows say no tool ran on any target. Such a run is
-    # not stored in history: a scan of 0 findings reads, to `jmo trends` and
-    # `jmo diff`, as every earlier finding resolved.
+    # not stored in history: the severity trends and the score of `jmo trends`
+    # count what each scan found, and it would count as one that found nothing.
     nothing_ran = False
     # Which of a target's own config files each tool read, per target (#1430):
     # the report then says why it may hold fewer findings.
     own_config: list[dict[str, Any]] = []
-    if scan_metadata_path.exists():
+    if not unfinished and scan_metadata_path.exists():
         try:
             scan_meta = json.loads(scan_metadata_path.read_text(encoding="utf-8"))
             tools_from_scan = scan_meta.get("tools", [])
@@ -377,11 +384,13 @@ def cmd_report(args, _log_fn) -> int:
     # Use tools from scan metadata if available, else infer from findings (Bug #5 fix)
     tools_used: list[str] = tools_from_scan.copy() if tools_from_scan else []
     if not tools_used:
-        # Fallback: infer tools from findings
+        # Fallback: infer tools from findings. A merged finding counts for every
+        # scanner that reported it. Both uses of the list sort it by name.
         for f in findings:
-            tool_name = f.get("tool", {}).get("name", "")
-            if tool_name and tool_name not in tools_used:
-                tools_used.append(tool_name)
+            for tool in (f.get("tool"), *(f.get("detected_by") or [])):
+                tool_name = tool.get("name", "") if isinstance(tool, dict) else ""
+                if tool_name and tool_name not in tools_used:
+                    tools_used.append(tool_name)
 
     # Count targets scanned
     target_count = 0
@@ -403,6 +412,7 @@ def cmd_report(args, _log_fn) -> int:
         tools=sorted(tools_used),
         target_count=target_count,
         own_config=own_config,
+        scan_unfinished=unfinished,
     )
 
     # For the wizard that started this run (#1760): the report reaches its
@@ -417,6 +427,7 @@ def cmd_report(args, _log_fn) -> int:
             findings,
             out_dir / "SUMMARY.md",
             unanalysed=[(d.tool, d.path, d.reason) for d in diagnostics],
+            scan_unfinished=unfinished,
         )
     if "yaml" in cfg.outputs:
         try:
@@ -490,6 +501,7 @@ def cmd_report(args, _log_fn) -> int:
     # 4. Skip if disabled
     policy_names = []
     policy_exit_code = 0
+    enforce = False  # with no policy named, nothing is enforced
 
     # 1. CLI arguments (highest priority)
     if hasattr(args, "policies") and args.policies:
@@ -690,7 +702,6 @@ def cmd_report(args, _log_fn) -> int:
 
     # Determine exit code
     threshold = args.fail_on if args.fail_on is not None else cfg.fail_on
-    _warn_unknown_threshold(threshold, args, _log_fn)
     code = fail_code(threshold, counts)
 
     # The one-line summary is emitted AFTER the storage hook, at the bottom of
@@ -717,8 +728,8 @@ def cmd_report(args, _log_fn) -> int:
             args,
             "WARN",
             "No tool ran on any target, so this scan was not stored in the "
-            "history database: stored, its 0 findings would read as every "
-            "earlier finding resolved.",
+            "history database: `jmo trends` would count it as a scan that found "
+            "nothing.",
         )
     elif getattr(args, "store_history", False):
         try:
@@ -796,6 +807,24 @@ def cmd_report(args, _log_fn) -> int:
         else 0
     )
     final_code = max(code, policy_exit_code, store_exit_code)
+
+    # A gate that nothing failed says that the scan is clean, and nobody can say
+    # that of a scan that counts as unfinished (#1998). 1, not 2: the check was
+    # made, and its answer is not yes; 2 is for a check that was asked for and
+    # could not be made.
+    gates = []
+    if threshold:
+        gates.append(f"the severity threshold {threshold}")
+    if enforce:
+        gates.append(f"the enforced policies ({', '.join(policy_names)})")
+    if unfinished and gates and final_code == 0:
+        final_code = 1
+        _log_fn(
+            args,
+            "ERROR",
+            f"The scan counts as unfinished, so {' and '.join(gates)} cannot be "
+            "said to hold for it. Exiting 1 instead of 0",
+        )
 
     # One line carrying every verdict the run produced. `history=` is here
     # because an ERROR scrolls past mid-scan while this line is what a user

@@ -531,3 +531,33 @@ def test_the_capture_keeps_the_callers_python_user_site(tmp_path, monkeypatch) -
 
     monkeypatch.setenv("PYTHONUSERBASE", str(tmp_path / "chosen"))
     assert gg._env(tmp_path / "home")["PYTHONUSERBASE"] == str(tmp_path / "chosen")
+
+
+@pytest.mark.parametrize(
+    "folders", [["--work", "golden"], ["--work", "golden", "--home", "prepared"]]
+)
+def test_a_relative_folder_gives_the_scans_jmo_an_absolute_home(
+    tmp_path, monkeypatch, capsys, folders
+) -> None:
+    # The capture starts `jmo` in a folder of its own, and `jmo` refuses a home
+    # folder that is not absolute.
+    given = []
+
+    def capture(tool, *, home, work):
+        given.append((home, work))
+        raise gg.CaptureError("not captured here")
+
+    # The capture's home links the scanners of the developer's: here it has none.
+    own = tmp_path / "developer"
+    own.mkdir()
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: own))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gg, "capture", capture)
+
+    assert gg.main(["--check", "--tool", "hadolint", *folders]) == 1
+    assert "not captured here" in capsys.readouterr().out
+    [(home, work)] = given
+    expected = tmp_path / ("prepared" if "--home" in folders else "golden/home")
+    env = gg._env(home)
+    assert env["HOME"] == env["USERPROFILE"] == str(expected)
+    assert work.is_relative_to(tmp_path / "golden")

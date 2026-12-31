@@ -17,7 +17,7 @@ the first patch after it: seven fixes and one removal across eleven issues.
 **Next: v2.0.0.** Two measured reviews (2026-09-09, 2026-09-11) found that 19 of the
 29 advertised tools execute on Windows, that the SAST rules cannot legally ship, and
 that a class of findings (Actions workflows) was invisible. v2.0.0 prunes the matrix to
-14 tools plus a JMo-native check pack, removes v1's four scan profiles, collapses its
+14 scanners, JMo's own check pack among them, removes v1's four scan profiles, collapses its
 four Docker images to one, ships an offline rule bundle, and imports SARIF. Scope:
 [the design](docs/superpowers/specs/2026-09-12-v2.0.0-program-design.md); sequence and
 gates: [the program plan](docs/superpowers/plans/2026-09-12-v2.0.0-program.md).
@@ -44,12 +44,11 @@ what shipped in which release. This file covers only what has *not* shipped yet.
 
 | Feature | Priority | GitHub Issue |
 |---------|----------|--------------|
-| Plugin system for custom adapters | High | [#34](https://github.com/jimmy058910/jmo-security-repo/issues/34) |
 | Homebrew + Winget packaging | High | TBD |
-| IDE integration (LSP) | Medium | [#52](https://github.com/jimmy058910/jmo-security-repo/issues/52) |
-| Docker image optimization | Medium | [#48](https://github.com/jimmy058910/jmo-security-repo/issues/48) |
+| Confirmed fixes in `jmo diff`: a positive "fix confirmed" result, beside today's resolved and not checked | High | TBD, after v2.0.0; builds on [#1979](https://github.com/jimmy058910/jmo-security-repo/issues/1979) |
+| SSVC decision (Track, Track\*, Attend or Act) for findings with a CVE | Medium | [#1980](https://github.com/jimmy058910/jmo-security-repo/issues/1980), after v2.0.0 |
+| AI code review results (SARIF) as an input, deduplicated against scanner findings | Medium | [#1248](https://github.com/jimmy058910/jmo-security-repo/issues/1248), after v2.0.0 |
 | Remediation adapter framework | Low | [#53](https://github.com/jimmy058910/jmo-security-repo/issues/53) |
-| Web UI for results viewing | Low | [#38](https://github.com/jimmy058910/jmo-security-repo/issues/38) |
 
 ---
 
@@ -60,9 +59,8 @@ design pass before they are schedulable.
 
 | Feature | GitHub Issue |
 |---------|--------------|
-| GitHub App integration | [#37](https://github.com/jimmy058910/jmo-security-repo/issues/37) |
 | Contextual security education | [#54](https://github.com/jimmy058910/jmo-security-repo/issues/54) |
-| Secret management integration | [#55](https://github.com/jimmy058910/jmo-security-repo/issues/55) |
+| Cryptography inventory (libraries, algorithms, certificates) for post-quantum migration | After v2.0.0 |
 | `jmo fix` CLI (AI remediation) | Deferred from v1.0.0 |
 | SLSA Level 3 compliance | Hardware attestation, FedRAMP path |
 | Fly.io dashboard deployment | Cloud-hosted results viewing |
@@ -108,5 +106,5 @@ Want to help? Check out:
 
 ---
 
-**Last Updated:** September 2026 (v1.1.0 shipped)
+**Last Updated:** December 2026 (v2.0.0 in preparation)
 **Maintained By:** Jimmy ([@jimmy058910](https://github.com/jimmy058910))

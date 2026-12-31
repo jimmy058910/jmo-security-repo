@@ -1,0 +1,17 @@
+row = "J02.1863"
+problem = "older-behind-check"
+breaks = "A fix for #1863 that prefers JMo's own copy only to one in the folder that JMo is started in"
+
+[[change]]
+file = "scripts/core/tool_utils.py"
+find = '''
+    own = _own_copy(tool_name)
+    if own is not None:
+        return own
+'''
+replace = '''
+    own = _own_copy(tool_name)
+    path = shutil.which(tool_name)
+    if own is not None and (not path or Path(path).is_relative_to(Path.cwd())):
+        return own
+'''

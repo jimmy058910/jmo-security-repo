@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -31,6 +31,8 @@ from typing import Any, Protocol
 from scripts.core.config import RetryConfig
 from scripts.core.exceptions import ToolExecutionException
 from scripts.core.paths import get_isolated_venv_bin
+from scripts.core.program_start import open_program, run_program
+from scripts.core.search_path import child_path
 from scripts.core.stat_probe import probe_exists
 
 # Configure logging
@@ -81,6 +83,8 @@ class ToolDefinition:
         timeout: Maximum execution time in seconds (default: 600)
         retries: Number of retry attempts on failure (default: 0)
         ok_return_codes: Tuple of acceptable return codes (default: (0, 1))
+        accepts: Whether a run with another return code finished too, from that
+            code and its stderr (default: None, no other code is acceptable)
         capture_stdout: Whether to capture stdout (default: False, writes to file)
     """
 
@@ -90,6 +94,7 @@ class ToolDefinition:
     timeout: int = 600
     retries: int | RetryConfig = 0
     ok_return_codes: tuple[int, ...] = (0, 1)
+    accepts: Callable[[int, str], bool] | None = None
     capture_stdout: bool = False
     # zap.bat finds its jar relative to the working directory (measured:
     # "Unable to access jarfile zap-2.17.0.jar" from anywhere else).
@@ -150,7 +155,7 @@ def _terminate_tree(proc: subprocess.Popen) -> None:
         # taskkill /T walks the tree by PID. There is no portable process-group
         # equivalent on Windows without a Job Object.
         try:
-            subprocess.run(
+            run_program(
                 ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                 capture_output=True,
                 # Explicit codec even though nothing reads this output: bare
@@ -472,7 +477,7 @@ def _run_bounded(
     Raises ``subprocess.TimeoutExpired`` after the tree is dead, so the caller's
     existing timeout handling is unchanged.
     """
-    proc = subprocess.Popen(
+    proc = open_program(
         command,
         env=env,
         stdout=stdout,
@@ -503,7 +508,7 @@ def _finish(
     """Wait for `proc`; on a timeout, kill its tree and raise TimeoutExpired."""
     try:
         out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as expired:
         _terminate_tree(proc)
         try:
             # The tree is dead, so the pipes close and this returns promptly.
@@ -512,7 +517,9 @@ def _finish(
             out, err = proc.communicate(timeout=30)
         except subprocess.TimeoutExpired:
             out, err = "", ""
-        raise subprocess.TimeoutExpired(command, timeout or 0, output=out, stderr=err)
+        raise subprocess.TimeoutExpired(
+            command, timeout or 0, output=out, stderr=err
+        ) from expired
     except BaseException:
         # Ctrl-C on the main thread (`--tsv` clones run there, before the
         # scan's handler is installed), or any other error in the wait: the
@@ -843,14 +850,12 @@ class ToolRunner:
         # wrote nothing. Adding trivy's directory to PATH produced 88 records
         # (13 FAIL) from the identical command.
         #
-        # os.pathsep, not ":" - the hardcoded colon is what corrupted the
-        # version probe's PATH on Windows, fusing the prepended entries and the
-        # first real one into a single unusable element.
+        # child_path joins with os.pathsep, not ":" - a hardcoded colon is what
+        # corrupted the version probe's PATH on Windows, fusing the prepended
+        # entries and the first real one into a single unusable element.
         jmo_bin = Path.home() / ".jmo" / "bin"
         if jmo_bin.is_dir():
-            child_env["PATH"] = os.pathsep.join(
-                [str(jmo_bin), child_env.get("PATH", "")]
-            )
+            child_env["PATH"] = child_path([jmo_bin], child_env.get("PATH"))
 
         # A tool installed into an isolated venv must be run with that venv's
         # bin directory FIRST on PATH, because a pip console script resolves
@@ -870,9 +875,7 @@ class ToolRunner:
         # supply the interpreter the console script needs.
         venv_bin = get_isolated_venv_bin(tool.command[0]) if tool.command else None
         if venv_bin is not None:
-            child_env["PATH"] = os.pathsep.join(
-                [str(venv_bin), child_env.get("PATH", "")]
-            )
+            child_env["PATH"] = child_path([venv_bin], child_env.get("PATH"))
             # The venv must supply its own interpreter and site-packages. An
             # inherited PYTHONHOME/PYTHONPATH points the console script back at
             # the environment JMo isolated it away from, which is the failure
@@ -916,7 +919,10 @@ class ToolRunner:
                 )
 
                 # Check if return code is acceptable
-                if result.returncode in tool.ok_return_codes:
+                if result.returncode in tool.ok_return_codes or (
+                    tool.accepts is not None
+                    and tool.accepts(result.returncode, result.stderr or "")
+                ):
                     # An acceptable return code is necessary but NOT sufficient.
                     # A tool told exactly where to write (every capture_stdout=False
                     # site passes -o/--output/-out=) can exit acceptably and write

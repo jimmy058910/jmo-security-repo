@@ -1,4 +1,4 @@
-# The user guides as dev had them at 68a839d0, for the J16 rows that check their
+# The user guides as dev had them at 5253e082, for the J16 rows that check their
 # reach (jmo_gate/documented.py). For each guide: its jmo commands, its syntax
 # summaries, how many of its commands were wrong in some way, and the issues
 # that had commands in it. When the guides change on dev, write this again from
@@ -29,27 +29,27 @@ red = 0
 issues = ["1810", "1921"]
 
 [guide."docs/DIFF_GUIDE.md"]
-commands = 16
+commands = 17
 summaries = 1
-red = 1
+red = 0
 issues = ["1810"]
 
 [guide."docs/DOCKER_README.md"]
-commands = 47
+commands = 46
 summaries = 0
-red = 11
-issues = ["1050", "1810", "1921"]
+red = 0
+issues = ["1810", "1921"]
 
 [guide."docs/FAQ.md"]
 commands = 15
 summaries = 0
-red = 3
-issues = ["1050", "1810"]
+red = 0
+issues = ["1810"]
 
 [guide."docs/HISTORY_GUIDE.md"]
-commands = 51
+commands = 49
 summaries = 10
-red = 27
+red = 0
 issues = ["1795", "1920"]
 
 [guide."docs/KNOWN_LIMITATIONS.md"]
@@ -65,9 +65,9 @@ red = 0
 issues = ["1810"]
 
 [guide."docs/MCP_SETUP.md"]
-commands = 4
+commands = 7
 summaries = 0
-red = 1
+red = 0
 issues = ["1810"]
 
 [guide."docs/METRICS.md"]
@@ -83,15 +83,15 @@ red = 0
 issues = ["1810"]
 
 [guide."docs/POLICY_AS_CODE.md"]
-commands = 13
+commands = 18
 summaries = 0
 red = 0
 issues = ["1810"]
 
 [guide."docs/QUICK_REFERENCE.md"]
-commands = 28
+commands = 27
 summaries = 0
-red = 1
+red = 0
 issues = ["1810", "1921"]
 
 [guide."docs/RESULTS_GUIDE.md"]
@@ -115,8 +115,8 @@ issues = []
 [guide."docs/SAMPLE_OUTPUTS.md"]
 commands = 1
 summaries = 0
-red = 1
-issues = ["1050", "1810"]
+red = 0
+issues = ["1810"]
 
 [guide."docs/SCAN_OPTIMIZATION.md"]
 commands = 19
@@ -125,16 +125,16 @@ red = 0
 issues = ["1810"]
 
 [guide."docs/SCHEDULE_GUIDE.md"]
-commands = 15
+commands = 17
 summaries = 0
 red = 0
 issues = ["1810"]
 
 [guide."docs/SLSA_GUIDE.md"]
-commands = 29
+commands = 33
 summaries = 0
-red = 21
-issues = ["1050", "1810", "1922"]
+red = 0
+issues = ["1810", "1922"]
 
 [guide."docs/TELEMETRY.md"]
 commands = 0
@@ -154,30 +154,28 @@ summaries = 0
 red = 0
 issues = []
 
-# Written again when `jmo trends developers` was removed: five commands and one
-# syntax summary went with it, and three of the five were wrong.
 [guide."docs/TRENDS_GUIDE.md"]
-commands = 51
+commands = 50
 summaries = 7
-red = 29
+red = 0
 issues = ["1921"]
 
 [guide."docs/TROUBLESHOOTING.md"]
-commands = 9
+commands = 7
 summaries = 1
-red = 1
+red = 0
 issues = ["1810"]
 
 [guide."docs/USER_GUIDE.md"]
 commands = 129
 summaries = 0
-red = 11
+red = 0
 issues = ["1810", "1921", "1922"]
 
 [guide."docs/VERSION_MANAGEMENT.md"]
 commands = 17
 summaries = 0
-red = 1
+red = 0
 issues = ["1810"]
 
 [guide."docs/brand/IDENTITY.md"]
@@ -199,39 +197,39 @@ red = 0
 issues = []
 
 [guide."docs/examples/attestation-workflows.md"]
-commands = 22
+commands = 36
 summaries = 0
-red = 22
-issues = ["1050", "1810", "1922"]
+red = 0
+issues = ["1810", "1922"]
 
 [guide."docs/examples/ci-cd-trends.md"]
-commands = 35
+commands = 34
 summaries = 0
-red = 33
+red = 0
 issues = ["1638"]
 
 [guide."docs/examples/custom-policy-examples.md"]
-commands = 11
+commands = 15
 summaries = 0
 red = 0
 issues = ["1790"]
 
 [guide."docs/examples/diff-workflows.md"]
-commands = 24
+commands = 25
 summaries = 0
-red = 6
+red = 0
 issues = ["1810", "1921"]
 
 [guide."docs/examples/monorepo-examples.md"]
 commands = 4
 summaries = 0
-red = 1
+red = 0
 issues = ["1810"]
 
 [guide."docs/examples/policy-workflows.md"]
-commands = 14
+commands = 21
 summaries = 0
-red = 3
+red = 0
 issues = ["1810"]
 
 [guide."docs/examples/scan_from_tsv.md"]
@@ -241,16 +239,16 @@ red = 0
 issues = ["1810"]
 
 [guide."docs/examples/slack-notifications.md"]
-commands = 4
+commands = 6
 summaries = 0
 red = 0
 issues = ["1810"]
 
 [guide."docs/examples/wizard-examples.md"]
-commands = 59
+commands = 64
 summaries = 0
-red = 13
-issues = ["1050", "1638", "1810"]
+red = 0
+issues = ["1638", "1810"]
 
 [guide."docs/index.md"]
 commands = 0
@@ -259,13 +257,13 @@ red = 0
 issues = []
 
 [guide."docs/integrations/CLAUDE_CODE.md"]
-commands = 14
+commands = 13
 summaries = 0
-red = 1
+red = 0
 issues = ["1810"]
 
 [guide."docs/integrations/GITHUB_COPILOT.md"]
-commands = 12
+commands = 11
 summaries = 0
-red = 1
+red = 0
 issues = ["1810"]

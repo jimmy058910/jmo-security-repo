@@ -23,6 +23,9 @@ class InstallResult:
     # the [OK] row instead, regardless of success. None for every tool that
     # has nothing to add (the overwhelming majority).
     warning: str | None = None
+    # The method does not apply to this tool: nothing was tried, so there is no
+    # failure to report. An error on the way is one, and leaves this False.
+    not_applicable: bool = False
 
 
 @dataclass

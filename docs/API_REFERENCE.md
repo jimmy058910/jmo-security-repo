@@ -75,6 +75,7 @@ def analyze_trends(
     days: int | None = None,
     scan_ids: list[str] | None = None,
     last_n: int | None = None,
+    all_time: bool = False,
 ) -> dict[str, Any]
 ```
 
@@ -85,31 +86,34 @@ def analyze_trends(
   not be determined and is stored NULL, so passing one always narrows to less
   than the whole database.
 - `days` (int, optional): Analyse the last N days. Must be >= 1. Defaults to 30
-  when neither `days` nor `last_n` is given. Returns every scan in the window --
-  there is no hidden result cap.
-- `scan_ids` (list[str], optional): Analyse exactly these scans. Mutually
-  exclusive with `branch`, `days` and `last_n`, which select scans rather than
-  name them.
+  when none of `days`, `scan_ids`, `last_n` and `all_time` is given. Returns every
+  scan in the window -- there is no hidden result cap.
+- `scan_ids` (list[str], optional): Analyse exactly these scans. A list that is
+  not empty takes precedence over `branch`, `days` and `last_n`; an empty list
+  falls back to them.
 - `last_n` (int, optional): Analyse the last N scans. Must be >= 1.
+- `all_time` (bool, optional): Analyse every scan, however old. It can be
+  combined with `branch` only.
 
-**Raises:** `ValueError` if `days` or `last_n` is less than 1.
+**Raises:** `ValueError` if `days` or `last_n` is less than 1, or if `all_time`
+is combined with `days`, `scan_ids` or `last_n`.
 
 **Returns:** Dictionary containing:
 
 ```python
 {
     "metadata": {
-        "scan_count": 12,
+        "scan_count": 3,
         "date_range": {                       # a mapping, not a pair
-            "start": "2025-10-01T09:12:44+00:00",
-            "end": "2025-11-05T14:30:15+00:00"
+            "start": "2026-12-08T21:58:28+00:00",
+            "end": "2026-12-22T21:58:28+00:00"
         },
         "branch": None,                       # None when no branch filter applied
-        "analysis_timestamp": "2025-11-05T14:31:02+00:00"
+        "analysis_timestamp": "2026-12-23T21:58:28+00:00"
     },
     "severity_trends": {
         "by_severity": {                      # UPPERCASE keys, each a list of
-            "CRITICAL": [6, 5, 4, 3, 2],      # per-scan counts oldest-first
+            "CRITICAL": [2, 1, 2],            # per-scan counts oldest-first
             "HIGH": [...],
             "MEDIUM": [...],
             "LOW": [...],
@@ -118,70 +122,79 @@ def analyze_trends(
         "total": [...],                       # per-scan totals
         "timestamps": [...]                   # ISO timestamps, same order
     },
-    "top_rules": [
-        {
-            "rule_id": "CVE-2024-1234",
-            "count": 18,
-            "severity": "CRITICAL",
-            "percentage": 14.5
-        },
+    "improvement_metrics": {                  # the first scan against the last
+        "trend": "insufficient_data",         # or "improving" | "degrading" | "stable"
+        "resolved": 0,
+        "introduced": 0,
+        "counted": False,                     # only when the two above were not
+                                              # counted; both are then 0
+        "message": "...",                     # only with "insufficient_data": why
+        ...                                   # the changes, and what was not checked
+    },
+    "top_rules": [                            # at most 10, counted over all these scans
+        {"rule_id": "DL3006", "severity": "MEDIUM", "tool": "hadolint", "count": 14},
         ...
     ],
-    "security_score": {
-        "current": 78,
-        "previous": 65,
-        "change": 13,
-        "grade": "C",  # "A" | "B" | "C" | "D" | "F"
-        "history": [
-            {"scan_id": "abc123", "timestamp": 1730000000, "score": 78, "grade": "C"},
-            ...
-        ]
+    "security_score": {                       # 0-100
+        "current_score": 74,
+        "historical_scores": [62, 79, 74],    # one per scan, oldest first
+        "grade": "C",                         # "A" | "B" | "C" | "D" | "F"
+        "trend": "improving"                  # or "degrading" | "stable" | "insufficient_data"
     },
-    "regressions": {
-        "new_findings": 3,
-        "remediated_findings": 4,
-        "details": [
-            {
-                "id": "fingerprint-123",
-                "severity": "CRITICAL",
-                "rule_id": "CVE-2024-9999",
-                "message": "Remote Code Execution",
-                "location": {"path": "src/utils/parser.py", "startLine": 145}
-            },
-            ...
-        ]
-    },
-    "insights": [
+    "regressions": [                          # a list: rises from one scan to the next
         {
-            "type": "positive",  # "positive" | "warning" | "info"
-            "message": "CRITICAL findings decreasing (-68% over 12 scans)",
-            "recommendation": "Keep up the excellent work!"
-        },
-        ...
+            "scan_id": "ea0fb72a-ed55-445a-bcb6-ac2d654ecf73",
+            "timestamp": "2026-12-22T21:58:28+00:00",
+            "severity": "CRITICAL",           # or "HIGH", for a rise of 3 or more
+            "previous_count": 1,
+            "current_count": 2,
+            "increase": 1
+        }
+    ],
+    "insights": [                             # plain strings
+        ...,
+        "⛔ 1 CRITICAL regression(s) detected"
+    ],
+    "scans": [                                # one per scan, oldest first
+        ...,
+        {
+            "id": "ea0fb72a-ed55-445a-bcb6-ac2d654ecf73",
+            "timestamp": "2026-12-22T21:58:28+00:00",
+            "total_findings": 10,
+            "critical_count": 2,
+            "high_count": 1,
+            "medium_count": 3,
+            "low_count": 4,
+            "info_count": 0
+        }
     ]
 }
 ```
 
-**Raises:**
+When no scan matches, nothing is raised. The result then has only `metadata`,
+with `"scan_count": 0`, `"status": "no_data"` and a `message`, and an empty
+`scans`.
 
-- `ValueError`: If fewer than `min_scans` scans found in database
-- `RuntimeError`: If database connection fails
+**Also raises:**
+
+- `RuntimeError`: If the analyzer is not used as a context manager (`with`)
+- `sqlite3.OperationalError`: If the database has no scan tables
 
 **Example:**
 
 ```python
+from scripts.core.trend_analyzer import TrendAnalyzer, validate_trend_significance
+
 with TrendAnalyzer() as analyzer:
     # Analyze last 10 scans on main branch
-    results = analyzer.analyze_trends(
-        branch="main",
-        scans=10,
-        min_scans=5
-    )
+    results = analyzer.analyze_trends(branch="main", last_n=10)
 
-    # Check for statistically significant trends
-    critical_trend = results["severity_trends"]["critical"]
-    if critical_trend["significant"] and critical_trend["trend"] == "improving":
-        print(f"✓ Critical findings improving (τ={critical_trend['tau']:.3f}, p={critical_trend['p_value']:.3f})")
+# Check for statistically significant trends
+if results["metadata"]["scan_count"] >= 5:
+    checked = validate_trend_significance(results["severity_trends"]["by_severity"])
+    critical = checked["CRITICAL"]
+    if critical["significant"] and critical["trend"] == "decreasing":
+        print(f"✓ Critical findings decreasing (τ={critical['tau']:.3f}, p={critical['p_value']:.3f})")
 ```
 
 ---
@@ -204,7 +217,8 @@ def mann_kendall_test(data: List[float]) -> Tuple[str, float, float]
 
 **Returns:** Tuple of `(trend, tau, p_value)`:
 
-- `trend` (str): "improving" | "stable" | "degrading"
+- `trend` (str): "increasing" | "decreasing" | "no_trend", or
+  "insufficient_data" for fewer than 3 points
 - `tau` (float): Kendall's Tau coefficient (-1 to +1)
 - `p_value` (float): Statistical significance (p < 0.05 = significant)
 
@@ -226,8 +240,8 @@ critical_counts = [6, 5, 4, 4, 3, 2, 2, 1]
 
 trend, tau, p_value = mann_kendall_test(critical_counts)
 
-print(f"Trend: {trend}")               # "improving"
-print(f"Kendall's Tau: {tau:.3f}")     # -0.714
+print(f"Trend: {trend}")               # "decreasing"
+print(f"Kendall's Tau: {tau:.3f}")     # -0.929
 print(f"p-value: {p_value:.4f}")       # 0.002
 print(f"Significant: {p_value < 0.05}") # True
 ```
@@ -254,7 +268,8 @@ def validate_trend_significance(
 ```python
 {
     "CRITICAL": {
-        "trend": "no_trend",   # "increasing" | "decreasing" | "no_trend"
+        "trend": "no_trend",   # "increasing" | "decreasing" | "no_trend", or
+                               # "insufficient_data" for fewer than 3 scans
         "tau": -0.03,          # Kendall's Tau (-1 to +1)
         "p_value": 0.2843,
         "significant": False,  # p < 0.05
@@ -264,27 +279,20 @@ def validate_trend_significance(
 }
 ```
 
-**Returns:**
-
-```python
-{
-    "significant": True,  # p_value < alpha
-    "trend": "improving",  # "improving" | "stable" | "degrading"
-    "confidence": 0.95,    # 1 - p_value (capped at 0.99)
-    "strength": "strong"   # "weak" | "moderate" | "strong" based on |τ|
-}
-```
-
 **Example:**
 
 ```python
 from scripts.core.trend_analyzer import validate_trend_significance
 
-validation = validate_trend_significance(tau=-0.682, p_value=0.001)
-print(validation["trend"])       # "improving"
-print(validation["significant"]) # True
-print(validation["confidence"])  # 0.999
-print(validation["strength"])    # "strong"
+# Historical CRITICAL finding counts (newest last)
+results = validate_trend_significance({"CRITICAL": [6, 5, 4, 4, 3, 2, 2, 1]})
+
+critical = results["CRITICAL"]
+print(critical["trend"])        # "decreasing"
+print(critical["tau"])          # -0.929
+print(critical["p_value"])      # 0.002
+print(critical["significant"])  # True
+print(critical["confidence"])   # "high"
 ```
 
 ---
@@ -314,8 +322,8 @@ def export_to_csv(analysis: Dict[str, Any], output_path: Path) -> None
 
 ```csv
 Timestamp,Scan ID,CRITICAL,HIGH,MEDIUM,LOW,INFO,Total,Security Score,Score Trend,Remediation Rate
-2026-08-16T05:38:51+00:00,e65298d2-38c7-4ac7-bbca-7dc3480ce716,2,28,81,6,146,263,0.0,,
-2026-08-18T19:06:17+00:00,ea0fb72a-ed55-445a-bcb6-ac2d654ecf73,2,28,81,6,146,263,0.0,degrading,4.49
+2026-08-16T05:38:51+00:00,e65298d2-38c7-4ac7-bbca-7dc3480ce716,2,28,81,6,146,263,0,,
+2026-08-18T19:06:17+00:00,ea0fb72a-ed55-445a-bcb6-ac2d654ecf73,2,28,81,6,146,263,0,stable,4.00
 ```
 
 One row per scan, oldest first. `Score Trend` and `Remediation Rate` describe
@@ -359,15 +367,20 @@ jmo_security_findings{severity="high"} 28
 # TYPE jmo_security_score gauge
 jmo_security_score 0
 
-# HELP jmo_remediation_rate Findings remediated per day
+# HELP jmo_remediation_rate Findings resolved per step from one scan to the next, from the first scan to the last
 # TYPE jmo_remediation_rate gauge
 jmo_remediation_rate 4.95
 ```
 
-Seven metrics are emitted: `jmo_security_findings` (labelled by `severity`),
+Nine metrics are emitted: `jmo_security_findings` (labelled by `severity`),
 `jmo_security_score`, `jmo_remediation_rate`, `jmo_introduction_rate`,
-`jmo_net_remediation`, `jmo_scan_count`, and `jmo_rule_findings` (labelled by
-`rule_id` and `severity`). There are no `branch` or `profile` labels.
+`jmo_net_remediation`, `jmo_findings_unchecked` (the findings of the first scan
+that the last did not check), `jmo_trend_comparable` (1 when the first and the last
+scan were compared, otherwise 0), `jmo_scan_count`, and `jmo_rule_findings` (labelled by
+`rule`, the rule ID with each `-` and `.` written as `_`, for at most 10 rules; left out when
+the scans have no findings). There are no `branch` or `profile` labels. The rates, the net
+remediation and the not-checked count mean nothing while `jmo_trend_comparable` is 0.
+Both rates are 0 when `improvement_metrics["counted"]` is false.
 
 **Example:**
 
@@ -383,10 +396,10 @@ with TrendAnalyzer() as analyzer:
 
 ```promql
 # Show CRITICAL findings over time
-jmo_scan_findings_total{severity="critical"}
+jmo_security_findings{severity="critical"}
 
 # Alert on regressions
-increase(jmo_scan_findings_total{severity="critical"}[1h]) > 0
+delta(jmo_security_findings{severity="critical"}[1h]) > 0
 ```
 
 #### `export_to_grafana()`
@@ -402,13 +415,7 @@ def export_to_grafana(analysis: Dict[str, Any], output_path: Path) -> None
 - `analysis` (Dict): Output from `TrendAnalyzer.analyze_trends()`
 - `output_path` (Path): Path to write Grafana dashboard JSON
 
-**Dashboard Features:**
-
-- Time-series line charts (severity trends)
-- Stat panels (current score, grade)
-- Bar charts (findings by tool)
-- Heatmap (findings by day of week)
-- Pre-configured alerts for regressions
+The dashboard has six panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation", "Not Checked" and "Top Rules".
 
 **Import to Grafana:**
 
@@ -442,34 +449,66 @@ def export_for_dashboard(analysis: Dict[str, Any], output_path: Path) -> None
 
 > **Do not name this file `dashboard-data.json` inside a results directory.** That name is already taken: `html_reporter.py` writes the HTML dashboard's **findings** there in external mode, and the dashboard fetches it expecting `{meta, findings}` or a bare array. This function emits a trend object, so writing it to that path replaces the dashboard's data with a shape it cannot read. The examples here use `trend-dashboard.json`.
 
-**JSON Structure:**
+**JSON Structure** (a real file, shortened to one insight and two rules):
 
 ```json
 {
-  "summary": {
-    "scan_count": 12,
-    "date_range": ["2025-10-01", "2025-11-05"],
-    "branch": "main"
+  "version": "1.0.0",
+  "generated_at": "2026-12-23T21:58:28.971095+00:00",
+  "security_score": 74,
+  "score_trend": "improving",
+  "score_grade": "C",
+  "metadata": {
+    "branch": "main",
+    "scan_count": 3,
+    "date_range": {
+      "start": "2026-12-08T21:58:28+00:00",
+      "end": "2026-12-22T21:58:28+00:00"
+    }
   },
-  "current_scan": {
-    "scan_id": "abc123",
-    "timestamp": "2025-11-05T14:30:15",
-    "critical": 2,
-    "high": 10,
-    "score": 78,
-    "grade": "C"
+  "severity_trends": {
+    "by_severity": {
+      "CRITICAL": [2, 1, 2],
+      "HIGH": [4, 2, 1],
+      "MEDIUM": [6, 5, 3],
+      "LOW": [3, 3, 4],
+      "INFO": [0, 0, 0]
+    },
+    "total": [15, 11, 10],
+    "timestamps": ["2026-12-08T21:58:28+00:00", "2026-12-15T21:58:28+00:00", "2026-12-22T21:58:28+00:00"]
   },
-  "timeline": [
-    {"date": "2025-11-01", "critical": 3, "high": 12, "score": 65},
-    {"date": "2025-11-05", "critical": 2, "high": 10, "score": 78}
+  "insights": [
+    {
+      "category": "",
+      "severity": "",
+      "priority": "",
+      "icon": "",
+      "message": "\u26d4 1 CRITICAL regression(s) detected",
+      "details": "",
+      "recommended_action": ""
+    }
   ],
-  "trends": {
-    "critical": {"trend": "improving", "tau": -0.682, "p_value": 0.001}
+  "regressions": [
+    {"severity": "CRITICAL", "current_value": 2, "previous_value": 1}
+  ],
+  "improvement_metrics": {
+    "trend": "improving",
+    "net_change": -5,
+    "resolved": 6,
+    "introduced": 1,
+    "unchecked": 0,
+    "unchecked_reasons": [],
+    "percent_change": -33.33,
+    "by_severity": {"CRITICAL": 0, "HIGH": -3, "MEDIUM": -3, "LOW": 1, "INFO": 0}
   },
-  "regressions": {...},
-  "top_rules": [...]
+  "top_rules": [
+    {"rule_id": "DL3006", "severity": "MEDIUM", "tool": "hadolint", "count": 14},
+    {"rule_id": "SC2086", "severity": "LOW", "tool": "shellcheck", "count": 9}
+  ]
 }
 ```
+
+`improvement_metrics` also has a `message` when `trend` is `insufficient_data`, and `counted`, which is `false`, when `resolved` and `introduced` [were not counted](TRENDS_GUIDE.md#findings-that-were-not-checked).
 
 **Example:**
 
@@ -513,8 +552,10 @@ Retrieve findings from the most recent scan, with optional filters.
 **Parameters:**
 - `severity` (list[str], optional): Filter by any of `CRITICAL`, `HIGH`,
   `MEDIUM`, `LOW`, `INFO` — a **list**, e.g. `["HIGH", "CRITICAL"]`
-- `tool` (str, optional): Filter by tool name (e.g., `trivy`, `semgrep`)
-- `rule_id` (str, optional): Filter by rule ID (e.g., `CWE-79`)
+- `tool` (str, optional): Filter by tool name, exact match (e.g., `trivy`,
+  `opengrep`)
+- `rule_id` (str, optional): Filter by the scanner's `ruleId`, exact match (e.g.,
+  `DL3006`). A CWE mapping alone does not match.
 - `path` (str, optional): Filter by file path substring
 - `limit` (int, optional): Max findings to return (default: **100**, capped at
   1000). Must not be negative.
@@ -531,7 +572,7 @@ dict, not a list. `limit` is the limit **applied**, so paginate with
 **Example (Claude Code):**
 
 ```text
-/mcp call get_security_findings severity=CRITICAL tool=semgrep limit=10
+Use jmo-security to show the first 10 HIGH findings from opengrep
 ```
 
 #### `apply_fix(finding_id, patch, confidence, explanation, dry_run=False)`
@@ -564,7 +605,9 @@ The write path currently changes nothing regardless.
 
 Record a resolution decision by appending a suppression entry to
 `jmo.suppress.yml` under `MCP_REPO_ROOT`, keyed on the finding's fingerprint.
-The report phase already reads that file, so the finding is filtered next run.
+The report phase reads that file when it is run from the repository root, and the
+finding is then filtered. If the results directory contains a `jmo.suppress.yml`,
+that file is read instead.
 
 **Parameters:**
 - `finding_id` (str, required): Fingerprint of the finding. Must exist.
@@ -575,8 +618,10 @@ The report phase already reads that file, so the finding is filtered next run.
   `ValueError` — there is no permanent suppression through this tool.
 
 **Returns:** `success`, `suppressed`, `config_path`, `expires`, `finding_id`,
-`resolution`, `timestamp`; plus `already_suppressed: True` when an entry
-existed already, and `error` whenever `success` is `False`.
+`resolution`, `timestamp`; plus `already_suppressed: True` when an entry for
+this `finding_id` that JMo can use existed already, also one that has expired,
+which is not renewed and suppresses nothing; and `error` whenever `success` is
+`False`.
 
 **`resolution="fixed"` deliberately writes nothing** and returns
 `success: False`. A suppressed finding and a fixed one produce identical scan
@@ -604,14 +649,15 @@ Execute a read-only SQL query against the history database.
 
 **Safety:** two independent layers — the connection is opened `mode=ro`, and
 the statement is validated against a forbidden-keyword, multi-statement and
-unsafe-`PRAGMA` policy. The keyword scan is textual, so a search whose text
-contains e.g. `DROP` is refused; pass it as a bind parameter instead.
+unsafe-`PRAGMA` policy. The keyword scan ignores string literals and comments,
+so a search for the text `DROP` runs.
 
 #### `get_server_info()`
 
-Returns `version` (the installed package version), `results_dir`, `repo_root`,
-`total_findings`, `severity_distribution`, `available_tools`, and
-`authentication_enforced` (always `false`).
+Returns `version` (the version of the JMo that is running, the one
+`jmo --version` prints), `results_dir`, `repo_root`, `total_findings`,
+`severity_distribution`, `available_tools`, and `authentication_enforced`
+(always `false`).
 
 > This said "loaded scan ID, supported transports, feature flags". None of
 > those keys exist.
@@ -632,8 +678,9 @@ finding it is not implemented. This entry listed it as content.
 ### Security
 
 **The MCP server does not authenticate callers, and there is no setting that
-makes it.** Rate limiting is real and enforced (`JMO_MCP_RATE_LIMIT_*`), using
-a single shared bucket rather than one per client. `JMO_MCP_API_KEYS` is hashed
+makes it.** Rate limiting is real and enforced (`JMO_MCP_RATE_LIMIT_*`), with
+one bucket per authenticated principal. stdio supplies no identity, so there all
+requests to one server process share a single bucket. `JMO_MCP_API_KEYS` is hashed
 at startup and never compared against anything. Ask `get_server_info()` for
 `authentication_enforced` rather than inferring it from configuration.
 
@@ -662,13 +709,17 @@ See [MCP_SETUP.md](MCP_SETUP.md) for client configuration and
 
 #### `get_connection(db_path)`
 
-Open a connection to the history database. Auto-initializes the schema if the file doesn't exist.
+Open a connection to the history database. Creates the file if it doesn't exist, but no tables: call `init_database(db_path)` first for a new database.
 
 ```python
 from pathlib import Path
-from scripts.core.history_db import get_connection
+from scripts.core.history_db import get_connection, init_database
 
-conn = get_connection(Path(".jmo/history.db"))
+db_path = Path(".jmo/history.db")
+if not db_path.exists():
+    init_database(db_path)
+
+conn = get_connection(db_path)
 ```
 
 Returns a `sqlite3.Connection` with `row_factory = sqlite3.Row` so rows are dict-accessible.
@@ -680,12 +731,14 @@ Retrieve all findings for a specific scan.
 ```python
 from scripts.core.history_db import get_findings_for_scan
 
-findings = get_findings_for_scan(conn, scan_id="abc123")
+findings = get_findings_for_scan(conn, scan_id="ea0fb72a-ed55-445a-bcb6-ac2d654ecf73")
 for f in findings:
-    print(f["severity"], f["rule_id"], f["file_path"])
+    print(f["severity"], f["rule_id"], f["path"])
 ```
 
-**Returns:** `List[Dict[str, Any]]` — each dict is a CommonFinding row with flattened columns (severity, rule_id, tool, file_path, line, message, fingerprint, etc.).
+`scan_id` is the whole ID: a shortened one matches no scan, and the list is empty.
+
+**Returns:** `List[Dict[str, Any]]` — each dict is one row of the `findings` table (severity, rule_id, tool, path, start_line, message, fingerprint, etc.).
 
 ### Schema Overview
 
@@ -694,7 +747,7 @@ The DB has four primary tables:
 - `scans` — one row per scan invocation (id, timestamp, branch, tools, targets, severity counts)
 - `scan_tool_runs` — one row per target and tool (target, target_type, tool, state, reason, seconds, own_config)
 - `findings` — normalized findings from each scan (scan_id FK, severity, rule_id, fingerprint, location, raw_finding JSON blob)
-- `scan_metadata` — key-value metadata per scan (git SHA, author, CI run ID, etc.)
+- `scan_metadata` — key-value metadata per scan (the results folder, as `results_dir`). The commit, the user and the CI build are columns of `scans` (`commit_hash`, `username`, `ci_build_id`)
 
 For schema evolution notes and migration steps, see [HISTORY_GUIDE.md](HISTORY_GUIDE.md).
 
@@ -709,7 +762,7 @@ from scripts.core.history_db import get_connection
 conn = get_connection()
 cursor = conn.execute(
     "SELECT severity, COUNT(*) FROM findings WHERE scan_id = ? GROUP BY severity",
-    ("abc123",),
+    ("ea0fb72a-ed55-445a-bcb6-ac2d654ecf73",),
 )
 for severity, count in cursor.fetchall():
     print(f"{severity}: {count}")
@@ -721,7 +774,7 @@ Always use parameterized queries — the library intentionally does not expose a
 
 - The DB is single-writer: only one `jmo` process should hold a write lock at a time. If you see "database is locked", another process has the DB open. See [TROUBLESHOOTING.md](TROUBLESHOOTING.md#sqlite-database-is-locked).
 - Backups: `sqlite3 .jmo/history.db .backup /path/to/backup.db` before major operations.
-- Don't edit the DB with a general-purpose SQLite client while `jmo` is running — schema migrations are checked at connection time.
+- Don't edit the DB with a general-purpose SQLite client while `jmo` is running.
 
 ---
 
@@ -736,18 +789,23 @@ from scripts.core.trend_analyzer import TrendAnalyzer
 def check_for_regressions(branch="main"):
     """Check latest scan for CRITICAL/HIGH regressions, exit 1 if found."""
     with TrendAnalyzer() as analyzer:
-        analysis = analyzer.analyze_trends(branch=branch, scans=2, min_scans=2)
+        analysis = analyzer.analyze_trends(branch=branch, last_n=2)
 
-        regressions = analysis["regressions"]
-        critical_new = sum(1 for f in regressions["details"] if f["severity"] == "CRITICAL")
-        high_new = sum(1 for f in regressions["details"] if f["severity"] == "HIGH")
-
-        if critical_new > 0 or high_new > 0:
-            print(f"❌ Regressions detected: {critical_new} CRITICAL, {high_new} HIGH")
-            exit(1)
-
-        print("✓ No regressions detected")
+    if analysis["metadata"]["scan_count"] < 2:
+        print("Need two stored scans to compare")
         exit(0)
+
+    # A rise in the number of findings; HIGH is listed for a rise of 3 or more
+    regressions = analysis["regressions"]
+    critical_new = sum(r["increase"] for r in regressions if r["severity"] == "CRITICAL")
+    high_new = sum(r["increase"] for r in regressions if r["severity"] == "HIGH")
+
+    if critical_new > 0 or high_new > 0:
+        print(f"❌ Regressions detected: {critical_new} CRITICAL, {high_new} HIGH")
+        exit(1)
+
+    print("✓ No regressions detected")
+    exit(0)
 
 if __name__ == "__main__":
     check_for_regressions()
@@ -766,6 +824,9 @@ def track_security_posture():
 
     with TrendAnalyzer() as analyzer:
         analysis = analyzer.analyze_trends()
+        if analysis["metadata"]["scan_count"] == 0:
+            print("No stored scan in the last 30 days")
+            return
 
         # Export to Prometheus format
         metrics_path = Path("/tmp/jmo-metrics.prom")
@@ -778,7 +839,7 @@ def track_security_posture():
                 data=f.read()
             )
 
-        print(f"✓ Pushed security metrics (score: {analysis['security_score']['current']})")
+        print(f"✓ Pushed security metrics (score: {analysis['security_score']['current_score']})")
 
 if __name__ == "__main__":
     track_security_posture()
@@ -788,25 +849,27 @@ if __name__ == "__main__":
 
 ```python
 from pathlib import Path
-from scripts.core.trend_analyzer import TrendAnalyzer
+from scripts.core.trend_analyzer import TrendAnalyzer, validate_trend_significance
 from scripts.core.trend_exporters import export_for_dashboard
 
 def refresh_dashboard_data():
     """Refresh dashboard data for React frontend."""
     with TrendAnalyzer() as analyzer:
         # Analyze all scans
-        analysis = analyzer.analyze_trends()
+        analysis = analyzer.analyze_trends(all_time=True)
+        if analysis["metadata"]["scan_count"] == 0:
+            print("No stored scans")
+            return
 
         # Export for dashboard
         export_for_dashboard(analysis, Path("/var/www/dashboard/data.json"))
 
         # Print summary
-        score = analysis["security_score"]["current"]
+        score = analysis["security_score"]["current_score"]
         grade = analysis["security_score"]["grade"]
+        checked = validate_trend_significance(analysis["severity_trends"]["by_severity"])
         trend_summary = [
-            f"{sev.upper()}: {info['trend']}"
-            for sev, info in analysis["severity_trends"].items()
-            if info["significant"]
+            f"{sev}: {info['trend']}" for sev, info in checked.items() if info["significant"]
         ]
 
         print(f"✓ Dashboard data refreshed")
@@ -820,22 +883,19 @@ if __name__ == "__main__":
 ### Example 4: Statistical Validation
 
 ```python
-from scripts.core.trend_analyzer import mann_kendall_test, validate_trend_significance
+from scripts.core.trend_analyzer import validate_trend_significance
 
 def analyze_custom_metric(data: list[float], metric_name: str):
     """Analyze custom security metric using Mann-Kendall test."""
-    # Perform trend test
-    trend, tau, p_value = mann_kendall_test(data)
-
-    # Validate significance
-    validation = validate_trend_significance(tau, p_value)
+    # Perform the trend test; the result has one entry for each name
+    validation = validate_trend_significance({metric_name: data})[metric_name]
 
     print(f"Metric: {metric_name}")
-    print(f"  Trend: {trend} ({validation['strength']})")
-    print(f"  Kendall's Tau: {tau:.3f}")
-    print(f"  p-value: {p_value:.4f}")
+    print(f"  Trend: {validation['trend']}")
+    print(f"  Kendall's Tau: {validation['tau']:.3f}")
+    print(f"  p-value: {validation['p_value']:.4f}")
     print(f"  Significant: {validation['significant']}")
-    print(f"  Confidence: {validation['confidence']:.1%}")
+    print(f"  Confidence: {validation['confidence']}")
 
 if __name__ == "__main__":
     # Example: Track custom metric (API security score)

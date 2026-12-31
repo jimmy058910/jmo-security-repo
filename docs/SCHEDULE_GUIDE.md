@@ -21,7 +21,7 @@
 JMo Security's schedule management system enables automated, recurring security scans with:
 
 - **Kubernetes-inspired API**: Familiar patterns for DevOps teams (metadata, spec, status)
-- **Cron-based scheduling**: Full cron syntax support with timezone awareness
+- **Cron-based scheduling**: five-field cron expressions. No backend applies the schedule's timezone: the GitLab export writes it as a comment, for you to set in GitLab; GitHub Actions runs in UTC, and local cron in the timezone of the machine's cron
 - **Multiple backends**: GitLab CI, GitHub Actions, local cron
 - **Slack notifications**: Success/failure alerts to team channels
 - **Local persistence**: Schedules stored in `~/.jmo/schedules.json` with secure permissions
@@ -39,8 +39,8 @@ only if you are embedding JMo, and read the target-shape note below first.
 jmo schedule create \
   --name weekly-scan \
   --cron "0 2 * * 1" \
-  --repos-dir /repos \
-  --backend gitlab-ci \
+  --repos-dir ~/repos \
+  --backend local-cron \
   --label team=security --label environment=production
 
 # Inspect
@@ -48,13 +48,32 @@ jmo schedule list
 jmo schedule get weekly-scan
 jmo schedule validate weekly-scan
 
-# Export a workflow file
-jmo schedule export weekly-scan -o .gitlab-ci.yml
+# Write it into your crontab (Linux and macOS), from the folder the scan should run in
+jmo schedule install weekly-scan
 
-# Change it, then remove it
+# Change it, and install it again: the crontab holds a copy
 jmo schedule update weekly-scan --cron "0 4 * * 1"
+jmo schedule install weekly-scan
+
+# Remove it from the crontab, then from the stored schedules
+jmo schedule uninstall weekly-scan
 jmo schedule delete weekly-scan --force
 ```
+
+For GitLab CI or GitHub Actions, export a workflow file instead:
+
+```bash
+jmo schedule create --name image-scan --cron "0 2 * * 1" --image nginx:latest --backend gitlab-ci
+jmo schedule export image-scan --output .gitlab-ci.yml
+```
+
+An exported job has its own checkout and nothing else of your machine, so a `--repos-dir`
+that names a folder of yours is not there. If that folder is the only target, the scan ends
+with exit code 2.
+`jmo schedule create` has no option for a single repository. To scan the checkout itself,
+create the schedule with the [Python API](#basic-weekly-scan-python-api) and the target
+`{"repositories": {"repo": "."}}` for GitLab CI, or `{"repositories": {"repo": "/workspace"}}`
+for GitHub Actions, whose exported job mounts the checkout there.
 
 Names must start with a letter and contain only letters, digits, hyphens or
 underscores (1-64 characters) — `jmo schedule create` rejects anything else,
@@ -64,8 +83,11 @@ because `jmo schedule install` would.
 
 `targets` is a nested mapping, and every consumer — both workflow generators
 and the cron installer — keys off these top-level names. A target under any
-other key is **silently ignored**: the export succeeds, the YAML is valid, and
-the scan runs with no target.
+other key is **ignored**: the export succeeds, the YAML is valid, and the scan
+runs without it (with no other target, it ends with exit code 2). The GitLab
+export logs a warning that names the key; the GitHub Actions export and
+`jmo schedule install` say nothing. One older key is an exception: the GitLab
+export, and only that one, also reads a top-level `urls` list.
 
 | Target | Shape | CLI flag |
 |---|---|---|
@@ -73,7 +95,7 @@ the scan runs with no target.
 | Container images | `{"images": ["nginx:latest", ...]}` | `--image` (repeatable) |
 | Web URLs | `{"web": {"urls": ["https://...", ...]}}` | `--url` (repeatable) |
 | IaC files | `{"iac": {"terraform_state": ..., "cloudformation": ..., "k8s_manifest": ...}}` | — |
-| GitLab | `{"gitlab": {"repo": ..., "group": ..., "url": ...}}` | — |
+| GitLab | `{"gitlab": {"repo": ..., "url": ..., "token": ...}}` | — |
 | Kubernetes | `{"kubernetes": {"context": ..., "namespace": ...}}` | — |
 
 A GitLab target's optional `url` is a self-hosted instance's address; without
@@ -83,10 +105,11 @@ from it (a bare host becomes `https://<host>`), and a URL `jmo scan` would
 refuse (`ssh://`, a user or `@` before the host, a `%` escape, ...) is refused
 when the schedule is stored and again when it is exported or installed.
 `jmo schedule validate` makes the same checks. The GitLab target takes only the
-keys `repo`, `group`, `url` and `token`: any other (a misspelt `gitlab_url`,
+keys `repo`, `url` and `token`: any other (a misspelt `gitlab_url`,
 say) is refused, because a URL under another name would be dropped and the
-instance's token sent to gitlab.com. A `url` needs a `repo` or `group` to clone
-from it, and `targets.gitlab` must be a mapping.
+instance's token sent to gitlab.com. A `group` is refused too: name one project
+in `repo`. A `url` needs a `repo` to clone from it, and `targets.gitlab` must be
+a mapping.
 
 GitHub Actions, GitLab CI and local cron each emit all six target types.
 
@@ -112,15 +135,16 @@ schedule = ScanSchedule(
         timezone="UTC",
         backend=BackendConfig(type="gitlab-ci"),
         jobTemplate=JobTemplateSpec(
-            targets={"repositories": {"repos_dir": "/repos"}},
-            results={"dir": "/results"},
+            targets={"repositories": {"repo": "."}},  # The GitLab job's checkout
+            results={"base_dir": "./jmo-results", "retention_days": 90},
             options={"fail_on": "HIGH"},
             notifications={
                 "enabled": True,
                 "channels": [
                     {
                         "type": "slack",
-                        "url": "https://hooks.slack.com/services/YOUR/WEBHOOK/URL"
+                        "url": "https://hooks.slack.com/services/YOUR/WEBHOOK/URL",
+                        "events": ["failure", "success"]
                     }
                 ]
             }
@@ -134,15 +158,27 @@ print(f"✅ Created schedule: {schedule.metadata.name}")
 print(f"Next run: {schedule.status.nextScheduleTime}")
 ```
 
+The keys of `results` that an export or the cron installer reads are `base_dir` (GitLab CI and
+local cron), `path_template` (GitLab CI) and `retention_days` (GitLab CI and GitHub Actions). A
+Slack channel sends a message only for the events that its `events` lists.
+
 ### Export to GitLab CI
 
 ```bash
 # Export schedule as GitLab CI YAML
 jmo schedule export weekly-scan > .gitlab-ci.yml
+```
 
-# Or programmatically
+Two lines of the file have to be changed before you commit it, and its Slack jobs need a CI/CD
+variable: see [Generated YAML Structure](#generated-yaml-structure).
+
+Or programmatically:
+
+```python
+from scripts.core.schedule_manager import ScheduleManager
 from scripts.core.workflow_generators.gitlab_ci import GitLabCIGenerator
 
+manager = ScheduleManager()
 generator = GitLabCIGenerator()
 schedule = manager.get("weekly-scan")
 yaml_content = generator.generate(schedule)
@@ -182,9 +218,10 @@ spec:
   jobTemplate:
     targets:
       repositories:
-        repos_dir: "/repos"
+        repo: "."
     results:
-      dir: "/results"
+      base_dir: "./jmo-results"
+      retention_days: 90
     options:
       fail_on: "HIGH"
     notifications:
@@ -192,6 +229,7 @@ spec:
       channels:
         - type: "slack"
           url: "https://hooks.slack.com/services/..."
+          events: ["failure", "success"]
 status:
   conditions:
     - type: "Ready"
@@ -245,18 +283,9 @@ schedule="*/15 * * * *"
 
 ### Concurrency Policies
 
-Controls how concurrent scan jobs are handled:
-
-- **`Forbid`** (default): Skip new job if previous still running
-- **`Allow`**: Run multiple jobs concurrently
-- **`Replace`**: Cancel running job and start new one
-
-```python
-spec=ScheduleSpec(
-    schedule="0 2 * * *",
-    concurrencyPolicy="Forbid"  # Prevent overlapping scans
-)
-```
+`concurrencyPolicy` (`Forbid`, the default, `Allow` or `Replace`) is stored with the
+schedule and not applied: no export and no cron line changes with it. To keep scans from
+overlapping, set it up in the exported workflow or in GitLab.
 
 ## Creating Schedules
 
@@ -272,8 +301,10 @@ schedule = ScanSchedule(
     spec=ScheduleSpec(
         schedule="0 2 * * *",
         jobTemplate=JobTemplateSpec(
-            targets={"repo": "/path/to/repo"},
-            results={"dir": "/results"},
+            # The checkout, where the exported GitHub Actions job mounts it
+            # (GitHub Actions is the default backend)
+            targets={"repositories": {"repo": "/workspace"}},
+            results={"retention_days": 90},
             options={}
         )
     )
@@ -293,12 +324,12 @@ schedule = ScanSchedule(
         schedule="0 3 * * 1",  # Weekly Monday 3 AM
         jobTemplate=JobTemplateSpec(
             targets={
-                "repositories": {"repos_dir": "/repos"},
+                "repositories": {"repo": "/workspace"},
                 "images": ["nginx:latest", "postgres:15"],
                 "web": {"urls": ["https://api.example.com"]},
                 "kubernetes": {"context": "prod"}
             },
-            results={"dir": "/results/weekly"},
+            results={"retention_days": 90},
             options={"fail_on": "HIGH", "threads": 8}
         )
     )
@@ -364,7 +395,7 @@ schedule = manager.get("weekly-scan")
 # Modify schedule
 schedule.spec.schedule = "0 3 * * *"  # Change to 3 AM
 schedule.spec.jobTemplate.options["fail_on"] = "CRITICAL"  # Raise the threshold
-schedule.spec.suspend = True  # Temporarily suspend
+schedule.spec.suspend = True  # Only marks it: see Suspend/Resume Schedule
 
 # Save changes
 manager.update(schedule)
@@ -394,6 +425,11 @@ schedule.spec.suspend = False
 manager.update(schedule)
 ```
 
+`suspend` (`jmo schedule update weekly-scan --suspend` on the command line) only marks the
+schedule in `jmo schedule list`. The exports stay the same, and a job that is already installed
+or exported keeps running. To stop it, run `jmo schedule uninstall weekly-scan`, or disable the
+workflow or the pipeline schedule.
+
 ## GitLab CI Integration
 
 ### Generate GitLab CI YAML
@@ -414,81 +450,58 @@ with open(".gitlab-ci.yml", "w") as f:
 
 ### Generated YAML Structure
 
-The generator creates a complete GitLab CI pipeline:
+For the schedule of [the Python example above](#basic-weekly-scan-python-api) the generator
+writes the following. The scan command is shown here on one line; the generator breaks it over
+several:
 
 ```yaml
-# Auto-generated by JMo Security Schedule Manager
+# This file was generated by JMo Security Schedule Manager
 # Schedule: weekly-scan
-# Cron: 0 2 * * 1 (Every Monday at 2 AM UTC)
-# Export command: jmo schedule export weekly-scan > .gitlab-ci.yml
-
+# Cron: 0 2 * * 1
+# Timezone: UTC
+# ...
 variables:
-  JMO_FAIL_ON: "HIGH"
-
-stages:
-  - scan
-  - notify
-
-jmo-security-scan:
-  stage: scan
+  RESULTS_DIR: ./jmo-results/weekly-scan/${CI_PIPELINE_CREATED_AT}/${CI_PIPELINE_IID}
+security-scan:
   image: ghcr.io/jimmy058910/jmo-security:latest
+  stage: test
+  timeout: 30m
   script:
-    - jmo ci --repos-dir /repos --fail-on HIGH
-    - jmo report /results
+  - mkdir -p ${RESULTS_DIR}
+  - jmo ci --repo . --results-dir ${RESULTS_DIR} --fail-on HIGH --human-logs
   artifacts:
+    when: always
     paths:
-      - results/summaries/
+    - ${RESULTS_DIR}/summaries/
     reports:
-      sast: results/summaries/findings.sarif
+      sast: ${RESULTS_DIR}/summaries/findings.sarif
+    expire_in: 90 days
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule"'
-
-notify-slack-success:
-  stage: notify
-  image: curlimages/curl:latest
-  script:
-    - |
-      curl -X POST 'https://hooks.slack.com/services/...' \
-        -H 'Content-Type: application/json' \
-        -d '{
-          "text": "✅ Security Scan Completed",
-          "blocks": [
-            {
-              "type": "section",
-              "text": {
-                "type": "mrkdwn",
-                "text": "*Security Scan: weekly-scan*\n*Status:* ✅ Success\n*Pipeline:* <'"$CI_PIPELINE_URL"'|#'"$CI_PIPELINE_ID"'>\n*Commit:* '"$CI_COMMIT_SHORT_SHA"' by '"$CI_COMMIT_AUTHOR"'\n*Duration:* '"$CI_JOB_DURATION"'s"
-              }
-            }
-          ]
-        }'
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule"'
-      when: on_success
-
-notify-slack-failure:
-  stage: notify
-  image: curlimages/curl:latest
-  script:
-    - |
-      curl -X POST 'https://hooks.slack.com/services/...' \
-        -H 'Content-Type: application/json' \
-        -d '{
-          "text": "❌ Security Scan Failed",
-          "blocks": [
-            {
-              "type": "section",
-              "text": {
-                "type": "mrkdwn",
-                "text": "*Security Scan: weekly-scan*\n*Status:* ❌ Failed\n*Pipeline:* <'"$CI_PIPELINE_URL"'|#'"$CI_PIPELINE_ID"'>\n*Commit:* '"$CI_COMMIT_SHORT_SHA"' by '"$CI_COMMIT_AUTHOR"'\n*Error:* Check pipeline logs"
-              }
-            }
-          ]
-        }'
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "schedule"'
-      when: on_failure
+  - if: $CI_PIPELINE_SOURCE == "schedule"
+  - if: $CI_PIPELINE_SOURCE == "web"
 ```
+
+With a Slack channel that lists both events, the jobs `notify-slack-failure-0` and
+`notify-slack-success-0` follow, in the `.post` stage. They read the webhook's address from the
+CI/CD variable `SLACK_WEBHOOK_URL`, and the file does not hold it. Define the variable in GitLab
+under **Settings > CI/CD > Variables** and mask it. The second channel that sends reads
+`SLACK_WEBHOOK_URL_2`, and so on: the head of the file names each variable and the jobs that
+read it.
+
+Change two lines by hand after each export, before you commit the file:
+
+- **`image:`** GitLab's runner needs an image that starts a shell, and this one starts `jmo`.
+  Write it with an empty entry point:
+
+  ```yaml
+  image:
+    name: ghcr.io/jimmy058910/jmo-security:latest
+    entrypoint: [""]
+  ```
+
+- **`sast:`** Change it to `sarif:`, the report type for a SARIF file. It needs GitLab 19.2 or
+  newer on the Ultimate tier. On other tiers the file is kept as an ordinary artifact, through
+  `paths:`.
 
 ### Configure GitLab Pipeline Schedule
 
@@ -521,15 +534,16 @@ schedule = ScanSchedule(
     spec=ScheduleSpec(
         schedule="0 2 * * *",
         jobTemplate=JobTemplateSpec(
-            targets={"repositories": {"repos_dir": "/repos"}},
-            results={"dir": "/results"},
+            targets={"repositories": {"repo": "/workspace"}},
+            results={"retention_days": 90},
             options={},
             notifications={
                 "enabled": True,
                 "channels": [
                     {
                         "type": "slack",
-                        "url": "https://hooks.slack.com/services/T00/B00/XXX"
+                        "url": "https://hooks.slack.com/services/T00/B00/XXX",
+                        "events": ["failure", "success"]
                     }
                 ]
             }
@@ -537,6 +551,10 @@ schedule = ScanSchedule(
     )
 )
 ```
+
+The `url` is stored with the schedule, and no export writes it into its file. Define the address
+where the exported file reads it: in GitLab as the masked CI/CD variable `SLACK_WEBHOOK_URL`, in
+GitHub as the repository secret of the same name.
 
 ### Multiple Slack Channels
 
@@ -547,32 +565,30 @@ notifications={
         {
             "type": "slack",
             "url": "https://hooks.slack.com/services/T00/B00/XXX",  # #security
+            "events": ["failure", "success"]
         },
         {
             "type": "slack",
             "url": "https://hooks.slack.com/services/T00/B01/YYY",  # #devops
+            "events": ["failure"]
         }
     ]
 }
 ```
 
+The GitLab export reads one CI/CD variable for each channel that sends: here `SLACK_WEBHOOK_URL`
+for #security and `SLACK_WEBHOOK_URL_2` for #devops. The GitHub Actions export reads the secret
+`SLACK_WEBHOOK_URL` for all of them, so they post to one address until you give the secret
+another name in the steps of the second channel.
+
 ### Notification Message Format
 
-Success notification includes:
+Each message says whether the scan completed or failed, and names the schedule. Beyond that:
 
-- ✅ Success status
-- Pipeline/job URL
-- Commit SHA and author
-- Scan duration
-- Findings summary (if available)
+- The GitLab job's message has fields for the pipeline, the project and the branch, and a button for the pipeline
+- The GitHub Actions step's message has a link to the run
 
-Failure notification includes:
-
-- ❌ Failure status
-- Pipeline/job URL
-- Commit SHA and author
-- Error message
-- Link to logs
+Neither holds the findings, the commit or the duration of the scan.
 
 ### Security Best Practices
 
@@ -581,13 +597,15 @@ Failure notification includes:
 ```python
 # ❌ BAD - Hardcoded secret
 notifications={
-    "channels": [{"type": "slack", "url": "https://hooks.slack.com/..."}]
+    "enabled": True,
+    "channels": [{"type": "slack", "url": "https://hooks.slack.com/...", "events": ["failure"]}]
 }
 
 # ✅ GOOD - Use environment variable
 import os
 notifications={
-    "channels": [{"type": "slack", "url": os.environ["SLACK_WEBHOOK_URL"]}]
+    "enabled": True,
+    "channels": [{"type": "slack", "url": os.environ["SLACK_WEBHOOK_URL"], "events": ["failure"]}]
 }
 
 # ✅ GOOD - Use GitLab CI variable
@@ -599,7 +617,8 @@ notifications={
 
 ### Generate GitHub Actions Workflow (Recommended)
 
-The `GitHubActionsGenerator` produces a complete workflow YAML from a `ScanSchedule` object:
+The `GitHubActionsGenerator` produces a complete workflow YAML from a `ScanSchedule` object. This
+example exports `basic-scan`, the schedule created under [Basic Schedule](#basic-schedule):
 
 ```python
 from scripts.core.schedule_manager import ScheduleManager
@@ -608,7 +627,7 @@ from scripts.core.workflow_generators.github_actions import GitHubActionsGenerat
 manager = ScheduleManager()
 generator = GitHubActionsGenerator()
 
-schedule = manager.get("weekly-scan")
+schedule = manager.get("basic-scan")
 yaml_content = generator.generate(schedule)
 
 # Write to .github/workflows/jmo-nightly.yml
@@ -619,7 +638,7 @@ with open(".github/workflows/jmo-nightly.yml", "w") as f:
 Or via the CLI export:
 
 ```bash
-jmo schedule export weekly-scan --backend github-actions > .github/workflows/jmo-nightly.yml
+jmo schedule export basic-scan --backend github-actions > .github/workflows/jmo-nightly.yml
 ```
 
 ### Generated Workflow Structure
@@ -629,7 +648,17 @@ The generator emits a complete pipeline:
 - **Name:** `JMo Security Scan: <schedule-name>`
 - **Triggers:** cron schedule (from `spec.schedule`) + manual `workflow_dispatch`
 - **Permissions:** `contents: read`, `security-events: write` (required for SARIF upload)
-- **Job:** runs in the `ghcr.io/jimmy058910/jmo-security` container, checks out code, runs `jmo scan`, uploads SARIF, uploads results as artifacts, posts Slack notifications on success/failure (if configured in the schedule's `notifications` block)
+- **Job:** runs on `ubuntu-latest`: checks out the code, runs `jmo scan` (`jmo ci` when the schedule has a `fail_on`) in the `ghcr.io/jimmy058910/jmo-security` image with `docker run`, uploads the results as an artifact and uploads SARIF. When notifications are enabled (`"enabled": True` in the schedule's `notifications`), it also posts to Slack for each event, `success` or `failure`, that a Slack channel lists
+
+The job mounts the checkout at `/workspace`, so the schedule's repository target has to be
+`{"repositories": {"repo": "/workspace"}}`. The image runs as uid 1000 and a GitHub-hosted runner
+as uid 1001, so the container cannot create `results/` in the checkout. Add a step between the
+checkout and the scan that does:
+
+```yaml
+    - name: Open the results folder
+      run: mkdir -p results && chmod 777 results
+```
 
 The Slack steps read the webhook address from a repository secret named
 `SLACK_WEBHOOK_URL`. Add it under **Settings → Secrets and variables → Actions**. Without
@@ -666,11 +695,14 @@ on:
     - cron: '0 2 * * 1'  # Every Monday at 2 AM UTC
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # Required for the SARIF upload
+
 jobs:
   security-scan:
     runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/jimmy058910/jmo-security:latest
 
     steps:
       - name: Checkout code
@@ -678,15 +710,24 @@ jobs:
 
       - name: Run security scan
         run: |
-          jmo ci --repo . --fail-on HIGH
-          jmo report ./results
+          # The image runs as uid 1000 and the runner as uid 1001:
+          # make the folders the container writes, and open them
+          mkdir -p results .jmo
+          chmod 777 results .jmo
+          docker run --rm \
+            -v "$PWD:/scan" \
+            -w /scan \
+            ghcr.io/jimmy058910/jmo-security:latest \
+            ci --repo . --results-dir /scan/results --fail-on HIGH
 
       - name: Upload SARIF
+        if: always()
         uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 
       - name: Upload results
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: security-results
@@ -737,7 +778,7 @@ jobs:
 
 ### Shell Script Generation
 
-A dedicated shell-script generator is not yet implemented (only `gitlab_ci.py` and `github_actions.py` ship in `scripts/core/workflow_generators/` today). For local cron, use the manual setup below — the pattern is simple enough that a generator would add minimal value.
+A dedicated shell-script generator is not yet implemented (only `gitlab_ci.py` and `github_actions.py` ship in `scripts/core/workflow_generators/` today). For local cron, create the schedule with `--backend local-cron` and run `jmo schedule install <name>` from the folder the scan should run in (Linux and macOS): it writes the crontab entry. Use the manual setup below when you want a script of your own.
 
 ### Manual Cron Setup
 
@@ -748,6 +789,9 @@ A dedicated shell-script generator is not yet implemented (only `gitlab_ci.py` a
 # /usr/local/bin/jmo-weekly-scan.sh
 
 set -euo pipefail
+
+# cron starts a job with PATH=/usr/bin:/bin: add the folder that `command -v jmo` names
+PATH="$HOME/.local/bin:$PATH"
 
 # Configuration
 REPOS_DIR="/path/to/repos"
@@ -779,7 +823,7 @@ chmod +x /usr/local/bin/jmo-weekly-scan.sh
 crontab -e
 
 # Add schedule (every Monday at 2 AM)
-0 2 * * 1 /usr/local/bin/jmo-weekly-scan.sh >> /var/log/jmo-scan.log 2>&1
+0 2 * * 1 /usr/local/bin/jmo-weekly-scan.sh >> $HOME/jmo-scan.log 2>&1
 ```
 
 4. Verify cron job:
@@ -799,57 +843,48 @@ of the folder where you ran `jmo schedule install`.
 
 ### History Limits
 
-Control how many job results to retain:
+`successfulJobsHistoryLimit` and `failedJobsHistoryLimit` are stored with the schedule and not
+applied. To set how many days GitLab CI or GitHub Actions keeps the results, use
+`retention_days`:
 
 ```python
-spec=ScheduleSpec(
-    schedule="0 2 * * *",
-    successfulJobsHistoryLimit=30,  # Keep 30 successful runs
-    failedJobsHistoryLimit=10       # Keep 10 failed runs
+jobTemplate=JobTemplateSpec(
+    targets={"repositories": {"repo": "."}},
+    results={"retention_days": 30},  # 90 when it is not set
+    options={}
 )
 ```
 
 ### Starting Deadline
 
-Set deadline for starting jobs:
+In a GitLab export, `startingDeadlineSeconds` sets the job's `timeout:`, in whole minutes: how
+long the scan may run, not how late it may start. Without it the timeout is 30 minutes. The
+GitHub Actions export and local cron ignore it.
 
 ```python
 spec=ScheduleSpec(
     schedule="0 2 * * *",
-    startingDeadlineSeconds=300  # Cancel if can't start within 5 minutes
+    startingDeadlineSeconds=3600  # timeout: 1h in the GitLab export
 )
 ```
 
 ### Backend-Specific Configuration
 
-```python
-spec=ScheduleSpec(
-    schedule="0 2 * * *",
-    backend=BackendConfig(
-        type="gitlab-ci",
-        config={
-            "image": "ghcr.io/jimmy058910/jmo-security:latest",
-            "tags": ["docker", "linux"],
-            "timeout": "1h",
-            "retry": {"max": 2, "when": ["runner_system_failure"]}
-        }
-    )
-)
-```
+`BackendConfig` takes a `config` mapping, which is stored with the schedule and not applied. To
+set runner tags, retries or another image, edit the exported file.
 
 ## Troubleshooting
 
 ### Schedule Not Running
 
-**Check schedule is not suspended:**
+**Check that the job is installed or exported:** a stored schedule runs nothing by itself.
 
-```python
-schedule = manager.get("weekly-scan")
-if schedule.spec.suspend:
-    print("⚠️ Schedule is suspended")
-    schedule.spec.suspend = False
-    manager.update(schedule)
-```
+- Local cron: `crontab -l` lists the job once `jmo schedule install` has run
+- GitHub Actions: the exported workflow is committed
+- GitLab CI: the exported file is committed, and a pipeline schedule exists in GitLab
+
+A schedule that `jmo schedule list` shows as `SUSPENDED` is not stopped by that: see
+[Suspend/Resume Schedule](#suspendresume-schedule).
 
 **Verify cron syntax:**
 
@@ -878,8 +913,8 @@ curl -X POST 'https://hooks.slack.com/services/YOUR/WEBHOOK/URL' \
 **Check GitLab CI variable:**
 
 1. Go to **Settings > CI/CD > Variables**
-2. Verify `SLACK_WEBHOOK_URL` exists and is not expired
-3. Ensure variable is not protected/masked if needed in non-protected branches
+2. Verify that each variable the head of the exported file names (`SLACK_WEBHOOK_URL`, and `SLACK_WEBHOOK_URL_2` when a second channel sends) exists and is not expired
+3. If the pipeline runs on a branch that is not protected, make sure the variable is not marked as protected. Keep it masked
 
 ### Permission Denied: schedules.json
 
@@ -909,11 +944,10 @@ print(f"✅ Updated next run: {schedule.status.nextScheduleTime}")
 ### GitLab CI YAML Not Generating Correctly
 
 ```python
-# Enable debug mode in generator
+# Print what the generator writes
 generator = GitLabCIGenerator()
 schedule = manager.get("weekly-scan")
 
-# Generate with debug output
 yaml_content = generator.generate(schedule)
 print("=" * 80)
 print("GENERATED YAML:")

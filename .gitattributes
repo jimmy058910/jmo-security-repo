@@ -29,3 +29,8 @@ scripts/dashboard/dist/THIRD_PARTY_NOTICES.md -text linguist-generated
 # do with the rules. `-text` turns the conversion off for this directory;
 # `linguist-generated` makes GitHub collapse the generated diff in a pull request.
 scripts/jmo_rules/** -text linguist-generated
+
+# The image build runs this script with `sh`, and the script reads the table beside
+# it. Both reach the build from the checkout, so they are LF on every platform.
+scripts/dev/fetch_image_download.sh text eol=lf
+scripts/dev/image_downloads.sha256 text eol=lf

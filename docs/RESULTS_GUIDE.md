@@ -63,7 +63,7 @@ start results/summaries/dashboard.html
 
 - Visual charts showing severity distribution
 - Filterable table of all findings
-- Direct links to affected files
+- The path of each finding with its line number, or a `?` for a finding that has no line
 - Compliance framework mappings
 
 **Pro Tip:** Use the dashboard's search/filter to focus on specific file paths, rule IDs, or severities.
@@ -81,10 +81,12 @@ cat results/summaries/COMPLIANCE_SUMMARY.md
 
 **Example:**
 ```text
-OWASP Top 10 2021: 4/10 categories
+| **OWASP Top 10 2021** | 4/10 categories |
 
-- A02:2021 (Cryptographic Failures): 102 findings
-- A03:2021 (Injection): 301 findings
+| Category | Findings |
+|----------|----------|
+| A02:2021 | 102 |
+| A03:2021 | 301 |
 ```
 **What this means:** If you need SOC 2, PCI DSS, or ISO 27001 compliance, these reports show exactly which security findings map to which requirements.
 
@@ -129,13 +131,17 @@ results/
 │       └── trivy.json
 └── summaries/                 # Aggregated, normalized outputs
     ├── findings.json          # All findings in CommonFinding schema
-    ├── findings.yaml          # YAML format (optional)
+    ├── findings.yaml          # The same in YAML
+    ├── findings.csv           # Spreadsheet format (only with `csv` in `outputs:`)
     ├── findings.sarif         # SARIF 2.1.0 for CI/CD integration
     ├── SUMMARY.md             # Human-readable summary
     ├── COMPLIANCE_SUMMARY.md  # Multi-framework compliance report
     ├── PCI_DSS_COMPLIANCE.md  # Detailed PCI DSS report
     ├── attack-navigator.json  # MITRE ATT&CK Navigator visualization
+    ├── SUPPRESSIONS.md        # What jmo.suppress.yml suppressed (only when it has rules)
     ├── dashboard.html         # Interactive web dashboard
+    ├── dashboard-data.json    # The dashboard's data (only above 1,000 findings)
+    ├── simple-report.html     # Static report (only with `simple-html` in `outputs:`)
     └── timings.json           # Performance profiling (if --profile used)
 ```
 
@@ -185,14 +191,18 @@ folder name, they are told apart: repositories each by their parent folder
 `k8s__main`), and images and URLs by a number on the second
 (`staging.example.com-2`). The folder's `scan-timings.json` names the
 target it holds (`nginx:latest`, `https://staging.example.com/app2`), under the
-same name `.scan_metadata.json` and `jmo history show` use.
+same name `.scan_metadata.json` and `jmo history show` use. A cluster scan with
+neither `--k8s-namespace` nor `--k8s-all-namespaces` writes to
+`<context>_default` (a `/` in the context becomes `_`, and a `*` becomes
+`all`), as a scan of the namespace `default` does: the first is named
+`<context>/*` there, the second `<context>:default`.
 
 ### Which Files to Use When
 
 | Task | File to Use | Why |
 |------|-------------|-----|
 | **Quick overview** | `SUMMARY.md` | Human-readable, shows priorities |
-| **Deep investigation** | `dashboard.html` | Interactive filtering, clickable links |
+| **Deep investigation** | `dashboard.html` | Interactive filtering and sorting |
 | **Compliance audit** | `COMPLIANCE_SUMMARY.md`, `PCI_DSS_COMPLIANCE.md` | Framework-specific reports |
 | **CI/CD integration** | `findings.sarif` | Standard format for GitHub/GitLab/Azure DevOps |
 | **Custom scripting** | `findings.json` | Machine-readable, stable schema |
@@ -220,40 +230,43 @@ Total findings: 8058 | 🔴 3 CRITICAL | 🔴 91 HIGH | 🟡 280 MEDIUM | ⚪ 73
 ```markdown
 | File | Findings | Severity | Top Issue |
 |------|----------|----------|-----------|
-| tests/e2e/fixtures/iac/aws-s3-public.tf | 19 | 🔴 CRITICAL | RDS Cluster backup retention <1 day |
-| Dockerfile.alpine | 6 | 🔴 CRITICAL | ':latest' tag used |
+| `tests/e2e/fixtures/iac/aws-s3-public.tf` | 19 | 🔴 CRITICAL | `AWS-0124` (3×) |
+| `Dockerfile.alpine` | 6 | 🔴 CRITICAL | `DS-0001` (2×) |
 ```
+The last column shows the file's most common rule id. Of a dotted id it shows only the last part, and it adds a count when the rule occurs more than once.
+
 **What to do:**
 
 1. **Check if it's production code** - Test fixtures, examples, archived code can often be suppressed
-2. **Assess real-world impact** - "RDS backup retention" is critical for production, not for a demo repo
+2. **Assess real-world impact** - "Unrestricted egress" (`AWS-0104`) is critical for production, not for a demo repo
 3. **Prioritize by exposure** - Public-facing code (web apps, APIs) > internal tools > test code
 
 ### Section 3: By Tool
 
 ```markdown
 
-- **trivy**: 81 findings (🔴 3 CRITICAL, 🔴 28 HIGH)
-- **semgrep**: 32 findings (🔴 6 HIGH, 🟡 24 MEDIUM)
-- **trufflehog**: 7 findings (🔴 7 HIGH)
+- `trivy`: 81 findings (🔴 3 CRITICAL, 🔴 28 HIGH)
+- `gitleaks`: 50 findings (🔴 50 HIGH)
+- `opengrep`: 32 findings (🔴 6 HIGH, 🟡 24 MEDIUM)
+- `trufflehog`: 7 findings (🔴 7 HIGH)
 ```
 **What this tells you:**
 
 - **Trivy found CRITICAL** - Likely container or dependency vulnerabilities (CVEs)
-- **Semgrep found HIGH** - Code security issues (SQL injection, XSS, command injection)
-- **TruffleHog found HIGH** - Potential secrets (unverified by default)
+- **Opengrep found HIGH** - Code security issues (SQL injection, XSS, command injection)
+- **TruffleHog and Gitleaks found HIGH** - Potential secrets (unverified by default)
 
 **Tool-Specific Context:**
 
-- **TruffleHog HIGH = unverified secrets** - May be false positives (test keys, examples)
-- **Trivy CRITICAL = CVE** - Likely real vulnerability with CVSS ≥9.0
+- **TruffleHog HIGH = a secret, verified or not** - An unverified one may be a false positive (test keys, examples)
+- **Trivy CRITICAL** = a vulnerability (its rule id is usually a CVE) or a serious misconfiguration (`AWS-…`, `DS-…`, `KSV-…`)
 - **ShellCheck/Hadolint LOW = style warnings** - Code quality, not security risk
 
 ### Section 4: Remediation Priorities
 
 ```markdown
 
-1. **Fix DS-0002** (5 findings) → Review container security best practices
+1. **Fix `DS-0002`** (5 findings) → Review container security best practices
 2. **Address 63 code security issues** → Review SAST findings
 ```
 **How to use this:**
@@ -265,15 +278,17 @@ Total findings: 8058 | 🔴 3 CRITICAL | 🔴 91 HIGH | 🟡 280 MEDIUM | ⚪ 73
 
 ```markdown
 
-- 🔧 Code Quality: 7673 findings (95% of total)
+- 📦 Other: 7673 findings (95% of total)
 - 🛡️ Vulnerabilities: 79 findings (1% of total)
-- 🔑 Secrets: 9 findings (0% of total)
+- 🔑 Secrets: 57 findings (1% of total)
 ```
 **What this means:**
 
-- **95% Code Quality** - ShellCheck and Hadolint style warnings, Semgrep audit rules, etc. (LOW priority)
+- **95% Other** - ShellCheck's style warnings above all (LOW priority); zizmor's, Syft's and YARA-X's findings are counted here too
 - **1% Vulnerabilities** - CVEs in dependencies (CRITICAL/HIGH priority)
-- **0% Secrets** - Good! But verify the 9 findings aren't real credentials
+- **1% Secrets** - Verify that the 57 findings aren't real credentials
+
+**🔧 Code Quality** is what the code scanners (Opengrep and jmo-native) report. Hadolint's and Checkov's findings are under **🐳 IaC/Container**.
 
 ---
 
@@ -311,12 +326,12 @@ JMo Security auto-enriches findings with 6 compliance frameworks. Here's how to 
 ```markdown
 | CWE ID | Rank | Findings |
 |--------|------|----------|
-| CWE-798 | 18 | 7 |
+| CWE-798 | 18 | 57 |
 ```
 **What it means:**
 
-- **CWE-798 (Rank 18):** Use of Hard-coded Credentials - 7 findings
-- **Rank:** Position in MITRE's "Most Dangerous Software Weaknesses" list (1 = worst)
+- **CWE-798:** Use of Hard-coded Credentials - 57 findings
+- **Rank:** Position in MITRE's "Most Dangerous Software Weaknesses" list (1 = worst). JMo prints 18 for CWE-798, which is its rank in the 2023 list; in the 2024 list it is 22
 
 **When to use:**
 
@@ -335,14 +350,14 @@ JMo Security auto-enriches findings with 6 compliance frameworks. Here's how to 
 | GOVERN   | 374 |
 | IDENTIFY | 8047 |
 | PROTECT  | 22 |
-| DETECT   | 7673 |
 ```
 **What it means:**
 
 - **GOVERN:** Findings related to policies, risk management, supply chain (CWE-798, dependency issues)
 - **IDENTIFY:** Asset management, vulnerability discovery (most SBOM findings)
 - **PROTECT:** Access control, secure configuration (Dockerfile USER, file permissions)
-- **DETECT:** Monitoring, logging, threat detection (code quality checks)
+
+JMo's mapping uses these three functions; it never reports DETECT, RESPOND or RECOVER.
 
 **When to use:**
 
@@ -357,7 +372,7 @@ JMo Security auto-enriches findings with 6 compliance frameworks. Here's how to 
 **Example:**
 ```markdown
 
-### Requirement 6.2.4: Bespoke software is developed securely
+### Requirement 6.2.4: Bespoke and custom software are developed securely (attacks prevented)
 
 **Priority:** CRITICAL
 **Findings:** 7673
@@ -387,7 +402,7 @@ JMo Security auto-enriches findings with 6 compliance frameworks. Here's how to 
 ```
 **What it means:**
 
-- **14 controls triggered** - Your findings map to 14 of the 18 CIS Critical Security Controls
+- **14 controls** - Your findings map to 14 CIS safeguards (such as 4.1 or 7.4), which can belong to fewer of the 18 top-level controls
 - **Implementation Groups (IG1/IG2/IG3):** IG1 = basic cyber hygiene, IG3 = advanced controls
 
 **When to use:**
@@ -408,7 +423,7 @@ JMo Security auto-enriches findings with 6 compliance frameworks. Here's how to 
 **Top 5 Techniques:**
 
 1. **T1195** - Supply Chain Compromise (374 findings)
-2. **T1552** - Unsecured Credentials (7 findings)
+2. **T1552** - Unsecured Credentials (57 findings)
 ```
 **What it means:**
 
@@ -439,7 +454,7 @@ You've got 8000 findings. Here's how to prioritize them in 30 minutes:
 
 # Extract only CRITICAL and HIGH findings
 
-jq '[.[] | select(.severity == "CRITICAL" or .severity == "HIGH")]' \
+jq '[.findings[] | select(.severity == "CRITICAL" or .severity == "HIGH")]' \
   results/summaries/findings.json > critical-high.json
 
 # Count them
@@ -463,7 +478,7 @@ jq 'group_by(.location.path | split("/")[0:3] | join("/"))' critical-high.json >
 
 1. **Production code** (`src/`, `scripts/`, root files)
 2. **Test code** (`tests/`, `fixtures/`, `samples/`)
-3. **Dependencies** (`.venv/`, `node_modules/`, `vendor/`)
+3. **Dependencies** (`.venv/`, `node_modules/`, `vendor/`; of JMo's scanners only Syft and YARA-X read these)
 4. **CI/CD** (`.github/`, `Dockerfile`, `docker-compose.yml`)
 
 **Triage decision tree:**
@@ -484,25 +499,25 @@ Is it in production code?
 
 | Tool | Rule | False Positive Pattern | How to Verify |
 |------|------|------------------------|---------------|
-| Semgrep | `insecure-file-permissions` | `os.chmod(tmp_path, 0o777)` in test setup | Check file path contains `tests/` or `test_` |
-| Semgrep, Trivy | Any rule | Findings inside installed PyPI packages | Check path is `.venv/lib/python3.X/site-packages/` |
-| Semgrep | `run-shell-injection` | GitHub Actions `${{ github.* }}` in echo statements | Check it's not used in script execution |
+| Gitleaks | `generic-api-key` | Test tokens in `tests/` | Check whether the value is a real key |
+| Syft, YARA-X | Any rule | Findings inside installed packages | Check path is under `.venv/` or `node_modules/` |
+| Opengrep | `run-shell-injection` | GitHub Actions `${{ github.* }}` in echo statements | Check it's not used in script execution |
 | TruffleHog | Generic secrets | Example credentials in docs/README | Check for comments like `# Example (not real)` |
 | Trivy | CVEs in test dependencies | Vulnerable packages only imported in tests | Check if imported in production code |
 
-### Example: Semgrep file-permission findings in test files
+### Example: Findings in test files
 
 ```bash
 
-# Find all insecure-file-permissions findings in test files
+# Count the CRITICAL and HIGH findings under tests/
 
-jq '.[] | select((.ruleId | contains("insecure-file-permissions")) and (.location.path | contains("test")))' \
+jq '.[] | select(.location.path | startswith("tests/"))' \
   critical-high.json | jq -s 'length'
 
-# Output: 62
+# Output: 87
 
 ```
-**Decision:** Suppress the rule for test files (test setup chmods its own temporary directories)
+**Decision:** 50 of them are Gitleaks' `generic-api-key` on test tokens. Once you have checked that none is a real key, suppress that rule for test files
 
 ### Step 4: Identify Systemic Issues (5 minutes)
 
@@ -518,18 +533,18 @@ jq '[.[] | .ruleId] | group_by(.) | map({rule: .[0], count: length}) | sort_by(.
 **Example output:**
 ```json
 [
-  {"rule": "python.lang.security.audit.insecure-file-permissions.insecure-file-permissions", "count": 62},
+  {"rule": "generic-api-key", "count": 50},
   {"rule": "CVE-2023-12345", "count": 15},
   {"rule": "root-user", "count": 5}
 ]
 ```
 **What this means:**
 
-1. **insecure-file-permissions (62 occurrences)** - Systemic pattern (likely test files) → One suppression rule fixes all 62
+1. **generic-api-key (50 occurrences)** - Systemic pattern (likely test tokens) → One suppression rule covers all 50
 2. **CVE-2023-12345 (15 occurrences)** - Same vulnerable dependency in 15 places → One `pip install --upgrade` fixes all 15
 3. **root-user (5 occurrences)** - 5 Dockerfiles missing `USER` statement → One template fix
 
-**Time savings:** Fixing 3 root causes eliminates 82 findings (87% of HIGH findings).
+**Time savings:** Fixing 3 root causes eliminates 70 findings (74% of the 94 CRITICAL and HIGH findings).
 
 ---
 
@@ -539,31 +554,27 @@ All findings follow the **CommonFinding schema v1.2.0**. Here's how to query the
 
 ### Schema Overview
 
-```json
+```jsonc
 {
   "schemaVersion": "1.2.0",
   "id": "ca88e028c8a99735",               // Unique fingerprint
   "ruleId": "DL3018",                      // Tool-specific rule ID
   "severity": "MEDIUM",                    // CRITICAL/HIGH/MEDIUM/LOW/INFO
-  "title": "Pin versions in apk add",
-  "message": "Instead of `apk add <package>` use `apk add <package>=<version>`",
+  "title": "DL3018",
+  "message": "Pin versions in apk add. Instead of `apk add <package>` use `apk add <package>=<version>`",
   "tool": {
     "name": "hadolint",
-    "version": "2.12.0"
+    "version": "2.15.1"
   },
   "location": {
     "path": "Dockerfile.alpine",           // Relative to the target
-    "startLine": 14,
-    "endLine": 14
+    "startLine": 14
   },
   "target": {"type": "repo", "name": "<folder>"},  // Kind of target, and its results folder's name
-  "compliance": {
-    "owaspTop10_2021": ["A05:2021"],
-    "cweTop25_2024": [{"id": "CWE-1104", "rank": 23}],
+  "compliance": {                          // Only the frameworks that the finding maps to
     "cisControlsV8_1": [{"control": "4.1", "implementationGroup": "IG1"}],
     "nistCsf2_0": [{"function": "PROTECT", "category": "PR.PS", "subcategory": "PR.PS-01"}],
-    "pciDss4_0": [{"requirement": "2.2.1", "priority": "HIGH"}],
-    "mitreAttack": [{"tactic": "Initial Access", "technique": "T1190"}]
+    "pciDss4_0": [{"requirement": "2.2.1", "priority": "HIGH"}]
   }
 }
 ```
@@ -573,35 +584,37 @@ All findings follow the **CommonFinding schema v1.2.0**. Here's how to query the
 #### 1. Find All Secrets
 
 ```bash
-jq '[.[] | select(.tags[]? == "secret" or .ruleId | contains("secret"))]' \
+jq '[.findings[] | select(any(.tags[]?; . == "secret" or . == "secrets") or (.ruleId | contains("secret")))]' \
   results/summaries/findings.json > secrets.json
 ```
+
+This lists what TruffleHog, Gitleaks and Trivy tag as a secret, and the findings of rules with `secret` in their id; any other hard-coded secret that only a code scanner such as OpenGrep finds is listed under its rule and not here.
 
 #### 2. Find Exploitable CVEs (CVSS ≥7.0)
 
 ```bash
-jq '[.[] | select(.cvss? and (.cvss.score >= 7.0))]' \
+jq '[.findings[] | select(.cvss? and (.cvss.score >= 7.0))]' \
   results/summaries/findings.json > exploitable-cves.json
 ```
 
 #### 3. Find All SQL Injection Issues
 
 ```bash
-jq '[.[] | select(.ruleId | contains("sql") or (.message | ascii_downcase | contains("sql injection")))]' \
+jq '[.findings[] | select((.ruleId | contains("sql")) or (.message | ascii_downcase | contains("sql injection")))]' \
   results/summaries/findings.json > sql-injection.json
 ```
 
 #### 4. Get OWASP A03 (Injection) Findings
 
 ```bash
-jq '[.[] | select(.compliance.owaspTop10_2021[]? == "A03:2021")]' \
+jq '[.findings[] | select(.compliance.owaspTop10_2021[]? == "A03:2021")]' \
   results/summaries/findings.json > owasp-a03.json
 ```
 
 #### 5. Find Findings in Production Code Only
 
 ```bash
-jq '[.[] | select(.location.path | contains("tests/") | not)
+jq '[.findings[] | select(.location.path | contains("tests/") | not)
            | select(.location.path | contains(".venv/") | not)
            | select(.location.path | contains("fixtures/") | not)]' \
   results/summaries/findings.json > production-only.json
@@ -610,7 +623,7 @@ jq '[.[] | select(.location.path | contains("tests/") | not)
 #### 6. Group Findings by File
 
 ```bash
-jq 'group_by(.location.path)
+jq '.findings | group_by(.location.path)
     | map({path: .[0].location.path, count: length, severities: [.[] | .severity] | unique})
     | sort_by(.count) | reverse' \
   results/summaries/findings.json > by-file.json
@@ -623,29 +636,28 @@ The HTML dashboard is the fastest way to explore findings visually.
 
 ### Features
 
-1. **Severity Charts**
-   - Pie chart: Distribution by severity
-   - Bar chart: Findings per tool
-   - Trend chart: If you run scans over time
+1. **Analytics Tab**
+   - Bar chart: Findings by severity
+   - The ten tools with the most findings
+   - For trends over several scans, use `jmo trends` ([Trend Analysis Guide](TRENDS_GUIDE.md))
 
 2. **Filterable Table**
    - Click column headers to sort
    - Use search box to filter by file path, rule ID, message
-   - Click severity badges to filter by severity
+   - Click a severity badge to hide or show that severity (all are shown at first)
 
-3. **Direct Links**
-   - Click file paths to open in your editor (if configured)
-   - Click rule IDs to see documentation (if tool supports it)
+3. **Finding Details**
+   - Click a row to see the finding's description and, where it has them, its code snippet, remediation and references
 
-4. **Compliance Tabs**
-   - Switch between OWASP, CWE, NIST, PCI DSS views
-   - See which findings map to which requirements
+4. **Compliance Tab**
+   - The share of findings that map to each of the six frameworks
+   - For the counts in each framework, read `COMPLIANCE_SUMMARY.md`; for the top findings of each PCI DSS requirement, `PCI_DSS_COMPLIANCE.md`
 
 ### Tips for Effective Use
 
 **1. Start with Severity Filter**
 
-- Click the "HIGH" severity badge to see only high-priority findings
+- Click the MEDIUM, LOW and INFO badges to hide them, so that only CRITICAL and HIGH findings are left
 - Review each finding's remediation field for fix guidance
 
 **2. Use Path Filters to Focus**
@@ -656,14 +668,13 @@ The HTML dashboard is the fastest way to explore findings visually.
 
 **3. Export Filtered Results**
 
-- After filtering, use browser's "Save Page As" to save filtered view
-- Or copy filtered table data to Excel/Sheets for team review
+- After filtering, use the **Export** button to save the findings that are left as JSON or CSV
+- Open the CSV in Excel/Sheets for team review
 
 **4. Share with Non-Technical Stakeholders**
 
-- Dashboard is self-contained (no external dependencies)
-- Can be emailed or uploaded to internal wiki
-- Works offline
+- Up to 1,000 findings the dashboard is one self-contained file: it can be emailed or uploaded to an internal wiki, and it works offline
+- Above that it needs `dashboard-data.json` beside it and a web server ([HTML Dashboard Modes](#html-dashboard-modes))
 
 ---
 
@@ -684,9 +695,9 @@ suppressions:
 
   # Suppress by rule + path pattern
 
-  - ruleId: "*insecure-file-permissions*"
+  - ruleId: "generic-api-key"
     path: "tests/*"
-    reason: "Test setup chmods its own temporary directories"
+    reason: "Test tokens, not real keys"
 
   # Suppress by path only (all findings in directory)
 
@@ -695,7 +706,7 @@ suppressions:
 
   # Suppress by rule + line number (very specific)
 
-  - ruleId: "run-shell-injection"
+  - ruleId: "*run-shell-injection"
 
     line: 74
     reason: "Read-only echo of commit message in CI logs"
@@ -707,16 +718,13 @@ Edit `jmo.yml`:
 
 ```yaml
 
-# Exclude entire directories from scanning.
-# The key is `exclude` -- `exclude_paths` is not a JMo config key, and
-# unrecognised keys in jmo.yml are ignored without warning.
+# Leave out whole repositories, by folder name.
+# `exclude` does not leave out a directory inside a repository: use a tool's
+# own flags for that, as below, or a `path:` entry in jmo.suppress.yml.
 
 exclude:
 
-  - ".venv/"
-  - ".venv-*/"
-  - "node_modules/"
-  - "tests/e2e/fixtures/"
+  - "legacy-app*"
 
 # Per-tool configuration
 
@@ -746,21 +754,29 @@ docs/archive/
 After adding suppressions, re-run the scan:
 
 ```bash
-jmo ci --repos-dir .
+jmo ci --repo .
 cat results/summaries/SUPPRESSIONS.md
 ```
 **Example output:**
 ```markdown
+# Suppressions Applied
 
-# Suppression Summary
+**Suppression debt: 2 findings (2 HIGH)**
 
-**Total Suppressions:** 1,245
+Suppression rate: 50.0% (2/4 findings)
 
-## By Reason
+### Severity Breakdown
 
-- Third-party dependencies vetted by PyPI: 1,180
-- Test fixtures with intentional vulnerabilities: 62
-- Accepted risk: alpine:latest for faster builds: 3
+| Severity | Suppressed |
+|----------|-----------|
+| HIGH | 2 |
+
+The following findings were suppressed:
+
+| Fingerprint | Reason | Expires | Active | Rule |
+|-------------|--------|---------|--------|------|
+| `38f9904e46f01238` | Test setup |  | yes | `path=tests/*` |
+| `4110ec1b6d6f85f4` | Test setup |  | yes | `path=tests/*` |
 ```
 ---
 
@@ -775,15 +791,15 @@ cat results/summaries/SUPPRESSIONS.md
 1. Add to `.pre-commit-config.yaml`:
 
 ```yaml
-
-- repo: local
-
-    - id: jmo-security-scan
-
-      entry: bash -c 'jmo ci --repos-dir . --tools trufflehog opengrep trivy && [ $(jq "[.[] | select(.severity == \"HIGH\" or .severity == \"CRITICAL\")] | length" results/summaries/findings.json) -eq 0 ]'
-      language: system
-      pass_filenames: false
-      always_run: true
+repos:
+  - repo: local
+    hooks:
+      - id: jmo-security-scan
+        name: JMo Security scan
+        entry: bash -c 'jmo ci --repo . --tools trufflehog opengrep trivy && [ $(jq "[.findings[] | select(.severity == \"HIGH\" or .severity == \"CRITICAL\")] | length" results/summaries/findings.json) -eq 0 ]'
+        language: system
+        pass_filenames: false
+        always_run: true
 ```
 1. Install: `pre-commit install`
 
@@ -806,6 +822,11 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # Required for SARIF upload
+
 jobs:
   scan:
     runs-on: ubuntu-latest
@@ -814,13 +835,14 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Run JMo Security Scan
-
-          docker run --rm -v "$(pwd):/scan" jmo-security:latest \
-            scan --repo /scan --human-logs
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results --human-logs
 
       - name: Check for HIGH/CRITICAL findings
-
-          HIGH_COUNT=$(jq '[.[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' \
+        run: |
+          HIGH_COUNT=$(jq '[.findings[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' \
             results/summaries/findings.json)
 
           if [ "$HIGH_COUNT" -gt 0 ]; then
@@ -830,12 +852,14 @@ jobs:
           fi
 
       - name: Upload SARIF to GitHub Security
-
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
         with:
           sarif_file: results/summaries/findings.sarif
 
       - name: Archive Results
-
+        if: always()
+        uses: actions/upload-artifact@v7
         with:
           name: security-scan-results
           path: results/summaries/
@@ -867,29 +891,32 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Run Full Scan
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
+            scan --repo /scan --results-dir /scan/results --human-logs
 
-          docker run --rm -v "$(pwd):/scan" jmo-security:latest \
-            scan --repo /scan --human-logs
-
-      - name: Generate Trend Report
-
-          # Compare to last week's results
-          CURRENT_HIGH=$(jq '[.[] | select(.severity == "HIGH")] | length' results/summaries/findings.json)
-          PREVIOUS_HIGH=$(curl -s "<https://api.github.com/repos/${{> github.repository }}/actions/artifacts" \
+      - name: Write the HIGH count and the last artifact's id to the job summary
+        run: |
+          CURRENT_HIGH=$(jq '[.findings[] | select(.severity == "HIGH")] | length' results/summaries/findings.json)
+          # As written for a public repository: a private one needs a token here
+          PREVIOUS_ID=$(curl -s "https://api.github.com/repos/${{ github.repository }}/actions/artifacts" \
             | jq '.artifacts[] | select(.name == "weekly-scan-results") | .id' | head -1)
 
-          echo "## Security Trend Report" >> $GITHUB_STEP_SUMMARY
-          echo "**Current HIGH findings:** $CURRENT_HIGH" >> $GITHUB_STEP_SUMMARY
-          echo "**Change from last week:** ..." >> $GITHUB_STEP_SUMMARY
+          {
+            echo "## Weekly Security Scan"
+            echo "**Current HIGH findings:** $CURRENT_HIGH"
+            echo "**Artifact of an earlier run:** ${PREVIOUS_ID:-none found}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Results
-
+        uses: actions/upload-artifact@v7
         with:
           name: weekly-scan-results
           path: results/summaries/
           retention-days: 90
 ```
-**Result:** Weekly audit with historical tracking.
+**Result:** A weekly audit, with each run's reports kept for 90 days.
 
 ### Scenario 4: Slack/Email Notifications
 
@@ -928,7 +955,7 @@ jobs:
 **SARIF (Static Analysis Results Interchange Format)** is an industry-standard JSON format for security findings, supported by:
 
 - GitHub Code Scanning
-- GitLab SAST
+- GitLab (19.2 or newer, Ultimate tier)
 - Azure DevOps
 - SonarQube
 - Visual Studio Code
@@ -942,7 +969,7 @@ JMo Security outputs `findings.sarif` (SARIF 2.1.0) for seamless integration.
 ```yaml
 
 - name: Upload SARIF to GitHub
-
+  uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: results/summaries/findings.sarif
     category: jmo-security-scan
@@ -960,6 +987,7 @@ JMo Security outputs `findings.sarif` (SARIF 2.1.0) for seamless integration.
 permissions:
   security-events: write  # Required for SARIF upload
   contents: read
+  actions: read  # The SARIF upload needs it in a private repository
 ```
 
 ### GitLab SAST Integration
@@ -970,14 +998,17 @@ permissions:
 security-scan:
   stage: test
   script:
-
-    - docker run --rm -v "$(pwd):/scan" jmo-security:latest scan --repo /scan
-    - cp results/summaries/findings.sarif gl-sast-report.json
-
+    - |
+      docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+        -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
+        scan --repo /scan --results-dir /scan/results
+  artifacts:
+    paths:
+      - results/summaries/
     reports:
-      sast: gl-sast-report.json
+      sarif: results/summaries/findings.sarif
 ```
-**Result:** Findings appear in GitLab Security Dashboard and Merge Request widget.
+**Result:** With GitLab 19.2 or newer on the Ultimate tier, the findings appear in the GitLab Security Dashboard and the Merge Request widget when the job succeeds. On other tiers the file is kept as an ordinary artifact.
 
 ### Azure DevOps Integration
 
@@ -986,7 +1017,7 @@ security-scan:
 ```yaml
 
 - task: PublishBuildArtifacts@1
-
+  inputs:
     pathtoPublish: 'results/summaries/findings.sarif'
     artifactName: 'CodeAnalysisLogs'
     publishLocation: 'Container'
@@ -1014,10 +1045,10 @@ security-scan:
    - **Decision:** Suppress (not production code)
 
 3. **Triage HIGH (91 findings):**
-   - 83 in `.venv/` (third-party dependencies)
-   - 6 in `tests/e2e/fixtures/` (intentional vulnerabilities)
-   - 2 in `.github/workflows/` (false positive: echo statements)
-   - **Decision:** Suppress all 91 (see `dev-only/triage-high-findings.md`)
+   - 50 in `tests/` (test tokens)
+   - 35 in `tests/e2e/fixtures/` (intentional vulnerabilities)
+   - 6 in `.github/workflows/` (false positive: echo statements)
+   - **Decision:** Suppress all 91
 
 4. **Result:**
    - **0 findings in production code requiring fixes**
@@ -1039,7 +1070,7 @@ security-scan:
 2. **Investigate Trivy CVEs:**
 
    ```bash
-   jq '[.[] | select(.tool.name == "trivy" and .severity == "CRITICAL")]' findings.json
+   jq '[.findings[] | select(.tool.name == "trivy" and .severity == "CRITICAL")]' findings.json
    ```
 
    **Example finding:**
@@ -1096,7 +1127,7 @@ cp results/summaries/COMPLIANCE_SUMMARY.md compliance/soc2/
 2. **Filter to show only production code:**
 
    ```bash
-   jq '[.[] | select(.location.path | contains("tests/") | not)]' findings.json > production-findings.json
+   jq '[.findings[] | select(.location.path | contains("tests/") | not)]' findings.json > production-findings.json
    ```
 
 1. **Document remediation:**
@@ -1120,7 +1151,7 @@ jmo ci --repo . --fail-on HIGH
 
 # Create a "findings-priority.json" with only actionable items
 
-jq '[.[] | select(.severity == "CRITICAL" or .severity == "HIGH")
+jq '[.findings[] | select(.severity == "CRITICAL" or .severity == "HIGH")
          | select(.location.path | contains("tests/") | not)
          | select(.location.path | contains(".venv/") | not)]' \
   findings.json > findings-priority.json
@@ -1131,7 +1162,7 @@ jq '[.[] | select(.severity == "CRITICAL" or .severity == "HIGH")
 **Solution:** Group by ruleId to see systemic issues
 
 ```bash
-jq 'group_by(.ruleId) | map({rule: .[0].ruleId, count: length, severity: .[0].severity})
+jq '.findings | group_by(.ruleId) | map({rule: .[0].ruleId, count: length, severity: .[0].severity})
     | sort_by(.count) | reverse' findings.json
 ```
 **Example output:**
@@ -1144,7 +1175,7 @@ jq 'group_by(.ruleId) | map({rule: .[0].ruleId, count: length, severity: .[0].se
 
 ### Issue 3: "Dashboard won't open / shows blank page"
 
-**Cause:** Browser security restrictions on local HTML files with embedded JavaScript
+**Cause:** Above 1,000 findings the dashboard loads its data from `dashboard-data.json`, and browsers block that for a file opened from disk. The page then says "Loading Failed"
 
 **Solution:**
 
@@ -1169,7 +1200,7 @@ jq 'group_by(.ruleId) | map({rule: .[0].ruleId, count: length, severity: .[0].se
 **Solution:** Upgrade to v0.6.2+:
 
 ```bash
-pip install --upgrade jmo-security-audit
+pip install --upgrade jmo-security
 ```
 Compliance auto-enrichment was added in v0.5.1.
 
@@ -1187,23 +1218,23 @@ cat results/summaries/SUMMARY.md
 
 # Count HIGH/CRITICAL findings
 
-jq '[.[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' results/summaries/findings.json
+jq '[.findings[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' results/summaries/findings.json
 
-# Find secrets
+# Find secrets by the tag of TruffleHog, Gitleaks and Trivy (one that only a code scanner such as OpenGrep finds is listed under its rule and not here)
 
-jq '[.[] | select(.tags[]? == "secret")]' results/summaries/findings.json
+jq '[.findings[] | select(any(.tags[]?; . == "secret" or . == "secrets"))]' results/summaries/findings.json
 
 # Group by file
 
-jq 'group_by(.location.path) | map({file: .[0].location.path, count: length})' results/summaries/findings.json
+jq '.findings | group_by(.location.path) | map({file: .[0].location.path, count: length})' results/summaries/findings.json
 
 # Get OWASP A03 findings
 
-jq '[.[] | select(.compliance.owaspTop10_2021[]? == "A03:2021")]' results/summaries/findings.json
+jq '[.findings[] | select(.compliance.owaspTop10_2021[]? == "A03:2021")]' results/summaries/findings.json
 
 # Filter production code only
 
-jq '[.[] | select(.location.path | contains("tests/") or contains(".venv/") | not)]' results/summaries/findings.json
+jq '[.findings[] | select(.location.path | contains("tests/") or contains(".venv/") | not)]' results/summaries/findings.json
 ```
 
 ### File Quick Reference
@@ -1240,61 +1271,69 @@ epss_multiplier = 1.0 + (epss_score * 4.0)  # Scale 0.0-1.0 -> 1.0-5.0
 kev_multiplier = 3.0 if is_kev else 1.0
 reachability_multiplier = 1.0  # Placeholder for future enhancement
 
-priority = (severity_score * epss_multiplier * kev_multiplier * reachability_multiplier) / 1.5
-# Normalized to 0-100 scale, capped at 100
+priority = min(100, (severity_score * epss_multiplier * kev_multiplier * reachability_multiplier) / 1.5 * 5)
 ```
 
 ### Priority Thresholds
 
 | Priority Range | Classification | Action |
 |----------------|----------------|--------|
-| **>=80** | Critical | Immediate action required (KEV findings, high EPSS + CRITICAL severity) |
-| **60-79** | High | Prioritize in next sprint (high EPSS or HIGH severity) |
+| **>=80** | Critical | Immediate action required (for example a CRITICAL finding in the KEV catalog, or a CRITICAL finding with an EPSS above 0.35) |
+| **60-79** | High | Prioritize in next sprint (for example a HIGH finding in the KEV catalog with an EPSS of 0.01, or a HIGH finding outside it with an EPSS of 0.5) |
 | **40-59** | Medium | Address in upcoming release (moderate risk) |
 | **<40** | Low | Backlog (low exploitability) |
 
+Without EPSS or KEV data a CRITICAL finding scores 33 and a HIGH one 23, so read the severity as well.
+
 ### Where You'll See It
 
-1. **HTML Dashboard** - Priority column with color-coded badges, KEV indicator badges, sortable by priority
+1. **HTML Dashboard** - Priority column with the score and a red KEV badge, sortable by priority (KEV findings always come first)
 2. **SUMMARY.md** - Dedicated "Priority Analysis (EPSS/KEV)" section showing:
    - KEV findings (actively exploited CVEs)
    - High EPSS findings (>50% exploit probability in next 30 days)
    - Priority distribution (Critical/High/Medium/Low)
-   - Top priority findings with score breakdown
 3. **findings.json** - `priority` object with:
    - `priority`: float (0-100)
-   - `epss`: float (0.0-1.0, probability of exploitation)
-   - `epss_percentile`: float (0.0-1.0, ranking against all CVEs)
+   - `epss`: float (0.0-1.0, probability of exploitation), or null when there is none
+   - `epss_percentile`: float (0.0-1.0, ranking against all CVEs), or null when there is none
    - `is_kev`: boolean (true if CISA KEV)
-   - `kev_due_date`: string (YYYY-MM-DD, federal agency deadline if KEV)
-   - `components`: dict (severity_score, epss_multiplier, kev_multiplier, breakdown)
+   - `kev_due_date`: string (YYYY-MM-DD, federal agency deadline if KEV), or null when there is none
+   - `components`: dict (severity_score, epss_multiplier, kev_multiplier, reachability_multiplier)
 
 ### Example SUMMARY.md Output
 
 ```markdown
 ## Priority Analysis (EPSS/KEV)
 
-### CISA KEV: Actively Exploited (Immediate Action Required)
+Real-world exploit intelligence to focus on actual threats:
 
-1. **CVE-2024-1234** (lodash@4.17.19)
-   - Priority: 100/100 (CRITICAL + KEV)
-   - EPSS: 0.95 (95% exploit probability, 99.9th percentile)
-   - KEV Due Date: 2024-10-15
-   - Location: package.json:12
+### ⚠️ CISA KEV: 1 Actively Exploited
 
-### High EPSS (>50% Exploit Probability in Next 30 Days)
+These CVEs are being exploited in the wild **right now**:
 
-1. **CVE-2024-5678** (express@4.17.1)
-   - Priority: 68/100 (HIGH)
-   - EPSS: 0.76 (76% exploit probability, 92nd percentile)
-   - Location: package.json:15
+- 🔴 `CVE-2024-1234` (Priority: 100/100, Due: `2024-10-15`)
+  - File: `package-lock.json`
+
+### 📊 High Exploit Probability: 1 CVEs
+
+CVEs with >50% probability of being exploited in the next 30 days:
+
+- 🔴 `CVE-2024-5678` (EPSS: 76.0%, 99th percentile)
+  - File: `package-lock.json`
+
+### Priority Distribution
+
+- 🔴 Critical Priority (≥80): 2
+- 🟠 High Priority (60-79): 0
+- 🟡 Medium Priority (40-59): 0
+- ⚪ Low Priority (<40): 14
 ```
 
 ### Caching for Performance
 
-- **EPSS**: SQLite cache with 7-day TTL (~/.jmo/cache/epss.db)
+- **EPSS**: SQLite cache with 7-day TTL (~/.jmo/cache/epss_scores.db)
 - **KEV**: JSON cache with 1-day TTL (~/.jmo/cache/kev_catalog.json)
-- **Bulk API optimization**: Fetches all CVEs in single API call for speed
+- **Bulk API optimization**: Fetches CVEs in batches of up to 100 per API call
 
 ### Graceful Degradation
 
@@ -1328,7 +1367,7 @@ When multiple tools detect the same underlying issue, JMo clusters them into a s
 
 - Detected by 2 tools | MEDIUM CONFIDENCE
 - Tools: trivy, hadolint
-- Container runs as root
+- Image user should not be 'root'
 - Dockerfile:12
 
 ### Confidence Levels
@@ -1344,9 +1383,14 @@ When multiple tools detect the same underlying issue, JMo clusters them into a s
 ```yaml
 # jmo.yml
 deduplication:
-  cross_tool_clustering: true  # Enable/disable
   similarity_threshold: 0.65   # Strictness (0.5-1.0, default: 0.65)
 ```
+
+The environment variable `JMO_DEDUP_THRESHOLD` overrides `jmo.yml`. A threshold set to anything but a number from 0.5 to 1.0 is ignored with a warning and counts as not set.
+
+**Clustering cannot be turned off.** `1.0` is the strictest value: two findings of different tools then match only when the comparison rates each part it looks at (location, message and metadata) as fully alike. They can match without holding the same text, because paths and messages are normalised before they are compared. Dependency findings, those that name a package and its version, are merged by identity, whatever the threshold is ([Known limitations](KNOWN_LIMITATIONS.md#deduplication)).
+
+A `jmo.yml` written for an earlier version may hold a threshold that did nothing then and takes effect now, which can change the ids of merged findings, what a suppression covers and whether `--fail-on` passes ([Known limitations](KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found)).
 
 ### The Algorithm
 
@@ -1356,7 +1400,7 @@ Cross-tool deduplication uses a multi-dimensional similarity algorithm combining
 - **Message (25%):** Fuzzy + token matching (e.g., "SQL injection" vs "SQL Injection vulnerability")
 - **Metadata (25%):** CWE/CVE/Rule ID matching + rule equivalence mapping
 
-Findings with >=65% similarity are clustered together into one consensus finding that merges every member: their CWEs, references, tags and compliance mappings are combined, the CVSS is the best any member reports (v3.x over v4.0 over v2.0, whatever the numbers, then the higher score within a version), and a KEV listing or a higher EPSS on any member carries over. The highest-severity member leads (a tie goes to the tool name, then the finding id, never to the order the tools' outputs loaded in): the consensus takes its id (`cluster-<id>`), location and message, and the others are attached as duplicates in `context.duplicates`, each with its own `raw`.
+Findings of different tools whose similarity reaches the configured threshold (0.65 unless set) can be merged into one consensus finding, which holds at most one finding of each tool. It merges every member: their CWEs, references, tags and compliance mappings are combined, the CVSS is the best any member reports (v3.x over v4.0 over v2.0, whatever the numbers, then the higher score within a version), and a KEV listing or a higher EPSS on any member carries over. The highest-severity member leads (a tie goes to the tool name, then the finding id, never to the order the tools' outputs loaded in): the consensus takes its id (`cluster-<id>`), location and message, and the others are attached as duplicates in `context.duplicates`, each with its own `raw`.
 
 **Algorithm Selection:**
 
@@ -1369,14 +1413,14 @@ Findings with >=65% similarity are clustered together into one consensus finding
 {
   "id": "cluster-abc123",
   "severity": "HIGH",
-  "message": "Container runs as root",
+  "message": "Image user should not be 'root'",
   "detected_by": [
     {"name": "trivy", "version": "0.50.0"},
     {"name": "checkov", "version": "3.2.0"},
     {"name": "hadolint", "version": "2.12.0"}
   ],
   "confidence": {
-    "level": "HIGH",
+    "level": "MEDIUM",
     "tool_count": 3,
     "avg_similarity": 0.87
   },
@@ -1397,18 +1441,6 @@ Findings with >=65% similarity are clustered together into one consensus finding
 }
 ```
 
-### Disabling Clustering
-
-If you prefer to see all findings from all tools separately:
-
-```yaml
-# jmo.yml
-deduplication:
-  cross_tool_clustering: false
-```
-
-This reverts to Phase 1 deduplication only (same tool, same location).
-
 ### Performance
 
 | Metric | Value |
@@ -1422,17 +1454,17 @@ This reverts to Phase 1 deduplication only (same tool, same location).
 1. **Trust HIGH confidence findings first** - Multiple tools agreeing is strong signal
 2. **Validate MEDIUM confidence** - 2 tools may still have false positives
 3. **Review LOW confidence carefully** - Single tool detections need scrutiny
-4. **Check duplicate findings** - Expand duplicates in dashboard to see all detections
+4. **Check duplicate findings** - Read `detected_by` and `context.duplicates` in `findings.json`, or the "Cross-Tool Consensus" section of `SUMMARY.md`
 
 ---
 
 ## Output Format Reference
 
-JMo Security supports 7 output formats, all with a standardized metadata wrapper:
+JMo Security supports 7 output formats:
 
 ### Metadata Envelope
 
-All formats include consistent metadata:
+`findings.json` and `findings.yaml` start with a metadata block, and the findings follow it. Here is a scan of five targets that found nothing:
 
 ```json
 {
@@ -1441,13 +1473,15 @@ All formats include consistent metadata:
     "jmo_version": "1.0.0",
     "schema_version": "1.2.0",
     "timestamp": "2025-11-04T12:34:56Z",
-    "scan_id": "scan-abc123",
-    "tools": ["trivy", "semgrep", "trufflehog"],
+    "scan_id": "5f0c2a1e-7b3d-4c58-9e41-2d6a8b7c9f10",
+    "tools": ["opengrep", "trivy", "trufflehog"],
     "target_count": 5,
-    "finding_count": 42,
-    "platform": "Linux"
+    "finding_count": 0,
+    "platform": "Linux",
+    "compliance_notice": "Framework tags are a reference to help you find related requirements. They are not an official compliance assessment or certification.",
+    "scan_unfinished": false
   },
-  "findings": [...]
+  "findings": []
 }
 ```
 
@@ -1469,17 +1503,28 @@ from a cleaner target. The key is absent when no tool read one:
 ]
 ```
 
+In `findings.json` and `findings.yaml`, `meta.scan_unfinished` is `true` when the report
+treats the scan as unfinished, and `false` when it treats it as finished. When it is `true`,
+results of scanners and targets that the scan had not reached can be missing, or can be an
+earlier scan's. `meta.tools` then names only scanners that have a finding in the report, and
+`meta.own_config` is absent. The key is absent when the file was written by something that
+did not ask, such as `normalize_and_report.py` run by itself or an earlier version of JMo.
+[Known limitations](KNOWN_LIMITATIONS.md#a-scan-that-did-not-finish-is-known-by-a-file-it-leaves)
+says when a scan counts as unfinished.
+
 ### Format Summary
 
 | Format | File | Use Case | Size (1000 findings) |
 |--------|------|----------|---------------------|
-| **JSON** | `findings.json` | Machine parsing, CI/CD automation | ~500 KB |
-| **YAML** | `findings.yaml` | Configuration management, human review | ~600 KB |
-| **CSV** | `findings.csv` | Excel/Sheets analysis, stakeholder reports | ~200 KB |
-| **Markdown** | `SUMMARY.md` | Documentation, quick review | ~100 KB |
-| **HTML** | `dashboard.html` | Interactive exploration | ~1.6 MB (inline) |
-| **Simple HTML** | `simple-report.html` | Email reports, offline viewing | ~50 KB |
-| **SARIF** | `findings.sarif` | GitHub/GitLab Security, code scanning | ~700 KB |
+| **JSON** | `findings.json` | Machine parsing, CI/CD automation | 3-10 MB |
+| **YAML** | `findings.yaml` | Configuration management, human review | 1-9 MB |
+| **CSV** | `findings.csv` | Excel/Sheets analysis, stakeholder reports | 100-450 KB |
+| **Markdown** | `SUMMARY.md` | Documentation, quick review | a few KB |
+| **HTML** | `dashboard.html` | Interactive exploration | 3-10 MB (inline) |
+| **Simple HTML** | `simple-report.html` | Email reports, offline viewing | about 1 MB |
+| **SARIF** | `findings.sarif` | GitHub/GitLab Security, code scanning | 0.7-6 MB |
+
+The sizes are measured on reports of 1,000 findings of one scanner (ShellCheck, Opengrep, zizmor and OSV-Scanner, each on its own). Yours depend on which scanners reported and how much each writes into a finding.
 
 ### HTML Dashboard Modes
 
@@ -1497,14 +1542,14 @@ The HTML dashboard automatically selects the optimal mode:
 
 **External Mode Features:**
 
-- React app + separate findings.json
+- React app + separate `dashboard-data.json`
 - Prevents 50-100 MB files
 - Loading spinner with error handling
 - Tested up to 10,000+ findings
 
 **Troubleshooting External Mode:**
 
-If "Failed to load findings.json" appears:
+If the page says "Loading Failed":
 
 ```bash
 # Serve via HTTP server
@@ -1527,15 +1572,19 @@ The simple HTML reporter (`simple-report.html`) generates static HTML compatible
 SARIF 2.1.0 format for CI/CD integration:
 
 ```yaml
-# GitHub Actions
+# GitHub Actions. The job's permissions need contents: read, actions: read and security-events: write
 - uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: results/summaries/findings.sarif
+```
 
-# GitLab CI
+```yaml
+# GitLab CI (19.2 or newer, Ultimate tier; elsewhere the file is an ordinary artifact)
 artifacts:
+  paths:
+    - results/summaries/findings.sarif
   reports:
-    sast: results/summaries/findings.sarif
+    sarif: results/summaries/findings.sarif
 ```
 
 ### Configuration
@@ -1544,14 +1593,18 @@ Enable/disable formats in `jmo.yml`:
 
 ```yaml
 outputs:
-  - json       # Always included (primary format)
+  - json       # Needed to compare results directories, and to import one into the history by hand
   - md         # Summary markdown
   - yaml       # Optional (requires PyYAML)
   - html       # Interactive dashboard
   - sarif      # Code scanning platforms
   - csv        # Spreadsheet analysis
   - simple-html  # Email-compatible report
+  - compliance    # COMPLIANCE_SUMMARY.md, PCI_DSS_COMPLIANCE.md, attack-navigator.json
+  - suppressions  # SUPPRESSIONS.md, when jmo.suppress.yml has rules
 ```
+
+A format that is not in the list is not written. Without an `outputs:` list JMo writes all of these but `csv` and `simple-html`.
 
 ---
 
@@ -1567,7 +1620,7 @@ outputs:
 **Questions?**
 
 - [GitHub Discussions](https://github.com/jimmy058910/jmo-security-repo/discussions)
-- [Documentation](https://github.com/jimmy058910/jmo-security-repo/docs)
+- [Documentation](https://github.com/jimmy058910/jmo-security-repo/tree/main/docs)
 - [Open an Issue](https://github.com/jimmy058910/jmo-security-repo/issues)
 
 ---

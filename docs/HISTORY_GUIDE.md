@@ -32,10 +32,10 @@ The Historical Storage feature stores scan results in a local SQLite database, e
 **Key Features:**
 
 - **SQLite Database**: Zero-configuration, file-based storage (`.jmo/history.db`)
-- **Full Finding History**: Stores all CommonFinding v1.2.0 fields with compliance mappings
+- **Finding History**: Stores each finding's id, severity, tool, rule, location, title, message, remediation, compliance mappings, CVSS score, risk ratings and the scanner's raw record
 - **Automatic Aggregation**: Severity counts updated via database triggers
 - **Git Integration**: Tracks commit hash, branch, tag, dirty status
-- **CI/CD Metadata**: Captures CI provider, build ID, environment variables
+- **CI/CD Metadata**: Captures the CI provider and the build ID
 - **Multi-Target Support**: Works across all 6 target types (repos, images, IaC, URLs, GitLab, K8s)
 
 ---
@@ -134,24 +134,19 @@ CI metadata is always collected because it's non-PII and critical for tracking b
 **Example:**
 
 ```bash
-# Trufflehog finding BEFORE storage (in findings.json)
+# The scanner's own record (trufflehog). JMo's adapter already leaves Raw and RawV2
+# out of findings.json; the history redacts them again if they are there
 {
-  "id": "abc123...",
-  "ruleId": "aws-access-key",
-  "raw": {
-    "Raw": "AKIAIOSFODNN7EXAMPLE",  # Actual secret exposed
-    "RawV2": "arn:aws:iam::123456789012:user/example"
-  }
+  "DetectorName": "AWS",
+  "Raw": "AKIAIOSFODNN7EXAMPLE",
+  "RawV2": "arn:aws:iam::123456789012:user/example"
 }
 
-# AFTER storage in history.db (raw_finding column)
+# In history.db (raw_finding column)
 {
-  "id": "abc123...",
-  "ruleId": "aws-access-key",
-  "raw": {
-    "Raw": "[REDACTED]",  # Secret removed
-    "RawV2": "[REDACTED]"
-  }
+  "DetectorName": "AWS",
+  "Raw": "[REDACTED]",
+  "RawV2": "[REDACTED]"
 }
 ```
 
@@ -246,8 +241,8 @@ ls -la .jmo/history.db
 **File Permissions:**
 
 - **Unix/Linux/macOS:** `0o600` (owner read/write, no group/other access)
-- **Windows:** NTFS permissions applied (owner full control)
-- **Enforcement:** Applied automatically on database creation and connection
+- **Windows:** JMo sets no permissions; the file keeps those that Windows gives it
+- **Enforcement:** On Unix/Linux/macOS, applied whenever a command opens the database for writing (a stored scan, `prune`, `optimize`, `verify`, `migrate`), not when a command such as `list` or `export` only reads it
 
 **Security Benefits:**
 
@@ -309,6 +304,7 @@ ls -la .jmo/history.db
 | Variable | Purpose | Default | Required For |
 |----------|---------|---------|--------------|
 | `JMO_ENCRYPTION_KEY` | Encryption key: any non-empty value, from which the Fernet key is derived with SHA-256 | Not set | `--encrypt-findings` |
+| `JMO_HISTORY_DB` | Path of the history database that the MCP server's `query_findings_db` tool reads. The `jmo history` and `jmo trends` commands do not read it: they take `--history-db` | Not set | Nothing (optional) |
 
 **Generating encryption keys:**
 
@@ -401,13 +397,13 @@ jmo history list --since 1d
 **Sample Output:**
 
 ```text
-+-------------+---------------------+----------+------------+------------+--------+----------------+
-| Scan ID     | Timestamp           | Branch   |   Findings |   Critical |   High | Duration (s)   |
-+=============+=====================+==========+============+============+========+================+
-| a1b2c3d4... | 2025-11-02 14:30:15 | main     |         42 |          3 |     12 | 245.2          |
-| e5f6g7h8... | 2025-11-01 09:15:42 | main     |         38 |          2 |     10 | 238.7          |
-| i9j0k1l2... | 2025-10-31 16:20:03 | dev      |         15 |          0 |      5 | 89.3           |
-+-------------+---------------------+----------+------------+------------+--------+----------------+
+┏━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━┳━━━━━━━━━━━━━━┓
+┃ Scan ID     ┃ Timestamp           ┃ Branch ┃ Findings ┃ Critical ┃ High ┃ Duration (s) ┃
+┡━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━╇━━━━━━━━━━━━━━┩
+│ a1b2c3d4... │ 2025-11-02 14:30:15 │ main   │       42 │        3 │   12 │        245.2 │
+│ e5f6g7h8... │ 2025-11-01 09:15:42 │ main   │       38 │        2 │   10 │        238.7 │
+│ i9j0k1l2... │ 2025-10-31 16:20:03 │ dev    │       15 │        0 │    5 │         89.3 │
+└─────────────┴─────────────────────┴────────┴──────────┴──────────┴──────┴──────────────┘
 ```
 
 ### `jmo history show`
@@ -424,6 +420,7 @@ jmo history show SCAN_ID [OPTIONS]
 
 **Options:**
 
+- `--findings` - Add the scan's findings: all of them with `--json`, the first 10 without it
 - `--json` - Output as JSON
 - `--history-db PATH` - Database path (default: `.jmo/history.db`)
 
@@ -440,31 +437,27 @@ jmo history show a1b2c3d4-5e6f-7890-abcd-1234567890ab --json
 **Sample Output:**
 
 ```text
-Scan ID:       a1b2c3d4-5e6f-7890-abcd-1234567890ab
-Timestamp:     2025-11-02 14:30:15 (1730559015)
-Branch:        main
-Commit:        abc1234567890def
-Tag:           v1.2.3
-Dirty:         No
+Scan: a1b2c3d4-5e6f-7890-abcd-1234567890ab
+──────────────────────────────────────────────────────────────────────
+Timestamp:       2025-11-02T14:30:15+00:00
+Branch:          main
+Commit:          abc1234 (clean)
+Tag:             v1.2.3
+Tools:           4 (checkov, opengrep, trivy, trufflehog)
+Duration:        245.2 seconds
+JMo Version:     1.1.1
 
-Targets:       myapp, backend-api
-Target Type:   repos
-Tools:         trivy, semgrep, trufflehog, checkov
-
-Findings:      42 total
-  - CRITICAL:  3
-  - HIGH:      12
-  - MEDIUM:    18
-  - LOW:       9
-  - INFO:      0
-
-Metadata:
-  - Hostname:  builder-01
-  - Username:  ci-user
-  - CI Provider: github-actions
-  - Build ID:  67890
-  - Duration:  245.2 seconds
+Findings Summary:
+  CRITICAL:      3
+  HIGH:          12
+  MEDIUM:        18
+  LOW:           9
+  INFO:          0
+  ──────────────
+  TOTAL:         42
 ```
+
+The targets, the hostname and username (recorded only with `--collect-metadata`) and the CI fields are in `--json`.
 
 **Which tool made the scan slow.** After the summary, `show` prints a `Tool Runs:`
 section with one line per target and tool: the target, the tool, its seconds, and what
@@ -476,7 +469,7 @@ type`) is counted rather than listed; `--json` carries every row as `tool_runs`.
 ```text
 Tool Runs:
   myapp                    hadolint               skipped:no Dockerfiles
-  myapp                    semgrep        412.3s  ran
+  myapp                    opengrep       412.3s  ran
   myapp                    trivy           38.1s  ran
   (2 row(s) for tools that do not read their target; --json lists them)
 ```
@@ -521,14 +514,29 @@ jmo history diff 5f0c2a9e-3b71-4d8a-9c2e-7a1b6d4e8f03 b8e41d73-6c2f-4a95-8e07-2d
 #
 #  New findings:       12
 #  Resolved findings:  5
+#  Not checked:        3
 #  Unchanged findings: 210
 #
 #    New Findings (top 10):
 #   - HIGH     CKV_AWS_18                     terraform/aws/s3.tf
 #   ...
+#
+#    Not Checked (top 10):
+#   - HIGH     DL3006                         Dockerfile
+#       hadolint: unaccepted exit code
+#   ...
 ```
 
-The console view lists at most the first 10 new findings. For the complete set,
+A finding of the first scan that is not in the second counts as **resolved** only when
+its scanner checked again. When the scanner failed, was not installed or was not asked
+for in the second scan, the finding is **not checked**: listed apart, with the reason for
+each scanner that did not check. The rule and the reasons are in the
+[Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked), and `jmo diff --scan` names the
+same findings. A scan stored by JMo v1.x has no record of its scanners, so a comparison
+with it resolves nothing.
+
+The console view lists at most 10 new, 10 resolved and 10 not-checked findings. Each list
+begins with the most severe finding and says how many are left out. For the complete set,
 or to filter by severity or change type, take the JSON and process it:
 
 ```bash
@@ -539,8 +547,9 @@ jmo history diff 5f0c2a9e-3b71-4d8a-9c2e-7a1b6d4e8f03 b8e41d73-6c2f-4a95-8e07-2d
       for f in d['new'] if f['severity'] in ('CRITICAL','HIGH')))"
 ```
 
-The JSON has three keys — `new`, `resolved`, `unchanged` — each a list of
-findings.
+The JSON has four keys — `new`, `resolved`, `unchanged`, `unchecked` — each a list of
+findings. A finding in `unchecked` also has `not_checked`, a list with the `tool`, the
+`state` of its row in the second scan (`null` when it has none) and the `reason`.
 
 **See Also:**
 
@@ -622,7 +631,7 @@ A JSON export holds each finding's `raw_finding`, which can include a secret: th
 
 **Options:**
 
-- `--scan-id ID` - Export specific scan only (full or partial UUID). A partial id must match one scan only: when several match, the program takes one of them and gives no warning
+- `--scan-id ID` - Export specific scan only (full or partial UUID). A partial id must match one scan only: when several match, the command says so, exports nothing and exits 1
 - `--since DELTA` - Only scans at most this old, as for `jmo history list` (e.g., `30d`). With `--scan-id`, the named scan is exported whatever its age: an explicit scan id takes precedence
 - `--format FORMAT` - `json` (default): a list of scans, each with all its findings, `raw_finding` included. `csv`: one row per finding (scan, time, branch, fingerprint, severity, tool, rule, path, line and the first 100 characters of the message), without `raw_finding`
 - `--history-db PATH` - Database path (default: `.jmo/history.db`)
@@ -639,7 +648,7 @@ jmo history export --scan-id 5f0c2a9e-3b71-4d8a-9c2e-7a1b6d4e8f03 > scan.json
 
 ### `jmo history stats`
 
-**Show database statistics and trends.**
+**Show database statistics.**
 
 ```bash
 jmo history stats [OPTIONS]
@@ -647,6 +656,7 @@ jmo history stats [OPTIONS]
 
 **Options:**
 
+- `--json` - Output as JSON
 - `--history-db PATH` - Database path (default: `.jmo/history.db`)
 
 **Example:**
@@ -660,28 +670,33 @@ jmo history stats
 ```text
 Database: .jmo/history.db
 Size:     2.4 MB
-------------------------------------------------------------------------
+────────────────────────────────────────────────────────────
 Scans:            127
 Findings:         3,842
 Date Range:       2024-08-15 to 2025-11-02
 
+Scans by Branch:
+  main                  113 scans
+  (no branch recorded)   14 scans
+
 Findings by Severity:
-  CRITICAL        42  (1.1%)
-  HIGH           385  (10.0%)
-  MEDIUM         892  (23.2%)
-  LOW          1,823  (47.4%)
-  INFO           700  (18.2%)
+  CRITICAL       42  (  1.1%)
+  HIGH          385  ( 10.0%)
+  MEDIUM        892  ( 23.2%)
+  LOW         1,823  ( 47.4%)
+  INFO          700  ( 18.2%)
 
 Top Tools:
-  trivy                   1,245 findings
-  semgrep                   982 findings
-  trufflehog                615 findings
-  checkov                   412 findings
+  trivy                 1,245 findings
+  opengrep                982 findings
+  trufflehog              615 findings
+  osv-scanner             588 findings
+  checkov                 412 findings
 ```
 
 ### `jmo history optimize`
 
-**Optimize the SQLite history database by reclaiming unused space and rebuilding indexes.**
+**Optimize the SQLite history database: reclaim unused space and refresh the query planner's statistics.**
 
 ```bash
 jmo history optimize [OPTIONS]
@@ -694,7 +709,9 @@ jmo history optimize [OPTIONS]
 
 **Description:**
 
-Runs `VACUUM`, then `ANALYZE`, then verifies that every expected index exists.
+Runs `VACUUM`, then `ANALYZE`, then counts the indexes. When `VACUUM` or `ANALYZE`
+fails, for example because another program is writing to the database, it names the
+failed step on standard error and exits 1.
 It is **non-destructive** — it reclaims pages the database has already freed and
 refreshes the query planner's statistics. It deletes no scans and no findings.
 To remove data, use `jmo history prune --older-than 90d`, which deletes the scans
@@ -705,7 +722,6 @@ older than 90 days.
 - After pruning old scans (`jmo history prune`)
 - Query performance degradation
 - Scheduled maintenance
-- Releasing a stale SQLite lock left by a crashed scan
 
 **Example:**
 
@@ -720,7 +736,7 @@ jmo history optimize
 # Size before:       555.30 MB
 # Size after:        551.35 MB
 # Space reclaimed:   3.95 MB
-# Indices optimized: 19
+# Indices optimized: 18
 ```
 
 > **`VACUUM` only reclaims space the database has already freed.** If a scan
@@ -745,16 +761,15 @@ jmo history verify [OPTIONS]
 
 **Options:**
 
+- `--json` - Output results as JSON
 - `--history-db PATH` - Database path (default: `.jmo/history.db`)
 
 **Description:**
 
 Verify SQLite history database integrity by:
 
-- Checking for corruption
-- Validating foreign key constraints
-- Ensuring schema consistency
-- Testing read/write operations
+- Checking for corruption (`PRAGMA integrity_check` and `PRAGMA quick_check`)
+- Checking foreign key constraints (`PRAGMA foreign_key_check`)
 
 **Use Cases:**
 
@@ -770,14 +785,24 @@ Verify SQLite history database integrity by:
 jmo history verify
 
 # Successful output:
-# Database integrity check passed
-# Foreign key constraints valid
-# Schema version: 1.0.0
-# Read/write test successful
+# Verifying database integrity: .jmo/history.db
+#
+# ✅ Database integrity verification PASSED
+#
+# Database Statistics:
+#   Scans:          4
+#   Findings:       27
+#   Indices:        18
+#   Size:           0.16 MB
 
-# Failed output (if corrupted):
-# Database corruption detected
-# Recommendation: Restore from backup or reinitialize
+# Failed output (exit code 1):
+# ❌ Database integrity verification FAILED
+#
+# Errors found: 2
+#   - database disk image is malformed
+#   - database disk image is malformed
+#
+# Consider running: jmo history repair
 ```
 
 **See Also:**
@@ -794,15 +819,15 @@ The history database uses SQLite with the following schema:
 **Tables:**
 
 - `scans` - Scan metadata (timestamp, branch, tools, the targets scanned, severity counts, CI metadata). Each target's type is on its `scan_tool_runs` rows: a scan can hold several types
-- `findings` - Individual findings (fingerprint, severity, rule, location, message, full CommonFinding JSON)
+- `findings` - Individual findings (fingerprint, severity, tool, rule, location, message, remediation, and the scanner's raw record in `raw_finding`). The framework mappings are columns too: `owasp_top10`, `cwe_top25`, `cis_controls`, `nist_csf`, `pci_dss` and `mitre_attack`
 - `scan_tool_runs` - One row per target and tool: state (`ran` / `skipped` / `failed`), reason, seconds, exit code, attempts, and `own_config`, a JSON list of the target's own config files the tool read (NULL when none). Keyed by scan, target type, target and tool; created, or given a missing column, on the first store into an older database
-- `compliance_mappings` - Framework mappings (OWASP, CWE, CIS, NIST, PCI-DSS, MITRE ATT&CK)
+- `scan_metadata` - Further values of a scan by key: `results_dir`, the results folder it was stored from
 - `schema_version` - Database schema version for migrations
 
 **Key Features:**
 
 - **Foreign Key Constraints**: CASCADE deletion (deleting scan removes findings)
-- **Automatic Triggers**: Severity counts auto-updated on INSERT/UPDATE/DELETE
+- **Automatic Triggers**: Severity counts auto-updated on INSERT/DELETE
 - **Indices**: Optimized for common queries (timestamp DESC, branch, severity, rule_id)
 - **Views**: `latest_scan_by_branch`, `finding_history` for quick queries
 - **WAL Mode**: Write-Ahead Logging for concurrency and crash resilience
@@ -834,8 +859,9 @@ jmo history migrate
 **Database Location:**
 
 - Default: `.jmo/history.db` (relative to working directory)
-- Custom: `--history-db PATH`, the same flag on every command that reads or writes the history
-- CI/CD: Recommended `.jmo/` directory (gitignored by default)
+- Custom: `--history-db PATH`, the same flag on every command that reads or writes the history. `jmo mcp-server` has no such flag: its `query_findings_db` tool takes the path from the environment variable `JMO_HISTORY_DB`, and without it reads `.jmo/history.db` under the repository root or, when there is none, under the working directory
+- CI/CD: Recommended `.jmo/` directory
+- **Git:** JMo does not add the database to your `.gitignore`: add the line `.jmo/` yourself
 - **Security:** File permissions automatically enforced (0o600 on Unix)
 
 ---
@@ -916,6 +942,7 @@ jmo history export --since 30d > monthly-report.json
 ```yaml
 - name: Run security scan with history
   run: |
+    pip install jmo-security
     jmo scan --repo .
 
     # Upload database as artifact for trend tracking
@@ -933,7 +960,9 @@ jmo history export --since 30d > monthly-report.json
 
 ```yaml
 security_scan:
+  image: python:3.12
   script:
+    - pip install jmo-security
     - jmo scan --repo . --history-db scans.db
     - jmo history stats --history-db scans.db
   artifacts:
@@ -977,9 +1006,9 @@ The historical storage database is **production-ready** with performance exceedi
 - **Large Deployment** (100+ repos, CI/CD integration): ~200-500 MB, <50ms queries
 - **Enterprise** (1000+ repos, continuous scanning): ~2-5 GB, <100ms queries
 
-**Supported Scale:** Up to **1 million scans** without modification. For larger deployments, see [Future Enhancements](#future-enhancements) for sharding/archival options.
+**Supported Scale:** Up to **1 million scans** without modification.
 
-**Index Usage:** All 5 critical queries use indices (100% coverage verified). No full table scans on common operations.
+**Index Usage:** All 5 critical queries use indices (100% coverage verified).
 
 **Throughput:**
 
@@ -996,7 +1025,7 @@ The historical storage database is **production-ready** with performance exceedi
 - **Cause:** Multiple processes writing to database simultaneously
 - **Fix:** Ensure only one scan writes at a time, or use separate database files
 
-### Issue: "No findings.json found"
+### Issue: "findings.json not found"
 
 - **Cause:** Trying to store before report phase completes
 - **Fix:** Ensure `jmo report` completes before `jmo history store`, or let the scan store itself, which handles timing automatically
@@ -1008,8 +1037,8 @@ The historical storage database is **production-ready** with performance exceedi
 
 ### Issue: Git context not captured
 
-- **Cause:** Not running scan in Git repository
-- **Fix:** Run scans from Git repo root, or manually specify `--branch` and `--commit`
+- **Cause:** The scanned folder has no `.git` at its top
+- **Fix:** Pass the repository's root to `--repo`, or store the results by hand with `jmo history store --results-dir ./results --branch NAME --commit HASH`
 
 ---
 
@@ -1021,19 +1050,22 @@ Phase 7 adds 9 specialized query functions to `scripts/core/history_db.py` desig
 
 ### React Dashboard Integration
 
-These functions provide optimized, single-query data fetching for interactive web dashboards built with React and Recharts:
+Each of these functions fetches the data for a part of an interactive web dashboard built with React and Recharts in one call:
 
 #### `get_dashboard_summary(conn, scan_id)` - Dashboard-Ready Summary
 
-Single-query summary reducing multiple round-trips:
+A summary of one scan, assembled from several queries:
 
 ```python
 from scripts.core.history_db import get_connection, get_dashboard_summary
 
 conn = get_connection(".jmo/history.db")
 summary = get_dashboard_summary(conn, "abc123")
+```
 
-# Returns:
+Illustrative output, with `...` for what is left out:
+
+```text
 {
     "scan": {...},  # Full scan metadata
     "severity_counts": {"CRITICAL": 5, "HIGH": 12, "MEDIUM": 18, ...},
@@ -1041,8 +1073,8 @@ summary = get_dashboard_summary(conn, "abc123")
         {"rule_id": "CVE-2024-1234", "count": 8, "severity": "HIGH"},
         ...
     ],
-    "tools_used": ["trivy", "semgrep", "trufflehog"],
-    "findings_by_tool": {"trivy": 45, "semgrep": 32, ...},
+    "tools_used": ["trivy", "opengrep", "trufflehog"],
+    "findings_by_tool": {"trivy": 45, "opengrep": 32, ...},
     "compliance_coverage": {
         "total_findings": 100,
         "findings_with_compliance": 85,
@@ -1060,11 +1092,11 @@ Optimized for Recharts line/area charts showing severity trends:
 ```python
 timeline = get_timeline_data(conn, branch="main", days=30)
 
-# Returns list of daily data points:
+# Returns a list with one data point for each day that has a scan, from that day's latest scan:
 [
     {
         "date": "2025-11-01",
-        "scan_id": "abc123",
+        "timestamp": 1761993015,
         "CRITICAL": 3,
         "HIGH": 12,
         "MEDIUM": 18,
@@ -1084,10 +1116,10 @@ Batch fetch finding details for drill-down views:
 
 ```python
 # User clicks on "12 HIGH findings" in dashboard
-fingerprints = ["abc123", "def456", "ghi789", ...]
+fingerprints = ["abc123", "def456", "ghi789"]
 findings = get_finding_details_batch(conn, fingerprints)
 
-# Returns list of full CommonFinding objects
+# Returns a list of rows of the findings table, one for each scan that holds the finding
 ```
 
 **Performance:** 100 findings: ~10-20ms, 1000 findings: ~50-100ms
@@ -1104,7 +1136,7 @@ results = search_findings(
     filters={
         "severity": "HIGH",
         "branch": "main",
-        "date_range": ("2025-11-01", "2025-11-30"),
+        "date_range": (1761955200, 1764547199),  # Unix seconds, UTC: 2025-11-01 to 2025-11-30
         "limit": 50
     }
 )
@@ -1130,12 +1162,13 @@ context = get_finding_context(conn, "abc123")
     "similar_findings": [...],  # Related findings (up to 5)
     "remediation_history": [...],  # If fixed before, when/how?
     "compliance_impact": {
-        "owasp": ["A03:2021"],
-        "cwe": [{"id": "CWE-89", "rank": 3}],
-        ...
+        "frameworks": ["OWASP A03:2021", "CWE-CWE-89", "PCI DSS {'requirement': '6.2.4', ...}"],
+        "severity_justification": "..."  # The finding's message
     }
 }
 ```
+
+`frameworks` writes a CWE with the prefix twice (`CWE-CWE-89`), and each PCI DSS entry as the text of a Python dictionary.
 
 **Use Case:** AI assistant provides context-aware remediation:
 
@@ -1158,17 +1191,21 @@ diff = get_scan_diff_for_ai(conn, "scan1", "scan2")
 
 # Returns:
 {
-    "new_findings": [...],  # With priority scoring (1-10)
+    "new_findings": [...],  # Each with a "priority_score" (1-10), the highest first
     "resolved_findings": [...],  # With "likely_fix" heuristics
-    "unchanged_findings_count": 42,
-    "priority_sorted": True  # Sorted by priority DESC
+    "unchecked_findings": [...],  # Gone, but not looked for again: with "not_checked"
+    "context": {
+        "scan_1": {...},  # The stored record of each scan
+        "scan_2": {...},
+        "commit_diff": "abc1234 → def5678",
+        "time_delta_days": 7
+    }
 }
 
 # Priority scoring formula:
-# - CRITICAL: base 9-10
-# - HIGH: base 7-8
-# - + compliance frameworks (1-2 points)
-# - + recent recurrence (1 point)
+# - CRITICAL 10, HIGH 7, MEDIUM 4, LOW 2, INFO 1
+# - + 2 when the finding has an OWASP, CWE or PCI DSS mapping
+# - at most 10
 ```
 
 **Use Case:** AI prioritizes remediation tasks:
@@ -1177,7 +1214,7 @@ diff = get_scan_diff_for_ai(conn, "scan1", "scan2")
 Claude: "Top 3 priorities from this diff:
 1. [Priority 10] CVE-2024-9999 (CRITICAL, PCI DSS, CIS)
 2. [Priority 9] SQL injection in auth.py (HIGH, OWASP A03)
-3. [Priority 8] Hardcoded AWS key (HIGH, recurring 3x)"
+3. [Priority 9] Hardcoded AWS key (HIGH, OWASP A02)"
 ```
 
 **Performance:** ~20-50ms
@@ -1194,11 +1231,13 @@ recurring = get_recurring_findings(conn, branch="main", min_occurrences=3)
     {
         "fingerprint": "abc123",
         "rule_id": "hardcoded-secret",
+        "path": "src/config.py",
+        "severity": "HIGH",
         "occurrence_count": 5,
-        "first_seen": "2025-09-01 10:30:15",
-        "last_seen": "2025-11-01 14:20:03",
-        "avg_days_between_fixes": 12.5,
-        "finding": {...}  # Full CommonFinding
+        "first_seen": "2025-09-01T10:30:15+00:00",
+        "last_seen": "2025-11-01T14:20:03+00:00",
+        "avg_days_between_fixes": 15.2,
+        "message": "Hardcoded secret in source code"
     },
     ...
 ]
@@ -1207,7 +1246,7 @@ recurring = get_recurring_findings(conn, branch="main", min_occurrences=3)
 **Use Case:** AI suggests process improvements:
 
 ```text
-Claude: "Warning: 'hardcoded-secret' has recurred 5 times (avg 12.5 days between fixes).
+Claude: "Warning: 'hardcoded-secret' has recurred 5 times (avg 15.2 days between fixes).
 This indicates a systemic issue. Consider:
 1. Pre-commit hooks (detect before push)
 2. Developer training on secrets management
@@ -1224,9 +1263,14 @@ These functions enable framework-specific compliance dashboards and trend analys
 
 ```python
 summary = get_compliance_summary(conn, "abc123", framework="all")
+```
 
-# Returns:
+Illustrative output, with `...` for what is left out:
+
+```text
 {
+    "scan_id": "abc123...",
+    "timestamp": "2025-11-01T10:30:15+00:00",
     "framework_summaries": {
         "owasp_top10_2021": {
             "A01:2021": {"count": 5, "severities": {"HIGH": 3, "MEDIUM": 2}},
@@ -1234,7 +1278,7 @@ summary = get_compliance_summary(conn, "abc123", framework="all")
             ...
         },
         "cwe_top25_2024": {
-            "CWE-79": {"count": 12, "rank": 1, "severities": {...}},
+            "CWE-79": {"count": 12, "severities": {...}},
             ...
         },
         "cis_controls_v8_1": {...},
@@ -1258,6 +1302,8 @@ summary = get_compliance_summary(conn, "abc123", framework="all")
 }
 ```
 
+Under `cis_controls_v8_1`, `pci_dss_4_0` and `mitre_attack` the keys are the text of a Python dictionary, such as `"{'control': '16.2', 'title': ...}"`.
+
 **Single-framework query:**
 
 ```python
@@ -1276,29 +1322,25 @@ trend = get_compliance_trend(conn, branch="main", framework="owasp", days=30)
 
 # Returns:
 {
+    "framework": "owasp",
+    "branch": "main",
+    "days": 30,
     "trend": "improving",  # or "degrading", "stable", "insufficient_data"
-    "data_points": [
+    "data_points": [  # With at least two matching scans, one for each, the oldest first. Otherwise empty
         {
+            "date": "2025-11-01",
             "scan_id": "abc123",
-            "timestamp": "2025-11-01 10:30:15",
-            "framework_findings": 15,
-            "categories": {
-                "A01:2021": 2,
-                "A02:2021": 5,
-                ...
-            }
+            "total_findings_with_framework": 25,
+            "critical_count": 2,
+            "high_count": 5
         },
         ...
     ],
-    "insights": [
-        "OWASP findings reduced by 40% over 30 days (25 -> 15)",
-        "A02:2021 (Cryptographic Failures) improved 60% (10 -> 4)",
-        "A03:2021 (Injection) stable at 3 findings"
-    ],
+    "insights": ["OWASP findings reduced by 40.0% (25 → 15)"],
     "summary_stats": {
-        "oldest_count": 25,
-        "newest_count": 15,
-        "reduction_percentage": 40.0,
+        "first_scan_count": 25,
+        "last_scan_count": 15,
+        "change_percentage": -40.0,
         "avg_findings_per_scan": 18.5
     }
 }
@@ -1310,13 +1352,6 @@ trend = get_compliance_trend(conn, branch="main", framework="owasp", days=30)
 OWASP Top 10 Compliance (Last 30 Days)
 --------------------------------------
 Status: Improving (40% reduction)
-
-Key Improvements:
-  - A02:2021 (Cryptographic Failures): 60% reduction
-  - A06:2021 (Vulnerable Components): 30% reduction
-
-Stable Issues:
-  - A03:2021 (Injection): 3 findings (no change)
 ```
 
 **Performance:** 30 days: ~20-50ms, 90 days: ~50-100ms
@@ -1338,7 +1373,7 @@ All Phase 7 functions target <100ms response times:
 | `get_compliance_summary` (all) | 1 scan | 50-100ms | <100ms |
 | `get_compliance_trend` | 30 days | 20-50ms | <100ms |
 
-**All functions use indices for optimal performance. No full table scans on common operations.**
+The functions use indexes. `search_findings` can use them for its filters: its substring search checks the rows those filters leave, and without filters it can scan the whole findings table.
 
 ### Example Use Cases
 
@@ -1387,7 +1422,7 @@ function SecurityDashboard({ scanId }) {
 **Backend API endpoint (Flask example):**
 
 ```python
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from scripts.core.history_db import get_connection, get_dashboard_summary, get_timeline_data
 
 app = Flask(__name__)
@@ -1399,7 +1434,9 @@ def dashboard_summary(scan_id):
     return jsonify(summary)
 
 @app.route('/api/history/timeline')
-def timeline(branch, days=30):
+def timeline():
+    branch = request.args.get("branch", "main")
+    days = request.args.get("days", 30, type=int)
     conn = get_connection(".jmo/history.db")
     data = get_timeline_data(conn, branch, days)
     return jsonify(data)
@@ -1409,10 +1446,10 @@ def timeline(branch, days=30):
 
 ```python
 # mcp_server.py
-from mcp import Server
+from mcp.server import MCPServer
 from scripts.core.history_db import get_connection, get_finding_context, get_scan_diff_for_ai
 
-server = Server("jmo-security-mcp")
+server = MCPServer("jmo-security-mcp")
 
 @server.tool("get_finding_remediation")
 async def get_remediation(fingerprint: str) -> dict:
@@ -1422,10 +1459,11 @@ async def get_remediation(fingerprint: str) -> dict:
 
     return {
         "finding": context["finding"]["message"],
-        "history": f"Seen {len(context['history'])} times before",
+        # The history holds the newest scans with this finding, at most 10
+        "history": f"Present in {len(context['history'])} of the returned scans",
         "last_fix": context["remediation_history"][0] if context["remediation_history"] else None,
         "compliance": context["compliance_impact"],
-        "suggestion": generate_fix_suggestion(context)  # AI-powered
+        "suggestion": generate_fix_suggestion(context)  # AI-powered: a function of your own
     }
 
 @server.tool("prioritize_findings")
@@ -1436,9 +1474,9 @@ async def prioritize_findings(scan1: str, scan2: str) -> list:
 
     return [
         {
-            "priority": f["priority"],
+            "priority": f["priority_score"],
             "rule_id": f["rule_id"],
-            "path": f["location"]["path"],
+            "path": f["path"],
             "message": f["message"]
         }
         for f in diff["new_findings"][:10]  # Top 10
@@ -1499,17 +1537,15 @@ See [scripts/core/history_db.py](../scripts/core/history_db.py) for complete fun
 ## Future Enhancements
 
 - **Time-series dashboard** - Interactive charts showing trends over time
-- **Automated comparisons** - Diff between scans with highlighted regressions
 - **Metrics API** - REST API for external monitoring systems
 - **Custom tags** - Label scans with custom metadata (environment, team, project)
 - **Alert thresholds** - Notify when findings exceed baselines
 - **Import command** - `jmo history import` for loading external scan data
-- **Schema migrations** - Automatic database upgrades for future versions
 
 **For Developers:** The history database API (`scripts/core/history_db.py`) is designed for extensibility. Future features can use:
 
-- `list_scans(branch, since)` - Time-series data for trend analysis
-- `get_findings_for_scan(scan_id, severity)` - Finding details for comparisons
-- `get_database_stats()` - Aggregate statistics for dashboards
+- `list_scans(conn, branch, since)` - Time-series data for trend analysis
+- `get_findings_for_scan(conn, scan_id, severity)` - Finding details for comparisons
+- `get_database_stats(conn)` - Aggregate statistics for dashboards
 
 See [scripts/core/history_db.py](../scripts/core/history_db.py) for complete API documentation.

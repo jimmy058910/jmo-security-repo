@@ -89,6 +89,7 @@ from scripts.core.policy_engine import (
 )
 from scripts.core.reporters.atomic_write import atomic_write_text
 from scripts.core.reporters.compliance_reporter import FRAMEWORK_TAGS_NOTICE
+from scripts.core.reporters.markdown_text import cell_span, code_block, code_span
 
 logger = logging.getLogger(__name__)
 
@@ -216,9 +217,8 @@ def write_policy_report(
         status = "✅ PASSED" if result.passed else "❌ FAILED"
         violations = result.violation_count
         warnings = len(result.warnings)
-        message = result.message.replace("|", "\\|")  # Escape pipes for markdown
         lines.append(
-            f"| {policy_name} | {status} | {violations} | {warnings} | {message} |"
+            f"| {cell_span(policy_name)} | {status} | {violations} | {warnings} | {cell_span(result.message)} |"
         )
 
     lines.append("")
@@ -228,7 +228,7 @@ def write_policy_report(
         if not result.violations and not result.warnings:
             continue
 
-        lines.append(f"## {policy_name}")
+        lines.append(f"## {code_span(policy_name)}")
         lines.append("")
 
         if result.violations:
@@ -236,17 +236,13 @@ def write_policy_report(
             lines.append("")
             for i, violation in enumerate(result.violations, 1):
                 lines.append(f"#### Violation {i}")
-                lines.append("")
-                lines.append("```json")
-                lines.append(json.dumps(violation, indent=2))
-                lines.append("```")
-                lines.append("")
+                lines.append(code_block(json.dumps(violation, indent=2)))
 
         if result.warnings:
             lines.append(f"### Warnings ({len(result.warnings)})")
             lines.append("")
             for warning in result.warnings:
-                lines.append(f"- {warning}")
+                lines.append(f"- {code_span(warning)}")
             lines.append("")
 
     # Write to file

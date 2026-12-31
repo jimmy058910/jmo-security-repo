@@ -1,0 +1,10 @@
+row = "J02.1587"
+problem = "changed-not-delivered"
+status = "blocked"
+breaks = "JMo downloads with Python, and not with curl or wget, so it never gets the changed archive and the row cannot be tried"
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''        command = self._get_download_command(url, output_path)'''
+replace = '''        fetch = "import sys, urllib.request as u; u.urlretrieve(*sys.argv[1:])"
+        command = [sys.executable, "-c", fetch, url, str(output_path)]'''

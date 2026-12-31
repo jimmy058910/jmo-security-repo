@@ -227,13 +227,13 @@ def test_every_marked_file_is_selected_by_some_invocation() -> None:
 def test_a_marker_expression_that_excludes_the_marker_does_not_count() -> None:
     """The discriminator the whole guard rests on.
 
-    The main shards run `-m "not smoke and not requires_tools and not docker"`
-    over all of `tests/`, so treating any `tests/`-scoped invocation as coverage
-    would make this guard pass for every directory in the repository -- the
-    exact false negative it exists to prevent.
+    The main shards run `-m "not smoke and not requires_tools and not docker and
+    not benchmark and not stress"` over all of `tests/`, so treating any
+    `tests/`-scoped invocation as coverage would make this guard pass for every
+    directory in the repository -- the exact false negative it exists to prevent.
     """
     assert not _expression_can_select_requires_tools(
-        "not smoke and not requires_tools and not docker"
+        "not smoke and not requires_tools and not docker and not benchmark and not stress"
     )
     assert not _expression_can_select_requires_tools("not requires_tools and not smoke")
     assert _expression_can_select_requires_tools("requires_tools")

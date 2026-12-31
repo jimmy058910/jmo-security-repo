@@ -26,7 +26,7 @@ docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
 
 ```bash
 # 1. Install JMo Security
-pip install jmo-security
+pip install "jmo-security[yara]"
 
 # 2. Check tool status
 jmo tools check
@@ -47,13 +47,17 @@ Steps 2 to 4 can wait: a first scan offers to install the tools it is missing, a
 ### pip (All Platforms)
 
 ```bash
-pip install jmo-security
+pip install "jmo-security[yara]"
 ```
+
+`[yara]` adds the engine of the YARA-X scanner. On Alpine and other musl Linux, glibc older than 2.28 or macOS 13, leave it out: YARA-X has no wheel there, and JMo installs and runs without it ([Known Limitations](KNOWN_LIMITATIONS.md#the-yara-x-scanner-runs-only-where-yara-x-has-a-wheel)).
 
 ### Winget (Windows)
 
+This repository keeps WinGet manifests for versions 0.9.0 and 1.0.0 only, and no release workflow submits newer ones. Use pip:
+
 ```powershell
-winget install jmo-security
+pip install "jmo-security[yara]"
 ```
 
 ### From Source
@@ -102,6 +106,8 @@ jmo tools install
 ```
 
 ### Manual Tool Installation
+
+JMo uses a tool you install by hand when it has no copy of its own: an isolated virtual environment (Checkov) comes first, then `~/.jmo/bin/`, then your `PATH` ([which copy JMo runs](TOOLS.md#which-copy-jmo-runs)).
 
 #### Secrets Scanning
 
@@ -204,7 +210,7 @@ choco install shellcheck -y
 jmo tools install yara-x
 ```
 
-The engine, `yara-x`, is a dependency of JMo and arrives with it. It carries no rules, and with no rules it matches nothing, so `jmo tools install yara-x` downloads JMo's pinned rule bundle (signature-base, only its rules under the Detection Rule License) into `~/.jmo/yara-rules/`. The Docker image carries its own copy, in `/opt/jmo/yara-rules/`. To use your own rules instead, point `per_tool.yara-x.rules_path` in `jmo.yml` at a rule set.
+The engine, `yara-x`, is the optional extra `jmo-security[yara]`: install JMo with `pip install "jmo-security[yara]"` to have it. It carries no rules, and with no rules it matches nothing, so `jmo tools install yara-x` downloads JMo's pinned rule bundle (signature-base, only its rules under the Detection Rule License) into `~/.jmo/yara-rules/`. The Docker image carries its own copy, in `/opt/jmo/yara-rules/`. To use your own rules instead, point `per_tool.yara-x.rules_path` in `jmo.yml` at a rule set.
 
 #### DAST (Dynamic Analysis)
 
@@ -264,17 +270,23 @@ java -version
 | Tool | macOS | Linux | Windows | Docker |
 |------|-------|-------|---------|--------|
 | TruffleHog | ✅ | ✅ | ✅ | ✅ |
+| Gitleaks | ✅ | ✅ | ✅ | ✅ |
 | Opengrep | ✅ | ✅ | ⚠️ | ✅ |
 | Trivy | ✅ | ✅ | ✅ | ✅ |
 | Syft | ✅ | ✅ | ✅ | ✅ |
 | Checkov | ✅ | ✅ | ✅ | ✅ |
 | Hadolint | ✅ | ✅ | ✅ | ✅ |
 | ShellCheck | ✅ | ✅ | ✅ | ✅ |
+| zizmor | ✅ | ✅ | ✅ | ✅ |
+| OSV-Scanner | ✅ | ✅ | ✅ | ⚠️ |
+| jmo-native | ✅ | ✅ | ✅ | ✅ |
 | YARA-X | ✅ | ✅ | ✅ | ✅ |
 | Nuclei | ✅ | ✅ | ✅ | ✅ |
 | OWASP ZAP | ✅ | ✅ | ✅ | ✅ |
 
 **Legend:** ✅ Full support | ⚠️ Limited support
+
+The Docker image carries OSV-Scanner without its vulnerability databases: fill them on a volume first ([Docker: osv-scanner's Offline Databases](DOCKER_README.md#osv-scanners-offline-databases)).
 
 ---
 
@@ -284,7 +296,7 @@ java -version
 
 **Prerequisites:**
 
-- macOS 10.15+ (11.0 Big Sur recommended)
+- macOS 14 or newer (on macOS 13, leave out `[yara]` in the command below)
 - Python 3.12 to 3.14
 - Homebrew
 
@@ -298,20 +310,15 @@ java -version
 brew install python@3.12
 
 # Install JMo Security
-pip3 install jmo-security
-jmo setup
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+uv tool install --python 3.12 "jmo-security[yara]"
+jmo tools install
 ```
 
 **M1/M2 Apple Silicon:**
 
-Some tools require Rosetta 2:
-
-```bash
-softwareupdate --install-rosetta --agree-to-license
-```
-
-Tools with native ARM64 support: Trivy (v0.47.0+), Checkov, TruffleHog, Opengrep
-Use Docker for: OWASP ZAP on M1/M2
+Every release binary that `jmo tools install` downloads for macOS has a native ARM64 build. OWASP ZAP is a Java application and needs Java 17+ (see [Java for ZAP](#java-for-zap)).
 
 **PATH Configuration:**
 
@@ -336,14 +343,14 @@ export PATH="/opt/homebrew/opt/python@3.12/libexec/bin:$PATH"
 winget install Python.Python.3.12
 
 # Install JMo Security
-pip install jmo-security
-jmo setup
+pip install "jmo-security[yara]"
+jmo tools install
 ```
 
 **PATH Configuration:**
 
 Add to Environment Variables:
-`C:\Users\<username>\AppData\Local\Programs\Python\Python311\Scripts`
+`C:\Users\<username>\AppData\Local\Programs\Python\Python312\Scripts`
 
 **Execution Policy:**
 
@@ -356,7 +363,7 @@ Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
 Security tools may be flagged as false positives. Add exclusion:
 
 ```powershell
-Add-MpPreference -ExclusionPath "$env:USERPROFILE\AppData\Local\Programs\Python\Python311\Scripts"
+Add-MpPreference -ExclusionPath "$env:USERPROFILE\AppData\Local\Programs\Python\Python312\Scripts"
 ```
 
 **Note:** Every tool in the [tool matrix](TOOLS.md#the-tool-matrix) installs natively on Windows. ZAP additionally needs Java 17+ (see [Java for ZAP](#java-for-zap)).
@@ -367,19 +374,22 @@ Add-MpPreference -ExclusionPath "$env:USERPROFILE\AppData\Local\Programs\Python\
 
 - Windows 10 version 2004+ or Windows 11
 - WSL2 enabled
-- Ubuntu 22.04 LTS recommended
+- Ubuntu 24.04 LTS recommended
 
 **Installation:**
 
 ```bash
 # Install WSL2 (from PowerShell as Administrator)
-wsl --install -d Ubuntu-22.04
+wsl --install -d Ubuntu-24.04
 
 # From WSL Ubuntu terminal
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y python3.11 python3-pip git
-pip3 install jmo-security
-jmo setup
+# JMo needs python3-venv to build Checkov's environment when uv uses the system's Python 3.12
+sudo apt install -y python3-venv git curl
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+uv tool install --python 3.12 "jmo-security[yara]"
+jmo tools install
 ```
 
 **Docker Desktop Integration:**
@@ -413,39 +423,48 @@ processors=2
 
 ```bash
 sudo apt update && sudo apt upgrade -y
-sudo apt install -y python3.11 python3-pip git curl
-pip3 install jmo-security
-jmo setup
+# JMo needs python3-venv to build Checkov's environment when uv uses the system's Python 3.12
+sudo apt install -y python3-venv git curl
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+uv tool install --python 3.12 "jmo-security[yara]"
+jmo tools install
 ```
 
 **RHEL/CentOS/Fedora:**
 
 ```bash
 sudo dnf update -y
-sudo dnf install -y python3.11 python3-pip git curl
-pip3 install jmo-security
-jmo setup
+sudo dnf install -y git curl
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+uv tool install --python 3.12 "jmo-security[yara]"
+jmo tools install
 ```
 
 **Alpine Linux:**
 
 ```bash
 apk update && apk upgrade
-apk add python3 py3-pip git curl bash
-pip3 install jmo-security
+apk add git curl bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+uv tool install --python 3.12 jmo-security  # without [yara]: YARA-X has no build for Alpine
 ```
 
 **User vs System Installation:**
 
+With a Python 3.12 to 3.14 of your own, you can install JMo without uv:
+
 ```bash
 # User installation (recommended)
-pip3 install --user jmo-security
+pipx install "jmo-security[yara]"
 export PATH="$HOME/.local/bin:$PATH"
 
 # Virtual environment
 python3 -m venv ~/.jmo-venv
 source ~/.jmo-venv/bin/activate
-pip install jmo-security
+pip install "jmo-security[yara]"
 ```
 
 **SELinux (RHEL/CentOS):**

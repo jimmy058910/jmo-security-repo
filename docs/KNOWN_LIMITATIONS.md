@@ -19,19 +19,23 @@ assuming something here is unfixable.
 `jmo attest --sign` uses Sigstore keyless signing, which authenticates through an
 OIDC redirect. In CI (GitHub Actions, GitLab CI) the ambient OIDC token is picked
 up automatically and signing works unattended. Run locally, it opens a browser
-for the OAuth redirect — so on a headless server, over SSH, or inside a container
-it fails with sigstore's own error about being unable to complete the flow.
+for the OAuth redirect. When it can open none (on a headless server, over SSH, or
+inside a container), sigstore prints a link and waits for a code, and JMo shows
+neither. The command seems to hang, and after 5 minutes it exits 1 with a message
+that ends in `timed out after 300 seconds`. With no input to read, it exits 1 at
+once instead, with sigstore's output, which ends in an `EOFError`.
 
 > This paragraph used to promise "a `RuntimeError` naming the missing browser".
 > That exception lived in `SigstoreSigner._get_local_oidc_token`, which
 > **nothing called** — `sign()` shells out to `sigstore sign` and lets sigstore
 > run its own OIDC. The documented failure mode belonged to unreachable code,
-> and that code has since been deleted (#944). The error you see is sigstore's
-> own.
+> and that code has since been deleted (#944). The error you see after 5 minutes
+> is JMo's own time limit.
 
 **What to do:** sign in CI, where the token is ambient. If you must sign on a
 headless machine, run the command somewhere with a browser and transfer the
-resulting bundle.
+resulting bundle. Either way, signing needs sigstore, which is in an optional
+extra: `pip install "jmo-security[attestation]"`.
 
 ---
 
@@ -74,7 +78,8 @@ The startup line said `Authentication: enabled` in that state. It now says:
 ```text
 WARNING  Authentication: NOT ENFORCED -- 1 key(s) configured via
          JMO_MCP_API_KEYS, but no transport supplies a caller credential to
-         compare them against. EVERY caller is trusted.
+         compare them against. EVERY caller is trusted. Do not expose this
+         server to anything you do not already trust.
 ```
 
 `get_server_info()` reports the same thing as `authentication_enforced: false`,
@@ -383,10 +388,10 @@ needs it.
 
 YARA-X, the engine behind the yara-x scanner, publishes prebuilt wheels only for
 Linux with glibc 2.28 or newer on x86_64 and arm64, macOS 14 or newer, and Windows
-x64, so it is the optional extra `jmo-security[yara]`, which the documented install
-includes. On any other platform that install fails: Alpine and other musl-based
-Linux, Python running natively on Windows ARM64, Linux with glibc older than 2.28
-(Ubuntu 18.04, RHEL 7) and macOS 13 or older. Since 1.23.0 YARA-X also publishes a
+on x64 and ARM64, so it is the optional extra `jmo-security[yara]`, which the
+documented install includes. On any other platform that install fails: Alpine and
+other musl-based Linux, Linux with glibc older than 2.28 (Ubuntu 18.04, RHEL 7) and
+macOS 13 or older. Since 1.23.0 YARA-X also publishes a
 source package, so pip and uv try to build it there instead. The build fetches Rust
 by itself but needs a C toolchain, and on a stock Alpine 3.22 it failed for want of
 one (`libgcc_s.so.1`), with uv and with pip alike (measured 2026-11-25). Python's
@@ -457,6 +462,81 @@ rules, which would hide that the volume's copy is stale.
 **What to do:** run `jmo tools install yara-x` in a container with the volume
 mounted, or delete `yara-rules` from the volume to use the image's rules.
 
+### In Docker, a scanner in a `~/.jmo` volume is run instead of the image's
+
+The image's scanners are on `PATH`, outside `~/.jmo`, so a volume mounted on
+`/home/jmo/.jmo` does not hide them. But JMo runs its own copy of a tool, in
+`~/.jmo/bin`, before one on `PATH`
+([which copy JMo runs](TOOLS.md#which-copy-jmo-runs)), and with such a volume that
+folder is in the volume. A scanner once installed there, for example with
+`jmo tools install --force trivy`, is therefore still run after you move to a newer
+image, whose own copy is newer. `jmo tools check` in the container then shows it as
+outdated. `tools update`, the command that fills OSV-Scanner's databases, also replaces
+such an older copy, in the volume.
+
+Mounting the `~/.jmo` of your own machine does the same with that machine's scanners.
+The native programs of a Mac, or of a machine with another processor, cannot start in
+the container, so each such tool fails.
+
+**What to do:** give the container a volume of its own for `/home/jmo/.jmo`, a named one
+as in `-v jmo-home:/home/jmo/.jmo`
+([DOCKER_README.md](DOCKER_README.md#osv-scanners-offline-databases)). Do not mount
+a `~/.jmo` that another kind of machine installed into. For a volume that already holds
+scanners, there are two ways out:
+
+- Run `jmo tools update` in a container with the volume mounted. It replaces the scanners
+  that report an older version. One that cannot start reports none, so it stays as it is;
+  `jmo tools install --force <tool>` replaces it. If the volume is a folder of your
+  machine, both write the container's Linux programs into that machine's own `~/.jmo`.
+- Delete `bin` from the volume, and the image's scanners are used. A Checkov that JMo
+  installed into the volume is in `tools/venvs/checkov`, and is used until that folder is
+  deleted too. If the volume is a folder of your machine, this deletes the tools JMo
+  installed on that machine.
+
+### On Windows, an Opengrep install that does not finish can leave a mix of two versions
+
+Opengrep for Windows is a program with DLLs beside it. `jmo tools install` and `jmo tools
+update` first ask whether the earlier program can be written to. Then they replace the
+DLLs one file at a time, and the program last. Nothing is put back. An install that fails
+after the first DLL leaves new DLLs beside the earlier `opengrep.exe`, which may then not
+start. Its error names the files that are already new.
+
+An install that is killed between two files, or two installs at the same time, can leave
+the same mix with no message. A killed one also leaves a folder `.jmo_install_*` in
+`~/.jmo/bin`, which you can delete.
+
+**What to do:** close whatever runs Opengrep, then run `jmo tools install opengrep --force`.
+`jmo tools update` repairs it by itself only while the earlier program still starts.
+
+### A ZAP install that is killed can leave no ZAP until the next one
+
+A new ZAP takes its place in two renames. The one in `~/.jmo/bin/zap` is first renamed to
+`.jmo_earlier_zap` beside it, and then the new one gets the name `zap`. An install that is
+killed between the two leaves no ZAP at that place. So does one that fails there and
+cannot put the earlier ZAP back; its message says so. In both cases the earlier ZAP lies
+whole in `~/.jmo/bin/.jmo_earlier_zap`. The next install of ZAP puts it back before it
+downloads anything. When JMo finds another ZAP, on `PATH` for example, an install without
+`--force` says that ZAP is already installed and puts nothing back.
+
+A killed install can also leave a folder `.jmo_install_*` in `~/.jmo/bin`, which you can
+delete when no install is running.
+
+**What to do:** run `jmo tools install zap --force`.
+
+### On Windows, JMo uses its own copy of a tool even when you may not run it
+
+On Linux and macOS, JMo passes over a file in `~/.jmo/bin` without permission to run when
+`PATH` holds the tool. On Windows it cannot ask that: a file's access rules can forbid
+running it, and JMo sees only that the file is there. So it uses that copy, and not a
+working one on `PATH`. The tool then fails.
+
+ZAP is an exception on Linux and macOS, in one case. When `~/.jmo/bin/zap/zap.sh` has no
+permission to run and `PATH` holds ZAP only as `zap`, and not as `zap.sh`, a scan and
+`jmo tools` still take that script.
+
+**What to do:** run `jmo tools install <tool> --force`, or remove the file from
+`~/.jmo/bin`.
+
 ### zizmor runs offline, so its online audits never run
 
 JMo runs zizmor with `--offline`. zizmor reads `GH_TOKEN` and `GITHUB_TOKEN` from the
@@ -506,6 +586,36 @@ database, so JMo does not hand OSV-Scanner a `conan.lock` (the lockfiles it does
 are listed in [TOOLS.md](TOOLS.md#when-each-tool-runs)); a repository whose only
 lockfile is a Conan one reads `skipped:no lockfile`.
 
+### A dependency installed from git is not checked for known vulnerabilities
+
+OSV-Scanner looks up a dependency that was installed from git, and not from a registry, in
+OSV's `GIT` database. JMo does not download that database, so a scan cannot say whether
+such a dependency has a known vulnerability. The other packages of the lockfile are checked,
+and the `osv-scanner` row stays `ran`.
+
+The scan names each one, with its version, its lockfile and its source: in a warning, in
+`SUMMARY.md` under "Files that could not be analysed", and on the row as `left_out`
+([What a scan records](TOOLS.md#what-a-scan-records)). It is not a finding, so `--fail-on`
+does not count it. Of an address that can hold a password or a token, only a part without
+one is shown, or nothing.
+
+OSV-Scanner says that there is such a dependency, and not which. JMo takes the names from
+the lockfile, and that has limits:
+
+- **Names are read only from npm's `package-lock.json` and `npm-shrinkwrap.json`,** and
+  only for an address that starts with `git+` or `git:` or, in a version 1 lockfile, with
+  `github:`. When no name is found, the lockfiles whose names JMo cannot read are named
+  themselves, as ones that may hold such a dependency. When there are none, every lockfile
+  of the run is.
+- **A git dependency in another lockfile beside one that was named is not mentioned.** With
+  one named in a `package-lock.json`, nothing is said of one in a `yarn.lock` that was read
+  in the same run.
+
+**What to do:** use a release from the registry where there is one. Otherwise look at the
+security advisories of the dependency's own repository, or run OSV-Scanner yourself without
+`--offline-vulnerabilities`, which asks OSV over the network; what that finds for a git
+dependency has not been measured here.
+
 ### Checkov cannot install on Python 3.15
 
 `jmo tools install` builds Checkov's own venv from the Python JMo runs on.
@@ -527,11 +637,11 @@ the next `jmo tools install checkov` rebuilds Checkov's venv on the new Python.
 
 On a repository, Checkov reads only Terraform and CloudFormation
 (`--framework terraform terraform_json cloudformation`). Its other frameworks
-never run there, so GitLab CI, CircleCI, Azure Pipelines, Bitbucket Pipelines,
-ARM, Bicep, Ansible and serverless configs are read by no JMo tool on a
-repository scan. It bites hardest on a GitLab target, since a `.gitlab-ci.yml`
-is exactly what a GitLab-cloned repository has and no repository tool checks
-it.
+never run there unless a `--framework` of your own adds them, so by default
+GitLab CI, CircleCI, Azure Pipelines, Bitbucket Pipelines, ARM, Bicep, Ansible
+and serverless configs are read by no JMo tool on a repository scan. It bites
+hardest on a GitLab target, since a `.gitlab-ci.yml` is exactly what a
+GitLab-cloned repository has and no repository tool checks it.
 
 An `--iac` single-file target (`--terraform-state`, `--cloudformation`,
 `--k8s-manifest`) is unaffected: Checkov keeps every framework there, so a
@@ -577,17 +687,25 @@ Checkov does not run.
 **What to do:** map the share to a drive letter (`net use Z: \\server\share`)
 and scan `Z:\...`, or scan a local copy. From WSL, run JMo inside WSL.
 
-### On Windows, ZAP's heap is always 512 MB
+### JMo sets ZAP's heap itself, 512 MB unless you change it
 
-`zap.bat` takes ZAP's JVM options from `%USERPROFILE%\ZAP\.ZAP_JVM.properties`
-when that file exists (a larger heap, say), and uses `-Xmx512m` otherwise. JMo
-does not run `zap.bat` (see the entry on cmd.exe's metacharacters above): it
-runs the same java command with `-Xmx512m` and does not read that file, so a
-heap set there does not apply to a scan. On Linux and macOS JMo runs `zap.sh`,
-and this does not apply.
+JMo gives ZAP its Java heap on the command line on every OS, `-Xmx512m` by default.
+A heap set in ZAP's own `.ZAP_JVM.properties` therefore does not apply to a scan. On
+Windows, `zap.bat` reads that file from `%USERPROFILE%\ZAP\.ZAP_JVM.properties`, and
+JMo does not run `zap.bat` (see the entry on cmd.exe's metacharacters above): it runs
+the same java command itself. On Linux and macOS JMo runs `zap.sh`, where an `-Xmx`
+argument overrides the file.
 
-**What to do:** JMo has no setting for ZAP's heap yet. For a site too large for
-512 MB, run ZAP outside JMo.
+**What to do:** for a site too large for 512 MB, set the heap in `jmo.yml`:
+
+```yaml
+per_tool:
+  zap:
+    heap: 2g
+```
+
+Give the size with its unit (`768m`, `2g`). JMo refuses a bare number with a warning
+and uses 512 MB.
 
 ### ZAP does not follow a site to another host or scheme
 
@@ -688,12 +806,14 @@ finding of its own. A tool that names an advisory only by an id the other
 tools' reports do not carry (a GHSA with no CVE beside one that has only the
 CVE) stays a finding of its own.
 
-**What to do:** lower `deduplication.similarity_threshold` toward `0.5` if you
-would rather over-cluster than under-cluster, or raise it toward `1.0` for the
-opposite. Values outside `0.5`–`1.0` are rejected at config load. How much
-clustering you see depends heavily on how much the tools that ran overlap: a
-scan whose tools examine different things (SBOM, secrets, SAST) will cluster
-very little, because there is nothing for them to agree on.
+**What to do:** set `deduplication.similarity_threshold` in `jmo.yml`, or the
+environment variable `JMO_DEDUP_THRESHOLD`, which overrides it. Set it below the
+default of `0.65`, toward `0.5`, if you would rather over-cluster than
+under-cluster, or above it, toward `1.0`, for the opposite. A threshold set to
+anything but a number from `0.5` to `1.0` is ignored with a warning and counts
+as not set. How much clustering you see depends heavily on how much the tools
+that ran overlap: a scan whose tools examine different things (SBOM, secrets,
+SAST) will cluster very little, because there is nothing for them to agree on.
 
 > This section previously said clustering was "conservative", that similarity
 > was "weighted toward message text", and that the Trivy/Hadolint pair scored
@@ -708,13 +828,371 @@ very little, because there is nothing for them to agree on.
 
 ## Comparing scans
 
+### A scanner that ran may not have read everything
+
+`jmo diff` calls a finding resolved when every scanner that reported it checked its
+target again, and the second scan's own record says whether it did
+([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)). A scanner counts as having checked
+when its row says `ran`, or that it was skipped because the target holds none of the files
+it reads. Two such skips do not count: checkov's `no IaC files` and opengrep's
+`no files in a language the rule bundle reads`. In these cases a scanner that counts had not
+read, or JMo did not report, everything:
+
+- The scan could not read a folder of the target, for example because of its permissions.
+  The files in it are not seen, neither when JMo decides whether to skip a scanner nor by
+  a scanner that runs, and the scan does not record that. Their findings then read as
+  resolved.
+- opengrep with `--baseline-commit` in `per_tool.opengrep.flags` read only the files
+  changed since that commit.
+- hadolint, shellcheck, zizmor and osv-scanner are handed at most 300 files each. The
+  scan logs a warning that names how many were left out.
+- zizmor could not read one of the workflows it was handed, or zap read a target only in
+  part.
+- osv-scanner did not check a dependency installed from git
+  ([above](#a-dependency-installed-from-git-is-not-checked-for-known-vulnerabilities)). A
+  package that moved from the registry to git can lose its finding, which then reads as
+  resolved.
+- The tool's output could not be parsed, so the report holds none of its findings.
+- The target's own configuration for the scanner (`.hadolint.yaml`, `.gitleaks.toml`,
+  `osv-scanner.toml`) now hides the finding.
+- The finding is now suppressed in `jmo.suppress.yml`. Suppressed findings are taken out
+  before `findings.json` is written.
+- `summaries/findings.json` is older than the scanners' rows beside it: the scan ended and
+  was stopped before its report, the report failed, it was written elsewhere with `--out`,
+  or `json` is not among its outputs.
+- A results directory was used for more than one scan, and its `.scan_metadata.json` is
+  gone. The folder of a target the last scan did not visit then still says `ran`. A copy
+  made without the files whose names begin with a dot (`cp -r results/* elsewhere/`) is
+  such a directory, and it has also lost the sign of a scan that did not finish. A killed
+  scan can leave an old timing file beside output that it had already removed. The cost of
+  such a directory can also be the opposite one: a single folder whose `scan-timings.json`
+  is missing, cannot be read or is of JMo v1.x keeps every finding of its target type
+  without a match not checked, except for repositories.
+
+**What to do about it.** Read the second scan's warnings before you act on a finding
+that disappeared without a change to its file. Compare scans made with the same
+configuration, by a user who can read the whole target, each into a results directory of
+its own.
+
+### A target is known by the name the scan gave it
+
+`jmo diff` compares each target of the first scan with the target of the same type and
+label in the second. The label is a name, not proof that the two are the same thing:
+
+- Two repositories whose folder and parent folder have the same names
+  (`/srv/alice/src/app` and `/srv/bob/src/app`) are `src__app` and `src__app-2`, in the
+  order they were given. In the other order, each stands for the other.
+- Two IaC files of one type and one file name (`prod/main.tf` and `dev/main.tf`) share the
+  label `terraform:main.tf`. In two results directories, every one with that label must
+  have been checked; if only the other file was scanned the second time, it stands for
+  both. The history database keeps one row for the two. Two rows of one scan for one label
+  can differ only when someone changed the record; that scan is then stored without its
+  record of the scanners, and a scan as JMo wrote it keeps its own.
+- A `scan-timings.json` in the first directory that could not be rewritten names the
+  target of an earlier scan.
+
+The name decides whether a scanner checked a target. Whether two findings are the same one
+depends on the target's results folder as well, because its name is part of a finding's
+id. Two URLs on one host get the folders `example.org` and `example.org-2`, in the order
+they were given. In another order, or without the first of them, a URL gets another folder,
+and its findings are listed as resolved and as new, although nothing changed.
+
+The comparison can also keep findings open that were fixed. A results directory that is
+used again for other targets keeps the folders of the earlier scan. When one of them names
+the same target with other scanners, a finding of a scanner that is not among them is
+listed as not checked. And when the name of a Kubernetes context has a backslash in it (`corp\prod`),
+every finding of that target without a match stays not checked between two results
+directories, with the reason `the finding names no target`.
+
+**What to do about it.** Give the targets in the same order each time, or scan each into a
+results directory of its own. Scan into an empty directory when you want to compare.
+
+### A scan that did not finish is known by a file it leaves
+
+While `jmo scan` runs, its results directory holds `.scan_session.json`, and the file goes
+when the scan ends. A comparison resolves nothing against a directory that holds it
+([Diff Guide](DIFF_GUIDE.md#when-a-scan-did-not-finish)). In these cases the file does not
+tell the truth:
+
+- Someone removed it by hand. The stopped scan then reads as a finished one.
+- Two scans ran into one results directory at the same time. JMo does not notice it. The
+  first to finish can remove the file of the other, and the two can replace each other's
+  output.
+- The scan finished and could not remove the file. It warns `Could not remove`, with the
+  file and the reason, and then: `The scan did finish, but jmo diff and jmo report treat it
+  as unfinished until that file is gone: remove it yourself.` The line is a warning, so
+  `--log-level ERROR` hides it. Until the file is gone, every finding without a match reads
+  as not checked against that directory. The history database has that scan without the
+  record of which scanners ran, also after you removed the file. The report that `jmo scan`
+  or `jmo ci` writes itself treats the scan as finished. A later `jmo report` on that
+  directory treats it as unfinished, as below.
+
+In a directory that holds results, `jmo report` treats the scan as unfinished when something
+with the file's name is there, or when JMo could not find out whether it is, for example
+because the system denied access. It still writes the report. It warns that the scan did not
+finish, with the name of the directory, and `--log-level ERROR` does not hide this line. Of
+the report files, `SUMMARY.md` says it under its title, and `findings.json` and
+`findings.yaml` have `meta.scan_unfinished: true`; the value is `false` when the report
+treats the scan as finished. The others, such as the dashboard, `simple-report.html`,
+`findings.sarif`, `findings.csv` and the compliance files, do not say it. When the scan
+counts as unfinished:
+
+- The report does not take its list of scanners (`meta.tools`) from the record that a scan
+  writes at its end, because that record can be an earlier scan's. It lists the scanners
+  that have a finding in the report, and a merged finding counts for every scanner that
+  reported it, while the dashboard's own list of scanners counts only the one that leads it.
+  A scanner with no finding in the report is not listed, and `meta.own_config` is absent.
+- In a directory that was used before, the earlier scan's results for targets that this scan
+  had not started on are in the report too, and nothing marks them as older.
+- A severity threshold (`--fail-on`, or `fail_on` in `jmo.yml`), or
+  policies that are named and enforced, turn a report that would end with exit code 0 into
+  one that ends with 1, because a gate cannot be said to hold for such a scan. Every other
+  exit code is as for a finished scan.
+
+A resumed scan does not scan a completed target again. What changed in that target since is
+not seen, and a scanner that you name only when you resume has no row for it. A target that
+happened to finish at the moment you stopped the scan does not count as completed, and is
+scanned again.
+
+**What to do about it.** Use one results directory for one scan at a time. `jmo scan
+--resume` needs the targets that the stopped scan had, and refuses others. A scan that
+`jmo ci` started can be finished with `jmo ci --resume`. A scan is resumed only under the
+file-system encoding it was stopped under, because a name can mean another file under another
+one. The locale and Python's UTF-8 mode (`PYTHONUTF8`, `-X utf8`) set that encoding. JMo asks
+for both only when the stopped scan had the same configuration and had
+completed a target. When it had not, or when the encoding is the same and the results of its
+completed targets are gone, `--resume` skips nothing and starts fresh with the targets it is
+given. If the stopped scan had completed a target, and the place of one of
+its repositories or IaC files could not be determined when it started, it cannot be resumed;
+`--no-resume` starts afresh. Use that to scan other targets as well.
+Without either option JMo can ask, in a terminal, whether to resume, and takes Enter for yes.
+When the scan could not remove `.scan_session.json`, remove it yourself.
+
+A repository is known by the place its path leads to and by the results folder JMo gives it.
+JMo makes that folder's name from the last name in the path, and adds the parent folder's
+name, and a number if that is not enough, where two repositories would get one folder. An IaC
+file is known by the place its path leads to, by its file name, and by the option it was given
+with. A local `--api-spec` file is known by its path as given, made absolute: a link is not
+followed, so one that leads elsewhere at the resume is not noticed, and another path to the
+same file is another definition. The order of the targets matters only where it decides a
+target's results folder, as it does for two URLs on one host. Under a file-system encoding in
+which two different names on the disk read as one text (some multi-byte encodings, Big5 among
+them, have such names), JMo cannot tell those two apart, as no path given as text can.
+
+### Two scans from the history database are compared less exactly
+
+`jmo diff --scan A --scan B`, `jmo history diff` and `jmo trends compare` read the
+history database, and so do `jmo trends analyze` and `jmo history trends`, which compare
+the first scan of the window with the last. It stores neither a finding's target nor
+every scanner that reported it, nor whether a secret scanner read git history. So:
+
+- With several targets, a finding is resolved only when its scanner checked every target
+  it had in the first scan. One target that failed keeps the scanner's findings on the
+  others not checked too.
+- A finding several scanners reported is resolved only when every scanner of the first
+  scan checked again.
+- When the scanner that leads such a finding stops reporting it and another still does,
+  the comparison shows the old one as resolved or not checked and the other's as new. The
+  two results directories show one finding, unchanged or modified.
+- A finding that an earlier scan left in a reused results directory was stored with the
+  later scan, and is judged by the later scan's targets.
+- A secret found only in git history reads as resolved when the second scan ran the
+  scanner and did not read the history.
+- A database written by a development build of v2.0.0 can hold a scan of which one damaged
+  row on a scanner was left out, or stored under another name, and that scanner's findings
+  can then read as resolved; such a scan is now stored without any scanner row, and no
+  stored one is changed.
+
+**What to do about it.** Compare the two results directories with `jmo diff` while you
+have them. They name each finding's target and all its scanners. That does not help against
+files that someone changed: see
+[a changed record](#a-record-of-the-scanners-that-was-changed-is-believed-when-it-still-reads-as-one).
+
+### A trend over several scans counts what each scan found
+
+`jmo trends analyze` and `jmo history trends` compare the first scan of the window with
+the last, and count a finding that the last did not check as still open
+([Trends Guide](TRENDS_GUIDE.md#findings-that-were-not-checked)). Everything that follows
+the counts from scan to scan does not know which scanners ran: the severity trends, the
+security score, the regressions, the Mann-Kendall test, and `jmo trends show`, `score`
+and `regressions`. A scan in which a scanner failed or was left out has fewer findings
+there. The score can then rise and its trend read "IMPROVING", a severity can read
+"Improving", and the next complete scan can read as a regression.
+
+The comparison of the first scan with the last has a limit of its own. When the scanner
+that leads a finding of several scanners failed in the last scan, and another one still
+reports it, the finding counts once as not checked and once as new, because the database
+does not store the other scanner's id for it. The net change is then one too high, and
+three such HIGH findings read as "DEGRADED". The report names the scanner that failed.
+
+Nor does it know what the first scan missed. When a scanner failed there and ran in the
+last scan, the findings that the first scan missed appear as new: for a scanner that
+returned nothing, three findings beside one that was there before read as three
+introduced, +300%, "DEGRADED".
+
+Two scans made with different similarity thresholds can store the same findings under
+different ids. The threshold says how alike two findings of different tools must be to
+match by similarity, and it is set by `deduplication.similarity_threshold` in `jmo.yml` or
+by the environment variable `JMO_DEDUP_THRESHOLD`, which overrides the file. One merged
+finding in one of the two scans can be two findings in the other. A comparison of the stored
+scans can then show resolved or new findings, although every scanner ran both times.
+
+An upgrade can do the same once. A `jmo.yml` written for an earlier version may hold a
+threshold that did nothing then and takes effect now. With a threshold other than 0.65
+there, the first report after the upgrade can merge other findings than the last one before:
+
+- The id of a merged finding is `cluster-` and the id of the finding that leads it. When
+  another finding joins and the lead stays, the id stays. A suppression by that id then
+  covers the finding that joined too, and `--fail-on` can pass where it failed.
+- When its lead is left alone, or another finding leads it, the id changes. A suppression
+  by the old id can then stop matching, and `--fail-on` can fail where it passed.
+
+Without the setting, or with 0.65, the threshold is what it was before the upgrade.
+
+When the first and the last scan cannot be compared, there is no trend (`insufficient_data`)
+and every change is 0. That is so when one of them has no record of which scanners ran, when
+they cannot be read, and when the comparison could not account for each of their findings:
+one whose id is only `cluster-`, or one that a scanner's own output names under
+`context.duplicates`. It is also so when the database was changed and a finding of theirs
+has a severity that JMo does not know. When they cannot be read, or a finding is not
+accounted for, the resolved and the introduced findings are not counted either: the report
+says "not counted", and in the JSON both are 0 and `counted` is `false`.
+
+**What to do about it.** Look at "Not checked" under the improvement metrics of `jmo
+trends analyze` before you trust a score or a severity trend that improved, or compare
+the two scans with `jmo history diff`. Choose a window whose first scan is complete as well
+as its last. Scan with the same tools and the same similarity threshold each time, in
+`jmo.yml` and in `JMO_DEDUP_THRESHOLD`, and scan again when a scanner failed.
+
+### A record of the scanners that was changed is believed when it still reads as one
+
+`jmo scan` writes which scanners ran, and how each ended, to `.scan_metadata.json` in the
+results directory, and the history database keeps those rows. JMo declines what it can see
+to be damaged, there and in the findings.
+
+A scan is stored without its record of the scanners, with a warning, when
+
+- a value of that record cannot be read as what it is, a key is written twice in the file,
+  or two different rows stand for one scanner and target (only the fields that JMo knows
+  are compared: two rows that differ in another field alone are one row);
+- `findings.json` holds no list of findings, or something else is among them (the list is
+  `findings` in the object that JMo writes, and a file that is only the list is taken too);
+- a finding could not be stored for its id: it has none, it is not text or only
+  `cluster-`, or another finding of the scan has the same.
+
+No comparison of stored scans then calls a finding resolved by that scan
+([Trends Guide](TRENDS_GUIDE.md#findings-that-were-not-checked)). A finding that the first
+scan left behind reads as new when the last one has it.
+
+All of that is asked once `findings.json` has been read: a file that Python cannot read as
+JSON, also because of a whole number longer than its digit limit (4,300 digits unless that
+was changed), ends `jmo history store` with an error, and nothing is stored.
+
+Two stored scans are not compared when the database holds, for one of them,
+
+- a row on a finding or on a scanner whose scan id is stored as bytes and not as text;
+- two rows for one scanner and target, a row that cannot be read, or one that breaks the
+  table's own rules: a state that is none, or a reason that is missing or one too many;
+- two findings with one id (`cluster-x` and `x` are one), or a finding whose own id is
+  empty, not text or only `cluster-`, whatever its scanner's output names;
+- a finding whose stored scanner output (`raw_finding`) is not text, or a table of findings
+  without that column. An empty or an encrypted output is no such case;
+- a finding whose stored scanner output is nested deeper than Python's JSON reader goes,
+  whether or not the rest of it is JSON. Any other text that is not JSON counts as an empty
+  output.
+
+`jmo history diff`, `jmo trends compare` and `jmo diff --scan` then say so in one line and
+exit with 1, and `jmo trends analyze` and `jmo history trends` have no trend. The same is so
+for a row on a finding that SQLite cannot decode, but there the three commands print SQLite's
+own message, which quotes the stored value and can have more than one line.
+
+**Any other change that leaves the files or the database readable is believed**, also when
+the record then says something else than the scan did. JMo does not ask whether the parts
+of a row agree with each other or with the scanner. Two examples, each a change of one
+reason:
+
+- A scanner failed on a target in the first scan and had found something there. Its reason
+  is changed to `not installed`. A scanner that was not installed found nothing, so the
+  comparison no longer asks whether it checked that target again.
+- hadolint was skipped in the second scan because it was not installed. Its reason is
+  changed to `no shell scripts`, which only another scanner gives. The comparison takes it
+  for a target that holds nothing to check.
+
+Findings that nobody looked for again then read as resolved, and the trend as improving.
+The same can happen with another scanner's name, or the same one in another case, with
+another target or state, with another id of a finding, and with a row taken out or put in.
+A row whose scan id was emptied or changed to one that no scan has is such a row taken out.
+Nor does JMo check the table of the scans themselves, whose columns choose and order the
+scans of a window: another time there can turn a rise into a fall.
+
+All of this is about stored scans. `jmo diff` on two results directories reads the files
+itself and is less strict. When it cannot read a scanner's row, that scanner's findings are
+not checked there either. But of a key that is written twice in `.scan_metadata.json` it
+takes the last value, and can then call a finding resolved that nobody looked for again.
+
+**What to do about it.** Scan again instead of editing `.scan_metadata.json`,
+`findings.json` or the database. Let only those write to them whom you trust with the
+findings: someone who can change the record can change `findings.json` beside it.
+
+### A repaired history database can lack the record of a scan's scanners
+
+`jmo history repair` copies the scans, their findings, the schema versions, the record of
+which scanners ran and the metadata of the scans into a new database. What it cannot copy of
+that record and of the metadata is left out. A repair that succeeds reports those rows, and
+the tables that it does not copy except SQLite's own, with the reason, under "Left out" or in
+`left_out` with `--json`. The exit code does not change for it.
+
+- **The record of a scan's scanners is carried over whole or not at all.** A scan has none
+  after the repair when one of the checks that a comparison makes of a single scan declined
+  it before (the entry above lists them), when its id was not stored as text, when its
+  record cannot be carried over whole, or when the scan does not read back the same: the new
+  database gives back its record or one of its findings in another form or not at all, or
+  another of its findings now stands for an id that two of them claim. That counts also
+  where it decides nothing. No comparison calls a finding resolved by such a scan. A part of
+  the record is not kept, because a missing row can make a finding of its target read as
+  resolved. When the table of the record cannot be read to its end, or cannot be copied, no
+  scan has one.
+- **Metadata is left out row by row**, or all of it when its table cannot be read to its end
+  or cannot be copied. No comparison reads it.
+- **Other tables are not carried over.** The report has their names where these can be read.
+  Look for them in the backup that the repair names. `attestations` is such a table.
+
+**Every repair makes a backup of its own and replaces none.** The first one is
+`history.db.backup` beside `history.db`, the next `history.db.backup.2`, and so on. It is a
+copy of the database's files as they were before the repair, so it can have a second file,
+`history.db.backup-wal` or `history.db.backup-journal`, which belongs to it. Each backup is
+as large as the database: delete it once you have checked the repaired history. A repair
+that is killed while it copies can leave a cut backup file under a new name; the database is
+untouched then.
+
+To put a backup back, here `history.db.backup`:
+
+1. Remove `history.db`, `history.db-wal`, `history.db-shm` and `history.db-journal`, each if
+   it is there.
+2. Copy `history.db.backup` to `history.db`.
+3. Only when this backup has them, copy `history.db.backup-wal` to `history.db-wal` and
+   `history.db.backup-journal` to `history.db-journal`.
+
+A repair that fails after it deleted the old database prints these steps with the full
+paths, and with `--json` only the paths of the backup's files, in `backup_files`. After
+these steps, a new repair does not touch the backup, but it stops at the same error until
+its cause is gone.
+
 ### A finding whose message text changes is reported as resolved plus new
 
 `jmo diff` matches findings by their id, and that id is a hash of
 `tool | ruleId | path | line | message`, with the message truncated at 120
-characters. So if a tool changes the wording of a finding — commonly after
-upgrading the tool — the finding's identity changes with it, and the diff
-reports one **resolved** and one **new** rather than one **modified**.
+characters, and of the target's type and the name of its results folder. Some tools
+add a column, a commit or a package. So if a tool changes the wording of a finding —
+commonly after upgrading the tool — the finding's identity changes with it, and the
+diff reports one **resolved** and one **new** rather than one **modified**.
+
+A repository's results folder is named after the repository's own folder. When
+renaming that folder changes the name of the results folder, its findings get new
+ids too, and the diff lists them as new when the first scan has no finding with
+those ids. It lists the old ones as not checked when the second scan has no target
+of the old name. Some renames change nothing here:
+`.config` and `config` both give the results folder `config`.
 
 The engine does track a `message` change type, but it can only fire when the
 message is longer than 120 characters *and* the edit falls entirely beyond that
@@ -752,8 +1230,8 @@ plus new, for the reason in the section above.
 ### Exported workflows carry the paths you created the schedule with
 
 `jmo schedule export --backend github-actions` writes the schedule's stored
-target paths into the workflow verbatim. A schedule created on Windows against
-`C:\Projects\myrepo` exports a workflow whose `--repo C:\Projects\myrepo` means
+target paths into the workflow verbatim. A schedule created on Windows with
+`--repos-dir C:\Projects` exports a workflow whose `--repos-dir 'C:\Projects'` means
 nothing on a Linux runner.
 
 **What to do:** edit the exported workflow's paths for the CI environment before
@@ -1003,8 +1481,8 @@ Tracked in [#1809](https://github.com/jimmy058910/jmo-security-repo/issues/1809)
 
 `jmo scan` can ask two questions before it scans: whether to resume a scan that was stopped,
 and, the first time it runs, for an email address. Ctrl-C at either question does not stop
-the command, and the scan runs. At the resume question, it also deletes the saved scan, so
-everything is scanned again. Once the scan has started, Ctrl-C works as expected: the scan
+the command, and the scan runs. At the resume question, the new scan also replaces the saved
+one, so everything is scanned again. Once the scan has started, Ctrl-C works as expected: the scan
 stops, exits 130 and keeps its checkpoint.
 
 The issue measured this on a real terminal on 2026-11-28. Ctrl-C at either question gave

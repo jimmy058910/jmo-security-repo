@@ -31,6 +31,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts.cli import wizard
+from scripts.cli.installers.models import InstallResult
 from scripts.cli.tool_manager import INSTALLED_BY_JMO, ToolManager, ToolStatus
 from scripts.cli.wizard_flows.tool_checker import (
     _collect_missing_dependencies,
@@ -90,10 +91,7 @@ class Machine(ToolManager):
             )
         return SimpleNamespace(
             results=[
-                SimpleNamespace(
-                    tool_name=name, success=True, method="binary", message=""
-                )
-                for name in tools
+                InstallResult(name, success=True, method="binary") for name in tools
             ]
         )
 

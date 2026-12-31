@@ -8,16 +8,15 @@ JMo Security includes **Policy-as-Code** integration using [Open Policy Agent (O
 
 ```bash
 opa version
-# Expected: Version: 1.10.0+ (Rego v1 syntax)
+# Expected: Version: 1.0.0 or newer (Rego v1 syntax)
 ```
 
 If OPA is not installed:
 
 ```bash
 # Linux/WSL
-wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-chmod +x opa_linux_amd64
-sudo mv opa_linux_amd64 /usr/local/bin/opa
+jmo tools install opa
+export PATH="$HOME/.jmo/bin:$PATH"
 
 # macOS (Homebrew)
 brew install opa
@@ -49,16 +48,19 @@ Policy results are written to `results/summaries/`:
 # View policy report
 cat results/summaries/POLICY_REPORT.md
 
-# Example output:
-# Policy Evaluation Report
-# ========================
+# Example output (shortened):
+# # Policy-as-Code Evaluation Report
 #
-# ✅ PASSED: zero-secrets (0 violations)
-# ❌ FAILED: owasp-top-10 (3 violations)
+# Evaluated 2 policies against security findings.
 #
-# Violations:
-# - A03:2021 - Injection (2 findings)
-# - A01:2021 - Broken Access Control (1 finding)
+# ## Summary
+#
+# | Policy | Status | Violations | Warnings | Message |
+# |--------|--------|-----------|----------|---------|
+# | `owasp-top-10` | ❌ FAILED | 3 | 0 | `❌ Found 3 OWASP Top 10 violations` |
+# | `zero-secrets` | ✅ PASSED | 0 | 0 | `✅ No verified secrets detected` |
+#
+# After the table, each policy with violations or warnings has a section that lists them
 ```
 
 ### 4. Enable CI Policy Gating
@@ -98,7 +100,7 @@ Since v2.0.0 TruffleHog does not verify unless `jmo.yml` asks it to, so without
 
 ```python
 # config.py
-API_KEY = "sk-1234567890abcdef"  # ❌ CRITICAL: Verified secret
+API_KEY = "sk-1234567890abcdef"  # ❌ Verified secret
 ```
 
 **Remediation:**
@@ -113,8 +115,8 @@ API_KEY = "sk-1234567890abcdef"  # ❌ CRITICAL: Verified secret
 
 **Criteria:**
 
-- ❌ FAIL: HIGH/CRITICAL findings mapped to OWASP Top 10 categories
-- ✅ PASS: Zero HIGH/CRITICAL OWASP Top 10 findings
+- ❌ FAIL: any finding mapped to an OWASP Top 10 category, whatever its severity
+- ✅ PASS: no finding mapped to an OWASP Top 10 category
 
 **Covered Categories:**
 
@@ -154,8 +156,6 @@ API_KEY = "sk-1234567890abcdef"  # ❌ CRITICAL: Verified secret
 **A HIGH finding mapped to any other requirement produces neither a violation
 nor a warning.** The warning rule matches MEDIUM and LOW only, so the gate is
 narrower than "any finding mapped to PCI DSS" in both directions.
-- Requirement 8: Identify and authenticate access
-- Requirement 11: Test security systems regularly
 
 **Use Case:** E-commerce, payment processing, financial services
 
@@ -165,12 +165,8 @@ narrower than "any finding mapped to PCI DSS" in both directions.
 
 **Criteria:**
 
-- ❌ FAIL: HIGH/CRITICAL findings in production-related categories:
-  - Secrets/credentials
-  - Misconfigurations
-  - Vulnerabilities with EPSS ≥ 0.1 (exploitability risk)
-  - CISA KEV (Known Exploited Vulnerabilities)
-- ✅ PASS: Zero HIGH/CRITICAL production-blocking findings
+- ❌ FAIL: any CRITICAL or HIGH finding. The policy does not read EPSS or CISA KEV
+- ✅ PASS: no CRITICAL or HIGH finding
 
 **Use Case:** Pre-deployment validation, release gates, canary deployments
 
@@ -228,7 +224,7 @@ finding.severity in ["CRITICAL", "HIGH"]
 (`docs/schemas/common_finding.v1.json`). **Reading a field that is not there
 is not an error in Rego -- the expression becomes undefined, the rule
 silently does not match, and the policy answers PASS.** Two shipped policies
-were inert for exactly this reason before v1.1.0, so the three traps below
+were inert for exactly this reason before v1.1.0, so the four traps below
 are worth reading before writing a rule.
 
 **Always present** (schema `required`):
@@ -246,7 +242,9 @@ are worth reading before writing a rule.
 **Optional -- may be absent entirely.** `Finding.to_dict()` drops `None`
 values, so an unset optional field has no key at all. Read these with
 `object.get`, or a violation object that mentions one will be undefined and
-the finding will vanish from `violations` while `allow` still fails:
+the finding will vanish from `violations`. When `allow` counts `violations`,
+the scan then passes, unless another violation is left. When `allow` counts
+another list, it still fails, and nothing says which finding failed it:
 
 ```rego
 # WRONG -- drops the whole violation when the finding has no remediation
@@ -333,12 +331,15 @@ violations contains violation if {
     finding := input.findings[_]
     finding.severity in ["CRITICAL", "HIGH"]
     # Add custom conditions here
+
+    # Read an optional field with `object.get`, because a missing one drops the
+    # violation and the scan can pass
     violation := {
         "fingerprint": finding.id,
         "severity": finding.severity,
         "tool": finding.tool.name,
         "path": finding.location.path,
-        "line": finding.location.startLine,
+        "line": object.get(finding.location, "startLine", 0),
         "message": finding.message,
         "remediation": "Custom remediation steps",
     }
@@ -351,7 +352,12 @@ message := msg if {
 } else := "All checks passed"
 ```
 
-### Example: Block SQL Injection
+### Example: Block SQL Injection (CWE-89)
+
+This policy blocks every finding that JMo maps to CWE-89, whatever its severity. A
+finding with another CWE or none passes, even when its message or rule id says SQL
+injection. The [SQL Injection Blocker](examples/custom-policy-examples.md#1-sql-injection-blocker)
+reads those and CWE-564 too.
 
 ```rego
 package jmo.policy.sql_injection
@@ -360,9 +366,9 @@ import future.keywords.if
 import future.keywords.in
 
 metadata := {
-    "name": "SQL Injection Blocker",
-    "version": "1.0.0",
-    "description": "Block all SQL injection findings",
+    "name": "CWE-89 (SQL Injection) Blocker",
+    "version": "1.1.0",
+    "description": "Block findings that JMo maps to CWE-89 (SQL injection)",
     "author": "Security Team",
     "tags": ["sql", "injection", "owasp-a03"],
 }
@@ -370,27 +376,25 @@ metadata := {
 default allow := false
 
 allow if {
-    count(sql_injection_findings) == 0
+    count(violations) == 0
 }
 
 sql_injection_findings contains finding if {
     finding := input.findings[_]
-    finding.severity in ["CRITICAL", "HIGH"]
 
-    # Check for SQL injection patterns
-    sqli_patterns := ["sql-injection", "sqli", "A03:2021"]
-    some pattern in sqli_patterns
-    contains(lower(finding.message), pattern)
+    # `jmo report` writes a finding's CWE Top 25 entries here, each id in one spelling
+    some entry in finding.compliance.cweTop25_2024
+    entry.id == "CWE-89"
 }
 
 violations contains violation if {
     finding := sql_injection_findings[_]
     violation := {
         "fingerprint": finding.id,
-        "severity": "CRITICAL",
+        "severity": finding.severity,
         "tool": finding.tool.name,
         "path": finding.location.path,
-        "line": finding.location.startLine,
+        "line": object.get(finding.location, "startLine", 0),
         "message": sprintf("SQL Injection: %s", [finding.message]),
         "remediation": "Use parameterized queries or prepared statements",
     }
@@ -398,8 +402,8 @@ violations contains violation if {
 
 message := msg if {
     count(violations) > 0
-    msg := sprintf("🚨 BLOCKED: %d SQL injection vulnerabilities", [count(violations)])
-} else := "✅ No SQL injection vulnerabilities"
+    msg := sprintf("🚨 BLOCKED: %d findings mapped to CWE-89 (SQL injection)", [count(violations)])
+} else := "✅ No findings mapped to CWE-89 (SQL injection)"
 ```
 
 ### Installing Custom Policies
@@ -454,7 +458,7 @@ the difference, so the built-in policy is used.
 |---|---|
 | `jmo report`, `jmo ci` | With `fail_on_violation: true` or `--fail-on-policy-violation`, exit 2, even if another policy failed (its violations are still reported). Otherwise, an error line and no change to the exit code |
 | `jmo policy test`, `validate`, `show` | Exit 2 |
-| `jmo policy list` | If `policies/` cannot be listed, an error, then only the built-in policies, and exit 1 |
+| `jmo policy list` | If `policies/` cannot be listed, an error, then only the built-in policies, and exit 1. With OPA installed, if it can be listed but its files cannot be opened (mode `0400`), a `PermissionError` traceback and exit 1, on Python 3.12 |
 | `jmo wizard` | An `ERROR` line for that policy |
 
 **Some commands stop earlier when `~/.jmo` cannot be searched**, because JMo
@@ -483,15 +487,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install OPA
+      - name: Install JMo Security and OPA
         run: |
-          wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-          chmod +x opa_linux_amd64
-          sudo mv opa_linux_amd64 /usr/local/bin/opa
+          pip install jmo-security
+          jmo tools install opa --yes
 
       - name: Run JMo Security Scan
         run: |
-          pip install jmo-security
           jmo ci \
             --repo . \
             --policy zero-secrets \
@@ -512,12 +514,10 @@ jobs:
 
 ```yaml
 security-scan:
-  image: python:3.11
+  image: python:3.12
   before_script:
     - pip install jmo-security
-    - wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-    - chmod +x opa_linux_amd64
-    - mv opa_linux_amd64 /usr/local/bin/opa
+    - jmo tools install opa --yes
   script:
     - |
       jmo ci \
@@ -541,12 +541,11 @@ pipeline {
     agent any
 
     stages {
-        stage('Install OPA') {
+        stage('Install JMo Security and OPA') {
             steps {
                 sh '''
-                    wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-                    chmod +x opa_linux_amd64
-                    sudo mv opa_linux_amd64 /usr/local/bin/opa
+                    pip install jmo-security
+                    jmo tools install opa --yes
                 '''
             }
         }
@@ -554,7 +553,6 @@ pipeline {
         stage('Security Scan') {
             steps {
                 sh '''
-                    pip install jmo-security
                     jmo ci \
                       --repo . \
                       --policy zero-secrets \
@@ -638,7 +636,8 @@ A blank value counts as not set. A blank variable leaves the value from
 `jmo.yml` in place, and a blank setting in `jmo.yml` keeps its default.
 
 **Any other value is refused.** So is a `policy:` section that is not made of
-`setting: value` lines. `jmo scan`, `jmo ci` and `jmo report` exit 2 before they
+`setting: value` lines, and a key in it that is not one of its settings, such as
+`fail_on_violations`. `jmo scan`, `jmo ci` and `jmo report` exit 2 before they
 start, with an error for each setting they cannot read. For example:
 
 > JMO_POLICY_FAIL_ON_VIOLATION is 'ture', which is neither on nor off. Use true,
@@ -681,7 +680,7 @@ once at the top level of the file or in a mapping that `<<` merges into it.
 
 ### OPA Not Found
 
-**Error:** `FileNotFoundError: OPA binary not found`
+**Error:** `OPA not installed. Install via: jmo tools install opa or download from https://www.openpolicyagent.org/docs/latest/#running-opa`
 
 **Solution:**
 
@@ -690,8 +689,8 @@ once at the top level of the file or in a mapping that `<<` merges into it.
 which opa
 
 # Install OPA if missing (see Quick Start)
-# OR set OPA_PATH environment variable
-export OPA_PATH=/custom/path/to/opa
+# OR put the folder that holds opa on PATH
+export PATH="/custom/path/to:$PATH"
 ```
 
 ### Your Policy Cannot Be Read
@@ -726,18 +725,21 @@ chmod u+r ~/.jmo/policies/*.rego
 
 ### Policy Syntax Errors
 
-**Error:** `RuntimeError: Policy evaluation failed: rego_parse_error`
+**Error:** `Failed to evaluate policy 'my-policy': Policy evaluation error:`, with no reason after it (see
+[Known limitations](KNOWN_LIMITATIONS.md#when-opa-cannot-evaluate-a-policy-jmo-does-not-say-why)).
+`jmo policy validate` shows OPA's own message.
 
 **Solution:**
 
 ```bash
 # Validate policy syntax
-opa check policies/builtin/my-policy.rego
+jmo policy validate my-policy
 
 # Common issues:
 # - Missing 'import future.keywords.if' statement
 # - Using legacy Rego syntax (omit 'if' keyword)
-# - Incorrect package name (must start with 'jmo.policy.')
+# - No 'package' line, or a package name with other characters than letters,
+#   digits, '_' and '.'
 ```
 
 ### No Violations Detected (False Negative)
@@ -758,7 +760,7 @@ opa check policies/builtin/my-policy.rego
    ```bash
    # Ensure findings have required fields
    cat results/summaries/findings.json | jq '.findings[0]'
-   # Required: schemaVersion, id, severity, tool, location, message
+   # Required: schemaVersion, id, ruleId, severity, tool, location, message
    ```
 
 3. **Check severity filtering:**
@@ -772,8 +774,9 @@ opa check policies/builtin/my-policy.rego
    rule not match, so the policy reports PASS with no error and no warning.
 
    ```bash
+   # `jmo policy show zero-secrets` prints the policy's path, which goes after -d
    # Ask OPA what the rule body binds, one expression at a time
-   opa eval -d policies/builtin/zero-secrets.rego -i results/summaries/findings.json --format pretty 'input.findings[0].raw'
+   opa eval -d /path/to/zero-secrets.rego -i results/summaries/findings.json --format pretty 'input.findings[0].raw'
    ```
 
    See [Fields Available to a Policy](#fields-available-to-a-policy) for the
@@ -781,7 +784,8 @@ opa check policies/builtin/my-policy.rego
 
 ### Performance Issues
 
-**Issue:** Policy evaluation is slower than the <300 ms budget
+**Issue:** Policy evaluation is slower than the benchmark's budget (one policy, median of 3 runs: under 500 ms for
+2 findings, under 600 ms for 1,000)
 
 **Solutions:**
 
@@ -799,6 +803,8 @@ opa check policies/builtin/my-policy.rego
 2. **Run performance benchmarks:**
 
    ```bash
+   # In a checkout of the JMo repository. It runs the built-in policy names: a policy of the same
+   # name in ~/.jmo/policies/ is timed instead of the built-in one, and one with a new name is not timed
    pytest tests/performance/test_policy_performance.py -v -s
    ```
 
@@ -811,10 +817,14 @@ opa check policies/builtin/my-policy.rego
 
 ## Performance Characteristics
 
-**Most of the cost is process creation, not policy evaluation.** Each call
-to `evaluate_policies` spawns two OPA processes -- a version probe when the
-engine is constructed, and the `opa eval` itself -- so the floor is whatever
-your platform charges for starting a process twice, and it dominates.
+**Most of the cost is process creation, not policy evaluation.** When at
+least one requested policy is found, each call to `evaluate_policies` spawns
+one OPA process as a version probe when the engine is constructed, and then
+normally one `opa eval` for each such policy, however often it is named. A
+policy of your own that cannot be read is left out before the probe; a
+built-in file that cannot be read fails after it. With no policy left, no OPA
+process is started. So with one policy the floor is whatever your platform
+charges for starting a process twice, and it dominates.
 
 Measured on Windows 11, opa 1.18.2, 15 runs per case, machine otherwise idle:
 
@@ -827,7 +837,7 @@ Measured on Windows 11, opa 1.18.2, 15 runs per case, machine otherwise idle:
 So ~70 ms of that 79 ms median is two process spawns, and going from 2
 findings to 1000 costs only ~36 ms. **Scaling with finding count is cheap;
 the per-invocation floor is not.** If you evaluate several policies, expect
-roughly that floor once per policy.
+roughly half that floor again for each further policy.
 
 Process creation is markedly cheaper on Linux and macOS, so these figures
 are an upper bound rather than a universal characteristic. This section
@@ -837,7 +847,7 @@ benchmark suite could not have contradicted, because it was silently
 skipping (it looked for `opa` on `PATH` only, and `jmo tools install opa`
 writes to `~/.jmo/bin/`).
 
-Run your own benchmarks:
+Run your own benchmarks, in a checkout of the JMo repository:
 
 ```bash
 pytest tests/performance/test_policy_performance.py -v -s
@@ -868,8 +878,8 @@ On Windows, `choco install opa` or a manual binary install may not refresh the c
 ```powershell
 # Close the current terminal and open a new one, OR
 refreshenv                    # chocolatey helper
-# OR point JMo at the binary directly:
-$env:OPA_PATH = "C:\Program Files\opa\opa.exe"
+# OR put the folder that holds opa.exe on PATH in this terminal:
+$env:PATH = "C:\Program Files\opa;$env:PATH"
 jmo ci --repo . --policy zero-secrets
 ```
 
@@ -882,7 +892,7 @@ If a custom `.rego` policy file fails to parse with "unexpected character" error
 (Get-Content policies/custom.rego -Raw) -replace "`r`n","`n" | Set-Content -NoNewline -Encoding UTF8 policies/custom.rego
 ```
 
-Git's `core.autocrlf=false` in a `.gitattributes` entry for `*.rego` prevents this from happening in the first place.
+A `.gitattributes` line `*.rego text eol=lf` makes git check these files out with LF line endings in the first place.
 
 ---
 

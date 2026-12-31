@@ -20,7 +20,9 @@ import re
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
+from typing import Any
 
 from rich.console import Console
 from rich.table import Table
@@ -30,6 +32,7 @@ from scripts.core.history_db import (
     DEFAULT_DB_PATH,
     AmbiguousScanIdError,
     compute_diff,
+    findings_in,
     get_connection,
     get_database_stats,
     get_findings_for_scan,
@@ -39,12 +42,14 @@ from scripts.core.history_db import (
     list_scans,
     optimize_database,
     prune_old_scans,
+    read_only_uri,
 )
 from scripts.core.history_db import (
     store_scan as db_store_scan,
 )
 from scripts.core.history_integrity import recover_database, verify_database_integrity
 from scripts.core.history_migrations import get_current_version, run_migrations
+from scripts.core.scan_record import NotChecked, reasons_text
 from scripts.core.scan_timings import OFF_TARGET_REASONS
 from scripts.core.unicode_utils import safe_write
 
@@ -171,14 +176,8 @@ def cmd_history_store(args) -> int:
         # AttributeError and a traceback instead of storing the scan.
         tools = getattr(args, "tools", None)
         if not tools:
-            if isinstance(data, list):
-                entries = data
-            elif isinstance(data, dict):
-                entries = data.get("findings", [])
-            else:
-                entries = []
             tool_set = set()
-            for finding in entries:
+            for finding in findings_in(data)[0]:
                 tool_info = finding.get("tool", {})
                 if isinstance(tool_info, dict):
                     tool_set.add(tool_info.get("name", "unknown"))
@@ -470,7 +469,7 @@ def cmd_history_query(args) -> int:
         # iterable", so the same message meant "destroyed your data" and
         # "silently did nothing" depending on the statement. On the default
         # 1 GB history database that is unrecoverable.
-        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+        conn = sqlite3.connect(read_only_uri(db_path), uri=True)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
@@ -794,9 +793,8 @@ def cmd_history_diff(args) -> int:
         return 1
 
     try:
-        conn = get_connection(db_path, read_only=True)
-        diff = compute_diff(conn, scan_id_1, scan_id_2)
-        conn.close()
+        with closing(get_connection(db_path, read_only=True)) as conn:
+            diff = compute_diff(conn, scan_id_1, scan_id_2)
 
         # Output formatting
         if getattr(args, "json", False):
@@ -810,6 +808,7 @@ def cmd_history_diff(args) -> int:
             # read as "✅ New findings: 17".
             safe_write(f"⚠️ New findings:       {len(diff['new'])}\n")
             safe_write(f"✅ Resolved findings:  {len(diff['resolved'])}\n")
+            safe_write(f"❔ Not checked:        {len(diff['unchecked'])}\n")
             sys.stdout.write(f"   Unchanged findings: {len(diff['unchanged'])}\n")
 
             if diff["new"]:
@@ -831,6 +830,22 @@ def cmd_history_diff(args) -> int:
                     sys.stdout.write(f"  - {severity:8s} {rule_id:30s} {path}\n")
                 if len(diff["resolved"]) > 10:
                     sys.stdout.write(f"  ... and {len(diff['resolved']) - 10} more\n")
+
+            if diff["unchecked"]:
+                safe_write("\n❔ Not Checked (top 10):\n")
+                for f in diff["unchecked"][:10]:
+                    severity = f["severity"]
+                    rule_id = f["rule_id"]
+                    path = f["path"]
+                    reasons = reasons_text(NotChecked(**n) for n in f["not_checked"])
+                    sys.stdout.write(f"  - {severity:8s} {rule_id:30s} {path}\n")
+                    sys.stdout.write(f"      {reasons}\n")
+                if len(diff["unchecked"]) > 10:
+                    sys.stdout.write(f"  ... and {len(diff['unchecked']) - 10} more\n")
+                sys.stdout.write(
+                    "  These were not looked for again in the second scan, and are "
+                    "not counted as resolved.\n"
+                )
 
             sys.stdout.write("\n")
 
@@ -920,11 +935,14 @@ def cmd_history_trends(args) -> int:
             }.get(metrics["trend"], "[?]")
 
             sys.stdout.write(f"Trend:            {trend_icon}\n")
+            if "message" in metrics:
+                sys.stdout.write(f"                  {metrics['message']}\n")
             sys.stdout.write(
                 f"Total change:     {metrics['total_change']:+d} findings\n"
             )
             sys.stdout.write(f"CRITICAL change:  {metrics['critical_change']:+d}\n")
             sys.stdout.write(f"HIGH change:      {metrics['high_change']:+d}\n")
+            sys.stdout.write(f"Not checked:      {metrics['unchecked']}\n")
             sys.stdout.write("\n")
 
             # Top rules
@@ -956,14 +974,26 @@ def cmd_history_optimize(args) -> int:
         return 1
 
     progress = sys.stderr if getattr(args, "json", False) else sys.stdout
+    # With stderr closed, sys.stderr is None. --json then writes the JSON alone.
+    silent = getattr(args, "json", False) and sys.stderr is None
 
     try:
-        progress.write(f"Optimizing database: {db_path}\n")
+        if not silent:
+            progress.write(f"Optimizing database: {db_path}\n")
         result = optimize_database(db_path)
+        # A step that fails is logged and flagged in the result, not raised.
+        failed = [
+            step
+            for step, succeeded in (
+                ("VACUUM", result["vacuum_success"]),
+                ("ANALYZE", result["analyze_success"]),
+            )
+            if not succeeded
+        ]
 
         if getattr(args, "json", False):
             sys.stdout.write(json.dumps(result, indent=2) + "\n")
-        else:
+        elif not failed:
             safe_write("\n✅ Optimization complete\n\n")
             sys.stdout.write(f"Size before:       {result['size_before_mb']:.2f} MB\n")
             sys.stdout.write(f"Size after:        {result['size_after_mb']:.2f} MB\n")
@@ -972,7 +1002,9 @@ def cmd_history_optimize(args) -> int:
             )
             sys.stdout.write(f"Indices optimized: {result['indices_count']}\n")
 
-        return 0
+        if failed and not silent:
+            safe_write(f"\n❌ Optimization failed: {', '.join(failed)}\n", sys.stderr)
+        return 1 if failed else 0
 
     except Exception as e:
         sys.stderr.write(f"Error optimizing database: {e}\n")
@@ -1085,6 +1117,61 @@ def cmd_history_verify(args) -> int:
         return 1
 
 
+def _write_backup_files(result: dict[str, Any]) -> None:
+    """The files of this repair's backup, one on a line."""
+    for path in result["backup_files"]:
+        sys.stdout.write(f"  {path}\n")
+
+
+def _write_state_after_failed_repair(db_path: Path, result: dict[str, Any]) -> None:
+    """What a repair that failed did to the database, and what its backup is good for."""
+    if not result["backup_files"]:
+        sys.stdout.write("\nNo backup was made, and the database was not replaced.\n")
+        return
+
+    held = "The backup holds the database's files as they were before the repair:\n"
+    if not result["database_replaced"]:
+        sys.stdout.write(f"\nThe database was not replaced.\n{held}")
+        _write_backup_files(result)
+        return
+
+    # Only a repair that put the scans and the findings back has counted them.
+    if result["rows_recovered"]:
+        sys.stdout.write(
+            "\nThe scans and their findings were put back. Only the check of the new\n"
+            f"database afterwards found problems.\n{held}"
+        )
+        _write_backup_files(result)
+        sys.stdout.write(
+            "\nOnly if you want to go back to the state before the repair:\n"
+        )
+    else:
+        sys.stdout.write(f"\nThe database is now empty or incomplete.\n{held}")
+        _write_backup_files(result)
+        sys.stdout.write("\nTo put the backup back:\n")
+    _write_steps_back(db_path, result)
+
+
+def _write_steps_back(db_path: Path, result: dict[str, Any]) -> None:
+    """How to put a backup back, in words that hold on every system."""
+    database = db_path.absolute()
+    main, *side_files = [Path(path).absolute() for path in result["backup_files"]]
+    steps = [
+        f'Remove "{database}", "{database}-wal", "{database}-shm" and '
+        f'"{database}-journal", each if it is there.',
+        f'Copy "{main}" to "{database}".',
+    ]
+    for path in side_files:
+        added = path.name.removeprefix(main.name)
+        steps.append(f'Copy "{path}" to "{database}{added}".')
+    for number, step in enumerate(steps, 1):
+        sys.stdout.write(f"  {number}. {step}\n")
+    sys.stdout.write(
+        "After that, a new `jmo history repair` will not touch this backup, but it "
+        "stops at\nthe same error until its cause is gone.\n"
+    )
+
+
 def cmd_history_repair(args) -> int:
     """Repair corrupted database (dump/reimport)."""
     db_path = Path(args.db or DEFAULT_DB_PATH)
@@ -1100,10 +1187,18 @@ def cmd_history_repair(args) -> int:
         safe_write("\n⚠️  Database Repair\n", progress)
         progress.write("=" * 70 + "\n\n")
         progress.write("This will:\n")
-        progress.write(f"  1. Create a backup: {db_path}.backup\n")
-        progress.write("  2. Dump all data from the current database\n")
+        progress.write(
+            "  1. Create a backup beside the database, under the first free\n"
+        )
+        progress.write(f"     name of {db_path}.backup, {db_path}.backup.2, ...\n")
+        progress.write("     No earlier backup is replaced\n")
+        progress.write("  2. Read the scans, their findings, the record of the\n")
+        progress.write("     scanners, the metadata and the schema versions\n")
         progress.write("  3. Create a fresh database with the latest schema\n")
-        progress.write("  4. Reimport all dumped data\n\n")
+        progress.write("  4. Insert what was read. What cannot be carried over of\n")
+        progress.write("     the record and the metadata, and any other table but\n")
+        progress.write("     SQLite's own, is left out and reported. The record of\n")
+        progress.write("     a scan's scanners is carried over whole or not at all\n\n")
         progress.write("Continue? [y/N]: ")
         progress.flush()
 
@@ -1121,21 +1216,30 @@ def cmd_history_repair(args) -> int:
         else:
             if result["success"]:
                 safe_write("\n✅ Database repair SUCCESSFUL\n\n")
-                sys.stdout.write(f"Backup created:    {result['backup_path']}\n")
+                sys.stdout.write("Backup created:\n")
+                _write_backup_files(result)
+                sys.stdout.write(
+                    "You can delete the backup once you have checked the repaired "
+                    "history. It is as large as the database.\n\n"
+                )
                 sys.stdout.write(
                     f"Recovery time:     {result['recovery_time_sec']:.2f}s\n\n"
                 )
                 sys.stdout.write("Data recovered:\n")
                 for table, count in result["rows_recovered"].items():
                     sys.stdout.write(f"  {table:20s}: {count}\n")
+                if left_out := result.get("left_out"):
+                    sys.stdout.write("\nLeft out:\n")
+                    for entry in left_out:
+                        rows = entry["rows"]
+                        count = "" if rows is None else f" ({rows} row(s))"
+                        sys.stdout.write(f"  - {entry['reason']}{count}\n")
             else:
                 safe_write("\n❌ Database repair FAILED\n\n")
                 sys.stdout.write("Errors:\n")
                 for err in result["errors"]:
                     sys.stdout.write(f"  - {err}\n")
-                sys.stdout.write(
-                    f"\nBackup preserved at: {result.get('backup_path', 'N/A')}\n"
-                )
+                _write_state_after_failed_repair(db_path, result)
 
         # Outside the format branch on purpose -- see cmd_history_migrate.
         # `--json` reported a FAILED repair as success, on the most

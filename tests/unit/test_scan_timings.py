@@ -18,12 +18,15 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import fields
 from pathlib import Path
 
 import pytest
 
 from scripts.cli.scan_jobs.tool_loop import _row_from_results
+from scripts.cli.scan_session import ScanSession
+from scripts.core.history_db import _read_metadata, _scan_tool_runs
 from scripts.core.scan_timings import (
     FAIL_REASONS,
     SCAN_TIMINGS_FILENAME,
@@ -34,6 +37,7 @@ from scripts.core.scan_timings import (
     State,
     ToolRun,
     read_scan_root,
+    read_scan_timings,
     write_scan_timings,
 )
 from scripts.core.tool_descriptors import DESCRIPTORS
@@ -66,6 +70,8 @@ EXPECTED_ROW_KEYS = {
     "kept_findings",
     # Schema 5 (#1430): the target's own config files the tool read.
     "own_config",
+    # Schema 6 (#1985): what the tool said it did not check in the files it read.
+    "left_out",
 }
 
 
@@ -109,10 +115,30 @@ def test_row_keys_are_pinned(tmp_path: Path) -> None:
 def test_schema_version_is_pinned_to_a_literal() -> None:
     """The version is only useful if it moves when the shape does. Version 3
     (v2.0.0 Phase 3) replaced ToolRunner's result fields with the row; 4 added
-    the row's `kept_findings`; 5 its `own_config`."""
-    assert SCAN_TIMINGS_SCHEMA_VERSION == 5
+    the row's `kept_findings`; 5 its `own_config`; 6 its `left_out`."""
+    assert SCAN_TIMINGS_SCHEMA_VERSION == 6
     assert len(EXPECTED_TOP_LEVEL_KEYS) == 8
-    assert len(EXPECTED_ROW_KEYS) == 10
+    assert len(EXPECTED_ROW_KEYS) == 11
+
+
+def test_the_upgrade_guide_names_the_version() -> None:
+    """Its heading, its sentence and its table said 4 after the version was 5, and the
+    field that version 5 added was not in the table (#2039)."""
+    guide = Path(__file__).resolve().parents[2] / "UPGRADE.md"
+    text = guide.read_text(encoding="utf-8")
+    section = re.search(
+        r"^### Every tool gets a row: `scan-timings\.json` v(\d+)$(.*?)^### ",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert section
+    sentence = re.search(r"is at `schema_version` (\d+)\.", section[2])
+    head = re.search(r"^\| v2 \| v(\d+) \|$", section[2], re.MULTILINE)
+    assert sentence and head
+    named = {int(version) for version in (section[1], sentence[1], head[1])}
+    assert named == {SCAN_TIMINGS_SCHEMA_VERSION}
+    added = set(re.findall(r"^\| \(none\) \| `(\w+)`", section[2], re.MULTILINE))
+    assert added == {"kept_findings", "own_config", "left_out"} <= EXPECTED_ROW_KEYS
 
 
 def test_a_row_round_trips(tmp_path: Path) -> None:
@@ -170,6 +196,95 @@ def test_a_row_without_own_config_says_null_and_an_older_row_reads_as_none(
     assert doc["tools"][0]["own_config"] is None
     older = {k: v for k, v in doc["tools"][0].items() if k != "own_config"}
     assert ToolRun.from_dict(older).own_config is None
+
+
+def test_what_a_row_left_out_round_trips_and_an_older_row_reads_as_none(
+    tmp_path: Path,
+) -> None:
+    """#1985: a `ran` row that did not check everything says what. Null, never an
+    empty list, when the tool said nothing of the kind, and a row written before
+    schema 6 has no key and reads the same."""
+    # Imported here, so that the rest of the file runs on a tree without it.
+    from scripts.core.scan_timings import LeftOut
+
+    entries = (
+        LeftOut("libsignal@6.0.0", "package-lock.json", "it was installed from git"),
+        LeftOut("a git dependency", "web/yarn.lock", "the scanner does not say which"),
+    )
+    row = ToolRun("osv-scanner", State.RAN, left_out=entries)
+
+    doc = _write(tmp_path, [row, ToolRun("trivy", State.RAN)])
+
+    written, without = doc["tools"]
+    assert written["left_out"] == [
+        {
+            "item": "libsignal@6.0.0",
+            "file": "package-lock.json",
+            "reason": "it was installed from git",
+        },
+        {
+            "item": "a git dependency",
+            "file": "web/yarn.lock",
+            "reason": "the scanner does not say which",
+        },
+    ]
+    assert ToolRun.from_dict(written) == row
+    assert without["left_out"] is None
+    older = {k: v for k, v in without.items() if k != "left_out"}
+    assert ToolRun.from_dict(older) == ToolRun("trivy", State.RAN)
+
+
+@pytest.mark.parametrize("tool", [None, "", 7, {"extra": "PRIVATE"}])
+def test_a_row_that_names_no_tool_is_refused(tool):
+    """`str(None)` made a scanner named "None" of it, which ran. The readers put
+    the error in a warning, so it does not quote the value."""
+    row = ToolRun("trivy", State.RAN).to_dict() | {"tool": tool}
+    with pytest.raises(ValueError, match="names no tool$"):
+        ToolRun.from_dict(row)
+
+
+def test_no_reader_takes_a_row_that_names_no_tool(tmp_path, caplog):
+    """The report and the history, each with its own words. The history then has
+    no record of the scan's scanners at all. A resumed scan does not go on
+    without the row: it scans the target again (#2000)."""
+    good = ToolRun("trivy", State.RAN).to_dict()
+    bad = good | {"tool": None}
+    folder = tmp_path / "individual-repos" / "app"
+    folder.mkdir(parents=True)
+    write_scan_timings(folder, {}, target="app", target_type="repo", wall_seconds=1.0)
+    path = folder / SCAN_TIMINGS_FILENAME
+    document = json.loads(path.read_text(encoding="utf-8")) | {"tools": [good, bad]}
+    path.write_text(json.dumps(document), encoding="utf-8")
+    said: list[str] = []
+    timings = read_scan_timings(folder, lambda text, *args: said.append(text % args))
+    assert timings is not None and timings.rows is not None
+    assert [row.tool for row in timings.rows] == ["trivy"]
+    assert len(said) == 1 and "is ignored" in said[0]
+
+    where = {"target": "app", "target_type": "repo"}
+    (tmp_path / ".scan_metadata.json").write_text(
+        json.dumps({"tool_runs": [good | where, bad | where]}), encoding="utf-8"
+    )
+    assert _scan_tool_runs(tmp_path, _read_metadata(tmp_path)) == ([], ["app"])
+    assert "Unreadable tool_runs row 2 (ValueError): which scanners" in caplog.text
+
+    session = ScanSession.from_dict(
+        {
+            "session_id": "s",
+            "config_hash": "c",
+            "targets": {
+                "repo:app": {
+                    "target_id": "app",
+                    "target_type": "repo",
+                    "completed": True,
+                    "rows": {"trivy": good, "None": bad},
+                }
+            },
+        }
+    )
+    assert not session.is_target_completed("repo", "app")
+    assert session.completed_rows("repo", "app") is None
+    assert "Session row for app/None unreadable" in caplog.text
 
 
 def test_never_serializes_tool_stdout_or_stderr(tmp_path: Path) -> None:

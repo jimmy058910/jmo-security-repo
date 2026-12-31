@@ -39,6 +39,8 @@ def test_isolated_venv_wins_over_a_path_copy(tmp_path, monkeypatch):
 
 def test_a_path_copy_is_still_found_when_no_isolated_venv_exists(tmp_path, monkeypatch):
     on_path = str(tmp_path / "bin" / "trivy")
+    # A home with no tool of JMo's: its own copy comes before PATH (#1863).
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))
     monkeypatch.setattr(tool_utils.shutil, "which", lambda _name: on_path)
     monkeypatch.setattr(tool_utils, "get_isolated_tool_path", lambda _name: None)
 

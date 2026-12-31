@@ -28,7 +28,7 @@ policies/
 - ❌ FAIL: Any verified secret detected by TruffleHog
 - ✅ PASS: Zero verified secrets found
 
-**Severity:** CRITICAL
+**Severity:** HIGH for the finding. The policy's report lists each violation as CRITICAL
 
 **Use Cases:**
 
@@ -41,7 +41,7 @@ policies/
 
 ```python
 # config.py
-API_KEY = "sk-1234567890abcdef"  # ❌ CRITICAL: Verified secret detected
+API_KEY = "sk-1234567890abcdef"  # ❌ Verified secret detected
 ```
 
 **Remediation:**
@@ -56,8 +56,8 @@ API_KEY = "sk-1234567890abcdef"  # ❌ CRITICAL: Verified secret detected
 
 **Enforcement:**
 
-- ❌ FAIL: Any HIGH/CRITICAL finding mapped to OWASP Top 10 categories
-- ✅ PASS: Zero HIGH/CRITICAL OWASP Top 10 findings
+- ❌ FAIL: any finding mapped to an OWASP Top 10 category, whatever its severity
+- ✅ PASS: no finding mapped to an OWASP Top 10 category
 
 **Covered Categories:**
 
@@ -116,12 +116,8 @@ narrower than "any finding mapped to PCI DSS" in both directions.
 
 **Enforcement:**
 
-- ❌ FAIL: HIGH/CRITICAL findings in production-blocking categories:
-  - Secrets/credentials
-  - Misconfigurations (Dockerfile, K8s, Terraform)
-  - Vulnerabilities with EPSS ≥ 0.1 (high exploitability)
-  - CISA KEV (Known Exploited Vulnerabilities)
-- ✅ PASS: Zero HIGH/CRITICAL production-blocking findings
+- ❌ FAIL: any CRITICAL or HIGH finding. The policy does not read EPSS or CISA KEV
+- ✅ PASS: no CRITICAL or HIGH finding
 
 **Use Cases:**
 
@@ -171,15 +167,14 @@ matching two mapped CWEs is two violations.
 
    ```bash
    # Linux/WSL
-   wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-   chmod +x opa_linux_amd64
-   sudo mv opa_linux_amd64 /usr/local/bin/opa
+   jmo tools install opa
+   export PATH="$HOME/.jmo/bin:$PATH"
 
    # macOS (Homebrew)
    brew install opa
 
    # Verify
-   opa version  # Expected: 1.10.0+
+   opa version  # Expected: 1.0.0 or newer
    ```
 
 2. **Understand CommonFinding schema** (v1.2.0):
@@ -199,7 +194,8 @@ matching two mapped CWEs is two violations.
 ### Policy Structure Template
 
 ```rego
-package jmo.policy.<policy-name>
+# Rename `my_policy`: a letter first, then letters, digits and underscores
+package jmo.policy.my_policy
 
 import future.keywords.if
 import future.keywords.in
@@ -229,13 +225,14 @@ violations contains violation if {
     # Add your filtering logic here
     finding.severity in ["CRITICAL", "HIGH"]
 
-    # Create violation object
+    # Create violation object. Read an optional field with `object.get`, because a
+    # missing one drops the violation and the scan can pass
     violation := {
         "fingerprint": finding.id,
         "severity": finding.severity,
         "tool": finding.tool.name,
         "path": finding.location.path,
-        "line": finding.location.startLine,
+        "line": object.get(finding.location, "startLine", 0),
         "message": finding.message,
         "remediation": "Remediation steps here",
     }
@@ -252,6 +249,10 @@ message := msg if {
 
 #### Example 1: Block Container Vulnerabilities
 
+This policy blocks a HIGH or CRITICAL vulnerability that Trivy or Syft reports in an
+image or a Kubernetes cluster. A secret, a misconfiguration or a vulnerable package in a
+repository is not blocked here.
+
 ```rego
 package jmo.policy.container_security
 
@@ -259,9 +260,9 @@ import future.keywords.if
 import future.keywords.in
 
 metadata := {
-    "name": "Container Security Policy",
-    "version": "1.0.0",
-    "description": "Block HIGH/CRITICAL container vulnerabilities",
+    "name": "Container Vulnerability Policy",
+    "version": "1.1.0",
+    "description": "Block HIGH/CRITICAL container vulnerabilities reported by Trivy or Syft",
     "author": "DevSecOps Team",
     "tags": ["container", "docker", "kubernetes"],
 }
@@ -269,15 +270,23 @@ metadata := {
 default allow := false
 
 allow if {
-    count(container_vulnerabilities) == 0
+    count(violations) == 0
 }
 
 container_vulnerabilities contains finding if {
     finding := input.findings[_]
     finding.severity in ["CRITICAL", "HIGH"]
 
-    # Filter container scanning tools
-    finding.tool.name in ["trivy", "syft"]
+    # Filter container scanning tools. JMo merges several tools' reports of one
+    # issue into one finding, and `detected_by` lists them all.
+    some tool in array.concat([finding.tool], object.get(finding, "detected_by", []))
+    tool.name in ["trivy", "syft"]
+
+    # Leave out their secrets and misconfigurations
+    "vulnerability" in finding.tags
+
+    # Leave out what these tools found in a repository
+    object.get(finding, ["target", "type"], "image") in ["image", "k8s"]
 }
 
 violations contains violation if {
@@ -287,7 +296,7 @@ violations contains violation if {
         "severity": finding.severity,
         "tool": finding.tool.name,
         "path": finding.location.path,
-        "line": finding.location.startLine,
+        "line": object.get(finding.location, "startLine", 0),
         "message": sprintf("Container vulnerability: %s", [finding.message]),
         "remediation": "Update base image or patch vulnerable package",
     }
@@ -295,8 +304,8 @@ violations contains violation if {
 
 message := msg if {
     count(violations) > 0
-    msg := sprintf("🚨 BLOCKED: %d container vulnerabilities", [count(violations)])
-} else := "✅ No container vulnerabilities"
+    msg := sprintf("🚨 BLOCKED: %d HIGH/CRITICAL container vulnerabilities reported by Trivy or Syft", [count(violations)])
+} else := "✅ No HIGH/CRITICAL container vulnerabilities reported by Trivy or Syft"
 ```
 
 #### Example 2: Enforce CWE Top 25 Compliance
@@ -309,8 +318,8 @@ import future.keywords.in
 
 metadata := {
     "name": "CWE Top 25 Policy",
-    "version": "1.0.0",
-    "description": "Block CWE Top 25 2024 vulnerabilities",
+    "version": "1.1.0",
+    "description": "Block HIGH/CRITICAL CWE Top 25 2024 vulnerabilities",
     "author": "Security Team",
     "tags": ["cwe", "compliance"],
 }
@@ -318,7 +327,7 @@ metadata := {
 default allow := false
 
 allow if {
-    count(cwe_top_25_findings) == 0
+    count(violations) == 0
 }
 
 cwe_top_25_findings contains finding if {
@@ -326,28 +335,30 @@ cwe_top_25_findings contains finding if {
     finding.severity in ["CRITICAL", "HIGH"]
 
     # Check if finding has CWE Top 25 mapping
-    finding.compliance.cweTop25_2024
     count(finding.compliance.cweTop25_2024) > 0
 }
 
 violations contains violation if {
     finding := cwe_top_25_findings[_]
-    cwe_entries := concat(", ", finding.compliance.cweTop25_2024)
+
+    # Extract CWE ids. An entry is {"id": "CWE-79", "rank": 1, "category": "Injection"}.
+    cwe_list := concat(", ", [entry.id | some entry in finding.compliance.cweTop25_2024])
+
     violation := {
         "fingerprint": finding.id,
-        "severity": "CRITICAL",
+        "severity": finding.severity,
         "tool": finding.tool.name,
         "path": finding.location.path,
-        "line": finding.location.startLine,
-        "message": sprintf("CWE Top 25 violation: %s (%s)", [finding.message, cwe_entries]),
-        "remediation": finding.remediation,
+        "line": object.get(finding.location, "startLine", 0),
+        "message": sprintf("CWE Top 25 violation: %s (Mapped to: %s)", [finding.message, cwe_list]),
+        "remediation": object.get(finding, "remediation", ""),
     }
 }
 
 message := msg if {
     count(violations) > 0
-    msg := sprintf("❌ FAILED: %d CWE Top 25 violations", [count(violations)])
-} else := "✅ PASSED: No CWE Top 25 violations"
+    msg := sprintf("❌ FAILED: %d HIGH/CRITICAL CWE Top 25 2024 violations", [count(violations)])
+} else := "✅ PASSED: No HIGH/CRITICAL CWE Top 25 2024 violations"
 ```
 
 ### Development Workflow
@@ -369,7 +380,7 @@ message := msg if {
 
    ```bash
    # Create test findings file
-   jmo scan --repo /path/to/test-repo --profile-name fast
+   jmo scan --repo /path/to/test-repo
    jmo report results/ --policy my-policy
 
    # OR use jmo policy test command
@@ -379,7 +390,9 @@ message := msg if {
 4. **Benchmark performance:**
 
    ```bash
-   # Ensure policy evaluation <100ms
+   # In a checkout of the JMo repository. It runs the built-in policy names: a policy of the same
+   # name in ~/.jmo/policies/ is timed instead of the built-in one, and one with a new name is not timed.
+   # Budget for one policy and 2 findings: under 500 ms, median of 3 runs
    pytest tests/performance/test_policy_performance.py -v -s
    ```
 
@@ -400,7 +413,7 @@ To contribute a policy to the official JMo policy marketplace:
    - ✅ Include complete metadata block
    - ✅ Pass `opa check` validation
    - ✅ Include remediation guidance in violations
-   - ✅ Performance: <100ms average evaluation time
+   - ✅ Performance: within the budget of `tests/performance/test_policy_performance.py`
 
 2. **Documentation:**
    - ✅ Policy purpose and use cases
@@ -436,7 +449,7 @@ To contribute a policy to the official JMo policy marketplace:
 Pull requests will be reviewed for:
 
 - **Security correctness:** Does the policy accurately detect violations?
-- **Performance:** Does it meet the <100ms target?
+- **Performance:** Does it stay within the budget of `tests/performance/test_policy_performance.py`?
 - **Usability:** Is the policy easy to understand and use?
 - **Documentation:** Is the policy well-documented?
 - **Compatibility:** Does it work with all JMo scan modes (CLI, Docker, Wizard)?
@@ -487,35 +500,29 @@ Policies not yet accepted into `policies/builtin/` can be shared via:
    # ❌ SLOW: Compute compliance checks on all findings
    violations contains violation if {
        finding := input.findings[_]
-       cwe_entries := concat(", ", finding.compliance.cweTop25_2024)
+       cwe_entries := concat(", ", [entry.id | some entry in finding.compliance.cweTop25_2024])
        finding.severity in ["CRITICAL", "HIGH"]  # Filter too late
+       violation := {"fingerprint": finding.id, "message": cwe_entries}
    }
 
    # ✅ FAST: Filter first, then compute
    violations contains violation if {
        finding := input.findings[_]
        finding.severity in ["CRITICAL", "HIGH"]  # Filter early
-       cwe_entries := concat(", ", finding.compliance.cweTop25_2024)
+       cwe_entries := concat(", ", [entry.id | some entry in finding.compliance.cweTop25_2024])
+       violation := {"fingerprint": finding.id, "message": cwe_entries}
    }
    ```
 
 ### Performance Benchmarks
 
-Run benchmarks to validate performance:
+Run benchmarks to validate performance, in a checkout of the JMo repository with OPA installed:
 
 ```bash
 pytest tests/performance/test_policy_performance.py -v -s
-
-# Expected output:
-# Policy Evaluation Performance:
-#   production-hardening       23.33ms
-#   zero-secrets               22.49ms
-#   hipaa-compliance           21.26ms
-#   pci-dss                    21.19ms
-#   owasp-top-10               20.77ms
-#
-# Average: 21.81ms ✅ PASS (target: <100ms)
 ```
+
+It runs the built-in policy names, prints the time of each (the median of 3 runs) and their average, and fails when the slowest takes 500 ms or more. A policy of the same name in `~/.jmo/policies/` is timed instead of the built-in one, and a policy with a new name is not timed.
 
 ## Additional Resources
 

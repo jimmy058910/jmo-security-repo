@@ -10,12 +10,15 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from conftest import JOURNEYS_COMMIT, git
+from conftest import ACCEPTANCE, JOURNEYS_COMMIT, git
+from jmo_gate.policies import stand_in
 
 ROWS = [
     "J01",
     "J01.1147",
     "J02",
+    "J02.1587",
+    "J02.1863",
     "J03",
     "J03.1696",
     "J04",
@@ -119,6 +122,54 @@ def test_rows_left_out_are_not_run_and_say_why(
         assert "GitHub runner" in rows[row_id]["reason"]
 
 
+@pytest.fixture
+def downloaders(tmp_path: Path) -> Path:
+    """A folder with a `curl` and a `wget` of the test's own, which only fail. J02.1587 and
+    J02.1863 need one of the two before they ask the host anything, and it can have none."""
+    folder = tmp_path / "downloaders"
+    for name in ("curl", "wget"):
+        stand_in(folder / name, "exit 1")
+    return folder
+
+
+def test_a_host_that_refuses_a_question_of_a_row_still_gets_a_scorecard(
+    exported: Path,
+    fake_repo: Path,
+    stub_journeys: Callable[..., None],
+    downloaders: Path,
+    tmp_path: Path,
+) -> None:
+    """With the real journeys of the two rows that ask the kernel what still runs. Before
+    they start JMo, the host says EPERM to that. The gate looks for the host's programs in
+    HOST_FOLDERS, and not on the PATH."""
+    rows, name = ("J02.1587", "J02.1863"), "test_j02_shellcheck.py"
+    stub_journeys()
+    stubs = exported / "journeys" / "test_stub.py"
+    parts = stubs.read_text().split("@pytest.mark.row(")
+    kept = [it for it in parts if not it.startswith(tuple(f"{row!r}" for row in rows))]
+    assert len(kept) == len(parts) - 2
+    stubs.write_text("@pytest.mark.row(".join(kept))
+    (exported / "journeys" / "test_real.py").write_text(
+        (ACCEPTANCE / "journeys" / name).read_text()
+        + "\n\ndef refuses(*_):\n    raise PermissionError(errno.EPERM, 'refused')\n"
+        "\n\nos.waitid = refuses\n"
+        "from jmo_gate import product  # noqa: E402\n"
+        f"product.HOST_FOLDERS = ({str(downloaders)!r}, *product.HOST_FOLDERS)\n"
+    )
+    pins = '{"binary_tools": {"shellcheck": {"version": "0.11.0"}}}\n'
+    (fake_repo / "versions.yaml").write_text(pins)
+    git(fake_repo, "add", "--all")
+    git(fake_repo, "commit", "--quiet", "--message", "pins")
+    out = tmp_path / "out"
+    args = ("--repo", fake_repo, "--commit", "HEAD", "--out", out)
+    done = run_gate(exported, *args, "--rows", ",".join(rows))
+    assert done.returncode == 1, done.stderr
+    found = {row["id"]: row for row in scorecard(out)["rows"]}
+    for row in rows:
+        assert found[row]["signature"].startswith(f"{row}:blocked:left-running:")
+        assert "(EPERM)" in found[row]["reason"]
+
+
 def test_a_runner_row_runs_only_on_a_host_that_says_it_is_one(
     exported: Path, fake_repo: Path, stub_journeys: Callable[..., None], tmp_path: Path
 ) -> None:
@@ -187,6 +238,32 @@ def test_a_failing_row_and_a_blocked_row_are_1_and_stay_apart(
     assert rows["J04"]["signature"].startswith("J04:fail:missing-site:")
     assert rows["J06"]["status"] == "blocked"
     assert rows["J06"]["signature"].startswith("J06:blocked:scanner-missing:")
+
+
+def test_an_error_at_a_step_that_reads_jmos_output_is_1(
+    exported: Path, fake_repo: Path, stub_journeys: Callable[..., None], tmp_path: Path
+) -> None:
+    """Whatever kind it is, in J02.1587 and J02.1863, whose guard this is."""
+    path = str(ACCEPTANCE / "journeys" / "test_j02_shellcheck.py")
+    guard = f"__import__('runpy').run_path({path!r})['guard'](row, 'the step')"
+    errors = ["RecursionError()", "OverflowError()", "ValueError()", "TypeError()"]
+    errors += ["KeyError('x')", "UnicodeError()", "OSError()"]
+    rows = dict(zip(LOCAL, errors, strict=False))
+    stub_journeys(**{row: f"with {guard}: raise {it}" for row, it in rows.items()})
+    out = tmp_path / "out"
+    done = run_gate(exported, "--repo", fake_repo, "--commit", "HEAD", "--out", out)
+    assert done.returncode == 1, done.stderr
+    found = {row["id"]: row for row in scorecard(out)["rows"]}
+    for row, error in rows.items():
+        assert found[row]["signature"].startswith(f"{row}:fail:unreadable-output:")
+        kind = error.partition("(")[0]
+        assert found[row]["reason"].startswith("the step is") and kind in done.stdout
+        problems = json.loads(
+            (out / found[row]["evidence"] / "problems.json").read_text()
+        )
+        assert [it["detail"] for it in problems] == [
+            {"what": "the step", "error": kind}
+        ]
 
 
 def test_a_missing_input_does_not_hide_a_difference_already_found(

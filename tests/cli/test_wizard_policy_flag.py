@@ -149,6 +149,27 @@ def test_skip_policies_wins_over_policy(_tools, mock_scan, tmp_path, monkeypatch
     assert "--policy" not in build_command_parts(config)
 
 
+def test_both_helps_say_the_same_about_skip_policies(monkeypatch, capsys):
+    """`jmo wizard` and `python -m scripts.cli.wizard` each define the options
+    themselves, so a help text corrected in one can stay wrong in the other."""
+    monkeypatch.setenv("COLUMNS", "1000")  # each option on one line
+    said = []
+    for argv, start in (
+        (["jmo", "wizard", "--help"], lambda: build_parser().parse_args()),
+        (["wizard.py", "--help"], wizard.main),
+    ):
+        monkeypatch.setattr("sys.argv", argv)
+        with pytest.raises(SystemExit) as ended:
+            start()
+        assert ended.value.code == 0
+        lines = [line.split() for line in capsys.readouterr().out.splitlines()]
+        (words,) = [line for line in lines if line[:1] == ["--skip-policies"]]
+        assert len(words) > 1, argv
+        said.append(words)
+
+    assert said[0] == said[1]
+
+
 def test_the_wizard_that_asks_questions_runs_the_scan_with_the_names_too(
     tmp_path, monkeypatch
 ):

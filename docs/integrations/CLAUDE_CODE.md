@@ -8,10 +8,9 @@ for AI-powered security remediation.
 - [Overview](#overview)
 - [Prerequisites](#prerequisites)
 - [Quick Start](#quick-start)
-- [Installation Methods](#installation-methods)
-  - [Method 1: Local Python Installation](#method-1-local-python-installation)
-  - [Method 2: Docker Container](#method-2-docker-container)
-  - [Method 3: Package Manager](#method-3-package-manager-winget)
+- [Installation](#installation)
+  - [Local Python Installation](#local-python-installation)
+  - [Docker and WinGet](#docker-and-winget)
 - [Configuration](#configuration)
 - [Usage Examples](#usage-examples)
 - [Troubleshooting](#troubleshooting)
@@ -53,7 +52,8 @@ JMo Security's MCP server enables Claude Code to:
 - **Multi-framework compliance** - Maps findings to OWASP, CWE, NIST CSF,
   PCI DSS, CIS Controls, MITRE ATT&CK
 
-- **Flexible deployment** - Local Python, Docker, or system package managers
+- **Local or container scans** - The server runs from a local Python install and
+  reads results that a local scan or a container scan wrote
 
 ## Prerequisites
 
@@ -70,10 +70,7 @@ JMo Security's MCP server enables Claude Code to:
    ls -la results/summaries/findings.json
    ```
 
-3. **One of these installation methods:**
-   - Python 3.12 to 3.14 with pip, or uv
-   - Docker
-   - WinGet (Windows)
+3. **Python 3.12 to 3.14** with pip, or uv
 
 ### Verify Prerequisites
 
@@ -95,21 +92,22 @@ python3 --version
 
 **3-step setup for terminal-based AI remediation:**
 
-1. **Install JMo Security** (choose one method below)
+1. **Install JMo Security** with MCP support (see below)
 2. **Configure Claude Code** (add MCP server to config)
 3. **Start using AI remediation** (query findings, get fixes)
 
-## Installation Methods
+## Installation
 
-### Method 1: Local Python Installation
+### Local Python Installation
 
 **Using pip:**
 
 ```bash
 # Install JMo Security with MCP support
-pip install jmo-security[mcp]
+pip install "jmo-security[mcp]"
 
 # Verify installation
+jmo --version
 jmo mcp-server --help
 ```
 
@@ -122,7 +120,7 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # Create virtual environment and install
 uv venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-uv pip install jmo-security[mcp]
+uv pip install "jmo-security[mcp]"
 
 # Verify installation
 jmo mcp-server --help
@@ -130,7 +128,7 @@ jmo mcp-server --help
 
 **Configure Claude Code:**
 
-Add to your `claude_desktop_config.json`:
+Add to `.mcp.json` in your project's root:
 
 ```json
 {
@@ -138,98 +136,32 @@ Add to your `claude_desktop_config.json`:
     "jmo-security": {
       "command": "jmo",
       "args": ["mcp-server", "--results-dir", "./results", "--repo-root", "."],
-      "cwd": "${workspaceFolder}",
-      "env": {
-        "MCP_RESULTS_DIR": "${workspaceFolder}/results",
-        "MCP_REPO_ROOT": "${workspaceFolder}",
-        "MCP_LOG_LEVEL": "INFO"
-      }
+      "cwd": "${workspaceFolder}"
     }
   }
 }
 ```
 
-**Note:** Claude Code configuration file locations:
+**Note:** Claude Code reads a project's servers from `.mcp.json` in the project's
+root, under the key `mcpServers`. `claude_desktop_config.json` is the file of the
+Claude Desktop app, another product.
 
-- **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
-- **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
-- **Linux**: `~/.config/Claude/claude_desktop_config.json`
+### Docker and WinGet
 
-### Method 2: Docker Container
-
-**Best for:** Users without Python installed, containerized workflows,
-CI/CD integration.
-
-**Prerequisites:**
-
-- Docker installed and running
-- Docker image pulled: `ghcr.io/jimmy058910/jmo-security:latest`
-
-**Pull Image:**
+**Docker:** The Docker image does not include MCP support. Install JMo with
+`pip install "jmo-security[mcp]"` to run the MCP server; it can read results that
+a container scan wrote:
 
 ```bash
-docker pull ghcr.io/jimmy058910/jmo-security:latest
-```
-
-**Configure Claude Code:**
-
-Add to `claude_desktop_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "jmo-security": {
-      "command": "docker",
-      "args": [
-        "run", "--rm", "-i",
-        "-v", "${workspaceFolder}:/workspace",
-        "ghcr.io/jimmy058910/jmo-security:latest",
-        "mcp-server",
-        "--results-dir", "/workspace/results",
-        "--repo-root", "/workspace"
-      ],
-      "env": {
-        "MCP_LOG_LEVEL": "INFO"
-      }
-    }
-  }
-}
-```
-
-**Important Docker Flags:**
-
-- `-i` - Required for stdio MCP transport (interactive mode)
-- `--rm` - Cleanup container after exit
-- `-v ${workspaceFolder}:/workspace` - Mount your project directory
-
-**Test Docker Setup:**
-
-```bash
-# Test Docker MCP server manually
-docker run --rm -i \
-  -v $(pwd):/workspace \
+# Scan in a container; the results land in ./results
+docker run --rm \
+  -v "$(pwd):/scan" \
   ghcr.io/jimmy058910/jmo-security:latest \
-  mcp-server --results-dir /workspace/results --repo-root /workspace
+  scan --repo /scan --results-dir /scan/results
 ```
 
-### Method 3: Package Manager (WinGet)
-
-**Windows (WinGet):**
-
-```powershell
-# Install JMo Security
-winget install jimmy058910.jmo-security
-
-# Verify installation
-jmo --version
-
-# Install MCP support
-pip install mcp[cli]
-```
-
-**Configure Claude Code:**
-
-Same configuration as Method 1 (Local Python Installation).
+**WinGet:** No release workflow of JMo submits a package to WinGet. On Windows,
+install with pip or uv as above.
 
 ## Configuration
 
@@ -252,7 +184,7 @@ Same configuration as Method 1 (Local Python Installation).
 
 - `--results-dir` defaults to `./results`
 - `--repo-root` defaults to `.` (current directory)
-- Logging level defaults to `INFO`
+- JMo's messages are shown from `WARN` up; `--log-level INFO` or `DEBUG` shows more
 
 ### Custom Paths Configuration
 
@@ -281,8 +213,10 @@ Same configuration as Method 1 (Local Python Installation).
 |----------|-------------|---------|
 | `MCP_RESULTS_DIR` | Path to results directory | `./results` |
 | `MCP_REPO_ROOT` | Path to repository root | `.` |
-| `MCP_API_KEY` | Optional API key for authentication | None |
-| `MCP_LOG_LEVEL` | Logging verbosity | `INFO` |
+
+JMo's log level is set with the option `--log-level`, not with a variable. The
+rate limit is set with `JMO_MCP_RATE_LIMIT_*`: see
+[MCP setup](../MCP_SETUP.md#environment-variables).
 
 **Example with environment variables:**
 
@@ -291,11 +225,10 @@ Same configuration as Method 1 (Local Python Installation).
   "mcpServers": {
     "jmo-security": {
       "command": "jmo",
-      "args": ["mcp-server"],
+      "args": ["mcp-server", "--log-level", "DEBUG"],
       "env": {
         "MCP_RESULTS_DIR": "/custom/results",
-        "MCP_REPO_ROOT": "/custom/repo",
-        "MCP_LOG_LEVEL": "DEBUG"
+        "MCP_REPO_ROOT": "/custom/repo"
       }
     }
   }
@@ -331,19 +264,19 @@ claude
 **3. Query findings in Claude Code:**
 
 ```text
-You: Show me all CRITICAL security findings
+You: Show me all HIGH security findings
 
 Claude: [Uses JMo MCP server to query findings]
 
-Found 3 CRITICAL findings:
+Found 3 HIGH findings:
 1. SQL Injection in src/db.py:120
-   - Tool: semgrep
-   - Rule: CWE-89
+   - Tool: opengrep
+   - CWE: CWE-89
    - Confidence: HIGH
 
 2. Hardcoded AWS Credentials in config/settings.py:8
    - Tool: trufflehog
-   - Rule: secret-aws-key
+   - Rule: AWS
    - Verified: true
 
 3. ...
@@ -368,9 +301,9 @@ Claude: [Uses finding:// resource to get source code + remediation]
 
 Finding: CWE-79 XSS in src/app.js:42
 Severity: HIGH
-Tool: semgrep
+Tool: opengrep
 
-Source Code Context (lines 39-45):
+Source Code Context (lines 22-62, shortened):
 ```javascript
 app.get('/user', (req, res) => {
   const userInput = req.query.name;
@@ -474,14 +407,8 @@ Total: 26 findings across 3 OWASP categories
 2. **Check configuration file location:**
 
    ```bash
-   # macOS
-   cat ~/Library/Application\ Support/Claude/claude_desktop_config.json
-
-   # Windows
-   type %APPDATA%\Claude\claude_desktop_config.json
-
-   # Linux
-   cat ~/.config/Claude/claude_desktop_config.json
+   # In your project's root
+   cat .mcp.json
    ```
 
 3. **Validate JSON syntax:**
@@ -489,7 +416,7 @@ Total: 26 findings across 3 OWASP categories
    Use a JSON validator (e.g., `jq`) to check config:
 
    ```bash
-   jq . < ~/Library/Application\ Support/Claude/claude_desktop_config.json
+   jq . < .mcp.json
    ```
 
 4. **Test server manually:**
@@ -498,33 +425,6 @@ Total: 26 findings across 3 OWASP categories
    jmo mcp-server --results-dir ./results --repo-root .
    # Should start without errors, press Ctrl+C to exit
    ```
-
-### Docker-Specific Issues
-
-**Problem:** Docker container can't access scan results
-
-**Solution:** Verify volume mount path:
-
-```bash
-# Check if results directory exists
-ls -la results/summaries/findings.json
-
-# Test Docker mount
-docker run --rm -i --entrypoint ls \
-  -v $(pwd):/workspace \
-  ghcr.io/jimmy058910/jmo-security:latest \
-  -la /workspace/results/summaries/findings.json
-```
-
-**Problem:** Docker stdio not working
-
-**Solution:** Ensure `-i` flag is present:
-
-```json
-{
-  "args": ["run", "--rm", "-i", ...]
-}
-```
 
 ### Missing Findings
 
@@ -536,7 +436,7 @@ docker run --rm -i --entrypoint ls \
 
    ```bash
    cat results/summaries/findings.json
-   # Should show JSON array of findings
+   # Should show a JSON object with "meta" and a "findings" list
    ```
 
 2. **Check results directory path:**
@@ -592,10 +492,7 @@ docker run --rm -i --entrypoint ls \
   "mcpServers": {
     "jmo-security": {
       "command": "jmo",
-      "args": ["mcp-server"],
-      "env": {
-        "MCP_LOG_LEVEL": "DEBUG"
-      }
+      "args": ["mcp-server", "--log-level", "DEBUG"]
     }
   }
 }
@@ -662,23 +559,11 @@ You: Switch to jmo-api-backend
 Claude: [Connects to api-backend MCP server]
 ```
 
-### API Key Authentication (Future)
+### Authentication
 
-**When implemented in Phase 2:**
-
-```json
-{
-  "mcpServers": {
-    "jmo-security": {
-      "command": "jmo",
-      "args": ["mcp-server", "--api-key", "${API_KEY}"],
-      "env": {
-        "API_KEY": "your-api-key-here"
-      }
-    }
-  }
-}
-```
+The server does not authenticate callers, and no setting turns that on.
+`jmo mcp-server --api-key <key>` registers a key that the server never checks. See
+[Authentication](../MCP_SETUP.md#authentication--there-is-none).
 
 ### Custom Tool Selection
 
@@ -687,12 +572,12 @@ Claude: [Connects to api-backend MCP server]
 ```bash
 # Set the tool list and per-tool options at the top level of jmo.yml
 cat > jmo.yml <<EOF
-tools: [semgrep, trufflehog, trivy]
+tools: [opengrep, trufflehog, trivy]
 threads: 8
 timeout: 300
 per_tool:
-  semgrep:
-    flags: ["--config", "auto", "--exclude", "tests/"]
+  opengrep:
+    flags: ["--exclude", "tests/"]
 EOF
 
 # Run the scan (jmo.yml supplies the tool list)
@@ -737,7 +622,7 @@ jobs:
 
       - name: Run JMo Security Scan
         run: |
-          pip install jmo-security[mcp]
+          pip install "jmo-security[mcp]"
           jmo scan --repo .
 
       - name: Upload results
@@ -769,7 +654,6 @@ jobs:
    - Feature requests: [Discussions](https://github.com/jimmy058910/jmo-security-repo/discussions)
 
 4. **Stay Updated:**
-   - Watch for Phase 2 features (automatic patching, PR generation)
    - Follow [ROADMAP.md](../../ROADMAP.md) for upcoming features
 
 ---

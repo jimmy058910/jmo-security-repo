@@ -22,6 +22,7 @@ from scripts.cli.diff_commands import (
 )
 from scripts.cli.jmo import parse_args
 from scripts.core.history_db import DEFAULT_DB_PATH
+from tests.scan_records import as_scanned
 
 
 @pytest.fixture
@@ -49,6 +50,7 @@ def results_pair(tmp_path):
 
     baseline = write("base", [finding("keep", "HIGH"), finding("gone", "LOW")])
     current = write("cur", [finding("keep", "HIGH")])
+    as_scanned(baseline, current)
     return baseline, current
 
 
@@ -146,9 +148,7 @@ class TestStdoutIsMachineReadable:
         assert from_stdout["meta"]["jmo_version"] != "1.0.0" or (
             from_file["meta"]["jmo_version"] == "1.0.0"
         )
-        # The stdout document is built by its own serializer
-        # (`_build_json_output`), so it needs its own check that the removed
-        # scan-profile field stayed out of the source blocks.
+        # The removed scan-profile field stayed out of the source blocks.
         for side in ("baseline", "current"):
             assert "profile" not in from_stdout["meta"][side]
 

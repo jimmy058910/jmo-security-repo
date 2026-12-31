@@ -433,6 +433,8 @@ docker run --rm jmo-security:local --help
 docker run --rm jmo-security:local ci --help
 
 # Test scan with volume mount (CRITICAL: mount .jmo for history persistence)
+# Make .jmo and results first, writable by the image's user (uid 1000): ones that Docker creates are root's
+mkdir -p .jmo results
 docker run --rm \
   -v $(pwd):/scan \
   -v $(pwd)/.jmo:/scan/.jmo \
@@ -1520,10 +1522,10 @@ The `dist-verify` target:
 
 ### Releasing (PyPI)
 
-- Version is defined in `pyproject.toml` under `[project] version`.
+- The version is written in two places: `pyproject.toml` under `[project] version`, and `__version__` in `scripts/core/jmo_version.py`.
 - CI publishes on tags matching `v*` (see `.github/workflows/release.yml`).
 - Steps to publish:
-  1. Bump the version in `pyproject.toml`.
+  1. Bump the version in both places. [docs/RELEASE.md](docs/RELEASE.md) says what else changes with it.
   2. Commit with a message like `release: vX.Y.Z` and create a tag: `git tag vX.Y.Z && git push --tags`.
   3. Ensure the project is configured as a Trusted Publisher in PyPI for this GitHub repo (no `PYPI_API_TOKEN` required). The workflow uses OIDC with `pypa/gh-action-pypi-publish@v1`.
 

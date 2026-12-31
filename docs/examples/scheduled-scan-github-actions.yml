@@ -8,7 +8,7 @@
 # 2. Commit and push to GitHub
 # 3. View results in: Security tab > Code scanning alerts
 #
-# Generated with: jmo schedule create + jmo schedule export
+# Modelled on the output of: jmo schedule export nightly --backend github-actions
 
 name: "JMo Security Scan: nightly"
 
@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # The SARIF upload needs it in a private repository
   security-events: write  # Required for SARIF upload to GitHub Security
 
 jobs:
@@ -29,10 +30,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      # The image runs as uid 1000 and the runner as uid 1001
+      - name: Open the results folder
+        run: mkdir -p results && chmod 777 results
+
       - name: Run JMo Security Scan
         run: >
-          docker run --rm -v $(pwd):/workspace ghcr.io/jimmy058910/jmo-security:latest
-          scan --repos-dir /workspace --results-dir /workspace/results --human-logs
+          docker run --rm -v "$PWD:/workspace" ghcr.io/jimmy058910/jmo-security:latest
+          scan --repo /workspace --results-dir /workspace/results --human-logs
 
       - name: Upload scan results
         uses: actions/upload-artifact@v7

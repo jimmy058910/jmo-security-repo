@@ -17,6 +17,8 @@ from scripts.core.diff_engine import (
     PRIORITY_CHANGE_THRESHOLD,
     DiffEngine,
 )
+from tests.scan_records import EVERY_SCANNER_CHECKED, Scans, ran
+from tests.scan_records import finding as scanned
 
 
 def finding(fid, severity="HIGH", message="msg", **extra):
@@ -61,6 +63,7 @@ class TestClusterIdentity:
             [consensus("abc123", ["def456"])],
             None,
             None,
+            EVERY_SCANNER_CHECKED,
         )
         assert result.statistics["total_resolved"] == 0
         assert result.statistics["total_new"] == 0
@@ -74,6 +77,7 @@ class TestClusterIdentity:
             [finding("abc123")],
             None,
             None,
+            EVERY_SCANNER_CHECKED,
         )
         assert result.statistics["total_resolved"] == 0
         assert result.statistics["total_new"] == 0
@@ -93,6 +97,7 @@ class TestClusterIdentity:
             [consensus("bbb", ["aaa"])],
             None,
             None,
+            EVERY_SCANNER_CHECKED,
         )
         assert result.statistics["total_resolved"] == 0
         assert result.statistics["total_new"] == 0
@@ -106,6 +111,7 @@ class TestClusterIdentity:
             [finding("abc123"), consensus("zzz999", ["yyy888"])],
             None,
             None,
+            EVERY_SCANNER_CHECKED,
         )
         assert result.statistics["total_new"] == 1
         assert result.statistics["total_resolved"] == 0
@@ -119,6 +125,7 @@ class TestClusterIdentity:
             [finding("abc123")],
             None,
             None,
+            EVERY_SCANNER_CHECKED,
         )
         assert result.statistics["total_resolved"] == 1
         assert result.resolved[0]["id"] == "gone111"
@@ -131,6 +138,7 @@ class TestClusterIdentity:
             [consensus("aaa", ["bbb"])],
             None,
             None,
+            EVERY_SCANNER_CHECKED,
         )
         stats = result.statistics
         assert stats["total_unchanged"] == 1
@@ -138,6 +146,23 @@ class TestClusterIdentity:
         # Both baseline findings are accounted for by the one cluster, so
         # neither is reported as fixed.
         assert stats["total_resolved"] == 0
+
+
+@pytest.mark.parametrize(
+    "merged,member", [("CRITICAL", "MEDIUM"), ("MEDIUM", "CRITICAL")]
+)
+def test_a_finding_holds_its_own_id_whichever_comes_first(tmp_path, merged, member):
+    """`z` names `a` as a duplicate, and `a` is there itself. Only `a` is in the second
+    scan too. When `z` came first it held the id: `a` was listed as resolved, and as
+    unchanged. The worst comes first, so either of the two can."""
+    scans = Scans(tmp_path, "history")
+    claim = {"context": {"duplicates": [{"id": "a"}]}}
+    a = scanned("a", "trivy", member)
+    scans.add([scanned("z", "trivy", merged, raw=claim), a], {"app": [ran("trivy")]})
+    scans.add([a], {"app": [ran("trivy")]})
+    diff = DiffEngine().compare_scans(*scans.sources, db_path=scans.database)
+    found = (diff.new, diff.resolved, diff.unchanged)
+    assert [[f["id"] for f in part] for part in found] == [[], ["z"], ["a"]]
 
 
 class TestRiskDelta:
@@ -265,7 +290,9 @@ class TestMalformedInputIsReported:
             {"id": "", "severity": "HIGH", "message": "empty id"},
             {"id": None, "severity": "HIGH", "message": "null id"},
         ]
-        result = engine._compare_findings(baseline, [finding("keep")], None, None)
+        result = engine._compare_findings(
+            baseline, [finding("keep")], None, None, EVERY_SCANNER_CHECKED
+        )
         stats = result.statistics
         assert stats["total_resolved"] == 0, "an unclassifiable finding read as fixed"
         assert stats["total_unchanged"] == 1
