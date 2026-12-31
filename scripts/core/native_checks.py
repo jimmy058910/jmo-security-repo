@@ -81,6 +81,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from scripts.core.jmo_version import get_jmo_version
 from scripts.core.stat_probe import probe_is_dir
 from scripts.core.tool_descriptors import VENDORED_DIRS
 
@@ -88,28 +89,7 @@ EXIT_CLEAN = 0
 EXIT_FINDINGS = 1
 EXIT_ERROR = 2
 
-
-def _jmo_version() -> str:
-    """The same `__version__` `scripts/cli/jmo.py` declares, read from its
-    source text rather than imported.
-
-    A `core` module may not import from `cli` (the `import-direction`
-    pre-commit hook enforces this layering), so this mirrors
-    `release_validator._get_jmo_version`'s regex extraction instead of
-    `scripts.cli.wizard_generators`'s `from scripts.cli.jmo import
-    __version__` -- that import is fine there because it is `cli` importing
-    `cli`, not `core` reaching up into it.
-    """
-    jmo_py = Path(__file__).resolve().parents[2] / "scripts" / "cli" / "jmo.py"
-    try:
-        text = jmo_py.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return "unknown"
-    match = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE)
-    return match.group(1) if match else "unknown"
-
-
-JMO_VERSION = _jmo_version()
+JMO_VERSION = get_jmo_version()
 
 TOOL_NAME = "jmo-native"
 SARIF_VERSION = "2.1.0"

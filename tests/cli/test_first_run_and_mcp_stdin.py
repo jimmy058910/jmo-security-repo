@@ -255,27 +255,27 @@ def test_wizard_declares_no_version():
 
     assert not hasattr(wizard, "__version__"), (
         "wizard.py declared a __version__ again. The version lives in "
-        "scripts/cli/jmo.py; call scripts.core.jmo_version.get_jmo_version() "
+        "scripts/core/jmo_version.py; call get_jmo_version() in that module "
         "if you need it at runtime."
     )
 
 
-def test_jmo_still_declares_the_version_the_validator_reads():
-    """release_validator regex-extracts __version__ out of jmo.py, so removing
-    the wizard's copy must not have been mistaken for removing the real one."""
+def test_jmo_still_offers_the_version_that_the_wizard_imports():
+    """jmo.py takes __version__ from scripts/core/jmo_version.py. `--version`
+    prints it and wizard_generators.py imports it from here, so the name stays
+    in jmo.py although the number no longer stands there."""
     assert isinstance(jmo.__version__, str)
     assert jmo.__version__.count(".") == 2, jmo.__version__
 
 
-def test_no_other_cli_module_declares_a_rival_version():
-    """Guards the class, not the one file that had it."""
+def test_no_cli_module_declares_a_version_of_its_own():
+    """Guards the class, not the one file that had it. jmo.py is no exception:
+    it imports the version."""
     import ast
     import pathlib
 
     offenders: list[str] = []
     for path in sorted(pathlib.Path("scripts/cli").glob("*.py")):
-        if path.name == "jmo.py":
-            continue
         tree = ast.parse(path.read_bytes().decode("utf-8"))
         for node in tree.body:
             targets = (
@@ -291,5 +291,5 @@ def test_no_other_cli_module_declares_a_rival_version():
 
     assert not offenders, (
         f"a second __version__ appeared at {offenders}; it will drift from "
-        f"jmo.py's the way wizard.py's did (#875)"
+        f"the one in scripts/core/jmo_version.py the way wizard.py's did (#875)"
     )
