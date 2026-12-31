@@ -805,12 +805,17 @@ if yaml is not None:
         _top: Any = None
         # Each mapping's own keys, while the top-level mapping is flattened.
         _own_keys: dict[Any, list[Any]] | None = None
+        # This document's mappings for which a `flatten_mapping` call has returned.
+        # A second call finds nothing to do, but walks all the pairs to see that.
+        # One for each mention took 7.8 s for an 11 KB file.
+        _flattened: set[Any]
         #: The ``fail_on`` keys in the first mapping that has more than one,
         #: and whether that mapping is merged in.
         repeated_fail_on: tuple[int, bool] | None = None
 
         def construct_document(self, node: Any) -> Any:
             self._top = node
+            self._flattened = set()
             return super().construct_document(node)
 
         # Adapted from PyYAML 6.0.3 (MIT). Its notice is in THIRD_PARTY_LICENSES.md,
@@ -823,7 +828,8 @@ if yaml is not None:
             key beats a merged one, and in a ``<<`` list the earlier mapping
             beats a later one. Several ``<<`` in one mapping are applied in
             turn, a later one over an earlier one. This is PyYAML 6.0.3's code,
-            but keeps one copy of each pair.
+            but goes into each merged mapping once, holds it once while the ``<<``
+            keys are read, and keeps one copy of each pair.
 
             PyYAML 6.0.4 uses the later mapping of a list, except where two of
             its mappings share one key node (``&k threads`` and ``*k``). 6.0.5
@@ -838,7 +844,10 @@ if yaml is not None:
             # On a mapping's first visit, before its `<<` is taken out below.
             if self._own_keys is not None and node not in self._own_keys:
                 self._own_keys[node] = [k for k, _ in node.value if k.tag != merge_tag]
-            merge: list[Any] = []
+            # The pairs of each merged mapping, by the id of their list. A copy for
+            # each mention took 901 MB for an 81 KB file. The list itself is held,
+            # so it stays alive and no other list can get its id.
+            merged: dict[int, list[Any]] = {}
             index = 0
             while index < len(node.value):
                 key_node, value_node = node.value[index]
@@ -846,10 +855,11 @@ if yaml is not None:
                     # Taken out first, so a mapping that merges itself ends.
                     del node.value[index]
                     if isinstance(value_node, YamlModule.MappingNode):
-                        self.flatten_mapping(value_node)
-                        merge.extend(value_node.value)
+                        if value_node not in self._flattened:
+                            self.flatten_mapping(value_node)
+                        found = [value_node.value]
                     elif isinstance(value_node, YamlModule.SequenceNode):
-                        submerge = []
+                        found = []
                         for subnode in value_node.value:
                             if not isinstance(subnode, YamlModule.MappingNode):
                                 raise YamlModule.constructor.ConstructorError(
@@ -859,11 +869,10 @@ if yaml is not None:
                                     f"{subnode.id}",
                                     subnode.start_mark,
                                 )
-                            self.flatten_mapping(subnode)
-                            submerge.append(subnode.value)
-                        submerge.reverse()  # The earlier mapping's pairs last
-                        for value in submerge:
-                            merge.extend(value)
+                            if subnode not in self._flattened:
+                                self.flatten_mapping(subnode)
+                            found.append(subnode.value)
+                        found.reverse()  # The earlier mapping's pairs last
                     else:
                         raise YamlModule.constructor.ConstructorError(
                             "while constructing a mapping",
@@ -872,14 +881,19 @@ if yaml is not None:
                             f"but found {value_node.id}",
                             value_node.start_mark,
                         )
+                    for value in found:
+                        merged.pop(id(value), None)  # One named again moves last
+                        merged[id(value)] = value
                 elif key_node.tag == "tag:yaml.org,2002:value":
                     key_node.tag = "tag:yaml.org,2002:str"
                     index += 1
                 else:
                     index += 1
+            merge = [pair for value in merged.values() for pair in value]
             if merge:
-                # One pair, merged more than once, is kept at its last place.
-                # Each mapping that merged `[*m, *m]` would double the copies
+                # One pair, merged more than once, is kept at its last place. Two
+                # mappings that both merged a third hold its pairs in two lists,
+                # and each level that merges two such would double the copies
                 # otherwise, as in 6.0.3. Pairs that share a key node and not a
                 # value all stay, so every value is still built, and checked.
                 seen: set[tuple[int, int]] = set()
@@ -891,6 +905,8 @@ if yaml is not None:
                         pairs.append(pair)
                 pairs.reverse()
                 node.value = pairs
+            # Not before: a mapping that merges itself can still have a `<<` to read.
+            self._flattened.add(node)
 
         def construct_mapping(self, node: Any, deep: bool = False) -> Any:
             if node is not self._top:
