@@ -9,7 +9,7 @@ Comprehensive tests for advanced attestation verification including:
 - Suspicious pattern detection
 - Attack scenario simulation
 
-Test Coverage: 40 tests for robust verification and tamper detection
+Test Coverage: 41 tests for robust verification and tamper detection
 """
 
 import hashlib
@@ -838,7 +838,7 @@ class TestToolVersionRollbackDetection:
 
 
 # ============================================================================
-# Test Class 5: Suspicious Pattern Detection (6 tests)
+# Test Class 5: Suspicious Pattern Detection (7 tests)
 # ============================================================================
 
 
@@ -885,8 +885,16 @@ class TestSuspiciousPatternDetection:
         # May warn about suspicious empty results
         assert isinstance(indicators, list)
 
-    def test_detect_findings_count_mismatch(self, tmp_path):
-        """Test detecting mismatch between reported and actual findings count."""
+    @pytest.mark.parametrize(
+        ("declared", "evidence"),
+        [
+            pytest.param(100, [{"declared_count": 100, "actual_count": 2}], id="wrong"),
+            pytest.param(2, [], id="right"),
+        ],
+    )
+    def test_detect_findings_count_mismatch(self, tmp_path, declared, evidence):
+        """A declared findings count that is not the subject file's is reported,
+        and one that is right gives nothing (#1069)."""
         from scripts.core.attestation.tamper_detector import TamperDetector
 
         findings_path = tmp_path / "findings.json"
@@ -908,11 +916,8 @@ class TestSuspiciousPatternDetection:
                 }
             ],
             "predicate": {
-                "buildDefinition": {
-                    "externalParameters": {
-                        "findings_count": 100  # Claims 100 but file has 2
-                    }
-                }
+                "buildDefinition": {"externalParameters": {"findings_count": declared}},
+                "runDetails": {"builder": {"id": "https://github.com/test/repo"}},
             },
         }
         attestation_path.write_text(json.dumps(attestation_data))
@@ -922,12 +927,41 @@ class TestSuspiciousPatternDetection:
             str(findings_path), str(attestation_path)
         )
 
-        # NOTE (#1069): despite this test's name, JMo has NO findings-count
-        # mismatch check -- check_suspicious_patterns never reads
-        # externalParameters.findings_count. The only indicator this fixture
-        # produces is the missing-field warning below, which is why the old
-        # `len(indicators) > 0` was green while verifying nothing about counts.
-        # Assert what the detector actually does; the gap is tracked in #1069.
+        assert [ind.evidence for ind in indicators] == evidence
+        for ind in indicators:
+            assert ind.indicator_type == TamperIndicatorType.SUSPICIOUS_PATTERN
+            assert ind.severity == TamperSeverity.HIGH
+
+    def test_detect_missing_run_details_alone(self, tmp_path):
+        """An attestation that lacks only `runDetails` is reported for that field
+        and no other: nothing would say who built it."""
+        from scripts.core.attestation.tamper_detector import TamperDetector
+
+        content = b'{"findings": [{"id": "1"}, {"id": "2"}]}'
+        findings_path = tmp_path / "findings.json"
+        findings_path.write_bytes(content)
+
+        attestation_path = tmp_path / "test.att.json"
+        attestation_data = {
+            "_type": "https://in-toto.io/Statement/v0.1",
+            "subject": [
+                {
+                    "name": "findings.json",
+                    "digest": {"sha256": hashlib.sha256(content).hexdigest()},
+                }
+            ],
+            "predicate": {
+                "buildDefinition": {
+                    "externalParameters": {"tools": ["trivy"], "targets": []}
+                }
+            },
+        }
+        attestation_path.write_text(json.dumps(attestation_data), encoding="utf-8")
+
+        indicators = TamperDetector().check_suspicious_patterns(
+            str(findings_path), str(attestation_path)
+        )
+
         assert [ind.indicator_type for ind in indicators] == [
             TamperIndicatorType.MISSING_FIELD
         ]

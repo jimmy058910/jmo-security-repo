@@ -19,19 +19,23 @@ assuming something here is unfixable.
 `jmo attest --sign` uses Sigstore keyless signing, which authenticates through an
 OIDC redirect. In CI (GitHub Actions, GitLab CI) the ambient OIDC token is picked
 up automatically and signing works unattended. Run locally, it opens a browser
-for the OAuth redirect — so on a headless server, over SSH, or inside a container
-it fails with sigstore's own error about being unable to complete the flow.
+for the OAuth redirect. When it can open none (on a headless server, over SSH, or
+inside a container), sigstore prints a link and waits for a code, and JMo shows
+neither. The command seems to hang, and after 5 minutes it exits 1 with a message
+that ends in `timed out after 300 seconds`. With no input to read, it exits 1 at
+once instead, with sigstore's output, which ends in an `EOFError`.
 
 > This paragraph used to promise "a `RuntimeError` naming the missing browser".
 > That exception lived in `SigstoreSigner._get_local_oidc_token`, which
 > **nothing called** — `sign()` shells out to `sigstore sign` and lets sigstore
 > run its own OIDC. The documented failure mode belonged to unreachable code,
-> and that code has since been deleted (#944). The error you see is sigstore's
-> own.
+> and that code has since been deleted (#944). The error you see after 5 minutes
+> is JMo's own time limit.
 
 **What to do:** sign in CI, where the token is ambient. If you must sign on a
 headless machine, run the command somewhere with a browser and transfer the
-resulting bundle.
+resulting bundle. Either way, signing needs sigstore, which is in an optional
+extra: `pip install "jmo-security[attestation]"`.
 
 ---
 
@@ -74,7 +78,8 @@ The startup line said `Authentication: enabled` in that state. It now says:
 ```text
 WARNING  Authentication: NOT ENFORCED -- 1 key(s) configured via
          JMO_MCP_API_KEYS, but no transport supplies a caller credential to
-         compare them against. EVERY caller is trusted.
+         compare them against. EVERY caller is trusted. Do not expose this
+         server to anything you do not already trust.
 ```
 
 `get_server_info()` reports the same thing as `authentication_enforced: false`,
@@ -383,10 +388,10 @@ needs it.
 
 YARA-X, the engine behind the yara-x scanner, publishes prebuilt wheels only for
 Linux with glibc 2.28 or newer on x86_64 and arm64, macOS 14 or newer, and Windows
-x64, so it is the optional extra `jmo-security[yara]`, which the documented install
-includes. On any other platform that install fails: Alpine and other musl-based
-Linux, Python running natively on Windows ARM64, Linux with glibc older than 2.28
-(Ubuntu 18.04, RHEL 7) and macOS 13 or older. Since 1.23.0 YARA-X also publishes a
+on x64 and ARM64, so it is the optional extra `jmo-security[yara]`, which the
+documented install includes. On any other platform that install fails: Alpine and
+other musl-based Linux, Linux with glibc older than 2.28 (Ubuntu 18.04, RHEL 7) and
+macOS 13 or older. Since 1.23.0 YARA-X also publishes a
 source package, so pip and uv try to build it there instead. The build fetches Rust
 by itself but needs a C toolchain, and on a stock Alpine 3.22 it failed for want of
 one (`libgcc_s.so.1`), with uv and with pip alike (measured 2026-11-25). Python's
@@ -682,17 +687,25 @@ Checkov does not run.
 **What to do:** map the share to a drive letter (`net use Z: \\server\share`)
 and scan `Z:\...`, or scan a local copy. From WSL, run JMo inside WSL.
 
-### On Windows, ZAP's heap is always 512 MB
+### JMo sets ZAP's heap itself, 512 MB unless you change it
 
-`zap.bat` takes ZAP's JVM options from `%USERPROFILE%\ZAP\.ZAP_JVM.properties`
-when that file exists (a larger heap, say), and uses `-Xmx512m` otherwise. JMo
-does not run `zap.bat` (see the entry on cmd.exe's metacharacters above): it
-runs the same java command with `-Xmx512m` and does not read that file, so a
-heap set there does not apply to a scan. On Linux and macOS JMo runs `zap.sh`,
-and this does not apply.
+JMo gives ZAP its Java heap on the command line on every OS, `-Xmx512m` by default.
+A heap set in ZAP's own `.ZAP_JVM.properties` therefore does not apply to a scan. On
+Windows, `zap.bat` reads that file from `%USERPROFILE%\ZAP\.ZAP_JVM.properties`, and
+JMo does not run `zap.bat` (see the entry on cmd.exe's metacharacters above): it runs
+the same java command itself. On Linux and macOS JMo runs `zap.sh`, where an `-Xmx`
+argument overrides the file.
 
-**What to do:** JMo has no setting for ZAP's heap yet. For a site too large for
-512 MB, run ZAP outside JMo.
+**What to do:** for a site too large for 512 MB, set the heap in `jmo.yml`:
+
+```yaml
+per_tool:
+  zap:
+    heap: 2g
+```
+
+Give the size with its unit (`768m`, `2g`). JMo refuses a bare number with a warning
+and uses 512 MB.
 
 ### ZAP does not follow a site to another host or scheme
 
@@ -821,7 +834,9 @@ SAST) will cluster very little, because there is nothing for them to agree on.
 target again, and the second scan's own record says whether it did
 ([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)). A scanner counts as having checked
 when its row says `ran`, or that it was skipped because the target holds none of the files
-it reads. In these cases it had not read, or JMo did not report, everything:
+it reads. Two such skips do not count: checkov's `no IaC files` and opengrep's
+`no files in a language the rule bundle reads`. In these cases a scanner that counts had not
+read, or JMo did not report, everything:
 
 - The scan could not read a folder of the target, for example because of its permissions.
   The files in it are not seen, neither when JMo decides whether to skip a scanner nor by
@@ -929,7 +944,7 @@ counts as unfinished:
   A scanner with no finding in the report is not listed, and `meta.own_config` is absent.
 - In a directory that was used before, the earlier scan's results for targets that this scan
   had not started on are in the report too, and nothing marks them as older.
-- A severity threshold that JMo recognises (`--fail-on`, or `fail_on` in `jmo.yml`), or
+- A severity threshold (`--fail-on`, or `fail_on` in `jmo.yml`), or
   policies that are named and enforced, turn a report that would end with exit code 0 into
   one that ends with 1, because a gate cannot be said to hold for such a scan. Every other
   exit code is as for a finished scan.
@@ -1167,9 +1182,17 @@ its cause is gone.
 
 `jmo diff` matches findings by their id, and that id is a hash of
 `tool | ruleId | path | line | message`, with the message truncated at 120
-characters. So if a tool changes the wording of a finding — commonly after
-upgrading the tool — the finding's identity changes with it, and the diff
-reports one **resolved** and one **new** rather than one **modified**.
+characters, and of the target's type and the name of its results folder. Some tools
+add a column, a commit or a package. So if a tool changes the wording of a finding —
+commonly after upgrading the tool — the finding's identity changes with it, and the
+diff reports one **resolved** and one **new** rather than one **modified**.
+
+A repository's results folder is named after the repository's own folder. When
+renaming that folder changes the name of the results folder, its findings get new
+ids too, and the diff lists them as new when the first scan has no finding with
+those ids. It lists the old ones as not checked when the second scan has no target
+of the old name. Some renames change nothing here:
+`.config` and `config` both give the results folder `config`.
 
 The engine does track a `message` change type, but it can only fire when the
 message is longer than 120 characters *and* the edit falls entirely beyond that
@@ -1207,8 +1230,8 @@ plus new, for the reason in the section above.
 ### Exported workflows carry the paths you created the schedule with
 
 `jmo schedule export --backend github-actions` writes the schedule's stored
-target paths into the workflow verbatim. A schedule created on Windows against
-`C:\Projects\myrepo` exports a workflow whose `--repo C:\Projects\myrepo` means
+target paths into the workflow verbatim. A schedule created on Windows with
+`--repos-dir C:\Projects` exports a workflow whose `--repos-dir 'C:\Projects'` means
 nothing on a Linux runner.
 
 **What to do:** edit the exported workflow's paths for the CI environment before

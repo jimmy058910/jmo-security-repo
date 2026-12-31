@@ -28,53 +28,21 @@ Enhanced visual interface with progress tracking, colored output, and structured
 The wizard now displays a 6-step progress bar during execution:
 
 ```text
-→ [Step 1/6] Detecting scan targets...  [████░░░░░░░░░░░░░░░░] 17%
-✅ Detected 3 targets
-
-→ [Step 2/6] Gathering configuration options...  [████████░░░░░░░░░░░░] 33%
-
-╔════════════════════════════════════════════════════════════════════╗
-║               🚀  Pre-Deployment Security Checklist  🚀               ║
-╚════════════════════════════════════════════════════════════════════╝
-
-┌─ 🔍 Detected Deployment Targets ──────────────────────────────────
-│ • Container images: 2 detected
-│   → nginx:latest
-│   → postgres:14
-│ • IaC files: 3 detected
-│   → main.tf
-│   → variables.tf
-│   → outputs.tf
-│ • Web URLs: 1 detected for DAST
-│   → http://localhost:8080
-└────────────────────────────────────────────────────────────────────
-
-ℹ️  Auto-detected environment: staging
-
-→ [Step 3/6] Building scan command...  [████████████░░░░░░░░] 50%
-✅ Command built successfully
-
-→ [Step 4/6] Preparing preflight summary...  [████████████████░░░░] 67%
-
-┌─ 🚀 Preflight Check ───────────────────────────────────────────────
-│ • Command: jmo ci --fail-on HIGH --image nginx:latest
-│ • Estimated time: 18-25 minutes
-└────────────────────────────────────────────────────────────────────
-
-→ [Step 5/6] Awaiting confirmation...  [████████████████████░] 83%
-Execute scan? [Y/n]: y
-
-→ [Step 6/6] Executing security scan...  [████████████████████] 100%
-ℹ️  Scan in progress... This may take several minutes.
-✅ Scan completed successfully!
+→ [Step 1/6] Select Execution Mode  [███░░░░░░░░░░░░░░░░░] 16%
+→ [Step 2/6] Select Scan Target Type  [██████░░░░░░░░░░░░░░] 33%
+→ [Step 3/6] Configure Repository Target  [██████████░░░░░░░░░░] 50%
+→ [Step 4/6] Advanced Configuration  [█████████████░░░░░░░] 66%
+→ [Step 5/6] Review Configuration  [████████████████░░░░] 83%
+→ [Step 6/6] Execute Scan  [████████████████████] 100%
 ```
+
+Each line stands above the questions of its step. Step 3 names the target type you chose.
 
 ### Visual Elements
 
 **Unicode Box Drawing:**
 
 - Elegant headers with double-line borders: `╔═╗║╚╝`
-- Summary boxes with single-line borders: `┌─└│`
 
 **Progress Bars:**
 
@@ -85,7 +53,7 @@ Execute scan? [Y/n]: y
 **Status Icons:**
 
 - ✅ Success messages
-- ⚠️ Warnings (production deployments, missing files)
+- ⚠️ Warnings (such as a missing history database)
 - ℹ️ Informational messages
 - ✗ Error messages
 - → Progress indicators
@@ -116,16 +84,16 @@ When running in native mode (non-Docker), the wizard performs a pre-flight tool 
 ### Tool Status Display
 
 ```text
-Checking applicable tools...
+Checking the tools this scan runs: 12 tools
 
-✅ 8 tools ready
-⚠️  2 tool(s) need attention:
+[OK] 10 tools ready
+[!] 2 tool(s) need attention:
 
-  [!] zap: Java not found (zap requires Java 11+)
-     Fix: jmo tools install zap
+  [X] trivy: NOT INSTALLED
+     Fix: jmo tools install trivy
 
-  [~] semgrep: STARTUP CRASH: pydantic version conflict
-     Fix: jmo tools clean && jmo tools install semgrep
+  [X] hadolint: NOT INSTALLED
+     Fix: jmo tools install hadolint
 ```
 
 ### Dependency Auto-Install
@@ -157,12 +125,12 @@ Choice [1]: 1
 
 ### Auto-Fix Options
 
-After dependency installation, the wizard offers tool installation options:
+Below that list, the wizard offers these options. If you choose the first and one of the listed tools lacks a runtime dependency, the wizard asks about that dependency before it installs the tools:
 
 ```text
 Options:
   [1] Auto-fix all issues (2 tools)
-  [2] Continue with 8 working tools (skip: zap, semgrep)
+  [2] Continue with 10 working tools (skip: trivy, hadolint)
   [3] Show all fix commands (copy/paste manually)
   [4] Cancel wizard
 ```
@@ -235,7 +203,7 @@ Based on the target type selected, configure specific details:
 
 **For GitLab:**
 
-- GitLab URL, token, and repo/group selection
+- GitLab URL, token and one repository
 
 **For Kubernetes:**
 
@@ -290,8 +258,8 @@ jmo wizard --yes
 **Note:** Non-interactive mode uses these defaults:
 
 - Tools: the whole tool matrix (content decides which run)
-- Target: current directory (repos-dir mode)
-- Docker: enabled if available and running
+- Target: current directory, as one repository, or as a directory of repositories when its subfolders are git repositories
+- Mode: native. Pass `--docker` for Docker
 - Results: `./results`
 
 ---
@@ -302,7 +270,7 @@ jmo wizard --yes
 
 Benefits:
 
-- ✅ **Zero setup:** No Python, git, or security tool installation required
+- ✅ **No scanners to install:** they are all in the image. The wizard itself is part of JMo, a Python program, which you install first
 - ✅ **Cross-platform:** Works identically on Linux, macOS, and Windows (WSL2)
 - ✅ **Consistent results:** Same tool versions everywhere
 - ✅ **Isolated:** Doesn't affect your host system
@@ -314,7 +282,7 @@ Benefits:
 jmo wizard
 ```
 
-At Step 1, choose **docker** mode. The wizard will use `ghcr.io/jimmy058910/jmo-security:latest`.
+At Step 1, choose **docker** mode. The wizard will use `ghcr.io/jimmy058910/jmo-security:X.Y.Z`, the tag of the JMo release you run.
 
 ### Force Docker Mode
 
@@ -367,10 +335,11 @@ jmo wizard --docker
 
 # Wizard will:
 # 1. Detect Docker is available
-# 2. Pull ghcr.io/jimmy058910/jmo-security:latest
-# 3. Guide you through target selection
-# 4. Run scan in Docker container
-# 5. Auto-open results in Windows browser
+# 2. Guide you through target selection
+# 3. Show the command and ask before it runs
+# 4. Run the scan with docker run, in ghcr.io/jimmy058910/jmo-security at the tag of
+#    the JMo release you run (Docker pulls the image then, if you do not have it)
+# 5. Print where the results are
 ```
 
 ### Windows-Specific Tips
@@ -446,7 +415,7 @@ newgrp docker
 
 ## Multi-Target Scanning
 
-The wizard now supports scanning 6 different target types beyond repositories.
+The wizard supports 6 target types: repositories and five others.
 
 ### Container Image Scanning
 
@@ -467,7 +436,7 @@ jmo wizard
 **Generated Command:**
 
 ```bash
-jmo scan --image nginx:latest --results-dir results
+jmo scan --image nginx:latest --results-dir results --history-db .jmo/history.db --allow-missing-tools --human-logs
 ```
 
 **Results:**
@@ -486,7 +455,7 @@ jmo wizard
 
 **Steps:**
 
-1. Choose **native** mode (Checkov requires local install)
+1. Choose **docker** or **native** mode
 2. Select target type: **iac**
 3. Enter file path: `./main.tf`
 4. Wizard detects: **Terraform** (its answer for `main.tf`)
@@ -495,8 +464,10 @@ jmo wizard
 **Generated Command:**
 
 ```bash
-jmo scan --terraform-state ./main.tf --results-dir results
+jmo scan --terraform-state /home/user/project/main.tf --results-dir results --history-db .jmo/history.db --allow-missing-tools --human-logs
 ```
+
+The wizard itself writes the start of the option's name, `--terraform`, which `jmo scan` reads as `--terraform-state`.
 
 **Supported IaC Types:**
 
@@ -530,9 +501,16 @@ jmo wizard
 **Generated Command:**
 
 ```bash
-docker run --rm -v "$(pwd)/results:/results" ghcr.io/jimmy058910/jmo-security:latest \
-  scan --url https://example.com --results-dir /results
+docker run --rm -v "$(pwd)/results:/results" -v "$(pwd)/.jmo:/history" \
+  -e JMO_POLICY_ENABLED -e JMO_POLICY_AUTO_EVALUATE \
+  -e JMO_POLICY_DEFAULT_POLICIES -e JMO_POLICY_FAIL_ON_VIOLATION \
+  -e JMO_DEDUP_THRESHOLD \
+  ghcr.io/jimmy058910/jmo-security:X.Y.Z \
+  scan --url https://example.com --results-dir /results \
+  --history-db /history/history.db --allow-missing-tools --human-logs
 ```
+
+`X.Y.Z` is the JMo release you run. The wizard writes the two folders as full paths, and creates them before the scan.
 
 **URL Validation:**
 
@@ -551,7 +529,7 @@ https://api.example.com
 https://admin.example.com
 ```
 
-Run wizard and select **file** option when prompted.
+Run the wizard and select **batch** when prompted.
 
 ### GitLab Repository Scanning
 
@@ -567,15 +545,17 @@ jmo wizard
 2. Select target type: **gitlab**
 3. GitLab URL: `https://gitlab.com` (default)
 4. Token: Uses `$GITLAB_TOKEN` env var (or prompts)
-5. Repo: `mygroup/myrepo` (or group: `mygroup`)
+5. Repo: `mygroup/myrepo` (one project; a whole group is not supported)
 6. Review and execute
 
 **Generated Command:**
 
 ```bash
 export GITLAB_TOKEN=glpat-xxxxxxxxxxxxxxxxxxxx
-jmo scan --gitlab-repo mygroup/myrepo --gitlab-token $GITLAB_TOKEN --results-dir results
+jmo scan --gitlab-url https://gitlab.com --gitlab-repo mygroup/myrepo --results-dir results --history-db .jmo/history.db --allow-missing-tools --human-logs
 ```
+
+The command never holds the token: `jmo scan` reads `GITLAB_TOKEN` from the environment.
 
 **Token Security:**
 
@@ -596,14 +576,14 @@ jmo wizard
 1. Choose **native** mode (requires kubectl)
 2. Select target type: **k8s**
 3. Enter context: `prod` (or use current context)
-4. Namespace: `default` (or `--all-namespaces`)
+4. Scope: **single** (then a namespace, `default` unless you type another) or **all**
 5. Wizard validates context with kubectl
 6. Review and execute
 
 **Generated Command:**
 
 ```bash
-jmo scan --k8s-context prod --k8s-namespace default --results-dir results
+jmo scan --k8s-context prod --k8s-namespace default --results-dir results --history-db .jmo/history.db --allow-missing-tools --human-logs
 ```
 
 **Context Validation:**
@@ -611,12 +591,11 @@ jmo scan --k8s-context prod --k8s-namespace default --results-dir results
 The wizard validates Kubernetes context before scanning:
 
 ```bash
-kubectl config get-contexts
-kubectl config use-context prod
+kubectl config get-contexts -o name
 ```
 
 - ✅ Valid context: Proceeds
-- ❌ Invalid context: Shows error, prompts to choose from available contexts
+- ❌ Unknown context: Warns, and asks whether to use it anyway
 
 **Scanning All Namespaces:**
 
@@ -628,7 +607,7 @@ Trivy scans all workloads across all namespaces.
 
 ### Multi-Target Combined Scanning
 
-The wizard can configure scans across multiple target types in one command:
+One wizard run scans one target type. To scan several in one command, combine the commands yourself:
 
 #### Example: Full Infrastructure Audit
 
@@ -652,16 +631,15 @@ All findings deduplicated and aggregated to `comprehensive-audit/summaries/`.
 
 ## Newsletter Integration
 
-The wizard may prompt for an optional newsletter signup:
+The first scan at a terminal may ask for an optional newsletter signup:
 
 ```text
-📬 Get security tips and updates (optional)
+🎉 Welcome to JMo Security!
 
-Subscribe to newsletter for:
-🚀 New feature announcements
-💡 Real-world security case studies & exclusive guides
+📧 Get notified about new features, updates, and security tips?
+   (We'll never spam you. Unsubscribe anytime.)
 
-Email (or press Enter to skip):
+   Enter email (or press Enter to skip):
 ```
 
 **Newsletter features:**
@@ -686,477 +664,62 @@ The wizard offers interactive trend analysis after each scan, enabling statistic
 After completing a scan with ≥2 historical scans stored, the wizard automatically offers trend analysis:
 
 ```text
-✅ Scan completed successfully!
+📊 Trend Analysis Available
 
-📊 Historical data detected (5 scans available)
+You have 5 scans in history.
+Would you like to explore security trends?
+  • View overall security trend
+  • Identify regressions
 
-Would you like to explore security trends? [y/N]: y
+Explore trends now? [y/N]: y
 ```
 
 **Trigger Conditions:**
 
 - ≥2 scans in history database (`.jmo/history.db`)
-- Scan completed successfully
-- Interactive terminal (TTY)
-- Not in CI/CD environment
+- The scan ended with exit code 0 or 1
+- The wizard was run without `--yes`, without both `--target-type` and `--target`, and without the trend flags [below](#non-interactive-trend-flags)
 
 ### Interactive Trend Menu
 
-Once you accept the trend prompt, the wizard displays an 8-option menu:
+Once you accept the trend prompt, the wizard displays a 7-option menu, and shows it again after each option until you choose the last one:
 
 ```text
-╔════════════════════════════════════════════════════════════════════╗
-║                  📊 Security Trends Analysis                         ║
-╚════════════════════════════════════════════════════════════════════╝
+📊 Trend Analysis Menu
 
-Choose an option:
-
-1. 📈 Analyze trends (Mann-Kendall significance testing)
-2. 📊 Show recent scan history (last 10 scans)
-3. ⚠️  Check regressions (new HIGH/CRITICAL findings)
-4. 🏆 Calculate security score (0-100 scale)
-5. 🔄 Compare two scans (side-by-side diff)
-6. 💡 Get insights & recommendations
-7. 📖 Explain statistical methods
-8. 📤 Export trend report (HTML/CSV/JSON)
-0. ⬅️  Exit
-
-Selection [0-8]:
+  [1] Overall security trend (last 30 days)
+  [2] Show regressions (new CRITICAL/HIGH findings)
+  [3] Security score history (0-100 scale)
+  [4] Compare two specific scans
+  [5] Export trend report (HTML/JSON)
+  [6] Explain metrics (help)
+  [7] Back to main menu
 ```
 
 ### Menu Options Explained
 
-#### Option 1: Analyze Trends
+- **Option 1** prints what `jmo trends analyze --days 30` prints: the security score, the count of each severity in the latest scan and its change, the findings resolved and introduced, the regressions and the insights.
+- **Option 2** prints what `jmo trends regressions --last 30` prints. A regression is a rise from one scan to the next: any rise in the CRITICAL count, or a rise of 3 or more in the HIGH count. It compares counts, so it names the scan and not the findings.
+- **Option 3** prints what `jmo trends score --last 30` prints: the current score and grade, and the score of each scan. The score is 100, less 10 for each CRITICAL finding, 3 for each HIGH and 1 for each MEDIUM, and never below 0. A grade is A from 90, B from 80, C from 70, D from 60 and F below that.
+- **Option 4** lists the newest 20 scans, asks for the number of a baseline and of a current one, and prints what `jmo trends compare` prints for the two: the counts by severity, and how many findings are new, resolved, unchanged or not checked.
+- **Option 5** asks for HTML or JSON and for a time range (the last 7, 30 or 90 days, or all), and writes `results/summaries/trend_report.html` or `results/summaries/trend_report.json`. The HTML report is one page with an interactive chart. It loads Chart.js from a CDN, so the chart needs a network connection. The wizard offers to open it in your browser.
+- **Option 6** explains the metrics.
 
-Runs full Mann-Kendall statistical analysis with terminal output:
+The command line has more than the menu:
 
-```text
-Selection: 1
+```bash
+# Mann-Kendall test of the CRITICAL and HIGH counts
+jmo trends analyze --days 30 --validate-statistics
 
-Running trend analysis...
+# Exports for a spreadsheet, Prometheus and Grafana
+jmo trends analyze --days 30 --export-csv trends.csv
+jmo trends analyze --days 30 --export-prometheus metrics.prom
+jmo trends analyze --days 30 --export-grafana dashboard.json
 
-╔════════════════════════════════════════════════════════════════════╗
-║                     Security Trend Analysis                          ║
-╚════════════════════════════════════════════════════════════════════╝
-
-📊 Overall Trend: ✅ IMPROVING (p=0.003, tau=-0.68)
-
-Severity Breakdown:
-┌────────────────────────────────────────────────────────────────────┐
-│ CRITICAL:  12 → 3  (-75%) ↓↓↓                                      │
-│ HIGH:      45 → 28 (-38%) ↓↓                                       │
-│ MEDIUM:    89 → 82 (-8%)  ↓                                        │
-│ LOW:       124 → 130 (+5%) →                                       │
-│ INFO:      67 → 71 (+6%)  →                                        │
-├────────────────────────────────────────────────────────────────────┤
-│ Total:     337 → 314 (-7%) ↓                                       │
-└────────────────────────────────────────────────────────────────────┘
-
-🏆 Security Score: 72/100 (C+)
-  • Score trend: ↑ +15 points since baseline
-  • Weighted by severity (CRITICAL×10, HIGH×3, MEDIUM×1)
-  • Normalized by codebase size (125,000 LOC)
-
-📈 Trend History (last 10 scans):
-  ████████░░░░░░░░  Week 1: 337 findings (baseline)
-  ███████░░░░░░░░░  Week 2: 321 findings (-5%)
-  ██████░░░░░░░░░░  Week 3: 305 findings (-10%)
-  ██████░░░░░░░░░░  Week 4: 298 findings (-12%)
-  █████░░░░░░░░░░░  Week 5: 314 findings (-7%) ← Current
-
-💡 Key Insights:
-  • 9 CRITICAL findings resolved (SQL injection, RCE)
-  • High-severity trend statistically significant (p<0.001)
-
-Press Enter to continue...
+# The insights alone, and the stored scans
+jmo trends insights
+jmo history list --limit 10
 ```
-
-**Statistical Significance:**
-
-- **Mann-Kendall test** with p < 0.05 threshold
-- **Kendall's Tau** correlation coefficient (-1 to +1)
-- **p-value** measures statistical significance (lower = more confident)
-
-#### Option 2: Show Recent History
-
-Displays last 10 scans with metadata:
-
-```text
-Selection: 2
-
-╔════════════════════════════════════════════════════════════════════╗
-║                       Recent Scan History                            ║
-╚════════════════════════════════════════════════════════════════════╝
-
-┌────────────────────────────────────────────────────────────────────┐
-│ Scan #5 (current)                                                  │
-│ • Date: 2025-11-05 18:30:15                                        │
-│ • Branch: main                                                     │
-│ • Findings: 314 (8 CRITICAL, 28 HIGH, 82 MEDIUM)                  │
-│ • Duration: 14.3 minutes                                           │
-│ • Tools: 8 (trufflehog, semgrep, trivy, syft, checkov, etc.)     │
-├────────────────────────────────────────────────────────────────────┤
-│ Scan #4 (1 week ago)                                              │
-│ • Date: 2025-10-29 19:15:42                                        │
-│ • Branch: main                                                     │
-│ • Findings: 298 (-5% from #3)                                     │
-│ • Duration: 13.8 minutes                                           │
-├────────────────────────────────────────────────────────────────────┤
-│ Scan #3 (2 weeks ago)                                             │
-│ • Date: 2025-10-22 20:10:33                                        │
-│ • Findings: 305 (-5% from #2)                                     │
-│ • Duration: 14.1 minutes                                           │
-└────────────────────────────────────────────────────────────────────┘
-
-... (showing 10 most recent scans)
-
-Press Enter to continue...
-```
-
-#### Option 3: Check Regressions
-
-Detects new HIGH/CRITICAL findings since last scan:
-
-```text
-Selection: 3
-
-Checking for regressions...
-
-⚠️  2 new HIGH findings detected since last scan
-
-╔════════════════════════════════════════════════════════════════════╗
-║                     Regression Analysis                              ║
-╚════════════════════════════════════════════════════════════════════╝
-
-┌─ NEW HIGH FINDINGS (2) ────────────────────────────────────────────
-│
-│ 1. CWE-89: SQL Injection
-│    • File: api/users.py:42
-│    • Tool: semgrep
-│    • Message: User input concatenated into SQL query
-│    • Introduced: 2025-11-01 (commit abc1234)
-│    • Developer: alice@example.com
-│    • Fix: Use parameterized queries (e.g., cursor.execute(query, params))
-│
-│ 2. CWE-798: Hardcoded Credentials
-│    • File: config/database.yml:10
-│    • Tool: trufflehog (verified)
-│    • Message: Hardcoded database password
-│    • Introduced: 2025-11-02 (commit def5678)
-│    • Developer: bob@example.com
-│    • Fix: Move to environment variables or secrets manager
-│
-└────────────────────────────────────────────────────────────────────┘
-
-✅ No new CRITICAL findings
-
-Recommendation: Review and fix new HIGH findings before merge/deploy.
-
-Press Enter to continue...
-```
-
-**Regression Detection:**
-
-- Compares current scan to previous scan by fingerprint ID
-- NEW findings = appear in current scan, not in previous
-- RESOLVED findings = appear in previous scan, not in current
-
-#### Option 4: Calculate Security Score
-
-Displays 0-100 security score with letter grade:
-
-```text
-Selection: 4
-
-Calculating security score...
-
-╔════════════════════════════════════════════════════════════════════╗
-║                        Security Score                                ║
-╚════════════════════════════════════════════════════════════════════╝
-
-🏆 Current Score: 72/100 (C+)
-
-Score Breakdown:
-┌────────────────────────────────────────────────────────────────────┐
-│ Base Score:           100                                          │
-│ - CRITICAL findings:  -30  (3 × 10 penalty each)                   │
-│ - HIGH findings:      -84  (28 × 3 penalty each)                   │
-│ - MEDIUM findings:    -82  (82 × 1 penalty each)                   │
-│ + Improvement bonus:  +68  (improving trend)                       │
-├────────────────────────────────────────────────────────────────────┤
-│ Normalized Score:     72/100                                       │
-│ Letter Grade:         C+                                           │
-└────────────────────────────────────────────────────────────────────┘
-
-📈 Score History (last 10 scans):
-  57 → 62 → 65 → 69 → 72  (↑ +15 points since baseline)
-
-Codebase: 125,000 lines of code (normalized)
-
-Grade Scale:
-  A (90-100): Excellent security posture
-  B (80-89):  Good security, minor issues
-  C (70-79):  Adequate security, needs improvement
-  D (60-69):  Poor security, action required
-  F (0-59):   Critical security issues
-
-Next Steps:
-  • Resolve 3 CRITICAL findings → +30 points (target: B grade)
-  • Reduce HIGH findings by 50% → +42 points (target: A grade)
-
-Press Enter to continue...
-```
-
-#### Option 5: Compare Two Scans
-
-Side-by-side comparison of any two historical scans:
-
-```text
-Selection: 5
-
-Available scans for comparison:
-  1. Scan #5 (2025-11-05) - 314 findings [current]
-  2. Scan #4 (2025-10-29) - 298 findings
-  3. Scan #3 (2025-10-22) - 305 findings
-  4. Scan #2 (2025-10-15) - 321 findings
-  5. Scan #1 (2025-10-08) - 337 findings [baseline]
-
-Select first scan [1-5]: 1
-Select second scan [1-5]: 5
-
-Comparing Scan #5 (current) vs Scan #1 (baseline)...
-
-╔════════════════════════════════════════════════════════════════════╗
-║                     Scan Comparison Report                           ║
-╚════════════════════════════════════════════════════════════════════╝
-
-Overall Change: 337 → 314 findings (-7%)
-
-┌─ Severity Comparison ──────────────────────────────────────────────
-│               Baseline (Oct 8)   Current (Nov 5)   Change
-│ CRITICAL:            12                3          -9  (-75%) ✅
-│ HIGH:                45               28         -17  (-38%) ✅
-│ MEDIUM:              89               82          -7   (-8%) ✅
-│ LOW:                124              130          +6   (+5%) ⚠️
-│ INFO:                67               71          +4   (+6%) →
-└────────────────────────────────────────────────────────────────────┘
-
-✅ NEW Resolutions (23 findings fixed):
-  • CWE-89: SQL Injection (9 instances) → alice@example.com
-  • CWE-798: Hardcoded Secrets (6 instances) → bob@example.com
-  • CWE-79: XSS (5 instances) → charlie@example.com
-  • CWE-22: Path Traversal (3 instances) → alice@example.com
-
-⚠️  NEW Regressions (6 findings introduced):
-  • CWE-352: CSRF (4 instances) → dave@example.com
-  • CWE-798: Hardcoded Credentials (2 instances) → bob@example.com
-
-🏆 Security Score: 57 → 72 (+15 points, C+ grade)
-
-Time Span: 4 weeks (28 days)
-
-Press Enter to continue...
-```
-
-#### Option 6: Get Insights
-
-AI-generated actionable recommendations:
-
-```text
-Selection: 6
-
-Generating insights...
-
-╔════════════════════════════════════════════════════════════════════╗
-║                  Security Insights & Recommendations                 ║
-╚════════════════════════════════════════════════════════════════════╝
-
-🎯 CRITICAL Priority (3 findings):
-
-1. SQL Injection Hotspot (CWE-89)
-   • Occurrences: 3 active, 9 resolved
-   • Files: api/users.py, api/products.py, api/orders.py
-   • Pattern: User input concatenation
-   • Remediation: Implement prepared statements/ORM
-   • Effort: 2-4 hours
-   • Risk Reduction: HIGH
-
-2. Hardcoded Secrets (CWE-798)
-   • Occurrences: 2 active, 6 resolved (regression!)
-   • Files: config/database.yml, config/redis.yml
-   • Pattern: Plaintext credentials in config
-   • Remediation: Use environment variables + secrets manager
-   • Effort: 1 hour
-   • Risk Reduction: CRITICAL
-
-🔥 HIGH Priority (5 findings):
-
-3. CSRF Missing Protection (CWE-352)
-   • Occurrences: 4 active (NEW)
-   • Files: api/admin/*.py
-   • Developer: dave@example.com (recent commits)
-   • Remediation: Add CSRF token middleware
-   • Effort: 30 minutes
-   • Risk Reduction: HIGH
-
-💡 MEDIUM Priority (2 patterns):
-
-4. Sensitive Data Exposure (CWE-200)
-   • Trend: Increasing (+3 last month)
-   • Pattern: Verbose error messages in production
-   • Remediation: Implement error sanitization
-   • Effort: 1-2 hours
-
-5. Dependency Vulnerabilities (CVEs)
-   • Occurrences: 12 active (needs upgrade)
-   • Libraries: requests 2.25.1 (CVE-2023-32681), pillow 8.3.2 (CVE-2023-50447)
-   • Remediation: Update requirements.txt
-   • Effort: 30 minutes + testing
-
-🏆 Positive Trends:
-
-✅ SQL Injection: 75% reduction (12 → 3) - Great progress!
-✅ High-severity trend: Statistically significant improvement (p=0.001)
-
-🎯 Next Steps (Priority Order):
-
-1. Review dave@example.com's commits (4 CSRF issues introduced)
-2. Fix 2 hardcoded credential regressions (prevent pattern repeat)
-3. Address 3 remaining SQL injections (complete elimination)
-4. Update dependencies (low effort, high impact)
-
-Estimated Total Effort: 6-10 hours to reach A grade (90+)
-
-Press Enter to continue...
-```
-
-#### Option 7: Explain Methods
-
-Educational content about statistical validation:
-
-```text
-Selection: 7
-
-╔════════════════════════════════════════════════════════════════════╗
-║                Statistical Methods Explanation                       ║
-╚════════════════════════════════════════════════════════════════════╝
-
-📊 Mann-Kendall Trend Test
-
-Purpose: Detect statistically significant trends in time-series data
-
-How it works:
-  1. Compares all pairs of observations over time
-  2. Counts how many pairs increase vs decrease
-  3. Calculates Kendall's Tau correlation coefficient
-  4. Computes p-value to measure statistical confidence
-
-Interpretation:
-  • p < 0.05: Trend is statistically significant (not random noise)
-  • tau < 0: Decreasing trend (fewer findings = improving)
-  • tau > 0: Increasing trend (more findings = degrading)
-  • tau ≈ 0: No trend (stable security posture)
-
-Example:
-  Scans: 337 → 321 → 305 → 298 → 314
-  Result: tau = -0.68, p = 0.003
-  Meaning: Statistically significant improvement trend
-           (99.7% confidence it's not random)
-
-Requirements:
-  • Minimum 5 scans for reliable results
-  • Consistent scanning (same tools)
-  • Non-parametric (no assumptions about data distribution)
-
-🏆 Security Score Calculation
-
-Formula: 100 - (critical×10) - (high×3) - (medium×1) + improvement_bonus
-
-Components:
-  • Base score: 100 (perfect security)
-  • CRITICAL penalty: -10 points each
-  • HIGH penalty: -3 points each
-  • MEDIUM penalty: -1 point each
-  • Improvement bonus: +1 point per resolved HIGH/CRITICAL
-
-Normalization: Adjusted by codebase size (findings per 1000 LOC)
-
-Letter Grades:
-  A (90-100): 0-1 CRITICAL, <5 HIGH
-  B (80-89):  0 CRITICAL, 5-10 HIGH
-  C (70-79):  1-2 CRITICAL, 10-20 HIGH
-  D (60-69):  3+ CRITICAL, 20+ HIGH
-  F (0-59):   5+ CRITICAL, 30+ HIGH
-
-📈 Regression Detection
-
-Method: Fingerprint-based finding comparison
-
-Process:
-  1. Each finding gets unique fingerprint (tool + rule + location)
-  2. Compare current scan fingerprints to previous scan
-  3. NEW = appear in current, not in previous
-  4. RESOLVED = appear in previous, not in current
-
-Why fingerprints?
-  • Deterministic: Same finding = same ID
-  • Deduplication: Avoid counting duplicates
-  • Tracking: Monitor specific findings across scans
-
-Example:
-  Finding: SQL injection in api/users.py:42 (semgrep rule: sql-concat)
-  Fingerprint: sha256("semgrep|sql-concat|api/users.py|42|...")
-  Status: NEW if fingerprint not in previous scan
-
-For more details, see:
-  • Mann-Kendall Test: https://en.wikipedia.org/wiki/Mann-Kendall_test
-  • Kendall's Tau: https://en.wikipedia.org/wiki/Kendall_rank_correlation
-  • docs/USER_GUIDE.md#trend-analysis-v100
-
-Press Enter to continue...
-```
-
-#### Option 8: Export Reports
-
-Generate trend reports in multiple formats:
-
-```text
-Selection: 8
-
-Choose export format:
-  1. HTML (interactive dashboard with charts)
-  2. JSON (machine-readable data)
-  3. CSV (spreadsheet import)
-  4. Prometheus (monitoring metrics)
-  5. Grafana (pre-built dashboard)
-
-Export format [1-5]: 1
-
-Export location (default: trends-report.html): trends-report.html
-
-Generating HTML trend report...
-
-✅ Report exported: trends-report.html (1.2 MB)
-
-Report includes:
-  • Interactive trend charts (Chart.js)
-  • Severity breakdowns
-  • Security score gauge
-  • Regression timeline
-  • Insights & recommendations
-
-Opening in browser...
-
-Press Enter to return to menu...
-```
-
-**Export Formats:**
-
-- **HTML**: Self-contained interactive dashboard with Chart.js
-- **JSON**: Machine-readable data for custom dashboards
-- **CSV**: Spreadsheet import for Excel/Google Sheets
-- **Prometheus**: Metrics in Prometheus exposition format
-- **Grafana**: Pre-built Grafana dashboard JSON
 
 ### Non-Interactive Trend Flags
 
@@ -1253,7 +816,7 @@ docker run --rm \
 - Volume mount `-v "$(pwd)/.jmo:/scan/.jmo"` persists the history database, which a scan stores in `.jmo/history.db` under its working folder, `/scan` in the image
 - Branch isolation via `--branch main` (separate trends per branch)
 - Requires ≥5 scans for Mann-Kendall statistical significance
-- The image runs as the user `jmo` (uid 1000): these examples and the CI example below assume that the folders they mount can be written by uid 1000
+- The image runs as the user `jmo` (uid 1000): these examples assume that the folders they mount can be written by uid 1000, and the CI example below gives its folders to that uid
 
 ### CI/CD Trend Integration
 
@@ -1279,12 +842,14 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .jmo
-          key: jmo-history-${{ github.repository }}-main
+          key: jmo-history-${{ github.repository }}-main-${{ github.run_id }}
+          restore-keys: jmo-history-${{ github.repository }}-main-
 
       # Run scan
       - name: Run security scan
         run: |
-          mkdir -p .jmo
+          mkdir -p .jmo results
+          sudo chown -R 1000 .jmo results  # the image runs as uid 1000
           docker run --rm \
             -v ${{ github.workspace }}:/scan \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
@@ -1309,8 +874,10 @@ jobs:
 
       # Export HTML report
       - name: Export trend report
+        if: always()
         run: |
           mkdir -p reports
+          sudo chown 1000 reports
           docker run --rm \
             -v ${{ github.workspace }}/.jmo:/scan/.jmo \
             -v ${{ github.workspace }}/reports:/reports \
@@ -1324,18 +891,24 @@ jobs:
         with:
           name: security-trends
           path: reports/trends.html
+
+      # The history database is readable by its owner alone: hand it back to
+      # the runner's user, whose cache step reads it when the job ends
+      - name: Hand the history back
+        if: always()
+        run: sudo chown -R "$(id -u)" .jmo
 ```
 
 **Key Features:**
 
-- `actions/cache` persists `.jmo/history.db` across runs
+- `actions/cache` persists `.jmo/history.db` across runs. A saved cache is never changed, so the key ends in the run's id, and `restore-keys` finds the newest earlier one
 - Branch-specific cache keys for isolation
 - Regression gating with `--last 2 --fail-on-any`
 - HTML report artifact upload
 
 ### Troubleshooting Trends
 
-#### "Insufficient scans for analysis"
+#### "Need at least 2 scans for trend analysis"
 
 **Cause:** Less than 2 scans in history database
 
@@ -1351,7 +924,7 @@ jmo scan --repo . --results-dir results/
 jmo trends analyze --branch main --format terminal
 ```
 
-#### "No significant trends detected"
+#### "Not significant" with `--validate-statistics`
 
 **Cause:** Not enough scans, or findings genuinely stable
 
@@ -1384,7 +957,9 @@ For complete documentation, see:
 
 ## Artifact Generation
 
-Generate reusable artifacts without running a scan.
+Generate reusable artifacts without running a scan. The wizard asks its questions before it writes the artifact; add `--yes` to take the defaults instead.
+
+For a repository target, a generated GitHub Actions workflow scans its own checkout, whichever repository or folder you chose. A batch file of URLs or images is not carried over into a workflow. Check the targets in its scan command before you commit it.
 
 ### Generate Makefile Target
 
@@ -1398,7 +973,15 @@ jmo wizard --emit-make-target Makefile.security
 # JMo Security Scan Target (generated by wizard)
 .PHONY: security-scan
 security-scan:
-  jmo scan --repos-dir /home/user/repos --results-dir results --human-logs
+	jmo scan --repos-dir /home/user/repos --results-dir results --history-db .jmo/history.db --allow-missing-tools --human-logs
+
+.PHONY: security-report
+security-report:
+	jmo report ./results
+
+.PHONY: security-clean
+security-clean:
+	rm -rf results/
 ```
 
 **Usage:**
@@ -1420,7 +1003,7 @@ jmo wizard --emit-script scan.sh
 # JMo Security Scan Script (generated by wizard)
 set -euo pipefail
 
-jmo scan --repos-dir /home/user/repos --results-dir results --human-logs
+jmo scan --repos-dir /home/user/repos --results-dir results --history-db .jmo/history.db --allow-missing-tools --human-logs
 ```
 
 **Usage:**
@@ -1450,6 +1033,11 @@ on:
 
     - cron: '0 0 * * 0'  # Weekly
 
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
+
 jobs:
   security-scan:
     runs-on: ubuntu-latest
@@ -1468,13 +1056,15 @@ jobs:
       - name: Install Security Tools
         run: |
           # Install the tool matrix: jmo tools install
-          # Tools: trufflehog, semgrep, syft, trivy, checkov, hadolint, ...
+          # Tools: trufflehog, gitleaks, opengrep, syft, trivy, checkov, ...
           # See: https://github.com/jimmy058910/jmo-security-repo#tool-installation
           jmo tools install --yes
 
       - name: Run Security Scan
         run: |
-          jmo scan --repo . --results-dir results
+          jmo scan \
+            --repo . \
+            --results-dir results
 
       - name: Upload Results
         if: always()
@@ -1508,18 +1098,27 @@ on:
 
     - cron: '0 0 * * 0'  # Weekly
 
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
+
 jobs:
   security-scan:
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/jimmy058910/jmo-security:<version>  # the jmo release that generated it
+      # GitHub's own steps, such as the checkout, write their files as the job's
+      # user. The image's own user cannot write them, so the container runs as root.
+      options: --user root
     steps:
 
       - uses: actions/checkout@v7
 
       - name: Run Security Scan
         run: |
-          jmo scan --results-dir results --repo .
+          jmo scan --results-dir results \
+            --repo .
 
       - name: Upload Results
         if: always()
@@ -1549,10 +1148,11 @@ jmo wizard --docker
 **Steps:**
 
 1. Docker mode detected and enabled
-2. Enter repos directory path
-3. Accept defaults for threads/timeout
-4. Review and confirm
-5. Execute scan
+2. Select target type: **repo**, then mode **repos-dir**
+3. Enter repos directory path
+4. Accept defaults for threads/timeout
+5. Review and confirm
+6. Execute scan
 
 ### CI/CD Integration Setup
 
@@ -1587,8 +1187,10 @@ crontab -e
 
 ```cron
 # Run security scan every Sunday at 2 AM
-0 2 * * 0 /home/user/weekly-scan.sh
+0 2 * * 0 cd /home/user/project && PATH=/home/user/.local/bin:$PATH /home/user/weekly-scan.sh
 ```
+
+cron starts a job in your home folder with `PATH=/usr/bin:/bin`. The line enters the folder that `results` should be written in, and adds the folder that `command -v jmo` names.
 
 ### Multi-Repository Audit
 
@@ -1705,8 +1307,8 @@ make -f Makefile.security security-scan
 
 Set `--fail-on` based on your security posture:
 
-- `CRITICAL`: Only block on verified secrets
-- `HIGH`: Block on likely secrets and serious vulnerabilities
+- `CRITICAL`: Block only on critical findings, such as critical known vulnerabilities. Secrets are HIGH, so this does not stop on them
+- `HIGH`: Block on detected secrets and serious vulnerabilities
 - `MEDIUM`: Stricter gating for sensitive projects
 - _(empty)_: Don't fail, just report (for monitoring)
 

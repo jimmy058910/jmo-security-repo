@@ -62,7 +62,7 @@ consolidated report (with cross-tool dedup) once the scan finishes:
 jmo report ./results
 ```
 
-Open the generated `results/dashboard.html` to browse findings grouped by target.
+Open the generated `results/summaries/dashboard.html` and click the Target column to sort the findings by target.
 
 ## Tips
 

@@ -63,7 +63,7 @@ pipeline {
             when {
                 anyOf {
                     branch 'main'
-                    tag pattern: 'v*', comparator: 'REGEXP'
+                    tag pattern: 'v*', comparator: 'GLOB'
                 }
             }
             agent {

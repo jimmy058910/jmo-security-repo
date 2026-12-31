@@ -56,6 +56,7 @@ class MockConfig:
     timeout: int | None = None
     fail_on: str | None = None
     use_docker: bool = False
+    policies: list[str] = field(default_factory=list)
     target: MockTarget = field(default_factory=MockTarget)
 
 
@@ -529,3 +530,130 @@ def test_generate_github_actions_wizard_values_beat_scan_defaults(mock_config):
     assert "--threads 2" in result
     assert "--timeout 120" in result
     assert "--threads 7" not in result
+
+
+# What a GitHub-hosted runner needs of the workflow. These tests read the parsed
+# workflow: a line at the wrong place is still in the text. PyYAML reads the key
+# `on` as True.
+_TARGETS = {
+    "repo": {"type": "repo"},
+    "image": {"type": "image", "image_name": "nginx:1.27"},
+    "terraform": {
+        "type": "iac",
+        "iac_type": "terraform",
+        "iac_path": "infra/main.tfstate",
+    },
+    "cloudformation": {
+        "type": "iac",
+        "iac_type": "cloudformation",
+        "iac_path": "infra/stack.yaml",
+    },
+    "k8s-manifest": {
+        "type": "iac",
+        "iac_type": "k8s-manifest",
+        "iac_path": "infra/deploy.yaml",
+    },
+    "url": {"type": "url", "url": "https://example.com"},
+    "gitlab": {"type": "gitlab", "gitlab_repo": "dev/app"},
+    "k8s": {"type": "k8s", "k8s_context": "prod"},
+}
+_SETUP_STEPS = {"gitlab": ["Configure GitLab Access"], "k8s": ["Configure kubectl"]}
+_NATIVE_ONLY_STEPS = [
+    "Set up Python",
+    "Install JMo Security",
+    "Install Security Tools",
+]
+
+every_target = pytest.mark.parametrize("target", _TARGETS)
+both_modes = pytest.mark.parametrize(
+    "use_docker", [False, True], ids=["native", "docker"]
+)
+
+
+def _workflow_text(target: str, use_docker: bool, **choices) -> str:
+    return generate_github_actions(
+        MockConfig(
+            use_docker=use_docker, target=MockTarget(**_TARGETS[target]), **choices
+        )
+    )
+
+
+def _only_job(workflow: dict) -> dict:
+    (job,) = workflow["jobs"].values()
+    return job
+
+
+@pytest.mark.parametrize(
+    ("target", "choices"),
+    [
+        *((target, {}) for target in _TARGETS),
+        ("repo", {"fail_on": "HIGH"}),
+        ("repo", {"policies": ["owasp-top-10"]}),
+    ],
+    ids=[*_TARGETS, "fail-on", "policy"],
+)
+def test_the_docker_workflow_starts_its_container_as_root(target, choices):
+    """The image's own user is uid 1000 and the runner's is uid 1001, so the job
+    as generated stopped in the checkout step, which could not write its files."""
+    job = _only_job(yaml.safe_load(_workflow_text(target, True, **choices)))
+
+    assert job["container"] == {
+        "image": JMO_DOCKER_IMAGE_FULL,
+        "options": "--user root",
+    }
+
+
+@every_target
+def test_the_native_workflow_has_no_container(target):
+    text = _workflow_text(target, False)
+
+    assert "container" not in _only_job(yaml.safe_load(text))
+    assert "--user root" not in text
+
+
+@both_modes
+@every_target
+def test_the_workflow_declares_the_permissions_of_its_sarif_upload(target, use_docker):
+    """Without the block, a repository whose default token is read-only gives the
+    upload no `security-events: write`."""
+    text = _workflow_text(target, use_docker)
+    workflow = yaml.safe_load(text)
+
+    assert list(workflow) == ["name", True, "permissions", "jobs"]
+    assert workflow["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+        "security-events": "write",
+    }
+    assert "permissions" not in _only_job(workflow)
+    # PyYAML keeps the last of two equal keys; GitHub refuses the file.
+    assert text.count("permissions:") == 1
+
+
+@both_modes
+@every_target
+def test_the_workflow_keeps_its_steps(target, use_docker):
+    job = _only_job(yaml.safe_load(_workflow_text(target, use_docker)))
+
+    assert list(job) == ["runs-on", *(["container"] if use_docker else []), "steps"]
+    assert [step.get("name", step.get("uses")) for step in job["steps"]] == [
+        "actions/checkout@v7",
+        *([] if use_docker else _NATIVE_ONLY_STEPS),
+        *_SETUP_STEPS.get(target, []),
+        "Run Security Scan",
+        "Upload Results",
+        "Upload SARIF",
+    ]
+    assert job["steps"][-1]["if"] == "always()"
+
+
+def test_the_docker_workflow_says_why_its_container_starts_as_root():
+    lines = [line.strip() for line in _workflow_text("repo", True).splitlines()]
+    image = lines.index(f"image: {JMO_DOCKER_IMAGE_FULL}")
+    comment = lines[image + 1 : lines.index("options: --user root")]
+
+    assert 1 <= len(comment) <= 2
+    assert all(line.startswith("# ") for line in comment)
+    assert "checkout" in " ".join(comment)
+    native = _workflow_text("repo", False)
+    assert not [line for line in comment if line in native]

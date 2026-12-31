@@ -1203,13 +1203,23 @@ def test_a_download_that_does_not_come_says_which_zap_is_there(
 ):
     said = {
         "failed": "Download failed: curl: (22) 404",
-        "timed out": "Download timed out",
+        "timed out": (
+            "Download failed: the last of 4 attempts timed out after 600 seconds"
+        ),
         "no tool": "No download tool available (curl/wget)",
     }
-    late = subprocess.TimeoutExpired(["curl"], 600)
-    before.serve(None, late if why == "timed out" else None)
+    before.serve(None)
     if why == "no tool":
         monkeypatch.setattr(before.installer, "_download", lambda *_a, **_kw: None)
+    if why == "timed out":  # the real `_download`, whose program always hangs
+        monkeypatch.delattr(before.installer, "_download")
+        monkeypatch.setattr(
+            before.installer, "_get_download_command", lambda url, _out: ["curl", url]
+        )
+        late = MagicMock(side_effect=subprocess.TimeoutExpired(["curl"], 600))
+        monkeypatch.setattr(tool_installer, "run_program", late)
+        no_wait = SimpleNamespace(time=time.time, sleep=lambda _seconds: None)
+        monkeypatch.setattr(tool_installer, "time", no_wait)
 
     result = before.install()
 
