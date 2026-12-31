@@ -1497,7 +1497,11 @@ class ScanOrchestrator:
                 try:
                     if session is not None:
                         session.register_target(
-                            "image", image_id, tools, found_in=gitlab_id
+                            "image",
+                            image_id,
+                            tools,
+                            found_in=gitlab_id,
+                            folder=discovered.folder_of(image),
                         )
                     _checkpoint("image", image_id, image, image_rows)
                 except Exception as e:

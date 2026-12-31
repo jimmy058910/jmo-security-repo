@@ -139,7 +139,9 @@ class TargetRecord:
     # image is found mid-scan, not registered up front, so a resumed scan
     # finds it here. Empty for a target the scan was asked for.
     found_in: str = ""
-    # `TargetIdentity`'s two, for a target the scan was asked for (#2000).
+    # `TargetIdentity`'s two (#2000). `source` is for a target the scan was asked
+    # for. `folder` is there for a found image too, and "" for one that failed
+    # before it had a folder.
     source: str = ""
     folder: str = ""
 
@@ -251,8 +253,9 @@ class ScanSession:
         folder: str = "",
     ) -> None:
         """Register a target for scanning; `found_in` names the GitLab target
-        whose repository named it, for an image found mid-scan. `source` and
-        `folder` are its `TargetIdentity`'s, for one the scan was asked for."""
+        whose repository named it, for an image found mid-scan. `source` is its
+        `TargetIdentity`'s, for one the scan was asked for. `folder` is its results
+        folder, for a found image too."""
         tool_records = {name: ToolRecord(name=name) for name in tools}
         self.targets[(target_type, target_id)] = TargetRecord(
             target_type=target_type,
