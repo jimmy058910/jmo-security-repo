@@ -127,7 +127,8 @@ def test_github_actions_k8s_docker():
     # Verify K8s-specific setup steps
     assert "Configure kubectl" in result
     assert "secrets.KUBECONFIG" in result
-    assert "kubectl config view" in result
+    # The job runs inside the JMo image, which has no kubectl.
+    assert "kubectl config view" not in result
 
 
 def test_github_actions_k8s_native():

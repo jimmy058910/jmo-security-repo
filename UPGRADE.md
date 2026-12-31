@@ -68,7 +68,7 @@ per_tool:
 
 opengrep, a fork of Semgrep's engine, is the code scanner. It is a single static binary, and it runs a rule bundle that ships with JMo (`scripts/jmo_rules/`, 1,456 security rules; [docs/RULE_BUNDLE.md](docs/RULE_BUNDLE.md)). A scan fetches no rule: it runs offline and gives the same rules on every machine, where `semgrep --config auto` asked semgrep.dev which rules applied.
 
-- **The tool's name changed.** `--tools semgrep`, `--skip-tools semgrep` and a `semgrep` entry in `tools:` fail with exit code 2, saying semgrep was removed in v2.0.0 and that opengrep replaced it. Use `opengrep`. The raw output is `opengrep.json`, where it was `semgrep.json`.
+- **The tool's name changed.** `--tools semgrep`, `--skip-tools semgrep` and a `semgrep` entry in `tools:` fail with exit code 2, saying semgrep was removed in v2.0.0 and that opengrep replaced it. Use `opengrep`. The raw output is `opengrep.json`, where it was `semgrep.json`. JMo has no adapter for an old `semgrep.json` and does not take it for opengrep's, so its findings are not reported ([Removed tools](#removed-tools)).
 - **`per_tool.semgrep` becomes `per_tool.opengrep`.** A `jmo.yml` that still carries `per_tool.semgrep` loads, logs one warning that names each key the entry carries under `per_tool.opengrep` (`per_tool.opengrep.configs` for packs, `per_tool.opengrep.flags` for flags), and ignores the entry: your own packs and flags stop applying until you move them.
 
   ```yaml
@@ -120,6 +120,8 @@ YARA-X is the malware-pattern scanner. Its engine is the `yara-x` Python package
 
 These 18 tools are no longer installed, run or parsed. Their `per_tool` blocks in `jmo.yml` have nothing left to configure: a `jmo.yml` that still carries one loads, logs one warning naming it, and ignores it.
 
+The findings in their old outputs are not reported either, nor are those of semgrep and yara. When a v1.x results directory holds one, such as `bandit.json`, `jmo report` warns that its findings are missing. `SUMMARY.md` says so under its title, `meta.unread_outputs` in `findings.json` and `findings.yaml` lists the files, and a gate on that report does not pass ([below](#jmo-report---fail-on-exits-1-on-a-scan-that-did-not-finish-and-on-an-output-jmo-has-no-adapter-for)). The report also replaces the old `summaries/findings.json`, which holds those findings. If you want to keep that file, copy it before you run `jmo report` there.
+
 | Tool | Why it was removed |
 |------|--------------------|
 | kubescape | Trivy's config scan covers the same ground, and kubescape fetched its rules at scan time |
@@ -156,9 +158,11 @@ Ctrl-C at the install prompt exits 130, where v1.1.1 exited 1. It is the code Ct
 
 A script that treats every non-zero code as a failure needs no change. One that tests for 1 to catch any of these must test for 2, or 130 for Ctrl-C. One that lets 1 through as "findings" now stops on them. A scan where no tool worked on a target exits 1, and so does one with nothing installed when it starts scanning and no `--allow-missing-tools`, or one that raised an error. See [Exit Codes](docs/CLI_REFERENCE.md#exit-codes).
 
-### `jmo report --fail-on` exits 1 on a scan that did not finish
+### `jmo report --fail-on` exits 1 on a scan that did not finish, and on an output JMo has no adapter for
 
 After a scan that was stopped, `jmo report --fail-on HIGH` (or another severity), run as a step of its own, exits 1 where v1.1.1 could exit 0 because no finding in the partial results reached the threshold. Policies enforced with `--fail-on-policy-violation`, which `jmo report` did not take in v1.1.1, work the same way: the report exits 1 even if they all pass. `jmo scan` now keeps `.scan_session.json` in the results directory until the scan ends, and `jmo report` counts the scan as unfinished when that file is there, or when it cannot find out whether it is ([Known limitations](docs/KNOWN_LIMITATIONS.md#a-scan-that-did-not-finish-is-known-by-a-file-it-leaves)). Finish the scan with `jmo scan --resume` and the same targets, or scan again; the report that `jmo scan` or `jmo ci` writes itself is not affected.
+
+The same gates exit 1 when the results directory holds a tool output that JMo has no adapter for, such as the `semgrep.json` or `bandit.json` of a v1.x scan, which v1.1.1 read. Whether a file counts does not depend on what it holds, so the report exits 1 even if the file holds no findings. Scan again into a new results directory ([Known limitations](docs/KNOWN_LIMITATIONS.md#outputs-of-scanners-that-jmo-no-longer-has-are-not-reported-and-no-gate-passes-on-them)).
 
 ### A threshold that is not a severity stops the run
 
@@ -209,11 +213,16 @@ Each target's `scan-timings.json` is at `schema_version` 6. It has one row for *
 | (none) | `own_config`: the target's own configuration files that the tool read, `null` when it read none |
 | (none) | `left_out`: what the tool said it did not check in the files it read, each with its file and why, `null` when it said nothing of the kind |
 
-`.scan_metadata.json` loses `stubbed_tools` and gains `tool_runs`, the same rows for every target.
+`.scan_metadata.json` loses `stubbed_tools` and gains `tool_runs`, the same rows for every target, and `target_folders`, the results folders that the scan wrote.
 
 Two outcomes changed with it. A repository with no files outside the excluded directories now fails every tool that reads it (`failed:no files to scan`), where v1.x graded the tools a success. So does a tool whose own output reports 0 files examined (`failed:examined 0 files`), except opengrep run with `--baseline-commit`, which has nothing to read when the commit changed no file it scans (`skipped:no changed file opengrep reads since the baseline commit`).
 
-`jmo report` reads a tool's output only when the target's `scan-timings.json` has a row for that tool that ran or kept findings, so a results directory reused from an earlier scan no longer reports that scan's findings. A target folder without that file (v1.0.x wrote none) is read whole, as before. So is one v1.1.x wrote, whose rows name no `state`, with a warning per target naming its version, unless it lists no tools at all: a scan that failed before its tools ran leaves nothing to read by, so that folder's outputs are withheld.
+`jmo report` reads a tool's output only when the target's `scan-timings.json` has a row for that tool that ran or kept findings. A target folder without that file (v1.0.x wrote none) is read whole, as before, but the findings of [removed tools](#removed-tools) are not reported. So is one v1.1.x wrote, whose rows name no `state`, with a warning per target naming its version, unless it lists no tools at all: a scan that failed before its tools ran leaves nothing to read by, so that folder's outputs are withheld.
+
+A results directory that is used again keeps the target folders of the earlier scan. The report of a scan, which `jmo scan` and `jmo ci` make at their end, now holds only that scan's targets and names each folder that it leaves out. `jmo report` by itself reads every folder, and warns about those that the last scan did not write. This matters in two cases:
+
+- **After an upgrade.** `--repo .` was `unknown` in v1.1.1, and is now named after its directory. If you scanned that way, a results directory from before the upgrade holds an `unknown` folder that can be deleted. Delete it if you run `jmo report` as its own step: it still reads that folder, and its gate can fail on it. The gate also fails on an output there that JMo has no adapter for, such as `semgrep.json`, whatever the file holds.
+- **When several scans share one results directory.** The report and the gate of the last `jmo scan` or `jmo ci` now cover only its own targets. End with `jmo report <dir> --fail-on <severity>` to gate on all of them.
 
 ### One Docker image
 

@@ -1512,6 +1512,18 @@ did not ask, such as `normalize_and_report.py` run by itself or an earlier versi
 [Known limitations](KNOWN_LIMITATIONS.md#a-scan-that-did-not-finish-is-known-by-a-file-it-leaves)
 says when a scan counts as unfinished.
 
+A results directory that is used again keeps the target folders of the earlier scan. The report
+that `jmo scan` or `jmo ci` makes leaves them out, and `meta.left_out_folders` in `findings.json`
+and `findings.yaml` lists them, for example `["individual-repos/unknown"]`. `SUMMARY.md` lists
+them under "Results folders left out". The key is absent when no folder was left out. `jmo report`
+by itself reads every folder, so it never writes the key.
+
+When JMo has no adapter for a tool output, such as the `semgrep.json` of a v1.x scan, the report
+lacks what the file holds, and `meta.unread_outputs` in `findings.json` and `findings.yaml` lists
+it with its `target`, `target_type`, `tool`, `file` and `reason`, which is `no adapter`. Here
+`target` is the name of the results folder, while in `meta.own_config` it is the target's label,
+and the key is absent when there is no such output.
+
 ### Format Summary
 
 | Format | File | Use Case | Size (1000 findings) |

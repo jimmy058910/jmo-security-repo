@@ -78,17 +78,25 @@ def write_target(
 def write_metadata(
     results_dir: Path,
     targets: Mapping[Any, Iterable[ToolRun]] | Sequence[tuple[Any, Iterable[ToolRun]]],
+    folders: Mapping[tuple[str, str], str] | None = None,
 ) -> None:
     """The `.scan_metadata.json` of a scan of these targets. A key is the label
     of a repository, or `(type, label)`; pairs can name one target twice.
+
+    `folders` gives a target's results folder, such as `individual-web/h.test`. A
+    repository's is named after its label. When one of another kind has none,
+    `target_folders` is left out, as a scan does that does not know a folder.
 
     `cmd_scan` builds this document inline. `test_scan_target_names.py` holds
     this one against what it writes.
     """
     pairs = list(targets.items() if isinstance(targets, Mapping) else targets)
     runs = []
+    written = set()
     for key, rows in pairs:
         kind, label = ("repo", key) if isinstance(key, str) else key
+        named_after_it = f"{TARGET_FOLDERS[kind]}/{label}" if kind == "repo" else ""
+        written.add((folders or {}).get((kind, label), named_after_it))
         runs += [
             {"target": label, "target_type": kind, **row.to_dict()} for row in rows
         ]
@@ -100,6 +108,8 @@ def write_metadata(
         "tool_runs": runs,
         "repo_paths": [],
     }
+    if all(written):
+        document["target_folders"] = sorted(written)
     (results_dir / ".scan_metadata.json").write_text(
         json.dumps(document), encoding="utf-8"
     )

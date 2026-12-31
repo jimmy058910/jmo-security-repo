@@ -8,6 +8,7 @@ import logging
 import os
 import time
 import traceback
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,10 @@ from scripts.core.config import (
 from scripts.core.exceptions import OPANotFoundException
 from scripts.core.normalize_and_report import (
     TARGET_FOLDERS,
+    as_one_line,
+    as_utf8,
     collect_tool_diagnostics,
+    folders_of_earlier_scans,
     gather_results,
     scan_roots,
 )
@@ -47,6 +51,9 @@ from scripts.core.tool_diagnostics import summarize
 logger = logging.getLogger(__name__)
 
 SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
+
+# The most target folders that one warning names.
+MAX_FOLDERS_NAMED = 10
 
 # Every value `outputs:` accepts. Each one gates exactly one writer below.
 #
@@ -192,15 +199,19 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
         _log_fn: Logging function (args, level, message, always=False) -> None
         scan_ended: The caller ran the scan, and it has ended. By default the
             report asks (`scan_unfinished`), and then a scan that ended but
-            could not remove its session file counts as unfinished.
+            could not remove its session file counts as unfinished. A scan's own
+            report also leaves out the target folders that this scan did not
+            write. One made by itself reads them all, because several scans into
+            one directory can be reported together.
 
     Returns:
         Exit code. 0 for success. 1 if a finding is at or above the severity
         threshold, if an enforced policy fails, or if a history write fails
         under `--fail-on-store-error`. 2 if a check that was asked for could
         not be made, or a setting is refused. When the scan counts as
-        unfinished, a threshold, or policies that are named and enforced, turn
-        a 0 into a 1; every other code is as for a finished scan.
+        unfinished, or a tool output is there that no adapter reads, a
+        threshold, or policies that are named and enforced, turn a 0 into a 1;
+        every other code stays as it is.
     """
     if config_file_refused(args, _log_fn):
         return 2
@@ -261,12 +272,48 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
         # exactly that, and avoids int("auto") raising ValueError.
         os.environ["JMO_THREADS"] = str(max(1, cfg.threads))
 
+    # Not asked of an unfinished scan: the record there is an earlier scan's.
+    earlier = [] if unfinished else folders_of_earlier_scans(results_dir)
+    leave_out = earlier if scan_ended else []
+    left_out_folders = [as_utf8(name) for name in leave_out]
+    if earlier and not scan_ended:
+        named = ", ".join(as_one_line(name) for name in earlier[:MAX_FOLDERS_NAMED])
+        if len(earlier) > MAX_FOLDERS_NAMED:
+            named += f" and {len(earlier) - MAX_FOLDERS_NAMED} more"
+        logger.warning(
+            "%s: the last scan did not write %d of the target folders here (%s), and "
+            "this report holds their findings too; delete a folder that should not "
+            "be reported",
+            results_dir,
+            len(earlier),
+            named,
+        )
+
     # Gather and process findings
     start = time.perf_counter()
+    unread: list[dict[str, str]] = []
     findings = gather_results(
-        results_dir, similarity_threshold=cfg.deduplication.similarity_threshold
+        results_dir,
+        similarity_threshold=cfg.deduplication.similarity_threshold,
+        leave_out=leave_out,
+        unread=unread,
     )
     elapsed = time.perf_counter() - start
+
+    # `always`, as for an unfinished scan: with `outputs: [html]` this line can be
+    # the only thing that says that findings are missing.
+    if unread:
+        files_of = sorted(Counter(output["tool"] for output in unread).items())
+        named = ", ".join(f"{as_one_line(tool)} ({n})" for tool, n in files_of)
+        _log_fn(
+            args,
+            "WARN",
+            f"{as_one_line(str(results_dir))}: this report lacks what {len(unread)} "
+            f"tool output(s) hold, because JMo has no adapter that reads them: {named}. "
+            "v2.0.0 removed some tools (docs/TOOLS.md); scan again into a new results "
+            "directory for a report of the scanners JMo has now",
+            always=True,
+        )
 
     # Files the tools said they could not analyse (#837). WARNING, not INFO:
     # `configure_scan_logging` sets the `scripts` logger to WARNING for a normal
@@ -278,7 +325,7 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
     # (#1082): it was one JSON line carrying ten files' reasons, each up to 400
     # characters. SUMMARY.md's table lists every file; without one, the sample
     # stays in the line, so the files are still named somewhere.
-    diagnostics = collect_tool_diagnostics(results_dir)
+    diagnostics = collect_tool_diagnostics(results_dir, leave_out=leave_out)
     if diagnostics:
         sample = sorted({d.render() for d in diagnostics})[:10]
         summary_md = out_dir / "SUMMARY.md" if "md" in cfg.outputs else None
@@ -392,7 +439,7 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
                 if tool_name and tool_name not in tools_used:
                     tools_used.append(tool_name)
 
-    # Count targets scanned
+    # Count targets scanned, without the folders that this report leaves out
     target_count = 0
     for target_dir_name in [
         "individual-repos",
@@ -404,7 +451,11 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
     ]:
         target_dir = results_dir / target_dir_name
         if target_dir.exists():
-            target_count += sum(1 for p in target_dir.iterdir() if p.is_dir())
+            target_count += sum(
+                1
+                for p in target_dir.iterdir()
+                if p.is_dir() and f"{target_dir_name}/{p.name}" not in leave_out
+            )
 
     metadata = _generate_metadata(
         findings,
@@ -413,6 +464,8 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
         target_count=target_count,
         own_config=own_config,
         scan_unfinished=unfinished,
+        left_out_folders=left_out_folders,
+        unread_outputs=unread,
     )
 
     # For the wizard that started this run (#1760): the report reaches its
@@ -428,6 +481,8 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
             out_dir / "SUMMARY.md",
             unanalysed=[(d.tool, d.path, d.reason) for d in diagnostics],
             scan_unfinished=unfinished,
+            left_out_folders=left_out_folders,
+            unread_outputs=unread,
         )
     if "yaml" in cfg.outputs:
         try:
@@ -809,22 +864,31 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
     final_code = max(code, policy_exit_code, store_exit_code)
 
     # A gate that nothing failed says that the scan is clean, and nobody can say
-    # that of a scan that counts as unfinished (#1998). 1, not 2: the check was
-    # made, and its answer is not yes; 2 is for a check that was asked for and
-    # could not be made.
+    # that of a scan that counts as unfinished (#1998), or of a report that lacks
+    # what a tool output holds. 1, not 2: the check was made, and its answer is
+    # not yes; 2 is for a check that was asked for and could not be made.
     gates = []
     if threshold:
         gates.append(f"the severity threshold {threshold}")
     if enforce:
         gates.append(f"the enforced policies ({', '.join(policy_names)})")
-    if unfinished and gates and final_code == 0:
-        final_code = 1
-        _log_fn(
-            args,
-            "ERROR",
-            f"The scan counts as unfinished, so {' and '.join(gates)} cannot be "
-            "said to hold for it. Exiting 1 instead of 0",
-        )
+    if gates and final_code == 0:
+        gate = " and ".join(gates)
+        in_doubt = []
+        if unfinished:
+            in_doubt.append(f"The scan counts as unfinished, so {gate}")
+        if unread:
+            in_doubt.append(
+                f"The report lacks what {len(unread)} tool output(s) hold, so "
+                f"{as_one_line(gate)}"
+            )
+        for reason in in_doubt:
+            final_code = 1
+            _log_fn(
+                args,
+                "ERROR",
+                f"{reason} cannot be said to hold for it. Exiting 1 instead of 0",
+            )
 
     # One line carrying every verdict the run produced. `history=` is here
     # because an ERROR scrolls past mid-scan while this line is what a user
