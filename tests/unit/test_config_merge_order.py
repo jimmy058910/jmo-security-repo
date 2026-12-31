@@ -4,8 +4,9 @@ YAML's merge rule: a mapping's own key beats a merged one, and in a `<<` list a
 mapping beats those after it. PyYAML 6.0.3 follows it. 6.0.4 uses the last
 mapping of a list, and in a mapping merged into another it can use a merged key
 over that mapping's own, so `fail_on_violation: false` turned the policy gate
-off where the file said true. JMo applies `<<` itself, so a user gets the same
-gate whichever PyYAML their install resolved.
+off where the file said true. Of several `<<` in one mapping, 6.0.5 applies only
+the last. JMo applies `<<` itself, so a user gets the same gate whichever PyYAML
+their install resolved.
 """
 
 from __future__ import annotations
@@ -42,6 +43,32 @@ MERGES = {
     "own-key": (f"{ANCHORS}policy:\n  <<: *loose\n  fail_on_violation: true\n", True),
 }
 
+SECTION = "a: &a {policy: {fail_on_violation: true}}\nb: &b {threads: 2}\n"
+# Two `<<` in one mapping.
+# case: (jmo.yml, (policy.fail_on_violation, threads, fail_on, per_tool))
+SEVERAL_MERGES = {
+    "section-first": (f"{SECTION}<<: *a\n<<: *b\n", (True, 2, "", {})),
+    "section-last": (f"{SECTION}<<: *b\n<<: *a\n", (True, 2, "", {})),
+    "a-list-each": (f"{SECTION}<<: [*a]\n<<: [*b]\n", (True, 2, "", {})),
+    "in-a-merged-mapping": (
+        f"{SECTION}z: &z\n  <<: *a\n  <<: *b\n<<: *z\n",
+        (True, 2, "", {}),
+    ),
+    "threshold-first": (
+        "a: &a {fail_on: LOW}\nb: &b {threads: 2}\n<<: *a\n<<: *b\n",
+        (False, 2, "LOW", {}),
+    ),
+    "below-the-top-level": (
+        "a: &a {timeout: 5}\nb: &b {flags: [-x]}\n"
+        "per_tool:\n  trivy:\n    <<: *a\n    <<: *b\n",
+        (False, None, "", {"trivy": {"timeout": 5, "flags": ["-x"]}}),
+    ),
+    "the-later-one-wins": (
+        "a: &a {threads: 2}\nb: &b {threads: 4}\n<<: *a\n<<: *b\n",
+        (False, 4, "", {}),
+    ),
+}
+
 
 def load(tmp_path: Path, text: str) -> Config:
     path = tmp_path / "jmo.yml"
@@ -70,6 +97,25 @@ def test_the_installed_pyyaml_does_not_decide(tmp_path, monkeypatch):
     config = load(tmp_path, MERGES["strict-first"][0])
 
     assert config.policy.fail_on_violation is True
+
+
+@pytest.mark.parametrize("case", SEVERAL_MERGES)
+def test_each_of_several_merge_keys_applies(case, tmp_path, monkeypatch):
+    """PyYAML 6.0.5 applies only the last one, which can turn a gate off. The second
+    reading shows, whichever PyYAML is installed, that its merge is not used."""
+    text, expected = SEVERAL_MERGES[case]
+
+    def refuse(self, node):
+        raise AssertionError("PyYAML's own merge was used")
+
+    as_installed = load(tmp_path, text)
+    monkeypatch.setattr(yaml.constructor.SafeConstructor, "flatten_mapping", refuse)
+    without_its_merge = load(tmp_path, text)
+
+    for config in (as_installed, without_its_merge):
+        gate = config.policy.fail_on_violation
+        assert (gate, config.threads, config.fail_on, config.per_tool) == expected
+        assert (config.invalid, config.policy.invalid) == ([], [])
 
 
 def test_a_fail_on_written_twice_in_one_merged_mapping_is_still_refused(tmp_path):

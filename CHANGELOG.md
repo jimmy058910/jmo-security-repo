@@ -762,6 +762,26 @@ All notable changes to JMo Security will be documented in this file.
     could read in such a file stay in the report.
   - An empty file from TruffleHog or Nuclei still counts as clean
     ([Known limitations](docs/KNOWN_LIMITATIONS.md#no-gate-passes-on-a-tool-output-that-jmo-could-not-read)).
+- **Every address in `findings.sarif` and in the SARIF file of `jmo diff` is a relative URI.**
+  Both gave a finding's `location.path` as its address, and not every such path is a URI.
+  GitHub refused the whole file, with all its findings, for one address of these kinds: an
+  image's packages (`alpine:3.20 (alpine 3.20.10)`, which it read as a URI of the scheme
+  `alpine`), a URL, a finding without a place, and a file name with a bare `%`.
+  - **Characters that a relative URI cannot hold are now percent-encoded.** The packages above
+    have the address `alpine%3A3.20%20(alpine%203.20.10)`. Decoding an address once gives the
+    finding's `location.path`. A finding without a place has the address `unknown`.
+  - **An address with a space or another encoded character differs from the one in an earlier
+    file.** An address such as `src/app.py` is the same as before.
+- **The dashboard no longer ships an `es-toolkit` that a high-rated advisory covers.** The
+  advisory ([GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877)) covers
+  `es-toolkit` from 1.26.0 up to but not including 1.53.1. The package comes in through
+  `recharts`, which draws the dashboard's charts, and part of its code is in the dashboard
+  that ships in the wheel. The dashboard is now built with 1.54.0 instead of 1.46.1; no other
+  package moved. Whether the fault could be reached through a JMo dashboard was not examined.
+  The new version keeps its attribution for the code derived from Lodash in a `NOTICE` file,
+  which the build did not copy. The build now writes the `NOTICE` text of a bundled package
+  below its licence in `THIRD_PARTY_NOTICES.md`, so the notices that ship with the wheel
+  carry it.
 - **A report names the outputs that it has no reader for, and no gate passes on them.** This
   version has no adapter for semgrep, yara and the 18 other tools it removed, and a results
   directory of v1.x holds their outputs, such as `semgrep.json` or `bandit.json`. `jmo report`
@@ -919,6 +939,19 @@ All notable changes to JMo Security will be documented in this file.
   `2026-02-30` without quotes, stopped `jmo report` with a traceback. So did one with a time,
   such as `2026-01-01 10:00:00`, when the entry matched a finding. Both now give the same
   warning.
+- **A `<<` in `jmo.suppress.yml` now means the same with PyYAML 6.0.3, 6.0.4 and 6.0.5.** JMo
+  applies it by the rule that `jmo.yml` has. Each `<<` of a mapping counts, a later one over an
+  earlier one. In a `<<` list the earlier mapping wins, and a key that a mapping sets itself
+  beats a merged one.
+  - **With PyYAML 6.0.5, only the last of several `<<` in one entry counted.** An entry could
+    lose its `expires` and never end, or lose a selector and cover more findings than were
+    written. A broken `<<`, such as `<<: 7`, before another one in the same entry was skipped.
+    The file is now reported as not valid YAML, and none of its suppressions applies.
+  - **Behaviour change with PyYAML 6.0.4:** where a `<<` list sets one key in more than one
+    mapping, the earlier mapping's value now counts, where the later one's did.
+  - **Check the entries that use `<<`.** With 6.0.4 or 6.0.5, a finding can be reported again,
+    or be suppressed, because of this, and so change whether `--fail-on` stops a run. A file
+    without `<<` is read as before.
 - **A severity threshold that is not a severity stops the run with exit code 2.** With
   `jmo ci --fail-on HIHG`, or `fail_on: HIHG` in `jmo.yml`, no finding could fail the run, and
   only a warning after the whole scan said so. A `fail_on` that is not text, such as `false`,
@@ -2353,7 +2386,9 @@ All notable changes to JMo Security will be documented in this file.
   the same key hides is still read, so a broken `<<` inside it is an error, as it is
   with 6.0.3, where 6.0.4 could skip it. A `fail_on` written twice in a mapping that
   supplies top-level settings, and a key written twice in a `policy:` section that JMo
-  checks, are still refused.
+  checks, are still refused. PyYAML 6.0.5 applies only the last of several `<<` in one
+  mapping. With 6.0.5, as with 6.0.3 and 6.0.4, JMo applies each of them, where it does
+  not refuse the file for them.
 - **The Docker image carries each scanner's licence files (#1830).** The build copied
   twelve scanner binaries into the image and left their licences behind. Each now has
   its licence files in `/usr/share/doc/jmo-security/scanners/<tool>/`: from the release

@@ -1,6 +1,7 @@
 """Tests for SARIF diff reporter."""
 
 import json
+from urllib.parse import unquote
 
 import pytest
 
@@ -371,10 +372,10 @@ def test_sarif_unicode_handling(tmp_path):
     result = sarif["runs"][0]["results"][0]
     assert "你好" in result["message"]["text"]
     assert "🚨" in result["message"]["text"]
-    assert (
-        "файл.py"
-        in result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
-    )
+    # A URI holds no letter outside ASCII, so the path is percent-encoded.
+    uri = result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+    assert uri == "test/%D1%84%D0%B0%D0%B9%D0%BB.py"
+    assert unquote(uri) == "test/файл.py"
 
 
 def test_sarif_creates_parent_directory(tmp_path, sample_diff_result):

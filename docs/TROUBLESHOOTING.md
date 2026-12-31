@@ -233,11 +233,15 @@ python -m http.server 8080 -d results/summaries/
 
 **Cause:** Usually the SARIF file is truncated (scan was killed mid-write) or contains adapter-emitted findings that don't round-trip through the schema validator.
 
+Another cause is a file that v1.1.1 wrote for an image or a URL. It held the scanner's name for them as the address, such as `alpine:3.20 (alpine 3.20.10)`. GitHub refuses such a file whole, with `SARIF URI scheme "alpine" did not match the checkout URI scheme "file"`.
+
 **Fix:**
 
 ```bash
 python -m json.tool results/summaries/findings.sarif > /dev/null    # validate JSON
 ```
+
+A file with such an address passes this check. Write it again with a newer version of JMo.
 
 If validation passes locally but GitHub rejects it, open an Issue with the full SARIF and the GitHub error.
 
