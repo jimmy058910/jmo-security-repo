@@ -1,0 +1,47 @@
+# A trial, not for merging: the file that `jmo schedule export trial --backend github-actions`
+# writes on dev (71dea660), with only the trigger changed so that it runs in this pull request,
+# and a second job, the same scan without the step that opens the results folder, as a control.
+name: 'JMo Security Scan: trial'
+'on':
+  pull_request:
+    paths:
+    - .github/workflows/trial-exported-schedule.yml
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
+jobs:
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+    - name: Open the results folder
+      run: if [ -L results ]; then echo "results is a symbolic link, not opened" >&2;
+        exit 1; fi; mkdir -p results && chmod 777 results
+    - name: Run JMo Security Scan
+      run: docker run --rm -v "$(pwd)":/workspace ghcr.io/jimmy058910/jmo-security:latest
+        scan --image alpine:3.20 --results-dir /workspace/results --human-logs
+    - name: Upload scan results
+      uses: actions/upload-artifact@v7
+      with:
+        name: jmo-results-trial-${{ github.run_number }}
+        path: results/summaries/
+        retention-days: 90
+      if: always()
+    - name: Upload SARIF to GitHub Security
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: results/summaries/findings.sarif
+      if: always()
+  control-without-the-folder-step:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+    - name: Run JMo Security Scan
+      run: docker run --rm -v "$(pwd)":/workspace ghcr.io/jimmy058910/jmo-security:latest
+        scan --image alpine:3.20 --results-dir /workspace/results --human-logs
+    - name: Show what the scan left
+      run: ls -la . results 2>&1 || true
+      if: always()
