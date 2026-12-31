@@ -44,6 +44,7 @@ from scripts.core.exceptions import (
 )
 from scripts.core.history_db import CRYPTOGRAPHY_INSTALL_HINT
 from scripts.core.home_folder import home_folder_refusal
+from scripts.core.jmo_version import __version__
 from scripts.core.scan_timings import (
     OFF_TARGET_REASONS,
     TARGET_FOLDERS,
@@ -62,9 +63,6 @@ from scripts.core.unicode_utils import (
 
 # Configure logging
 logger = logging.getLogger(__name__)
-
-# Version (from pyproject.toml)
-__version__ = "1.1.1"
 
 
 def _merge_dict(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:

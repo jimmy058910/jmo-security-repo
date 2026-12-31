@@ -2,8 +2,8 @@
 
 Complete reference for all CLI commands and flags. Run `jmo <command> --help` for the latest options.
 
-**Version:** 1.1.1 — tracks `__version__` in `scripts/cli/jmo.py` and `version`
-in `pyproject.toml`. **Bump all three together**; nothing guards this one (#750).
+**Version:** 1.1.1 — tracks `__version__` in `scripts/core/jmo_version.py` and `version`
+in `pyproject.toml`. A release bumps those two by hand, and this line with them.
 **Last Updated:** 2026-08-22
 
 ---
