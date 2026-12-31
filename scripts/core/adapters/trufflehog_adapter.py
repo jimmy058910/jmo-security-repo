@@ -56,7 +56,11 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 
-from scripts.core.adapters.common import pinned_version, safe_load_ndjson_file
+from scripts.core.adapters.common import (
+    pinned_version,
+    safe_load_ndjson_file,
+    wrong_form,
+)
 from scripts.core.common_finding import normalize_severity, secret_digest
 from scripts.core.plugin_api import (
     AdapterPlugin,
@@ -186,9 +190,12 @@ class TruffleHogAdapter(AdapterPlugin):
         # the stderr log), so every finding said "unknown" (#1333). The pinned
         # one, as the SARIF bindings take theirs.
         version = pinned_version("trufflehog") or "unknown"
+        all_known = True
 
         for f in safe_load_ndjson_file(output_path):
-            detector = str(f.get("DetectorName") or f.get("Detector") or "Unknown")
+            known_as = f.get("DetectorName") or f.get("Detector")
+            all_known = all_known and bool(known_as)
+            detector = str(known_as or "Unknown")
             verified = bool(f.get("Verified") or f.get("verified") or False)
 
             secret = f.get("Raw")
@@ -300,4 +307,6 @@ class TruffleHogAdapter(AdapterPlugin):
 
             findings.append(finding)
 
+        if not all_known:
+            wrong_form(output_path, "records, each with a `DetectorName`")
         return findings

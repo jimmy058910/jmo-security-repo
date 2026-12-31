@@ -58,7 +58,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from scripts.core.adapters.common import safe_load_json_file
+from scripts.core.adapters.common import (
+    is_list_of_objects,
+    safe_load_json_file,
+    wrong_form,
+)
 from scripts.core.common_finding import fingerprint, map_tool_severity
 from scripts.core.plugin_api import (
     AdapterPlugin,
@@ -330,14 +334,16 @@ def _load_zap_internal(path: str | Path) -> list[dict[str, Any]]:
     }
     """
     data = safe_load_json_file(path, default=None)
-    if not isinstance(data, dict):
+    if not isinstance(data, (dict, list)):
         return []
 
     findings: list[dict[str, Any]] = []
 
     # ZAP output structure: {"site": [{"alerts": [...]}]}
-    sites = data.get("site", [])
-    if not isinstance(sites, list):
+    sites = data.get("site") if isinstance(data, dict) else None
+    if not is_list_of_objects(sites):
+        wrong_form(path, "an object whose `site` is a list of objects")
+    if not isinstance(data, dict) or not isinstance(sites, list):
         return []
 
     for site in sites:

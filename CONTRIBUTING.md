@@ -1126,6 +1126,8 @@ JMo Security uses a plugin-based architecture for all 14 adapters. This enables 
 
 > **Important:** Use the utilities in `scripts/core/adapters/common.py` for consistent JSON loading and error handling. This ensures proper UTF-8 handling, empty file detection, and standardized logging.
 >
+> **Output of another form:** When the file is JSON, but not of the form that your adapter reads, call `wrong_form()` from the same module with the form it does read. Do not just return `[]`: the report would take that for a clean result. After `wrong_form()` it names the file, and no gate passes on it.
+>
 > **Severity Mapping:** Use `map_tool_severity()` from `scripts/core/common_finding.py` for tool-specific severity normalization. This centralized function handles mappings for ZAP, Opengrep, Nuclei, and falls back to generic normalization for other tools. See [Severity Mapping](#severity-mapping) for details.
 >
 > **Compliance Enrichment:** Adapters should NOT handle compliance enrichment. Return raw findings and let the report phase handle enrichment. All findings are enriched centrally in `normalize_and_report.py` via `enrich_findings_with_compliance()` after collection and deduplication. This single-pass batch operation is more efficient than per-adapter enrichment.
@@ -1135,7 +1137,7 @@ JMo Security uses a plugin-based architecture for all 14 adapters. This enables 
 from pathlib import Path
 from typing import List
 from scripts.core.plugin_api import AdapterPlugin, Finding, PluginMetadata, adapter_plugin
-from scripts.core.adapters.common import safe_load_json_file
+from scripts.core.adapters.common import is_list_of_objects, safe_load_json_file, wrong_form
 from scripts.core.common_finding import map_tool_severity  # For tool-specific severity mapping
 
 @adapter_plugin(PluginMetadata(
@@ -1156,13 +1158,19 @@ class SnykAdapter(AdapterPlugin):
     def parse(self, output_path: Path) -> List[Finding]:
         """Parse Snyk JSON output and return CommonFinding objects"""
         # Use safe_load_json_file for consistent error handling
-        data = safe_load_json_file(output_path, default={})
-        if not data:
+        data = safe_load_json_file(output_path)
+        if not isinstance(data, (dict, list)):
+            return []  # It could not be loaded, and safe_load_json_file has said so
+
+        # An empty list is a clean result. `{}` or any other form is not
+        vulnerabilities = data.get("vulnerabilities") if isinstance(data, dict) else None
+        if not is_list_of_objects(vulnerabilities):
+            wrong_form(output_path, "an object whose `vulnerabilities` is a list of objects")
             return []
 
         findings = []
 
-        for vuln in data.get("vulnerabilities", []):
+        for vuln in vulnerabilities:
             finding = Finding(
                 schemaVersion="1.2.0",
                 id="",  # Will be auto-generated
@@ -1311,8 +1319,10 @@ Two things the shape depends on:
   one either. The loader registers the **first** subclass it meets in
   `sorted(dir(module))`, so a shared base class would beat some bindings and lose to
   others by the first letter of the class name.
-- A binding raises `AdapterParseException` on valid JSON that is not SARIF, and the
-  report phase then warns that the tool's findings are MISSING. So it does not belong in
+- A binding raises `AdapterParseException` on valid JSON that is not SARIF (it has no
+  `runs` list), and the report phase then warns that the tool's findings are MISSING. A
+  run without a `results` list of objects raises nothing: the shared importer reports it
+  through `wrong_form` and returns what the other runs hold. So a binding does not belong in
   `tests/adapters/test_adapter_malformed.py`'s `ALL_ADAPTERS`, which asserts every
   adapter returns a list; `tests/adapters/test_sarif_common.py` covers those inputs.
 

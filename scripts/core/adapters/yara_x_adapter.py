@@ -26,7 +26,11 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from scripts.core.adapters.common import safe_load_json_file
+from scripts.core.adapters.common import (
+    is_list_of_objects,
+    safe_load_json_file,
+    wrong_form,
+)
 from scripts.core.common_finding import fingerprint, normalize_severity
 from scripts.core.plugin_api import (
     AdapterPlugin,
@@ -146,6 +150,10 @@ def _load_yara_x_internal(path: str | Path) -> list[dict[str, Any]]:
         matches = data
     else:
         return []
+
+    # `{}` is what JMo itself writes for yara-x when it did not run.
+    if data != {} and not is_list_of_objects(matches, "rule"):
+        wrong_form(path, "a list of objects, each with a `rule`")
 
     for match in matches:
         if not isinstance(match, dict):

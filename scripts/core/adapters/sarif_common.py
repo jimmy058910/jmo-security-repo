@@ -26,7 +26,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from scripts.core.adapters.common import pinned_version, safe_load_json_file
+from scripts.core.adapters.common import (
+    is_list_of_objects,
+    pinned_version,
+    safe_load_json_file,
+    wrong_form,
+)
 from scripts.core.common_finding import fingerprint, normalize_severity, package_of
 from scripts.core.exceptions import AdapterParseException
 from scripts.core.plugin_api import Finding
@@ -64,7 +69,9 @@ def parse_sarif(output_path: Path, spec: SarifToolSpec) -> list[Finding]:
     Raises:
         AdapterParseException: the file is valid JSON but not a SARIF
             document (no ``runs`` list). Missing, empty and malformed files
-            return ``[]`` through ``safe_load_json_file``'s shared warnings.
+            return ``[]`` through ``safe_load_json_file``'s shared warnings. A run
+            without a ``results`` list of objects goes through ``wrong_form``, and
+            what the other runs hold is returned.
     """
     path = Path(output_path)
     data = safe_load_json_file(path, default=None)
@@ -87,6 +94,13 @@ def parse_sarif(output_path: Path, spec: SarifToolSpec) -> list[Finding]:
         )
 
     runs = [run for run in data["runs"] if isinstance(run, dict)]
+    if len(runs) < len(data["runs"]) or not all(
+        is_list_of_objects(run.get("results")) for run in runs
+    ):
+        wrong_form(
+            path,
+            "a `runs` list of objects, each with a `results` list of objects",
+        )
     tool_version = _tool_version(spec.tool, runs)
     findings: list[Finding] = []
     for run in runs:

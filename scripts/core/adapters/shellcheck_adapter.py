@@ -56,7 +56,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from scripts.core.adapters.common import safe_load_json_file
+from scripts.core.adapters.common import (
+    is_list_of_objects,
+    safe_load_json_file,
+    wrong_form,
+)
 from scripts.core.common_finding import fingerprint, map_tool_severity
 from scripts.core.plugin_api import (
     AdapterPlugin,
@@ -169,10 +173,18 @@ def _load_shellcheck_internal(path: str | Path) -> list[dict[str, Any]]:
 
     Handles:
         - Empty files (returns [])
-        - Non-list JSON (returns [])
+        - A bare value such as `null` or `5` (returns [], with the loader's warning)
+        - An object (returns [], through `wrong_form` unless it is `{}`)
         - Missing fields (uses defaults)
     """
     data = safe_load_json_file(path, default=None)
+    # `{}` is what JMo itself writes for shellcheck when it did not run.
+    if (
+        isinstance(data, (dict, list))
+        and data != {}
+        and not is_list_of_objects(data, "code")
+    ):
+        wrong_form(path, "a list of objects, each with a `code`")
     if not isinstance(data, list):
         return []
 

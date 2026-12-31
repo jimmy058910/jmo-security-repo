@@ -61,6 +61,29 @@ def note_not_read(reason: str) -> None:
         notes.append(reason)
 
 
+def wrong_form(path: str | Path, expected: str) -> None:
+    """Log and note that a tool output is JSON, but not of the form that its adapter
+    reads, which ``expected`` names. An adapter calls this at most once for a file,
+    however many entries are wrong, and not when the loader gave it nothing or a bare
+    value: the loader has then logged and noted that."""
+    logger.warning(
+        "%s is JSON, but not of the form JMo reads (expected %s) - any findings it "
+        "should have carried are MISSING from this report",
+        Path(path),
+        expected,
+    )
+    note_not_read(f"not of the form JMo reads: expected {expected}")
+
+
+def is_list_of_objects(value: Any, key: str | None = None) -> bool:
+    """Whether a parsed value is a list that holds only objects, each of them with a
+    value that is not empty under ``key``, if one is given. An empty list is one."""
+    return isinstance(value, list) and all(
+        isinstance(entry, dict) and (key is None or bool(entry.get(key)))
+        for entry in value
+    )
+
+
 def pinned_version(tool: str) -> str | None:
     """The version versions.yaml pins for `tool`, or None.
 
@@ -188,8 +211,10 @@ def safe_load_json_file(
     # `[]`-shaped junk produced 0 findings and **0 log records at any level**
     # across every adapter.
     #
-    # `{}` and `[]` are deliberately NOT flagged -- those are how a tool says
-    # "no findings", which is the single most common healthy outcome.
+    # `{}` and `[]` are deliberately NOT flagged here: for some tools they say
+    # "no findings", which is the single most common healthy outcome. The adapter
+    # knows which form its tool writes, so it decides, and reports any other
+    # through `wrong_form`.
     #
     # The value is still returned rather than replaced with `default`: every
     # adapter already rejects it. The note is what keeps a gate from passing.

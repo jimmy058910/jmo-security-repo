@@ -50,9 +50,11 @@ from pathlib import Path
 from typing import Any
 
 from scripts.core.adapters.common import (
+    is_list_of_objects,
     normalize_finding_path,
     pinned_version,
     safe_load_json_file,
+    wrong_form,
 )
 from scripts.core.common_finding import fingerprint, normalize_severity
 from scripts.core.plugin_api import (
@@ -124,6 +126,11 @@ class SyftAdapter(AdapterPlugin):
 
 def _load_syft_internal(path: str | Path) -> list[dict[str, Any]]:
     data = safe_load_json_file(path, default=None)
+    if not isinstance(data, (dict, list)):
+        return []
+    artifacts = data.get("artifacts") if isinstance(data, dict) else None
+    if not is_list_of_objects(artifacts):
+        wrong_form(path, "an object whose `artifacts` is a list of objects")
     if not isinstance(data, dict):
         return []
 
@@ -134,7 +141,6 @@ def _load_syft_internal(path: str | Path) -> list[dict[str, Any]]:
     tool_version = descriptor.get("version") if isinstance(descriptor, dict) else None
     if not isinstance(tool_version, str) or not tool_version:
         tool_version = pinned_version("syft") or "unknown"
-    artifacts = data.get("artifacts")
     if isinstance(artifacts, list):
         for a in artifacts:
             name = str(a.get("name") or a.get("id") or "package")

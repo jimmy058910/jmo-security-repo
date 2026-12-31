@@ -795,11 +795,12 @@ CLEAN_SAMPLES: dict[str, tuple[str, dict[str, bytes]]] = {
 
 
 def check_clean_run(
-    tool: str, files: dict[str, bytes], tmp_path: Path, monkeypatch
+    tool: str, files: dict[str, bytes], tmp_path: Path, monkeypatch, capsys
 ) -> None:
     """Run `tool` as a scan does on a repository with nothing to find: no gate of the
-    report may fail. The report takes an empty file and a bare value for a damaged
-    output, for every tool but trufflehog and nuclei."""
+    report may fail. The report takes a bare value such as `null`, and JSON that is not
+    of the form its adapter reads, for a damaged output of any tool. It takes an empty
+    file for one too, but not from trufflehog and nuclei."""
     repo = tmp_path / "app"
     for name, held in files.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
@@ -825,13 +826,17 @@ def check_clean_run(
     # Only now: `find_tool` looks for the scanner in the real home.
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
     monkeypatch.chdir(tmp_path)
+    capsys.readouterr()
     code = Scans.jmo("report", str(results), "--fail-on", "INFO")
+    log = capsys.readouterr().err
 
     assert row.state is State.RAN, row
     report = json.loads((results / "summaries" / "findings.json").read_bytes())
     found = [(f["ruleId"], f["message"]) for f in report["findings"]]
     assert found == [], f"the sample is not clean, so change it: {tool} found this"
     wrote = {path.name: path.read_bytes()[:200] for path in out.glob(f"{tool}*.json")}
+    unknown = [li for li in log.splitlines() if "not of the form JMo reads" in li]
+    assert unknown == [], f"{tool} wrote this, and found nothing: {wrote}"
     assert "unread_outputs" not in report["meta"], (
         f"the rule is wrong for {tool}, and the sample is not: this is how it says "
         f"that it found nothing, and the report takes it for damaged: {wrote}"
@@ -844,15 +849,15 @@ class TestACleanRunPassesTheGate:
     @pytest.mark.parametrize(
         ("tool", "files"), CLEAN_SAMPLES.values(), ids=CLEAN_SAMPLES
     )
-    def test_of_a_contract_tool(self, tool, files, tmp_path, monkeypatch):
+    def test_of_a_contract_tool(self, tool, files, tmp_path, monkeypatch, capsys):
         if not tool_available(tool):
             pytest.skip(f"{tool} not installed")
-        check_clean_run(tool, files, tmp_path, monkeypatch)
+        check_clean_run(tool, files, tmp_path, monkeypatch, capsys)
 
-    def test_of_jmo_native(self, tmp_path, monkeypatch):
+    def test_of_jmo_native(self, tmp_path, monkeypatch, capsys):
         """It ships with JMo, so this runs on every machine."""
         files = {"app.js": b"const answer = 42;\n"}
-        check_clean_run("jmo-native", files, tmp_path, monkeypatch)
+        check_clean_run("jmo-native", files, tmp_path, monkeypatch, capsys)
 
     def test_every_contract_has_a_clean_sample(self):
         """Without one, what the tool writes when it finds nothing is not known."""

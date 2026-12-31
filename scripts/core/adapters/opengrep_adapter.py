@@ -54,7 +54,11 @@ import re
 from pathlib import Path
 from typing import Any
 
-from scripts.core.adapters.common import safe_load_json_file
+from scripts.core.adapters.common import (
+    is_list_of_objects,
+    safe_load_json_file,
+    wrong_form,
+)
 from scripts.core.common_finding import (
     extract_code_snippet,
     fingerprint,
@@ -310,10 +314,12 @@ class OpengrepAdapter(AdapterPlugin):
             List of Finding objects following CommonFinding schema v1.2.0
         """
         data = safe_load_json_file(output_path, default=None)
-        if data is None:
+        if not isinstance(data, (dict, list)):
             return []
 
         results = data.get("results") if isinstance(data, dict) else None
+        if not is_list_of_objects(results):
+            wrong_form(output_path, "an object whose `results` is a list of objects")
         if not isinstance(results, list):
             return []
 
