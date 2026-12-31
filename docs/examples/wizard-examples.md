@@ -1033,6 +1033,11 @@ on:
 
     - cron: '0 0 * * 0'  # Weekly
 
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
+
 jobs:
   security-scan:
     runs-on: ubuntu-latest
@@ -1093,11 +1098,19 @@ on:
 
     - cron: '0 0 * * 0'  # Weekly
 
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
+
 jobs:
   security-scan:
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/jimmy058910/jmo-security:<version>  # the jmo release that generated it
+      # GitHub's own steps, such as the checkout, write their files as the job's
+      # user. The image's own user cannot write them, so the container runs as root.
+      options: --user root
     steps:
 
       - uses: actions/checkout@v7
