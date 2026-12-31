@@ -744,6 +744,34 @@ All notable changes to JMo Security will be documented in this file.
     finding's `location.path`. A finding without a place has the address `unknown`.
   - **An address with a space or another encoded character differs from the one in an earlier
     file.** An address such as `src/app.py` is the same as before.
+- **The dashboard no longer ships an `es-toolkit` that a high-rated advisory covers.** The
+  advisory ([GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877)) covers
+  `es-toolkit` from 1.26.0 up to but not including 1.53.1. The package comes in through
+  `recharts`, which draws the dashboard's charts, and part of its code is in the dashboard
+  that ships in the wheel. The dashboard is now built with 1.54.0 instead of 1.46.1; no other
+  package moved. Whether the fault could be reached through a JMo dashboard was not examined.
+  The new version keeps its attribution for the code derived from Lodash in a `NOTICE` file,
+  which the build did not copy. The build now writes the `NOTICE` text of a bundled package
+  below its licence in `THIRD_PARTY_NOTICES.md`, so the notices that ship with the wheel
+  carry it.
+- **A report names the outputs that it has no reader for, and no gate passes on them.** This
+  version has no adapter for semgrep, yara and the 18 other tools it removed, and a results
+  directory of v1.x holds their outputs, such as `semgrep.json` or `bandit.json`. `jmo report`
+  on such a directory left their findings out and wrote its new `findings.json` over the old
+  one. With `--fail-on HIGH` it could exit 0 where v1.1.1 exited 1. `SUMMARY.md` said
+  `Total findings: 0`, and only a warning for each file, `No adapter plugin found`, hinted at
+  the reason.
+  - **The report now says what it lacks.** One warning, which no log level hides, counts the
+    files by tool. `SUMMARY.md` says it under its title, and `findings.json` and
+    `findings.yaml` list the files in `meta.unread_outputs`.
+  - **Behaviour change: a gate does not pass on such a report.** A severity threshold, or
+    policies that are named and enforced, turn an exit code of 0 into 1, and a line in the log
+    says why. Whether an output counts does not depend on what it holds, so one without
+    findings counts too. Without a gate the exit code stays as it was.
+  - **After an upgrade from v1.1.1,** scan again into a new results directory. In the old one,
+    `jmo report` still reads the folders of other targets, such as `individual-repos/unknown`,
+    until you delete them. It also replaces the old `summaries/findings.json`, so copy that
+    file first if you want to keep it.
 - **A scan's report leaves out target folders that the scan did not write.** A results
   directory that is used again keeps the target folders of the earlier scan. The report that
   `jmo scan` and `jmo ci` make at their end held the findings in them too, and so did the
@@ -2317,7 +2345,9 @@ All notable changes to JMo Security will be documented in this file.
   the same key hides is still read, so a broken `<<` inside it is an error, as it is
   with 6.0.3, where 6.0.4 could skip it. A `fail_on` written twice in a mapping that
   supplies top-level settings, and a key written twice in a `policy:` section that JMo
-  checks, are still refused.
+  checks, are still refused. PyYAML 6.0.5 applies only the last of several `<<` in one
+  mapping. With 6.0.5, as with 6.0.3 and 6.0.4, JMo applies each of them, where it does
+  not refuse the file for them.
 - **The Docker image carries each scanner's licence files (#1830).** The build copied
   twelve scanner binaries into the image and left their licences behind. Each now has
   its licence files in `/usr/share/doc/jmo-security/scanners/<tool>/`: from the release
@@ -3198,7 +3228,8 @@ All notable changes to JMo Security will be documented in this file.
   those outputs are withheld too, and stay on disk (#1518). A results directory with no
   `scan-timings.json`, which `jmo scan` did not write, is read whole, as before, and so is
   one JMo v1.x wrote (its rows name no `state`), with one warning per target naming its
-  version.
+  version. The findings of an output there that JMo has no adapter for, such as
+  `semgrep.json`, are not reported.
 - **No field of a finding carries the scanning machine's path except `raw`, and the
   dashboard redacts that too.** osv-scanner, for one, names the directory it scanned, which
   is under the home directory of whoever ran the scan, and the path reached each finding's
