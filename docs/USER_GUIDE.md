@@ -648,6 +648,10 @@ Use multi-target scanning in CI pipelines:
 # GitHub Actions example
 name: Comprehensive Security Scan
 on: [push, pull_request]
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
 jobs:
   security:
     runs-on: ubuntu-latest
@@ -694,6 +698,8 @@ jobs:
           name: security-dashboard
           path: results/summaries/dashboard.html
 ```
+
+Each of these scans also writes a report of its own, which holds only that scan's targets and names the folders of the earlier scans that it leaves out. The final `jmo report` holds the targets of all four, and so does its `--fail-on` gate. It warns that the last scan did not write some of the folders, which is as it should be here.
 
 ### Advanced Multi-Target Workflows
 
@@ -2193,6 +2199,10 @@ per_tool:
 ```yaml
 name: Security PR Check
 on: [pull_request]
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
 jobs:
   security-pr:
     runs-on: ubuntu-latest
@@ -2231,6 +2241,10 @@ on:
   schedule:
     - cron: '0 2 * * *'  # Nightly 2 AM UTC
   workflow_dispatch:      # Manual trigger
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
 jobs:
   security-nightly:
     runs-on: ubuntu-latest

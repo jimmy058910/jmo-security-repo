@@ -20,7 +20,10 @@ from scripts.core.config import (
 from scripts.core.exceptions import OPANotFoundException
 from scripts.core.normalize_and_report import (
     TARGET_FOLDERS,
+    as_one_line,
+    as_utf8,
     collect_tool_diagnostics,
+    folders_of_earlier_scans,
     gather_results,
     scan_roots,
 )
@@ -47,6 +50,9 @@ from scripts.core.tool_diagnostics import summarize
 logger = logging.getLogger(__name__)
 
 SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
+
+# The most target folders that one warning names.
+MAX_FOLDERS_NAMED = 10
 
 # Every value `outputs:` accepts. Each one gates exactly one writer below.
 #
@@ -192,7 +198,10 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
         _log_fn: Logging function (args, level, message, always=False) -> None
         scan_ended: The caller ran the scan, and it has ended. By default the
             report asks (`scan_unfinished`), and then a scan that ended but
-            could not remove its session file counts as unfinished.
+            could not remove its session file counts as unfinished. A scan's own
+            report also leaves out the target folders that this scan did not
+            write. One made by itself reads them all, because several scans into
+            one directory can be reported together.
 
     Returns:
         Exit code. 0 for success. 1 if a finding is at or above the severity
@@ -261,10 +270,29 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
         # exactly that, and avoids int("auto") raising ValueError.
         os.environ["JMO_THREADS"] = str(max(1, cfg.threads))
 
+    # Not asked of an unfinished scan: the record there is an earlier scan's.
+    earlier = [] if unfinished else folders_of_earlier_scans(results_dir)
+    leave_out = earlier if scan_ended else []
+    left_out_folders = [as_utf8(name) for name in leave_out]
+    if earlier and not scan_ended:
+        named = ", ".join(as_one_line(name) for name in earlier[:MAX_FOLDERS_NAMED])
+        if len(earlier) > MAX_FOLDERS_NAMED:
+            named += f" and {len(earlier) - MAX_FOLDERS_NAMED} more"
+        logger.warning(
+            "%s: the last scan did not write %d of the target folders here (%s), and "
+            "this report holds their findings too; delete a folder that should not "
+            "be reported",
+            results_dir,
+            len(earlier),
+            named,
+        )
+
     # Gather and process findings
     start = time.perf_counter()
     findings = gather_results(
-        results_dir, similarity_threshold=cfg.deduplication.similarity_threshold
+        results_dir,
+        similarity_threshold=cfg.deduplication.similarity_threshold,
+        leave_out=leave_out,
     )
     elapsed = time.perf_counter() - start
 
@@ -278,7 +306,7 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
     # (#1082): it was one JSON line carrying ten files' reasons, each up to 400
     # characters. SUMMARY.md's table lists every file; without one, the sample
     # stays in the line, so the files are still named somewhere.
-    diagnostics = collect_tool_diagnostics(results_dir)
+    diagnostics = collect_tool_diagnostics(results_dir, leave_out=leave_out)
     if diagnostics:
         sample = sorted({d.render() for d in diagnostics})[:10]
         summary_md = out_dir / "SUMMARY.md" if "md" in cfg.outputs else None
@@ -392,7 +420,7 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
                 if tool_name and tool_name not in tools_used:
                     tools_used.append(tool_name)
 
-    # Count targets scanned
+    # Count targets scanned, without the folders that this report leaves out
     target_count = 0
     for target_dir_name in [
         "individual-repos",
@@ -404,7 +432,11 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
     ]:
         target_dir = results_dir / target_dir_name
         if target_dir.exists():
-            target_count += sum(1 for p in target_dir.iterdir() if p.is_dir())
+            target_count += sum(
+                1
+                for p in target_dir.iterdir()
+                if p.is_dir() and f"{target_dir_name}/{p.name}" not in leave_out
+            )
 
     metadata = _generate_metadata(
         findings,
@@ -413,6 +445,7 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
         target_count=target_count,
         own_config=own_config,
         scan_unfinished=unfinished,
+        left_out_folders=left_out_folders,
     )
 
     # For the wizard that started this run (#1760): the report reaches its
@@ -428,6 +461,7 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
             out_dir / "SUMMARY.md",
             unanalysed=[(d.tool, d.path, d.reason) for d in diagnostics],
             scan_unfinished=unfinished,
+            left_out_folders=left_out_folders,
         )
     if "yaml" in cfg.outputs:
         try:

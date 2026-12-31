@@ -824,6 +824,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # The SARIF upload needs it in a private repository
   security-events: write  # Required for SARIF upload
 
 jobs:
@@ -986,6 +987,7 @@ JMo Security outputs `findings.sarif` (SARIF 2.1.0) for seamless integration.
 permissions:
   security-events: write  # Required for SARIF upload
   contents: read
+  actions: read  # The SARIF upload needs it in a private repository
 ```
 
 ### GitLab SAST Integration
@@ -1510,6 +1512,12 @@ did not ask, such as `normalize_and_report.py` run by itself or an earlier versi
 [Known limitations](KNOWN_LIMITATIONS.md#a-scan-that-did-not-finish-is-known-by-a-file-it-leaves)
 says when a scan counts as unfinished.
 
+A results directory that is used again keeps the target folders of the earlier scan. The report
+that `jmo scan` or `jmo ci` makes leaves them out, and `meta.left_out_folders` in `findings.json`
+and `findings.yaml` lists them, for example `["individual-repos/unknown"]`. `SUMMARY.md` lists
+them under "Results folders left out". The key is absent when no folder was left out. `jmo report`
+by itself reads every folder, so it never writes the key.
+
 ### Format Summary
 
 | Format | File | Use Case | Size (1000 findings) |
@@ -1570,7 +1578,7 @@ The simple HTML reporter (`simple-report.html`) generates static HTML compatible
 SARIF 2.1.0 format for CI/CD integration:
 
 ```yaml
-# GitHub Actions
+# GitHub Actions. The job's permissions need contents: read, actions: read and security-events: write
 - uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: results/summaries/findings.sarif

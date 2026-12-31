@@ -45,7 +45,13 @@ from scripts.core.exceptions import (
 from scripts.core.history_db import CRYPTOGRAPHY_INSTALL_HINT
 from scripts.core.home_folder import home_folder_refusal
 from scripts.core.jmo_version import __version__
-from scripts.core.scan_timings import OFF_TARGET_REASONS, Reason, State, ToolRun
+from scripts.core.scan_timings import (
+    OFF_TARGET_REASONS,
+    TARGET_FOLDERS,
+    Reason,
+    State,
+    ToolRun,
+)
 from scripts.core.search_path import settle_search_paths
 from scripts.core.unicode_utils import (
     harden_console_streams,
@@ -3997,6 +4003,15 @@ def cmd_scan(args) -> int:
         # (#780). Absolute, because the report phase may run from elsewhere.
         "repo_paths": [str(Path(r).resolve()) for r in targets.repos],
     }
+    # The folders this scan wrote, so that its report can leave out those of an
+    # earlier scan into the same directory (`folders_of_earlier_scans`). A target
+    # whose folder is not known, an image that failed before it had one, would be
+    # taken for an earlier scan's, so then nothing is said of any folder.
+    own = scan_session.targets.values()
+    if all(target.folder for target in own):
+        scan_metadata["target_folders"] = sorted(
+            {f"{TARGET_FOLDERS[t.target_type]}/{t.folder}" for t in own}
+        )
     scan_metadata_path.write_text(json.dumps(scan_metadata), encoding="utf-8")
 
     # Clean exit: delete session file (no crash recovery needed). After the

@@ -12,6 +12,8 @@ Tests cover:
 """
 
 import shutil
+import stat
+import subprocess
 import sys
 
 import pytest
@@ -24,7 +26,10 @@ from scripts.core.schedule_manager import (
     ScheduleMetadata,
     ScheduleSpec,
 )
-from scripts.core.workflow_generators.github_actions import GitHubActionsGenerator
+from scripts.core.workflow_generators.github_actions import (
+    WORKFLOW_PERMISSIONS,
+    GitHubActionsGenerator,
+)
 
 
 @pytest.fixture
@@ -370,3 +375,170 @@ def test_the_scan_step_mounts_a_checkout_whose_path_has_a_space(tmp_path):
     args = done.stdout.splitlines()
     assert done.returncode == 0, done.stderr
     assert args[args.index("-v") + 1] == f"{checkout}:/workspace"
+
+
+# Written out: the constant compared with itself would prove nothing.
+_PERMISSIONS_TEXT = """permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
+"""
+_FOLDER_STEP = {
+    "name": "Open the results folder",
+    "run": 'if [ -L results ]; then echo "results is a symbolic link, not opened" '
+    ">&2; exit 1; fi; mkdir -p results && chmod 777 results",
+}
+
+
+def _exported(schedule, *slack_events: str) -> str:
+    if slack_events:
+        schedule.spec.jobTemplate.notifications = {
+            "enabled": True,
+            "channels": [{"type": "slack", "events": list(slack_events)}],
+        }
+    return GitHubActionsGenerator().generate(schedule)
+
+
+def test_the_exported_workflow_declares_its_permissions_once_at_the_top(basic_schedule):
+    """The SARIF upload needs `actions: read` too, in a private repository."""
+    workflow = yaml.safe_load(_exported(basic_schedule))
+
+    assert list(workflow) == ["name", "on", "permissions", "jobs"]
+    assert list(workflow["permissions"].items()) == [
+        ("contents", "read"),
+        ("actions", "read"),
+        ("security-events", "write"),
+    ]
+    assert [job for job in workflow["jobs"].values() if "permissions" in job] == []
+
+
+def test_both_programs_write_one_permissions_text(basic_schedule):
+    from scripts.cli.wizard_flows.config_models import WizardConfig
+    from scripts.cli.wizard_generators import generate_github_actions
+
+    text = _exported(basic_schedule)
+    block = text[text.index("\npermissions:") + 1 : text.index("\njobs:") + 1]
+
+    assert WORKFLOW_PERMISSIONS == _PERMISSIONS_TEXT
+    assert block == _PERMISSIONS_TEXT
+    for use_docker in (False, True):
+        config = WizardConfig()
+        config.use_docker = use_docker
+        assert f"\n\n{_PERMISSIONS_TEXT}\njobs:\n" in generate_github_actions(config)
+
+
+@pytest.mark.parametrize("slack_events", [(), ("failure", "success")])
+def test_the_results_folder_is_opened_between_the_checkout_and_the_scan(
+    basic_schedule, slack_events
+):
+    """The image runs as uid 1000 and the runner as uid 1001, so the container
+    cannot make the folder in the checkout."""
+    workflow = yaml.safe_load(_exported(basic_schedule, *slack_events))
+    steps = workflow["jobs"]["security-scan"]["steps"]
+
+    assert [step["name"] for step in steps] == [
+        "Checkout code",
+        "Open the results folder",
+        "Run JMo Security Scan",
+        "Upload scan results",
+        "Upload SARIF to GitHub Security",
+        *(f"Notify Slack on {event}" for event in slack_events),
+    ]
+    assert steps[1] == _FOLDER_STEP
+
+
+def test_the_rest_of_the_exported_workflow_is_as_it_was(basic_schedule):
+    workflow = yaml.safe_load(_exported(basic_schedule))
+    del workflow["permissions"]
+    workflow["jobs"]["security-scan"]["steps"].remove(_FOLDER_STEP)
+
+    assert workflow == {
+        "name": "JMo Security Scan: nightly-scan",
+        "on": {"schedule": [{"cron": "0 2 * * *"}], "workflow_dispatch": {}},
+        "jobs": {
+            "security-scan": {
+                "runs-on": "ubuntu-latest",
+                "steps": [
+                    {"name": "Checkout code", "uses": "actions/checkout@v7"},
+                    {
+                        "name": "Run JMo Security Scan",
+                        "run": 'docker run --rm -v "$(pwd)":/workspace '
+                        "ghcr.io/jimmy058910/jmo-security:latest scan "
+                        "--repos-dir '~/repos' --results-dir /workspace/results "
+                        "--human-logs",
+                    },
+                    {
+                        "name": "Upload scan results",
+                        "uses": "actions/upload-artifact@v7",
+                        "with": {
+                            "name": "jmo-results-nightly-scan-${{ github.run_number }}",
+                            "path": "results/summaries/",
+                            "retention-days": 90,
+                        },
+                        "if": "always()",
+                    },
+                    {
+                        "name": "Upload SARIF to GitHub Security",
+                        "uses": "github/codeql-action/upload-sarif@v4",
+                        "with": {"sarif_file": "results/summaries/findings.sarif"},
+                        "if": "always()",
+                    },
+                ],
+            }
+        },
+    }
+
+
+def _run_folder_step(schedule, checkout) -> subprocess.CompletedProcess:
+    """The step's own command, from a generated workflow, as a runner starts it."""
+    steps = yaml.safe_load(_exported(schedule))["jobs"]["security-scan"]["steps"]
+    (run,) = [step["run"] for step in steps if step["name"] == _FOLDER_STEP["name"]]
+    return subprocess.run(
+        ["sh", "-e", "-c", run],
+        cwd=checkout,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+runs_sh = pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("sh") is None,
+    reason="runs the step under a real sh, and reads Unix modes",
+)
+
+
+@runs_sh
+@pytest.mark.parametrize("there", [False, True], ids=["no-folder", "folder"])
+def test_the_folder_step_opens_the_folder_of_the_checkout(
+    basic_schedule, there, tmp_path
+):
+    results = tmp_path / "results"
+    if there:
+        results.mkdir(mode=0o700)
+
+    done = _run_folder_step(basic_schedule, tmp_path)
+
+    assert (done.returncode, done.stderr) == (0, "")
+    assert stat.S_IMODE(results.stat().st_mode) == 0o777
+
+
+@runs_sh
+@pytest.mark.parametrize("target", ["sibling", "gone"])
+def test_the_folder_step_opens_nothing_behind_a_link(basic_schedule, target, tmp_path):
+    """The repository can hold a link named `results`. `chmod` follows it, and
+    opened a folder outside the checkout to every user."""
+    checkout, sibling = tmp_path / "checkout", tmp_path / "sibling"
+    checkout.mkdir()
+    sibling.mkdir(mode=0o700)
+    try:
+        (checkout / "results").symlink_to(f"../{target}", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("this system does not let the test make a symbolic link")
+
+    done = _run_folder_step(basic_schedule, checkout)
+
+    assert done.returncode == 1
+    assert "results is a symbolic link, not opened" in done.stderr
+    assert stat.S_IMODE(sibling.stat().st_mode) == 0o700
+    assert {path.name for path in tmp_path.iterdir()} == {"checkout", "sibling"}
