@@ -30,9 +30,8 @@ if TYPE_CHECKING:
 # comment "This should be updated with each release"; it was bumped for v1.0.4
 # and v1.0.5 and then missed v1.0.6, v1.0.7 and v1.0.8, so `jmo wizard` handed
 # users a `docker run ... :v1.0.5` command while `jmo --version` said 1.0.8.
-# The release bump touches jmo.py, pyproject.toml and docs/CLI_REFERENCE.md and
-# never touched this file, which is why it decayed silently. Deriving it removes
-# the failure mode instead of adding a fourth entry to that checklist.
+# The tag now follows __version__ in scripts/core/jmo_version.py, so a release
+# bump no longer needs to touch this file.
 JMO_DOCKER_IMAGE = "ghcr.io/jimmy058910/jmo-security"
 # release.yml tags with docker/metadata-action's `type=semver`, which drops the
 # `v`: GHCR has `1.1.1`, never `v1.1.1`, and the `v` form failed every pull.

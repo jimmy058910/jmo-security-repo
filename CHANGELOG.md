@@ -734,6 +734,19 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **In an editable install, every output names the version that `jmo --version` prints, also
+  after a version change (#1147).** An editable install records the version when it is made.
+  After the source moved to another version, `jmo --version` named the new one, but these
+  named the old one until JMo was installed again: findings.json, findings.yaml and
+  findings.sarif, the JSON, Markdown and SARIF reports of `jmo diff`, the builder in a
+  `jmo attest` statement, the version that `history.db` stores with a scan, and the
+  `version` that the MCP server's `get_server_info` gives. They now all name the version of
+  the JMo that is running. Reports and history rows written before keep what they recorded.
+  - **For a maintainer:** the version is written by hand in two places, `pyproject.toml` and
+    `__version__` in `scripts/core/jmo_version.py`. `scripts/cli/jmo.py` and
+    `scripts/jmo_mcp/__init__.py` hold no number of their own any more. The lines in the
+    documents that state the current release still move with a release;
+    [the release guide](docs/RELEASE.md) lists what to change.
 - **`jmo trends analyze --format json` writes the JSON and nothing else to standard
   output.** With `--validate-statistics`, a line about the statistical test came before the
   JSON, and with each `--export-*` option a line such as `✅ Exported CSV to: trends.csv` came
@@ -2096,10 +2109,8 @@ All notable changes to JMo Security will be documented in this file.
   and a wheel installation has no `pyproject.toml` above the package. There the `meta`
   of findings.json and findings.yaml said `jmo_version` `1.0.0`, the SARIF driver said
   `1.0.2`, and `jmo attest` stopped with `FileNotFoundError` before it wrote a
-  statement. All three now take the version from the resolver the history database and
-  the `jmo diff` reports already use: the installed package's metadata, then
-  `pyproject.toml` in a source checkout, then `unknown`. The statement names that
-  version as its builder's.
+  statement. All three now name the version that `jmo --version` prints, as the history
+  database and the `jmo diff` reports do. The statement names it as its builder's.
 - **In native mode, `jmo wizard --policy NAME` evaluates NAME (#1775).** The names
   `--policy` gave never reached the command the wizard ran. That was `jmo scan`, which
   has no `--policy`, or `jmo ci` without them when a fail-on threshold was chosen. They

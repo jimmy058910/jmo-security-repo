@@ -26,10 +26,11 @@ plausible. Both NULL and 'unknown' express that; 'unknown' is chosen because:
   `ON DELETE CASCADE` foreign keys to `scans(id)` and `get_connection()` sets
   `PRAGMA foreign_keys=ON`, so `DROP TABLE scans` destroys every finding in the
   database. See v1_2_0.py, which documents the same trap.
-- 'unknown' is already this codebase's word for it: `jmo_version.py` defines
-  `UNKNOWN_VERSION = "unknown"` and returns it rather than a wrong number when
-  the version cannot be resolved. Readers therefore already handle it, and a
-  historical row and a present-day unresolvable row read the same.
+- 'unknown' was already this codebase's word for it. When this migration was
+  written, `get_jmo_version()` in `jmo_version.py` answered
+  `UNKNOWN_VERSION = "unknown"`, rather than a wrong number, when it could not
+  resolve the version, so readers already handled it. The program now always
+  knows its own version and no longer writes 'unknown' for a new scan.
 
 Scope
 -----
