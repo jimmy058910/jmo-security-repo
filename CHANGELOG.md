@@ -734,6 +734,16 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The dashboard no longer ships an `es-toolkit` that a high-rated advisory covers.** The
+  advisory ([GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877)) covers
+  `es-toolkit` from 1.26.0 up to but not including 1.53.1. The package comes in through
+  `recharts`, which draws the dashboard's charts, and part of its code is in the dashboard
+  that ships in the wheel. The dashboard is now built with 1.54.0 instead of 1.46.1; no other
+  package moved. Whether the fault could be reached through a JMo dashboard was not examined.
+  The new version keeps its attribution for the code derived from Lodash in a `NOTICE` file,
+  which the build did not copy. The build now writes the `NOTICE` text of a bundled package
+  below its licence in `THIRD_PARTY_NOTICES.md`, so the notices that ship with the wheel
+  carry it.
 - **In an editable install, every output names the version that `jmo --version` prints, also
   after a version change (#1147).** An editable install records the version when it is made.
   After the source moved to another version, `jmo --version` named the new one, but these
