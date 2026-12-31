@@ -82,3 +82,25 @@ def test_the_wheel_is_told_to_carry_it() -> None:
     assert rel in patterns, (
         f"[tool.setuptools.package-data] scripts = {patterns} lacks {rel}"
     )
+
+
+def test_the_es_toolkit_section_carries_the_lodash_attribution() -> None:
+    """The wheel ships a bundle that holds code es-toolkit derived from Lodash.
+
+    es-toolkit keeps the attribution for it in a `NOTICE` file, which vite's
+    `build.license` does not copy: a plugin in `vite.config.ts` adds it. The
+    dashboard's own `tests/notices.test.ts` checks every bundled package, but it
+    needs the packages installed. This one reads the tracked file alone, so it
+    also runs where Node is not installed. Without an es-toolkit heading there is
+    nothing to attribute, and it passes.
+    """
+    text = _notices_path().read_bytes().decode("utf-8")
+    sections = re.findall(
+        r"^## es-toolkit - .*?(?=^## |\Z)", text, re.MULTILINE | re.DOTALL
+    )
+    for section in sections:
+        for name in ("Lodash", "OpenJS Foundation"):
+            assert name in section, (
+                f"the es-toolkit section of the notices does not name {name}; "
+                "rebuild with `npm run build` in scripts/dashboard/"
+            )

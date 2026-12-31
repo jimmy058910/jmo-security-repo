@@ -734,6 +734,16 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The dashboard no longer ships an `es-toolkit` that a high-rated advisory covers.** The
+  advisory ([GHSA-mc5p-3gj7-h877](https://github.com/advisories/GHSA-mc5p-3gj7-h877)) covers
+  `es-toolkit` from 1.26.0 up to but not including 1.53.1. The package comes in through
+  `recharts`, which draws the dashboard's charts, and part of its code is in the dashboard
+  that ships in the wheel. The dashboard is now built with 1.54.0 instead of 1.46.1; no other
+  package moved. Whether the fault could be reached through a JMo dashboard was not examined.
+  The new version keeps its attribution for the code derived from Lodash in a `NOTICE` file,
+  which the build did not copy. The build now writes the `NOTICE` text of a bundled package
+  below its licence in `THIRD_PARTY_NOTICES.md`, so the notices that ship with the wheel
+  carry it.
 - **A report names the outputs that it has no reader for, and no gate passes on them.** This
   version has no adapter for semgrep, yara and the 18 other tools it removed, and a results
   directory of v1.x holds their outputs, such as `semgrep.json` or `bandit.json`. `jmo report`
