@@ -16,7 +16,7 @@ This guide provides practical workflows for using `jmo diff` in common developme
 
 ## Use Case 1: PR Review Comments
 
-**Goal:** Automatically comment on pull requests with security diff reports, showing only NEW issues introduced by the PR.
+**Goal:** Automatically comment on pull requests with security diff reports. The comment shows the findings that the PR introduced, resolved or changed, and those that the second scan did not check. Add `--only new` to the `jmo diff` command that writes the comment to leave only the new ones.
 
 ### Workflow
 
@@ -47,8 +47,8 @@ graph LR
 ````markdown
 # 🔍 Security Diff Report
 
-**Baseline:** `main` (2025-11-05)
-**Current:** `feature/new-api` (2025-11-05)
+**Baseline:** `/work/baseline-results` (`2025-11-05`)
+**Current:** `/work/current-results` (`2025-11-05`)
 
 ---
 
@@ -58,7 +58,8 @@ graph LR
 |--------|-------|--------|
 | **New Findings** | 3 | 🔴 +3 |
 | **Resolved Findings** | 1 | ✅ -1 |
-| **Modified Findings** | 0 | ➖ 0 |
+| **Not Checked Findings** | 0 | ❔ 0 |
+| **Modified Findings** | 0 | ⚠️ 0 |
 | **Net Change** | +2 | 🔴 Worsening |
 
 ### New Findings by Severity
@@ -72,24 +73,23 @@ graph LR
 ### 🔴 HIGH (1)
 
 <details>
-<summary><b>SQL Injection in user query handler</b></summary>
+<summary><code>Avoiding SQL string concatenation: untrusted input concatenated with raw SQL query can result in SQL</code></summary>
 
-**Rule:** `semgrep.sql-injection`
+**Rule:** `python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query`
 **File:** `src/api/users.py:127`
-**Tool:** semgrep v1.50.0
+**Tool:** `opengrep v2.1.0`
 
 **Message:**
-Unsanitized user input flows into SQL query. Use parameterized queries.
+
+    Avoiding SQL string concatenation: untrusted input concatenated with raw SQL query can result in SQL Injection. In order to execute raw query safely, prepared statement should be used. [...]
 
 **Remediation:**
-```python
-# BAD
-query = f"SELECT * FROM users WHERE id = {user_id}"
 
-# GOOD
-query = "SELECT * FROM users WHERE id = ?"
-cursor.execute(query, (user_id,))
-```
+    Review and remediate per rule guidance.
+
+**Compliance:**
+- OWASP Top 10 2021: `A03:2021`
+- CWE Top 25 2024: `CWE-89`, Rank #`3`
 
 </details>
 
@@ -119,16 +119,7 @@ fi
 
 ### Configuration Options
 
-**Strict mode:** Block on CRITICAL only
-
-```bash
-NEW_CRITICAL=$(jq '.statistics.new_by_severity.CRITICAL // 0' diff.json)
-if [ "$NEW_CRITICAL" -gt 0 ]; then
-  exit 1
-fi
-```
-
-**Moderate mode:** Block on CRITICAL/HIGH
+**Strict mode:** Block on CRITICAL/HIGH
 
 ```bash
 NEW_COUNT=$(jq '(.statistics.new_by_severity.CRITICAL // 0) + (.statistics.new_by_severity.HIGH // 0)' diff.json)
@@ -137,11 +128,20 @@ if [ "$NEW_COUNT" -gt 0 ]; then
 fi
 ```
 
-**Relaxed mode:** Block only if net change is negative
+**Moderate mode:** Block on CRITICAL only
+
+```bash
+NEW_CRITICAL=$(jq '.statistics.new_by_severity.CRITICAL // 0' diff.json)
+if [ "$NEW_CRITICAL" -gt 0 ]; then
+  exit 1
+fi
+```
+
+**Relaxed mode:** Block only if new findings outnumber resolved ones by more than five
 
 ```bash
 NET_CHANGE=$(jq '.statistics.net_change' diff.json)
-if [ "$NET_CHANGE" -gt 5 ]; then  # More than 5 new findings overall
+if [ "$NET_CHANGE" -gt 5 ]; then  # Over 5 more new findings than resolved ones
   exit 1
 fi
 ```
@@ -164,23 +164,23 @@ fi
 **At Sprint Start:**
 
 ```bash
-# Scan and save baseline
-jmo scan --repo . --results-dir sprint-start/
+# Scan and save baseline (outside the repository, so that the next scan does not read it)
+jmo scan --repo . --results-dir ../sprint-start/
 ```
 
 **At Sprint End:**
 
 ```bash
 # Scan current state
-jmo scan --repo . --results-dir sprint-end/
+jmo scan --repo . --results-dir ../sprint-end/
 
 # Generate diff
-jmo diff sprint-start/ sprint-end/ \
+jmo diff ../sprint-start/ ../sprint-end/ \
   --format html \
   --output sprint-report.html
 
 # Generate JSON for metrics
-jmo diff sprint-start/ sprint-end/ \
+jmo diff ../sprint-start/ ../sprint-end/ \
   --format json \
   --output sprint-metrics.json
 ```
@@ -197,7 +197,7 @@ TREND=$(jq -r '.statistics.trend' sprint-metrics.json)
 echo "📊 Sprint Security Metrics:"
 echo "  - Issues resolved: $RESOLVED"
 echo "  - New issues: $NEW"
-echo "  - Net improvement: $NET"
+echo "  - Net change: $NET"
 echo "  - Trend: $TREND"
 ```
 
@@ -219,16 +219,21 @@ echo "  - Trend: $TREND"
 ```bash
 # Scan previous release (from tag)
 git checkout v1.0.0
-jmo scan --repo . --results-dir v1.0.0-results/
+jmo scan --repo . --results-dir ../v1.0.0-results/
 
 # Scan release candidate
 git checkout v1.1.0-rc1
-jmo scan --repo . --results-dir v1.1.0-results/
+jmo scan --repo . --results-dir ../v1.1.0-results/
 
 # Generate diff
-jmo diff v1.0.0-results/ v1.1.0-results/ \
+jmo diff ../v1.0.0-results/ ../v1.1.0-results/ \
   --format md \
   --output release-diff.md
+
+# Generate JSON for the gate
+jmo diff ../v1.0.0-results/ ../v1.1.0-results/ \
+  --format json \
+  --output release-diff.json
 
 # Gate: Ensure no new CRITICAL/HIGH
 NEW_HIGH=$(jq '(.statistics.new_by_severity.CRITICAL // 0) + (.statistics.new_by_severity.HIGH // 0)' release-diff.json)
@@ -280,15 +285,7 @@ jmo trends analyze --last 10 --export-html trends.html
 
 ```bash
 # Query historical data
-sqlite3 ~/.jmo/scans.db <<EOF
-SELECT
-  timestamp_iso,
-  total_findings,
-  severity_counts
-FROM scans
-ORDER BY timestamp DESC
-LIMIT 10;
-EOF
+jmo history query "SELECT timestamp_iso, total_findings, critical_count, high_count, medium_count, low_count, info_count FROM scans ORDER BY timestamp DESC LIMIT 10"
 ```
 
 ### Benefits
@@ -329,17 +326,17 @@ Validate security impact of dependency updates:
 
 ```bash
 # Before update
-jmo scan --repo . --results-dir pre-update/
+jmo scan --repo . --results-dir ../pre-update/
 
 # Update dependencies
 npm update
 # or: pip install --upgrade -r requirements.txt
 
 # After update
-jmo scan --repo . --results-dir post-update/
+jmo scan --repo . --results-dir ../post-update/
 
 # Check impact
-jmo diff pre-update/ post-update/ \
+jmo diff ../pre-update/ ../post-update/ \
   --format md \
   --output dependency-update-impact.md
 ```
@@ -360,8 +357,8 @@ def security_baseline():
     subprocess.run([
         "jmo", "scan",
         "--repo", ".",
-        "--tools", "trufflehog", "semgrep", "trivy",
-        "--results-dir", "test-baseline/"
+        "--tools", "trufflehog", "opengrep", "trivy",
+        "--results-dir", "../test-baseline/"
     ], check=True)
 
 def test_no_new_critical_findings(security_baseline):
@@ -370,20 +367,20 @@ def test_no_new_critical_findings(security_baseline):
     subprocess.run([
         "jmo", "scan",
         "--repo", ".",
-        "--tools", "trufflehog", "semgrep", "trivy",
-        "--results-dir", "test-current/"
+        "--tools", "trufflehog", "opengrep", "trivy",
+        "--results-dir", "../test-current/"
     ], check=True)
 
     # Generate diff
     subprocess.run([
         "jmo", "diff",
-        "test-baseline/", "test-current/",
+        "../test-baseline/", "../test-current/",
         "--format", "json",
         "--output", "test-diff.json"
     ], check=True)
 
     # Load diff
-    with open("test-diff.json") as f:
+    with open("test-diff.json", encoding="utf-8") as f:
         diff = json.load(f)
 
     # Assert no new CRITICAL
@@ -403,12 +400,12 @@ def test_no_new_critical_findings(security_baseline):
 
 ```bash
 # Ensure same tool versions
-jmo scan --repo . --tools trivy opengrep --results-dir baseline/
-jmo scan --repo . --tools trivy opengrep --results-dir current/
+jmo scan --repo . --tools trivy opengrep --results-dir ../baseline/
+jmo scan --repo . --tools trivy opengrep --results-dir ../current/
 
 # Verify fingerprint stability
-jq '.id' baseline/summaries/findings.json | head -5
-jq '.id' current/summaries/findings.json | head -5
+jq '.findings[].id' ../baseline/summaries/findings.json | head -5
+jq '.findings[].id' ../current/summaries/findings.json | head -5
 ```
 
 ### Issue: PR comment too large (>65k characters)
@@ -479,7 +476,7 @@ jmo diff --scan abc123 --scan def456 --format json
 ## Best Practices
 
 1. **Use a consistent tool set:** Always compare scans run with the same tools (same `--tools` or jmo.yml `tools:`)
-2. **Version control baselines:** Commit baseline results for reproducible comparisons
+2. **Keep baselines:** Keep the baseline's full results directory for reproducible comparisons, somewhere private and not in the repository: it holds raw tool output and source text ([Results Guide](../RESULTS_GUIDE.md#the-results-directory-structure))
 3. **Automate everything:** Use CI/CD for consistent, automated diffing
 4. **Filter intelligently:** Use `--severity` and `--tool` filters to reduce noise
 5. **Document exceptions:** If blocking on findings, document why specific findings are acceptable

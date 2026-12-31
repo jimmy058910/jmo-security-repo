@@ -9,6 +9,10 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from scripts.cli.installers.models import InstallResult
+
 
 class MockToolStatus:
     """Mock ToolStatus for testing."""
@@ -25,6 +29,8 @@ class MockInstallResult:
         self.tool_name = tool_name
         self.success = success
         self.error = error
+        self.message = error
+        self.warning = None
 
 
 class TestAutoFixTools:
@@ -355,3 +361,44 @@ class TestToolInstallationProgress:
 
         # Verify progress callback was set
         mock_installer.set_progress_callback.assert_called_once()
+
+
+@pytest.mark.parametrize("success", [True, False])
+@pytest.mark.parametrize("where", ["fix", "missing", "opa", "update"])
+def test_each_install_of_the_wizard_shows_what_the_installer_warns_of(
+    monkeypatch, capsys, where, success
+):
+    """ "opengrep installed!" alone says that something checked it, and a failure
+    can hold what to do now, at its end."""
+    from scripts.cli import scan_utils
+    from scripts.cli.wizard_flows import tool_checker
+
+    repair = "then run `jmo tools install opengrep --force`"
+    message = f"to a, but JMo runs b. {'It is long. ' * 9}{repair}"
+    result = InstallResult("opengrep", success, "binary", message)
+    result.warning = "not verified"
+    installer = MagicMock()
+    installer.install_tool.return_value = result
+    installer.install_tools_parallel.return_value = MagicMock(results=[result])
+    monkeypatch.setattr("scripts.cli.tool_installer.ToolInstaller", lambda: installer)
+    manager = MagicMock()
+    manager.check_matrix.return_value = {}
+    monkeypatch.setattr("scripts.cli.tool_manager.ToolManager", lambda: manager)
+
+    if where == "fix":
+        needs = {"name": "opengrep", "issue": "NOT INSTALLED", "remediation": {}}
+        tool_checker._auto_fix_tools([needs], platform="linux", available=[])
+    elif where == "missing":
+        missing = [MockToolStatus("opengrep")]
+        tool_checker._install_missing_tools_interactive(missing, [])
+    elif where == "opa":
+        tool_checker._install_opa_tool()
+    else:
+        scan_utils._run_inline_tool_update([{"tool": "opengrep"}])
+
+    printed = capsys.readouterr().out
+    assert "[WARN] opengrep: not verified" in printed
+    if where == "opa":  # its message is printed as it is, also for a success
+        assert message in printed
+    if where in ("fix", "missing"):
+        assert (f"opengrep: {message}" in printed) == (not success)

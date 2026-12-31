@@ -8,22 +8,29 @@ Covers:
 - Session load/save (valid, corrupt, missing, version mismatch)
 - Config hash (deterministic, change detection, missing file)
 - Session validation (all present, missing files, skip incomplete)
+- What a resumed scan may skip: rows that can be read, and the same targets (#2000)
 - Format summary (minutes, hours, days display)
 """
 
 import json
 import os
 import time
+from pathlib import Path
+
+import pytest
 
 from scripts.cli.scan_session import (
     SESSION_FILE,
     SESSION_VERSION,
     ScanSession,
+    TargetIdentity,
     TargetRecord,
     ToolRecord,
     _atomic_write_json,
+    _entries,
     compute_config_hash,
     delete_session,
+    format_differences,
     format_session_summary,
     found_image_id,
     load_session,
@@ -357,6 +364,82 @@ class TestScanSession:
         assert session2.targets[("repo", "repo1")].tools["semgrep"].status == "failed"
 
 
+class TestWhatAResumedScanMaySkip:
+    """#2000."""
+
+    @staticmethod
+    def _session(*targets: TargetIdentity) -> ScanSession:
+        session = ScanSession(session_id="t", config_hash="h", started_at=0.0, pid=1)
+        for t in targets:
+            session.register_target(
+                t.target_type, t.target_id, ["trivy"], source=t.source, folder=t.folder
+            )
+        return ScanSession.from_dict(session.to_dict())
+
+    def test_a_target_that_differs_twice_is_named_once(self):
+        old = TargetIdentity("url", "http://h/a", "DIGEST-1", "h")
+        other = TargetIdentity("image", "nginx", "DIGEST-2", "nginx")
+        session = self._session(old, other)
+        # Found in a GitLab target: no scan is given one, so none lacks it.
+        session.register_target("image", found_image_id("a:1"), [], found_in="g/app")
+
+        assert session.differences([other, old]) == []
+        (said,) = session.differences([other, old._replace(source="D", folder="h-2")])
+        assert said == (
+            "url http://h/a (the same name, but another --api-spec and another "
+            "results folder: h in the stopped scan, h-2 now)"
+        )
+
+    @pytest.mark.parametrize("held", [None, 7, ""])
+    def test_one_that_names_no_encoding_was_written_under_another(self, held):
+        """A name in it can be read, and what it means on the disk is not known."""
+        stored = self._session().to_dict()
+        assert ScanSession.from_dict(stored).other_encoding() == []
+        now = stored.pop("fs_encoding")
+        if held is not None:
+            stored["fs_encoding"] = held
+
+        assert ScanSession.from_dict(stored).other_encoding() == [
+            f"the file-system encoding (not recorded in the stopped scan, {now} now)"
+        ]
+
+    def test_ten_are_named_and_the_others_counted(self):
+        session = self._session(
+            *(TargetIdentity("image", f"i{n}", "D", f"i{n}") for n in range(12))
+        )
+
+        text = format_differences(session.differences([]), 3)
+
+        assert text.count("(in the stopped scan, not a target of this run)") == 10
+        assert text.endswith(
+            "; and 2 more. This run also refused 3 of the things it was given; each "
+            'has its own "Not scanning" warning.'
+        )
+        assert "refused" not in format_differences(session.differences([]), 0)
+
+    @pytest.mark.parametrize("which", ["found", "gitlab"])
+    def test_a_gitlab_target_and_its_images_are_completed_together(self, which):
+        """One left behind would count as scanned already, so the others would
+        get other folders than the first time."""
+        session = ScanSession(session_id="t", config_hash="h", started_at=0.0, pid=1)
+        session.register_target("gitlab", "g/app", ["trivy"])
+        session.register_target("gitlab", "g/web", ["trivy"])
+        for image, by in (("a:1", "g/app"), ("b:1", "g/app"), ("c:1", "g/web")):
+            session.register_target("image", found_image_id(image), [], found_in=by)
+        for key in session.targets:
+            session.mark_target_complete(*key, _rows(trivy=True))
+        bad = {"found": ("image", found_image_id("b:1")), "gitlab": ("gitlab", "g/app")}
+        session.targets[bad[which]].rows["trivy"]["state"] = "?"
+
+        restored = ScanSession.from_dict(session.to_dict())
+
+        assert restored.pending_targets == [("gitlab", "g/app")]
+        assert restored.completed_targets == [
+            ("gitlab", "g/web"),
+            ("image", found_image_id("c:1")),
+        ]
+
+
 # ── Atomic Write ──────────────────────────────────────────────────
 
 
@@ -380,6 +463,51 @@ class TestAtomicWrite:
         assert path.exists()
         data = json.loads(path.read_text(encoding="utf-8"))
         assert data["nested"] is True
+
+    @pytest.mark.parametrize(
+        "fails", ["", "write", "write takes nothing", "fsync", "close"]
+    )
+    def test_it_is_written_whole_or_not_at_all(self, tmp_path, monkeypatch, fails):
+        """A `write` that takes a part reports no error. The part replaced the
+        earlier file, and the save said that it had worked (#2000)."""
+        path = tmp_path / SESSION_FILE
+        path.write_bytes(b"the earlier file")
+        session = ScanSession(session_id="new", config_hash="h", started_at=0.0, pid=1)
+        session.register_target("repo", "app", ["trivy"])
+        real, writes = os.write, []
+        real_close = os.close
+
+        def write(fd, data):
+            writes.append(len(data))
+            if len(writes) == 3 and fails == "write":
+                raise OSError(28, "No space left on device")
+            if len(writes) == 3 and fails == "write takes nothing":
+                return 0
+            return real(fd, data[:37])
+
+        def fsync(fd):
+            if fails == "fsync":
+                raise OSError(5, "Input/output error")
+
+        def close(fd):
+            real_close(fd)  # it is closed, whatever is said: twice raises EBADF
+            if fails == "close":
+                raise OSError(5, "Input/output error")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "write", write)
+            patched.setattr(os, "fsync", fsync)
+            patched.setattr(os, "close", close)
+            saved = save_session(session, path)
+
+        assert len(writes) >= 3
+        assert os.listdir(tmp_path) == [SESSION_FILE], "no temporary file stays"
+        if fails:
+            assert saved is False
+            assert path.read_bytes() == b"the earlier file"
+        else:
+            assert saved is True
+            assert json.loads(path.read_bytes()) == session.to_dict()
 
 
 # ── Load/Save Session ──────────────────────────────────────────────
@@ -418,6 +546,45 @@ class TestLoadSaveSession:
         session_path.write_text("[1, 2, 3]", encoding="utf-8")
         result = load_session(session_path)
         assert result is None
+
+    def test_one_that_cannot_be_read_is_said_and_not_raised(self, tmp_path, caplog):
+        """A folder of its name cannot be read on any system."""
+        (tmp_path / "session.json").mkdir()
+
+        assert load_session(tmp_path / "session.json") is None
+        assert len(caplog.messages) == 1
+        assert caplog.messages[0].startswith("Cannot read session file")
+
+    @pytest.mark.parametrize("held", [[1], 7, "text", {"version": 2, "targets": [1]}])
+    def test_one_of_another_shape_is_said_and_not_raised(self, tmp_path, caplog, held):
+        (tmp_path / "session.json").write_text(json.dumps(held), encoding="utf-8")
+
+        assert load_session(tmp_path / "session.json") is None
+        assert len(caplog.messages) == 1
+        assert caplog.messages[0].startswith("Corrupt session file")
+
+    @pytest.mark.parametrize("rows", [["ran"], 7, "ran"])
+    def test_rows_that_are_no_mapping_leave_the_target_to_scan(
+        self, tmp_path, caplog, rows
+    ):
+        """An `AttributeError` came out of `load_session` (#2000)."""
+        session = ScanSession(session_id="t", config_hash="h", started_at=0.0, pid=1)
+        for name in ("app", "web"):
+            session.register_target("repo", name, ["trivy"])
+            session.mark_target_complete("repo", name, _rows(trivy=True))
+        data = session.to_dict()
+        data["targets"]["repo:app"]["rows"] = rows
+        (tmp_path / "session.json").write_text(json.dumps(data), encoding="utf-8")
+
+        loaded = load_session(tmp_path / "session.json")
+
+        assert loaded is not None
+        assert loaded.pending_targets == [("repo", "app")]
+        assert loaded.completed_targets == [("repo", "web")]
+        assert caplog.messages == [
+            "Session target app has no rows that can be read: the target is scanned "
+            "again"
+        ]
 
     def test_load_version_mismatch(self, tmp_path):
         session_path = tmp_path / "session.json"
@@ -458,9 +625,42 @@ class TestDeleteSession:
         delete_session(session_path)
         assert not session_path.exists()
 
-    def test_delete_missing(self, tmp_path):
+    def test_delete_missing(self, tmp_path, caplog):
         # Should not raise
         delete_session(tmp_path / "missing.json")
+        assert caplog.messages == []
+
+    def test_it_does_not_ask_first_whether_the_file_is_there(
+        self, tmp_path, monkeypatch
+    ):
+        """`exists()` answers no when the system would not say (Python 3.14),
+        and the file then stayed without a word (#2000)."""
+        session_path = tmp_path / "session.json"
+        session_path.write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(Path, "exists", lambda self, **kwargs: False)
+
+        delete_session(session_path)
+
+        assert not os.path.lexists(session_path)
+
+    @pytest.mark.parametrize("winerror", [None, 53])
+    def test_one_that_stays_is_said(self, tmp_path, monkeypatch, caplog, winerror):
+        """53: the network path was not found, which Python reports as a
+        `FileNotFoundError` too and which says nothing about the file."""
+        error = PermissionError(13, "Permission denied")
+        if winerror is not None:
+            error = FileNotFoundError(2, "The network path was not found")
+            error.winerror = winerror
+
+        def refuse(self, *args, **kwargs):
+            raise error
+
+        monkeypatch.setattr(Path, "unlink", refuse)
+
+        delete_session(tmp_path / "session.json")
+
+        assert len(caplog.messages) == 1
+        assert caplog.messages[0].startswith("Could not remove ")
 
 
 # ── Config Hash ──────────────────────────────────────────────
@@ -498,11 +698,70 @@ class TestConfigHash:
 
 
 class TestValidateSessionResults:
+    @pytest.mark.parametrize(
+        ("held", "there"),
+        [
+            (["scan-timings.json"], True),
+            (["trivy.log", "deep/trivy.json"], False),
+            (["x.json/trivy.log"], False),
+            ([], False),
+            (None, False),
+        ],
+        ids=["output", "only deeper", "a folder named x.json", "empty", "not there"],
+    )
+    def test_each_target_is_asked_for_its_own_folder(self, tmp_path, held, there):
+        """One listing of the type's folder stood for all of them (#2000)."""
+        session = ScanSession(session_id="t", config_hash="h", started_at=0.0, pid=1)
+        for name in ("app", "web"):
+            session.register_target("repo", name, ["trivy"], folder=f"in-{name}")
+            session.mark_target_complete("repo", name, _rows(trivy=True))
+        app, web = (tmp_path / "individual-repos" / f"in-{n}" for n in ("app", "web"))
+        app.mkdir(parents=True)
+        (app / "scan-timings.json").write_text("{}", encoding="utf-8")
+        if held is not None:
+            web.mkdir()
+        for name in held or []:
+            (web / name).parent.mkdir(exist_ok=True)
+            (web / name).write_text("{}", encoding="utf-8")
+
+        assert validate_session_results(session, tmp_path) is there
+
+    @pytest.mark.parametrize("folder", ["", None, 7, "a\0b"])
+    def test_one_without_a_folder_that_can_be_is_missing(self, tmp_path, folder):
+        """It cannot be looked at, whatever else lies there."""
+        session = ScanSession(session_id="t", config_hash="h", started_at=0.0, pid=1)
+        session.register_target("repo", "app", ["trivy"], folder="app")
+        session.mark_target_complete("repo", "app", _rows(trivy=True))
+        (tmp_path / "individual-repos" / "app").mkdir(parents=True)
+        for output in ("individual-repos/x.json", "individual-repos/app/x.json"):
+            (tmp_path / output).write_text("{}", encoding="utf-8")
+        data = session.to_dict()
+        data["targets"]["repo:app"]["folder"] = folder
+
+        assert validate_session_results(session, tmp_path) is True
+        assert validate_session_results(ScanSession.from_dict(data), tmp_path) is False
+
+    def test_a_name_this_encoding_cannot_write_is_not_missing(
+        self, tmp_path, monkeypatch
+    ):
+        """`UnicodeEncodeError` is a `ValueError`, as a NUL character gives one, and
+        a folder that was there read as missing."""
+        assert _entries(tmp_path / "a\0b") is None
+
+        def ask(path):
+            raise UnicodeEncodeError("ascii", str(path), 0, 1, "not in range(128)")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(os, "scandir", ask)
+            assert _entries(tmp_path / "a\0b") is None
+            with pytest.raises(UnicodeEncodeError):
+                _entries(tmp_path / "\xe9")
+
     def test_all_present(self, tmp_path):
         results_dir = tmp_path / "results"
-        repo_dir = results_dir / "individual-repos"
+        repo_dir = results_dir / "individual-repos" / "myrepo"
         repo_dir.mkdir(parents=True)
-        (repo_dir / "myrepo.json").write_text("{}", encoding="utf-8")
+        (repo_dir / "trivy.json").write_text("{}", encoding="utf-8")
 
         session = ScanSession(
             session_id="test",
@@ -510,7 +769,7 @@ class TestValidateSessionResults:
             started_at=0.0,
             pid=1,
         )
-        session.register_target("repo", "myrepo", ["trivy"])
+        session.register_target("repo", "myrepo", ["trivy"], folder="myrepo")
         session.mark_target_complete("repo", "myrepo", _rows(trivy=True))
 
         assert validate_session_results(session, results_dir) is True
@@ -525,14 +784,14 @@ class TestValidateSessionResults:
             started_at=0.0,
             pid=1,
         )
-        session.register_target("repo", "myrepo", ["trivy"])
+        session.register_target("repo", "myrepo", ["trivy"], folder="myrepo")
         session.mark_target_complete("repo", "myrepo", _rows(trivy=True))
 
         assert validate_session_results(session, results_dir) is False
 
     def test_no_output_files(self, tmp_path):
         results_dir = tmp_path / "results"
-        repo_dir = results_dir / "individual-repos"
+        repo_dir = results_dir / "individual-repos" / "myrepo"
         repo_dir.mkdir(parents=True)
         # Don't create any JSON files
 
@@ -542,7 +801,7 @@ class TestValidateSessionResults:
             started_at=0.0,
             pid=1,
         )
-        session.register_target("repo", "myrepo", ["trivy"])
+        session.register_target("repo", "myrepo", ["trivy"], folder="myrepo")
         session.mark_target_complete("repo", "myrepo", _rows(trivy=True))
 
         assert validate_session_results(session, results_dir) is False

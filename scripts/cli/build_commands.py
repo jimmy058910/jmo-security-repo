@@ -15,6 +15,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+from scripts.core.program_start import run_program
 from scripts.core.tool_utils import tool_exists
 
 # The one Dockerfile the image is built from.
@@ -71,7 +72,7 @@ def _check_docker() -> bool:
         return False
 
     try:
-        result = subprocess.run(
+        result = run_program(
             ["docker", "info"],
             capture_output=True,
             timeout=10,
@@ -231,14 +232,14 @@ def _build_image(
     cmd.append(str(repo_root))
 
     try:
-        result = subprocess.run(cmd, cwd=str(repo_root), timeout=BUILD_TIMEOUT)
+        result = run_program(cmd, cwd=str(repo_root), timeout=BUILD_TIMEOUT)
         if result.returncode != 0:
             print("Error: Build failed", file=sys.stderr)
             return result.returncode
 
         if push and not local:
             print(f"Pushing {full_tag}...")
-            push_result = subprocess.run(
+            push_result = run_program(
                 ["docker", "push", full_tag], timeout=PUSH_TIMEOUT
             )
             if push_result.returncode != 0:
@@ -307,7 +308,7 @@ def cmd_build(args: argparse.Namespace) -> int:
         for cmd in cmds:
             print(f"  Running: {' '.join(cmd)}")
             try:
-                result = subprocess.run(cmd, timeout=RUN_TIMEOUT)
+                result = run_program(cmd, timeout=RUN_TIMEOUT)
             except subprocess.TimeoutExpired:
                 print(
                     f"Test timed out after {RUN_TIMEOUT}s: {' '.join(cmd)}",

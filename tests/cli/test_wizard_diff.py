@@ -20,6 +20,7 @@ Architecture Note:
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -673,7 +674,9 @@ class TestRunDiffWizardHTMLBrowserOpen:
 
         with patch("builtins.input", side_effect=inputs):
             with patch("scripts.cli.diff_commands.cmd_diff", side_effect=mock_cmd_diff):
-                with patch("webbrowser.open") as mock_browser:
+                with patch(
+                    "scripts.cli.wizard_flows.diff_flow.open_in_browser"
+                ) as mock_browser:
                     result = run_diff_wizard()
 
         assert result == 0
@@ -710,7 +713,9 @@ class TestRunDiffWizardHTMLBrowserOpen:
 
         with patch("builtins.input", side_effect=inputs):
             with patch("scripts.cli.diff_commands.cmd_diff", side_effect=mock_cmd_diff):
-                with patch("webbrowser.open") as mock_browser:
+                with patch(
+                    "scripts.cli.wizard_flows.diff_flow.open_in_browser"
+                ) as mock_browser:
                     result = run_diff_wizard()
 
         assert result == 0
@@ -719,6 +724,40 @@ class TestRunDiffWizardHTMLBrowserOpen:
         # Cleanup
         if output_file.exists():
             output_file.unlink()
+
+    @pytest.mark.parametrize("opened", [True, False])
+    def test_a_report_that_was_not_opened_is_named(
+        self, valid_dirs_with_html, monkeypatch, capsys, opened
+    ):
+        """In one line, with the path of the report."""
+        from scripts.cli.wizard import run_diff_wizard
+
+        baseline, current, tmp_path = valid_dirs_with_html
+        monkeypatch.chdir(tmp_path)
+        inputs = ["2", str(baseline), str(current), "1", "1", "3", "", "y", "y"]
+
+        def mock_cmd_diff(args):
+            Path(args.output).write_text("<html>Report</html>", encoding="utf-8")
+            return 0
+
+        with (
+            patch("builtins.input", side_effect=inputs),
+            patch("scripts.cli.diff_commands.cmd_diff", side_effect=mock_cmd_diff),
+            patch(
+                "scripts.cli.wizard_flows.diff_flow.open_in_browser",
+                return_value=opened,
+            ),
+        ):
+            assert run_diff_wizard() == 0
+
+        report = Path("diff-report.html").resolve()
+        line = f"  The report was not opened. It is here: {report}"
+        assert (line in _plain_lines(capsys.readouterr().out)) == (not opened)
+
+
+def _plain_lines(text):
+    """The lines without their colors."""
+    return re.sub(r"\x1b\[[\d;]*m", "", text).splitlines()
 
 
 class TestRunDiffWizardExceptionHandling:

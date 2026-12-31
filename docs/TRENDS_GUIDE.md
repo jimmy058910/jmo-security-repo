@@ -37,22 +37,22 @@
 
 ## Overview
 
-The Trend Analysis feature provides powerful tools to understand how your security posture evolves over time. Built on the [Historical Storage](HISTORY_GUIDE.md) foundation, it uses the Mann-Kendall statistical test and other advanced analytics to identify meaningful trends, detect regressions, and measure security improvements.
+The Trend Analysis feature provides powerful tools to understand how your security posture evolves over time. Built on the [Historical Storage](HISTORY_GUIDE.md) foundation, it compares the stored scans to show trends, detect regressions, and measure security improvements, and it can test a trend with the Mann-Kendall statistical test.
 
 ### Key Features
 
 | Feature | Description |
 |---------|-------------|
-| **Statistical Trend Detection** | Mann-Kendall test (p < 0.05) for statistically significant trends |
-| **Regression Detection** | Identify new CRITICAL/HIGH findings between scans |
+| **Statistical Trend Detection** | Mann-Kendall test (p < 0.05) for statistically significant trends, with `--validate-statistics` |
+| **Regression Detection** | Identify a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count, between scans |
 | **Security Score** | Quantify security posture (0-100 scale) with letter grades (A-F) |
-| **Automated Insights** | AI-powered recommendations based on trend patterns |
+| **Automated Insights** | Short statements about the trend, regressions and scan frequency, made by fixed rules |
 | **Multiple Export Formats** | CSV, Prometheus, Grafana, Dashboard JSON |
 | **Rich Output Formats** | Terminal tables, JSON, interactive HTML reports |
 
 ### What Makes It Unique
 
-Unlike simple diff tools, Trend Analysis uses rigorous statistical methods to distinguish real trends from noise. The Mann-Kendall test ensures trends are statistically significant (p < 0.05), not just random fluctuations.
+Unlike simple diff tools, Trend Analysis can test a trend: with `--validate-statistics`, `jmo trends analyze` runs the Mann-Kendall test and says whether the CRITICAL and the HIGH counts changed significantly (p < 0.05) over the scans. The trend it reports (improving, stable or degrading) does not use that test: it is a weighted comparison of the first and the last scan.
 
 ---
 
@@ -149,7 +149,43 @@ jmo trends analyze --export-grafana dashboard.json
 
 #### Terminal Output
 
-The terminal report shows the number of scans and the period analyzed, the security score with its grade and trend, each severity's latest count, change and trend, the findings resolved and introduced, the number of regressions found, if any, and the severity of up to 10 of them, and the insights; the Mann-Kendall test is printed only with `--validate-statistics`.
+The terminal report shows the number of scans and the period analyzed, the security score with its grade and trend, each severity's latest count, change and trend, the findings resolved, introduced and not checked, the number of regressions found, if any, and the severity of up to 10 of them, and the insights; the Mann-Kendall test is printed only with `--validate-statistics`.
+
+#### Findings that were not checked
+
+The improvement metrics compare the first scan of the window with the last. A finding that is gone from the last scan counts as resolved only when its scanner checked again there. When the scanner failed, was not installed or was not asked for, the finding is **not checked**, and it **counts as still open**: the net change, the change of each severity, the percentage and the trend are computed as if it were still there. The report says how many there are and why, and names their scanners in an insight. The rule and the reasons are in the [Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked).
+
+In the JSON report, `improvement_metrics` has these keys for them:
+
+| Key | Holds |
+|-----|-------|
+| `unchecked` | How many findings of the first scan the last did not check |
+| `unchecked_by_severity` | The same for each of the five severities |
+| `unchecked_reasons` | A list of `tool`, `reason` and `findings`, most findings first |
+
+A finding that two scanners did not check is in two entries of `unchecked_reasons`, so the entries can add up to more than `unchecked`.
+
+**When the two scans cannot be compared**, `trend` is `insufficient_data`, every change is 0, and `message` says why. That is so in these cases:
+
+- The window has one scan. (A window without any scan has no `improvement_metrics` at all: `metadata.status` is `no_data`.)
+- The first or the last scan has no record of which scanners ran, because JMo v1.x stored it, because it was stored from a scan that did not finish, or because a part of that record could not be read, or a finding of the scan could not be stored, when it was stored. After an upgrade from v1.x, choose a window that begins with the first scan of the new version, for example with `--last N`.
+- The comparison could not account for each finding of the two scans. A finding whose id is only the prefix `cluster-` cannot be compared, and one whose own scanner output names other findings under `context.duplicates` is taken for all of them. `message` says how many findings of which scan it was.
+- A finding of the first or the last scan has a severity that JMo does not know, which only a change to the database can give it. `message` says how many findings of which scan have one.
+- The two scans cannot be read from the database, or what it holds of one of them is damaged: for example two rows for one scanner and target, two findings with one id, or a finding whose stored scanner output is not text.
+
+**`counted` is `false` when `resolved` and `introduced` were not counted.** Both are then 0, the terminal report prints "not counted" for them, and `improvement_metrics` has the key only then. That is so when nothing was compared (the first and the last case above), and whenever the comparison could not account for a finding: the same finding in the other scan would count as resolved or as introduced. When a scan has no record of its scanners, or a severity is one that JMo does not know, and every finding has its place, the two counts are what the comparison found. `unchecked` is told whenever the two scans were compared.
+
+`jmo history diff`, `jmo trends compare` and `jmo diff --scan` compare two scans that you name. When a finding of either has no usable id in the database, or what it holds of one of them is damaged, they print one line that says so and exit with 1. For a row on a finding that SQLite cannot decode it is SQLite's own message, which can have more than one line.
+
+A record of the scanners that someone changed, and that still reads as one, is believed. What makes JMo decline is listed there too ([Known limitations](KNOWN_LIMITATIONS.md#a-record-of-the-scanners-that-was-changed-is-believed-when-it-still-reads-as-one)).
+
+**The trend and the total can go opposite ways.** The trend gives CRITICAL and HIGH findings more weight than the others (`jmo trends explain trend` shows the formula). One CRITICAL fixed and two LOW new is `improving` with a net change of +1, and the first insight then says "IMPROVING by severity" with the change of the total beside it. When the first scan has no findings, the percentage is 0.0 whatever was added, so the insight can read "3 more findings (0.0% increase)".
+
+**Choose a window whose first scan is complete as well as its last.** When a scanner failed in the first scan and ran in the last, the findings that the first scan missed appear as new: they count as introduced, and the trend can read `degrading` although nothing changed. Nothing in the metrics tells such findings from new ones. `jmo history show SCAN_ID` lists what a scan ran.
+
+**Keep the similarity threshold the same across the scans of a window:** `deduplication.similarity_threshold` in `jmo.yml`, and the environment variable `JMO_DEDUP_THRESHOLD`, which overrides it. It sets how alike two findings of different tools must be to match by similarity. Two scans made with different values can store the same findings under different ids, and the comparison can then show resolved and new findings although every scanner ran both times.
+
+**Everything else in the report is a count of what each scan found:** the security score, the severity trends, the regressions and the Mann-Kendall test, and so are `jmo trends show`, `score` and `regressions`. A scan in which a scanner did not run has fewer findings there, and can read as an improvement ([Known limitations](KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found)).
 
 ---
 
@@ -299,8 +335,10 @@ jmo trends compare SCAN_ID_1 SCAN_ID_2 [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `--format FORMAT` | Output format: `terminal` (default), `json` |
+| `--verbose` | Show sample findings from the comparison |
 | `--history-db PATH` | Database path (default: `.jmo/history.db`) |
+| `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN` or `ERROR` (default: from config) |
+| `--human-logs` | Emit human-friendly colored logs instead of JSON |
 
 #### Examples
 
@@ -308,9 +346,12 @@ jmo trends compare SCAN_ID_1 SCAN_ID_2 [OPTIONS]
 # Compare two specific scans
 jmo trends compare abc123 def456
 
-# Compare latest scan with previous
-jmo trends compare latest previous
+# Compare the previous scan with the latest: both ids come from `jmo history list`,
+# which starts with the newest scan, and SCAN_ID_1 is the older one
+jmo trends compare SCAN_ID_1 SCAN_ID_2
 ```
+
+The change summary counts the findings that are new, resolved, not checked and unchanged. A finding is **not checked** when its scanner did not check again in the second scan, and it is not counted as resolved ([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)). The severity table above it shows each scan's own counts, so its Change column counts such a finding as gone; a line under the table says how many there are. With `--verbose`, the command also lists up to 10 each of the new, the resolved and the not-checked findings, the last with their reasons. Each list begins with the most severe finding and says how many are left out.
 
 ---
 
@@ -395,6 +436,8 @@ jmo trends analyze --export-csv trends.csv
 Timestamp,Scan ID,CRITICAL,HIGH,MEDIUM,LOW,INFO,Total,Security Score,Score Trend,Remediation Rate
 ```
 
+`Remediation Rate`, in the last row, is the number of resolved findings divided by the number of scans after the first, as `jmo_remediation_rate` is in the Prometheus file. It is empty when the first and the last scan [could not be compared](#findings-that-were-not-checked).
+
 ---
 
 ### Prometheus Export
@@ -405,7 +448,11 @@ Timestamp,Scan ID,CRITICAL,HIGH,MEDIUM,LOW,INFO,Total,Security Score,Score Trend
 jmo trends analyze --export-prometheus metrics.prom
 ```
 
-**Metrics the file holds:** `jmo_security_findings` (label `severity`), `jmo_security_score`, `jmo_remediation_rate`, `jmo_introduction_rate`, `jmo_net_remediation`, `jmo_scan_count`, and `jmo_rule_findings` (label `rule`) when the analyzed scans have findings.
+**Metrics the file holds:** `jmo_security_findings` (label `severity`), `jmo_security_score`, `jmo_remediation_rate`, `jmo_introduction_rate`, `jmo_net_remediation`, `jmo_findings_unchecked`, `jmo_trend_comparable`, `jmo_scan_count`, and `jmo_rule_findings` (label `rule`) when the analyzed scans have findings. `jmo_net_remediation` is the change in the number of findings from the first scan to the last, with those not checked counted as still open: it is below 0 when findings fell. The Grafana panel "Net Remediation" shows it with the opposite sign, so a fall is above 0 there.
+
+`jmo_trend_comparable` is 1 when the first and the last scan were compared, and 0 when they [could not be](#findings-that-were-not-checked). While it is 0, `jmo_remediation_rate`, `jmo_introduction_rate`, `jmo_net_remediation` and `jmo_findings_unchecked` mean nothing: a 0 there does not say that nothing changed or that everything was checked. Alert on them only together with it, for example `jmo_findings_unchecked > 0 and jmo_trend_comparable == 1`, and alert on `jmo_trend_comparable == 0` by itself.
+
+A selection that matches no scan writes no file, and the command exits 0. A file from an earlier run then stays as it was, `jmo_trend_comparable` included. Remove the file before each run, or alert on its age.
 
 ---
 
@@ -417,7 +464,7 @@ jmo trends analyze --export-prometheus metrics.prom
 jmo trends analyze --export-grafana dashboard.json
 ```
 
-**What the file holds:** a JSON object with the keys `dashboard` and `overwrite`. The dashboard has five panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation" and "Tool Effectiveness".
+**What the file holds:** a JSON object with the keys `dashboard` and `overwrite`. The dashboard has six panels, titled "Security Score", "Severity Timeline", "Remediation Rate", "Net Remediation", "Not Checked" and "Top Rules". "Remediation Rate", "Net Remediation" and "Not Checked" show a number only while `jmo_trend_comparable` is 1, and "cannot compare" otherwise.
 
 ---
 
@@ -427,34 +474,37 @@ jmo trends analyze --export-grafana dashboard.json
 jmo trends analyze --export-dashboard dashboard.json
 ```
 
-**Top-level keys of the file:** `version`, `generated_at`, `security_score`, `score_trend`, `score_grade`, `metadata`, `severity_trends`, `insights`, `regressions`, `improvement_metrics`, `top_rules`.
+**Top-level keys of the file:** `version`, `generated_at`, `security_score`, `score_trend`, `score_grade`, `metadata`, `severity_trends`, `insights`, `regressions`, `improvement_metrics`, `top_rules`. `improvement_metrics` has the `trend`, a `message` when that is `insufficient_data`, and `counted`, which is `false`, when `resolved` and `introduced` [were not counted](#findings-that-were-not-checked).
 
 ---
 
 ## Wizard Integration
 
-The interactive wizard includes trend analysis prompts after scans:
+After a scan, when the history holds at least 2 scans, the interactive wizard offers trend analysis. Answering `y` opens a menu:
 
 ```text
-+====================================================================+
-|                   Scan Complete!                                   |
-+====================================================================+
+============================================================
+📊 Trend Analysis Available
+============================================================
 
-Results: ./results/summaries/dashboard.html
-Findings: 67 total (2 CRITICAL, 10 HIGH, 20 MEDIUM)
+You have 12 scans in history.
+Would you like to explore security trends?
+  • View overall security trend
+  • Identify regressions
 
-Trend Analysis Available
+Explore trends now? [y/N]: y
 
-You have 12 scans in history. Would you like to view trend analysis?
+============================================================
+📊 Trend Analysis Menu
+============================================================
 
-  1) View full trend analysis
-  2) Check for regressions
-  3) View security score
-  4) Skip
-
-Your choice [1-4]: 1
-
-[Launches jmo trends analyze with formatted terminal output]
+  [1] Overall security trend (last 30 days)
+  [2] Show regressions (new CRITICAL/HIGH findings)
+  [3] Security score history (0-100 scale)
+  [4] Compare two specific scans
+  [5] Export trend report (HTML/JSON)
+  [6] Explain metrics (help)
+  [7] Back to main menu
 ```
 
 ---
@@ -478,11 +528,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install JMo Security
+        run: pip install jmo-security
+
+      # A saved cache never changes, so each run saves under a key of its own and
+      # starts from the newest earlier cache of the branch
       - name: Restore history database
         uses: actions/cache@v6
         with:
           path: .jmo/history.db
-          key: jmo-history-${{ github.ref_name }}
+          key: jmo-history-${{ github.repository }}-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            jmo-history-${{ github.repository }}-${{ github.ref_name }}-
 
       - name: Run security scan
         run: |
@@ -516,9 +573,14 @@ jobs:
 ### GitLab CI Example
 
 ```yaml
+stages:
+  - security
+
 security_trends:
   stage: security
+  image: python:3.12
   script:
+    - pip install jmo-security
     - jmo scan --repo . --history-db scans.db
     - jmo trends analyze --history-db scans.db --export-html trends.html
     - jmo trends regressions --history-db scans.db
@@ -550,13 +612,13 @@ mkdir -p $PWD/.jmo
 docker run --rm \
   -v $PWD:/scan \
   -v $PWD/.jmo:/scan/.jmo \
-  jmo-security:latest \
+  ghcr.io/jimmy058910/jmo-security:latest \
   scan --repo /scan
 
 # Analyze trends
 docker run --rm \
   -v $PWD/.jmo:/scan/.jmo \
-  jmo-security:latest \
+  ghcr.io/jimmy058910/jmo-security:latest \
   trends analyze --history-db /scan/.jmo/history.db
 ```
 
@@ -576,7 +638,7 @@ See [docker-compose.trends.yml](examples/docker-compose.trends.yml) for complete
 | **Branch Strategy** | Track trends separately per branch (main, staging, dev) |
 | **CI/CD Cache** | Use GitHub Actions cache or GitLab artifacts to persist history database |
 | **Export Metrics** | Push Prometheus metrics to monitoring systems for alerting |
-| **Regression Gating** | Fail CI if new CRITICAL/HIGH findings detected |
+| **Regression Gating** | Fail CI on a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count |
 
 ---
 
@@ -595,7 +657,7 @@ jmo scan --repo ./myapp
 jmo trends analyze
 ```
 
-### Issue: "No significant trends detected"
+### Issue: "[X] Not significant" with `--validate-statistics`
 
 - **Cause:** Not enough scans, or findings are genuinely stable
 - **Explanation:** Mann-Kendall test requires sufficient data points (5-7+ scans) and consistent patterns to detect trends
@@ -603,9 +665,9 @@ jmo trends analyze
 
 ### Issue: Trends show "stable" when findings clearly changed
 
-- **Cause:** Statistical significance threshold (p < 0.05) not met
-- **Explanation:** Changes may be real but not statistically significant due to high variance or small sample size
-- **Fix:** Accumulate more scans (10-15+) or reduce variance by scanning with a consistent tool set
+- **Cause:** The weighted change between the first and the last scan is between -5 and +5
+- **Explanation:** The weighted change is (CRITICAL change × 10) + (HIGH change × 3) + the change of the total; `jmo trends explain trend` shows the formula
+- **Fix:** None is needed. Read the change of each severity, or choose another window with `--last` or `--days`
 
 ---
 
@@ -665,9 +727,10 @@ Z = {
 #### Trend Classification
 
 ```text
-if p < 0.05 and tau < -0.3: "improving" (significant decrease)
-elif p < 0.05 and tau > 0.3: "degrading" (significant increase)
-else: "stable" (no significant trend)
+fewer than 3 scans:      "insufficient_data"
+p < 0.05 and tau > 0:    "increasing"
+p < 0.05 and tau < 0:    "decreasing"
+otherwise:               "no_trend"
 ```
 
 #### Advantages
@@ -679,7 +742,7 @@ else: "stable" (no significant trend)
 
 #### Limitations
 
-- Requires minimum 4-5 data points (we recommend 5-7)
+- Runs from 3 data points, but fewer than 5 can never be significant (we recommend 5-7)
 - Assumes independence of observations
 - Detects monotonic trends only (not cyclical patterns)
 

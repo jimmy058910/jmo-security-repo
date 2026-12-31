@@ -53,14 +53,11 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Install OPA
-        run: |
-          wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-          chmod +x opa_linux_amd64
-          sudo mv opa_linux_amd64 /usr/local/bin/opa
-
       - name: Install JMo Security
         run: pip install jmo-security
+
+      - name: Install OPA
+        run: jmo tools install opa --yes
 
       - name: Run Security Scan
         run: |
@@ -99,31 +96,33 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup OPA
-        uses: open-policy-agent/setup-opa@v2
-        with:
-          version: '1.10.0'
-
       - name: Install JMo Security
         run: pip install jmo-security
 
+      - name: Install OPA
+        run: jmo tools install opa --yes
+
       - name: Determine Policies (Main Branch)
         if: github.ref == 'refs/heads/main'
-        run: echo "POLICIES=zero-secrets owasp-top-10 production-hardening" >> $GITHUB_ENV
+        run: echo "POLICY_ARGS=--policy zero-secrets --policy owasp-top-10 --policy production-hardening" >> $GITHUB_ENV
+
+      - name: Determine Policies (Release Branches)
+        if: startsWith(github.ref, 'refs/heads/release/')
+        run: echo "POLICY_ARGS=--policy zero-secrets --policy owasp-top-10 --policy production-hardening" >> $GITHUB_ENV
 
       - name: Determine Policies (Develop Branch)
         if: github.ref == 'refs/heads/develop'
-        run: echo "POLICIES=zero-secrets owasp-top-10" >> $GITHUB_ENV
+        run: echo "POLICY_ARGS=--policy zero-secrets --policy owasp-top-10" >> $GITHUB_ENV
 
       - name: Determine Policies (Pull Requests)
         if: github.event_name == 'pull_request'
-        run: echo "POLICIES=zero-secrets" >> $GITHUB_ENV
+        run: echo "POLICY_ARGS=--policy zero-secrets" >> $GITHUB_ENV
 
       - name: Run Security Scan
         run: |
           jmo ci \
             --repo . \
-            --policy $POLICIES \
+            $POLICY_ARGS \
             --fail-on-policy-violation
 
       - name: Upload Results
@@ -155,13 +154,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Setup OPA
-        uses: open-policy-agent/setup-opa@v2
-        with:
-          version: '1.10.0'
-
       - name: Install JMo Security
         run: pip install jmo-security
+
+      - name: Install OPA
+        run: jmo tools install opa --yes
 
       - name: Run Security Scan
         id: scan
@@ -205,13 +202,11 @@ jobs:
 ```yaml
 security-scan:
   stage: test
-  image: python:3.11
+  image: python:3.12
 
   before_script:
     - pip install jmo-security
-    - wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-    - chmod +x opa_linux_amd64
-    - mv opa_linux_amd64 /usr/local/bin/opa
+    - jmo tools install opa --yes
 
   script:
     - |
@@ -225,8 +220,6 @@ security-scan:
     when: always
     paths:
       - results/summaries/
-    reports:
-      junit: results/summaries/policy_results.json
     expire_in: 30 days
 
   only:
@@ -241,17 +234,15 @@ Different policies for different environments:
 
 ```yaml
 variables:
-  POLICY_DEVELOP: "zero-secrets"
-  POLICY_STAGING: "zero-secrets owasp-top-10"
-  POLICY_PRODUCTION: "zero-secrets owasp-top-10 production-hardening pci-dss"
+  DEVELOP_POLICY_ARGS: "--policy zero-secrets"
+  STAGING_POLICY_ARGS: "--policy zero-secrets --policy owasp-top-10"
+  PRODUCTION_POLICY_ARGS: "--policy zero-secrets --policy owasp-top-10 --policy production-hardening --policy pci-dss"
 
 .scan_template: &scan_template
-  image: python:3.11
+  image: python:3.12
   before_script:
     - pip install jmo-security
-    - wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-    - chmod +x opa_linux_amd64
-    - mv opa_linux_amd64 /usr/local/bin/opa
+    - jmo tools install opa --yes
   artifacts:
     when: always
     paths:
@@ -262,7 +253,7 @@ security-scan-develop:
   <<: *scan_template
   stage: test
   script:
-    - jmo ci --repo . --policy $POLICY_DEVELOP --fail-on-policy-violation
+    - jmo ci --repo . $DEVELOP_POLICY_ARGS --fail-on-policy-violation
   only:
     - develop
 
@@ -270,7 +261,7 @@ security-scan-staging:
   <<: *scan_template
   stage: test
   script:
-    - jmo ci --repo . --policy $POLICY_STAGING --fail-on-policy-violation
+    - jmo ci --repo . $STAGING_POLICY_ARGS --fail-on-policy-violation
   only:
     - staging
 
@@ -278,7 +269,7 @@ security-scan-production:
   <<: *scan_template
   stage: test
   script:
-    - jmo ci --repo . --policy $POLICY_PRODUCTION --fail-on-policy-violation
+    - jmo ci --repo . $PRODUCTION_POLICY_ARGS --fail-on-policy-violation
   only:
     - main
     - tags
@@ -291,13 +282,11 @@ Post policy results to merge request notes:
 ```yaml
 security-scan:
   stage: test
-  image: python:3.11
+  image: python:3.12
 
   before_script:
     - pip install jmo-security python-gitlab
-    - wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-    - chmod +x opa_linux_amd64
-    - mv opa_linux_amd64 /usr/local/bin/opa
+    - jmo tools install opa --yes
 
   script:
     - |
@@ -311,18 +300,18 @@ security-scan:
       # Post to MR
       if [ -f results/summaries/POLICY_REPORT.md ]; then
         python3 - <<'EOF'
-import gitlab
-import os
+      import gitlab
+      import os
 
-gl = gitlab.Gitlab(os.environ['CI_SERVER_URL'], private_token=os.environ['GITLAB_TOKEN'])
-project = gl.projects.get(os.environ['CI_PROJECT_ID'])
-mr = project.mergerequests.get(os.environ['CI_MERGE_REQUEST_IID'])
+      gl = gitlab.Gitlab(os.environ['CI_SERVER_URL'], private_token=os.environ['GITLAB_TOKEN'])
+      project = gl.projects.get(os.environ['CI_PROJECT_ID'])
+      mr = project.mergerequests.get(os.environ['CI_MERGE_REQUEST_IID'])
 
-with open('results/summaries/POLICY_REPORT.md', 'r') as f:
-    report = f.read()
+      with open('results/summaries/POLICY_REPORT.md', 'r') as f:
+          report = f.read()
 
-mr.notes.create({'body': f'## 🔒 Security Policy Evaluation\n\n{report}'})
-EOF
+      mr.notes.create({'body': f'## 🔒 Security Policy Evaluation\n\n{report}'})
+      EOF
       fi
 
   artifacts:
@@ -344,21 +333,15 @@ EOF
 pipeline {
     agent any
 
-    environment {
-        OPA_VERSION = '1.10.0'
-    }
-
     stages {
         stage('Setup') {
             steps {
                 sh '''
-                    # Install OPA
-                    wget https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_amd64
-                    chmod +x opa_linux_amd64
-                    sudo mv opa_linux_amd64 /usr/local/bin/opa
-
                     # Install JMo Security
                     pip install jmo-security
+
+                    # Install OPA
+                    jmo tools install opa --yes
                 '''
             }
         }
@@ -416,10 +399,8 @@ node {
 
     stage('Setup') {
         sh '''
-            wget https://github.com/open-policy-agent/opa/releases/download/v1.10.0/opa_linux_amd64
-            chmod +x opa_linux_amd64
-            sudo mv opa_linux_amd64 /usr/local/bin/opa
             pip install jmo-security
+            jmo tools install opa --yes
         '''
     }
 
@@ -513,28 +494,28 @@ version: '3.8'
 
 services:
   jmo-security-scan:
-    image: jmo-security:latest
+    image: ghcr.io/jimmy058910/jmo-security:latest
     volumes:
       - .:/scan
-      - ./results:/results
     environment:
       - JMO_POLICY_ENABLED=true
       - JMO_POLICY_DEFAULT_POLICIES=zero-secrets,owasp-top-10
       - JMO_POLICY_FAIL_ON_VIOLATION=true
-    command: |
-      bash -c "
-        jmo ci \
-          --repo /scan \
-          --policy zero-secrets \
-          --policy owasp-top-10 \
-          --fail-on-policy-violation
-      "
+    command:
+      - ci
+      - --repo
+      - /scan
+      - --policy
+      - zero-secrets
+      - --policy
+      - owasp-top-10
+      - --fail-on-policy-violation
 ```
 
 Run:
 
 ```bash
-docker-compose up jmo-security-scan
+docker compose up jmo-security-scan
 ```
 
 ---
@@ -558,7 +539,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: scanner
-          image: jmo-security:latest
+          image: ghcr.io/jimmy058910/jmo-security:latest
           env:
             - name: JMO_POLICY_ENABLED
               value: "true"
@@ -572,6 +553,7 @@ spec:
             - |
               jmo ci \
                 --repo /scan \
+                --results-dir /results \
                 --policy zero-secrets \
                 --policy owasp-top-10 \
                 --policy production-hardening \

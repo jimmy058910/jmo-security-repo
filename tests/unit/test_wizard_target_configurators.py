@@ -16,10 +16,16 @@ Architecture Note:
 - Uses MagicMock for target config objects
 """
 
+import re
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
+from scripts.cli.wizard_flows.command_builder import build_k8s_args
+from scripts.cli.wizard_flows.config_models import TargetConfig
 from scripts.cli.wizard_flows.target_configurators import (
+    _prompter,
     configure_gitlab_target,
     configure_iac_target,
     configure_image_target,
@@ -27,6 +33,7 @@ from scripts.cli.wizard_flows.target_configurators import (
     configure_repo_target,
     configure_url_target,
 )
+from scripts.core.tool_descriptors import _TERRAFORM_SUFFIXES
 
 # ========== Category 1: Repository Target Configuration ==========
 
@@ -506,6 +513,31 @@ def test_configure_iac_target_invalid_path_retry():
         assert mock_validate.call_count == 2
 
 
+@pytest.mark.parametrize("ending", _TERRAFORM_SUFFIXES)
+def test_configure_iac_target_knows_each_terraform_ending(ending, tmp_path, capsys):
+    """A repository scan counts these endings as Terraform, so the wizard does too: it
+    suggests Terraform for a file with one, and its list of types names it (#2043)."""
+    iac_file = tmp_path / f"main{ending}"
+    iac_file.touch()
+
+    with (
+        patch(
+            "scripts.cli.wizard_flows.target_configurators._prompter"
+        ) as mock_prompter,
+        patch("builtins.input", return_value=str(iac_file)),
+    ):
+        # Enter: the detected type is kept.
+        mock_prompter.prompt_choice.side_effect = lambda *_, default: default
+
+        result = configure_iac_target(MagicMock(), MagicMock())
+
+    assert result.iac_type == "terraform"
+    lines = capsys.readouterr().out.splitlines()
+    (terraform,) = [line for line in lines if line.startswith("  [terraform")]
+    # Whole names: `.tf` is also the start of `.tf.json`.
+    assert ending in re.findall(r"[.\w]+", terraform)
+
+
 # ========== Category 4: URL Target Configuration ==========
 
 
@@ -918,6 +950,39 @@ def test_configure_k8s_target_current_context():
 
         assert result.k8s_context == "current"
         assert result.k8s_namespace == "kube-system"
+
+
+@pytest.mark.parametrize(
+    ("answers", "sentence", "flags"),
+    [
+        (["", "", ""], "namespace: current/default", "current --k8s-namespace default"),
+        (["prod", "", "shop"], "namespace: prod/shop", "prod --k8s-namespace shop"),
+        (
+            ["prod", "all"],
+            "all namespaces in context: prod",
+            "prod --k8s-all-namespaces",
+        ),
+        (None, "namespace: current/default", "current --k8s-namespace default"),
+    ],
+    ids=["default-answers", "another-name", "all-namespaces", "no-kubectl"],
+)
+def test_configure_k8s_target_says_what_its_scan_covers(
+    capsys, answers, sentence, flags
+):
+    """The last line names the scope that the scan's own arguments ask for.
+    Without kubectl the wizard chose `current/default` and did not say so."""
+    module = "scripts.cli.wizard_flows.target_configurators"
+    with (
+        patch(f"{module}.tool_exists", return_value=answers is not None),
+        patch(f"{module}.validate_k8s_context", return_value=True),
+        patch("builtins.input", side_effect=answers),
+    ):
+        config = configure_k8s_target(TargetConfig, MagicMock())
+
+    assert build_k8s_args(config) == ["--k8s-context", *flags.split()]
+    *before, last = capsys.readouterr().out.splitlines()
+    assert last == _prompter.colorize(f"Will scan {sentence}", "green")
+    assert any("kubectl not found" in line for line in before) is (answers is None)
 
 
 # ========== Category 7: Truncation Display Tests (>5 items) ==========

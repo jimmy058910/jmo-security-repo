@@ -2,7 +2,7 @@
 
 *One-page guide to triage your scan results in 30 minutes*
 
-> **📖 Need more detail?** See [RESULTS_GUIDE.md](RESULTS_GUIDE.md) for the complete 12,000-word guide.
+> **📖 Need more detail?** See [RESULTS_GUIDE.md](RESULTS_GUIDE.md) for the complete guide.
 
 ---
 
@@ -19,7 +19,7 @@ cat results/summaries/SUMMARY.md
 
 **Example:**
 ```text
-Total: 8058 | 🔴 3 CRITICAL | 🔴 91 HIGH | 🟡 280 MEDIUM
+Total findings: 8058 | 🔴 3 CRITICAL | 🔴 91 HIGH | 🟡 280 MEDIUM
 ```
 **Translation:** 94 findings to review (not 8058)
 
@@ -31,7 +31,7 @@ Total: 8058 | 🔴 3 CRITICAL | 🔴 91 HIGH | 🟡 280 MEDIUM
 
 # Extract only CRITICAL + HIGH in production code
 
-jq '[.[] | select(.severity == "CRITICAL" or .severity == "HIGH")
+jq '[.findings[] | select(.severity == "CRITICAL" or .severity == "HIGH")
          | select(.location.path | contains("tests/") or contains(".venv/") or contains("fixtures/") | not)]' \
   results/summaries/findings.json > priority.json
 
@@ -72,15 +72,15 @@ jq 'group_by(.ruleId) | map({rule: .[0].ruleId, count: length, severity: .[0].se
 
 | Tool | Rule | False Positive? | How to Verify |
 |------|------|-----------------|---------------|
-| Semgrep | `insecure-file-permissions` | ✅ Yes (in test setup) | Path contains `test` |
-| Semgrep, Trivy | Anything under `.venv/` | ✅ Yes (in PyPI packages) | Path is `.venv/lib/python3.X/site-packages/` |
-| Semgrep | `run-shell-injection` | ✅ Yes (GHA echo) | Check it's not in script execution |
+| Gitleaks | `generic-api-key` | ⚠️ Maybe (test tokens) | Check whether the value is a real key |
+| Syft, YARA-X | Anything under `.venv/` or `node_modules/` | ⚠️ Maybe (in installed packages) | Check the package itself |
+| Opengrep | `run-shell-injection` | ✅ Yes (GHA echo) | Check it's not in script execution |
 | TruffleHog | Generic secrets | ⚠️ Maybe | Look for comments `# Example (not real)` |
 | Trivy | CVE in test deps | ⚠️ Maybe | Check if imported in production |
 
-**Quick check for Semgrep file-permission findings in tests:**
+**Quick check for secrets among them:**
 ```bash
-jq '[.[] | select((.ruleId | contains("insecure-file-permissions")) and (.location.path | contains("test")))] | length' priority.json
+jq '[.[] | select(any(.tags[]?; . == "secret" or . == "secrets"))] | length' priority.json
 ```
 ---
 
@@ -102,13 +102,13 @@ suppressions:
 
   # Specific false positives
 
-  - ruleId: "*insecure-file-permissions*"
+  - ruleId: "generic-api-key"
     path: "tests/*"
-    reason: "Test setup chmods its own temp directories"
+    reason: "Test tokens, not real keys"
 ```
 **Re-run scan to verify:**
 ```bash
-jmo ci --repos-dir .
+jmo ci --repo .
 cat results/summaries/SUPPRESSIONS.md
 ```
 ---
@@ -118,31 +118,33 @@ cat results/summaries/SUPPRESSIONS.md
 ### Find All Secrets
 
 ```bash
-jq '[.[] | select(.tags[]? == "secret")]' results/summaries/findings.json
+jq '[.findings[] | select(any(.tags[]?; . == "secret" or . == "secrets"))]' results/summaries/findings.json
 ```
+
+This goes by the tag that TruffleHog, Gitleaks and Trivy write; a hard-coded secret that only a code scanner such as OpenGrep finds is listed under its rule and not here.
 
 ### Find Exploitable CVEs (CVSS ≥7.0)
 
 ```bash
-jq '[.[] | select(.cvss? and (.cvss.score >= 7.0))]' results/summaries/findings.json
+jq '[.findings[] | select(.cvss? and (.cvss.score >= 7.0))]' results/summaries/findings.json
 ```
 
 ### Find SQL Injection
 
 ```bash
-jq '[.[] | select(.ruleId | contains("sql") or (.message | ascii_downcase | contains("sql injection")))]' results/summaries/findings.json
+jq '[.findings[] | select((.ruleId | contains("sql")) or (.message | ascii_downcase | contains("sql injection")))]' results/summaries/findings.json
 ```
 
 ### Get OWASP A03 (Injection) Findings
 
 ```bash
-jq '[.[] | select(.compliance.owaspTop10_2021[]? == "A03:2021")]' results/summaries/findings.json
+jq '[.findings[] | select(.compliance.owaspTop10_2021[]? == "A03:2021")]' results/summaries/findings.json
 ```
 
 ### Group by File
 
 ```bash
-jq 'group_by(.location.path) | map({file: .[0].location.path, count: length})
+jq '.findings | group_by(.location.path) | map({file: .[0].location.path, count: length})
     | sort_by(.count) | reverse | .[0:20]' results/summaries/findings.json
 ```
 ---
@@ -192,7 +194,7 @@ Is it a false positive?
 |-----------|-------------|------------|
 | **OWASP Top 10** | Web app security audits | A03:2021 = Injection, A02:2021 = Crypto |
 | **CWE Top 25** | Secure coding standards | CWE-798 = Hardcoded Credentials |
-| **NIST CSF 2.0** | Enterprise risk management | PROTECT/DETECT/GOVERN functions |
+| **NIST CSF 2.0** | Enterprise risk management | GOVERN/IDENTIFY/PROTECT functions |
 | **PCI DSS 4.0** | Payment processing apps | Requirement 6.2.4 = Code scanning |
 | **CIS Controls** | Cyber insurance | IG1 (basic) → IG3 (advanced) |
 | **MITRE ATT&CK** | Threat modeling | T1195 = Supply Chain Compromise |
@@ -203,8 +205,8 @@ Is it a false positive?
 
 | Level | Meaning | Example | Action |
 |-------|---------|---------|--------|
-| **CRITICAL** | Immediate security risk | Hardcoded passwords, RCE | Fix immediately |
-| **HIGH** | Serious issue | SQL injection, XSS, CVE ≥7.0 | Fix within 1 week |
+| **CRITICAL** | Immediate security risk | RCE | Fix immediately |
+| **HIGH** | Serious issue | Hardcoded passwords, SQL injection, XSS, CVE ≥7.0 | Fix within 1 week |
 | **MEDIUM** | Moderate risk | Weak crypto, missing auth | Fix within 1 month |
 | **LOW** | Minor issue | Info disclosure | Fix when convenient |
 | **INFO** | Informational | Deprecated APIs | Optional |
@@ -217,15 +219,19 @@ Is it a false positive?
 ```yaml
 
 - name: Security Scan
-  run: docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan
+  run: |
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+      -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
+      scan --repo /scan --results-dir /scan/results
 
 - name: Gate on HIGH/CRITICAL
-
-    HIGH_COUNT=$(jq '[.[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' results/summaries/findings.json)
+  run: |
+    HIGH_COUNT=$(jq '[.findings[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' results/summaries/findings.json)
     [ "$HIGH_COUNT" -eq 0 ] || exit 1
 
 - name: Upload SARIF
-
+  if: always()
+  uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: results/summaries/findings.sarif
 ```

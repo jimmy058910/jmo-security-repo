@@ -7,11 +7,12 @@ This guide explains how to set up and use Model Context Protocol (MCP) servers w
 ### 3-Step Setup
 
 ```bash
-# 1. Run a scan
+# 1. Install JMo with MCP support, then run a scan
+pip install "jmo-security[mcp]"
 jmo scan --repo . --tools trufflehog opengrep trivy
 
-# 2. Add config file
-cp .mcp.json.example .claude/mcp.json
+# 2. Add the "jmo-security" server to your client's configuration:
+#    see "Client Configuration" below
 
 # 3. Reload AI assistant
 # Claude Code: Restart / VS Code: Ctrl+Shift+P → "Developer: Reload Window"
@@ -21,7 +22,7 @@ cp .mcp.json.example .claude/mcp.json
 
 ```text
 @jmo-security What are the CRITICAL and HIGH severity findings?
-@jmo-security Show me all semgrep findings
+@jmo-security Show me all opengrep findings
 @jmo-security What findings are in src/api/auth.py?
 @jmo-security Suggest fix for XSS in src/app.js line 42
 @jmo-security Mark fingerprint-abc123 as false_positive "Test code"
@@ -56,8 +57,8 @@ MCP servers extend Claude Code's capabilities by providing additional context an
 **JMo Security MCP Server** (provided by this project):
 
 - **AI Remediation Orchestration** - Query security findings and scan history,
-  and preview fixes. Applying a fix and recording a resolution are not
-  implemented yet; see the tool table below.
+  preview fixes, and record a resolution as a suppression that expires.
+  Applying a fix is not implemented; see the tool table above.
 
 **Third-Party MCP Servers** (optional integrations):
 
@@ -69,8 +70,8 @@ MCP servers extend Claude Code's capabilities by providing additional context an
 
 The JMo Security MCP server gives an AI client structured access to JMo scan
 results. Querying (findings, source context, scan history) is fully working.
-The two write-side tools -- applying a patch and recording a resolution -- are
-not implemented and say so in their return values.
+Of the two write-side tools, `mark_resolved` works and `apply_fix` only
+previews: applying a patch is not implemented, and its return value says so.
 
 ### Features
 
@@ -93,12 +94,12 @@ not implemented and say so in their return values.
 
 ```bash
 # Run MCP server with default settings
-uv run mcp dev scripts/jmo_mcp/jmo_server.py
+jmo mcp-server --results-dir ./results --repo-root .
 
 # Or via environment variables
 export MCP_RESULTS_DIR=./results
 export MCP_REPO_ROOT=.
-uv run mcp dev scripts/jmo_mcp/jmo_server.py
+jmo mcp-server
 ```
 
 **Tuned rate limiting** (still no authentication; see below):
@@ -115,21 +116,22 @@ export JMO_MCP_RATE_LIMIT_REFILL_RATE="1.67"    # Tokens/sec (100 req/min)
 # Run server
 export MCP_RESULTS_DIR=./results
 export MCP_REPO_ROOT=.
-uv run mcp dev scripts/jmo_mcp/jmo_server.py
+jmo mcp-server
 ```
 
 ### Environment Variables
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MCP_RESULTS_DIR` | `./results` | Path to JMo Security scan results |
-| `MCP_REPO_ROOT` | `.` | Path to repository root (for source context) |
+| `MCP_RESULTS_DIR` | `./results` | Path to JMo Security scan results. Used when `--results-dir` is not given |
+| `MCP_REPO_ROOT` | `.` | Path to repository root (for source context). Used when `--repo-root` is not given |
 | `JMO_MCP_API_KEYS` | *(empty)* | Comma-separated API keys. Hashed at import and **never compared against anything** -- grants and denies nothing. |
 | `JMO_MCP_RATE_LIMIT_ENABLED` | `true` | Enable rate limiting |
 | `JMO_MCP_RATE_LIMIT_CAPACITY` | `100` | Burst capacity (max requests before throttling) |
 | `JMO_MCP_RATE_LIMIT_REFILL_RATE` | `1.67` | Tokens per second (1.67 = 100 req/min) |
-| `MCP_LOG_LEVEL` | `INFO` | `DEBUG`/`INFO`/`WARN`/`ERROR`. Set by `jmo mcp-server --log-level`. |
+| `MCP_LOG_LEVEL` | `INFO` | `DEBUG`/`INFO`/`WARN`/`ERROR`. Set by `jmo mcp-server --log-level`. Under `jmo mcp-server` use the option: without it JMo's own messages are shown from `WARN` up, whatever the variable says. |
 | `MCP_HUMAN_LOGS` | *(unset)* | Terse log format. Set by `jmo mcp-server --human-logs`. |
+| `JMO_HISTORY_DB` | *(unset)* | Scan-history database that `query_findings_db` reads. When it is not set: `.jmo/history.db` under the repository root if that file exists, otherwise `.jmo/history.db` in the current folder. |
 
 ### Available Tools
 
@@ -140,8 +142,9 @@ Query security findings with filters and pagination.
 **Parameters:**
 
 - `severity`: Filter by severity levels (e.g., `["HIGH", "CRITICAL"]`)
-- `tool`: Filter by tool name (e.g., `"semgrep"`, `"trivy"`)
-- `rule_id`: Filter by rule ID (e.g., `"CWE-79"`)
+- `tool`: Filter by tool name, exact match (e.g., `"opengrep"`, `"trivy"`)
+- `rule_id`: Filter by the scanner's `ruleId`, exact match (e.g., `"DL3006"`). A
+  CWE mapping alone does not match.
 - `path`: Filter by file path (substring match)
 - `limit`: Maximum findings to return (default: 100, max: 1000). Must not be
   negative. Requests above 1000 are capped, and the **response reports the
@@ -154,8 +157,8 @@ Query security findings with filters and pagination.
 # Get all HIGH and CRITICAL findings
 get_security_findings(severity=["HIGH", "CRITICAL"], limit=10)
 
-# Get findings from semgrep in src/api
-get_security_findings(tool="semgrep", path="src/api")
+# Get findings from opengrep in src/api
+get_security_findings(tool="opengrep", path="src/api")
 ```
 
 #### 2. `apply_fix` — preview only; applying is NOT IMPLEMENTED
@@ -201,7 +204,9 @@ apply_fix(..., dry_run=False)
 
 Appends an entry to `jmo.suppress.yml` in `MCP_REPO_ROOT`, keyed on the
 finding's fingerprint. The report phase already consults that file, so the
-finding is filtered on the next run.
+finding is filtered on the next run. Start that run (`jmo scan` or `jmo report`)
+from the repository root: the report reads `jmo.suppress.yml` in the results
+directory or, when there is none, the one in the current folder.
 
 This is not a new store. `jmo.suppress.yml` selects on `id` = the exact
 fingerprint, plus `reason` and an optional `expires` — which is precisely what
@@ -274,10 +279,9 @@ database: 17 mutation attempts — `DROP`, `DELETE`, `ATTACH`, stacked statement
 `PRAGMA journal_mode=WAL`, mixed case, comment-prefixed — all rejected, file
 byte-identical afterwards.
 
-One consequence worth knowing: the keyword scan is textual, so a legitimate
-search whose *text* contains a forbidden word is refused —
-`SELECT * FROM findings WHERE message LIKE '%DROP%'` does not run. Match on
-`rule_id` or use a bind parameter that does not contain the keyword.
+The keyword scan reads the SQL code only, not string literals or comments, so a
+search for the *text* of a forbidden word runs:
+`SELECT * FROM findings WHERE message LIKE '%DROP%'`.
 
 #### 4. `get_server_info`
 
@@ -285,10 +289,12 @@ Get server configuration and status.
 
 **Returns:**
 
-- Server name, version, MCP version
-- Rate limiting configuration
-- Total findings count
-- Findings file status
+- `version`: the installed jmo-security version
+- `results_dir`, `repo_root`: the folders in use
+- `total_findings`, `severity_distribution`
+- `available_tools`: the scanners that have findings in these results
+- `authentication_enforced`: always `false`
+- `note`: a usage hint, or `error` in its place when there are no scan results
 
 ### Rate Limiting
 
@@ -370,14 +376,14 @@ export JMO_MCP_API_KEYS="prod-key-1,prod-key-2,prod-key-3"
 
 ### Client Configuration
 
-To use the JMo Security MCP server in Claude Code, add to `.claude/mcp.json`:
+To use the JMo Security MCP server in Claude Code, add to `.mcp.json` in your project's root:
 
 ```json
 {
   "mcpServers": {
     "jmo-security": {
-      "command": "uv",
-      "args": ["run", "mcp", "dev", "scripts/jmo_mcp/jmo_server.py"],
+      "command": "jmo",
+      "args": ["mcp-server"],
       "env": {
         "MCP_RESULTS_DIR": "./results",
         "MCP_REPO_ROOT": ".",
@@ -408,8 +414,14 @@ Install pydantic>=2.11.0? [Y/n]: y
 Installing pydantic>=2.11.0...
 ✓ pydantic>=2.11.0 installed successfully!
 
-Starting JMo Security MCP Server...
+✗ Dependencies still not satisfied: pydantic_v1
+  You may need to restart your terminal or check for conflicts.
+  Run: pip check | grep pydantic
 ```
+
+Run `jmo mcp-server` again: the running process still holds the old pydantic, and
+the next start uses the new one. When stdin is not a terminal, as when a client
+starts the server, nothing is installed and the command exits 1.
 
 **Manual Installation (if auto-install fails):**
 
@@ -470,15 +482,14 @@ Returns structured data for AI-assisted triage.
 
 For VS Code users with GitHub Copilot, add JMo Security as an MCP server:
 
-**VS Code settings.json:**
+**`.vscode/mcp.json` in your workspace:**
 
 ```json
 {
-  "github.copilot.chat.codeGeneration.useInstructionFiles": true,
-  "github.copilot.mcp.servers": {
+  "servers": {
     "jmo-security": {
-      "command": "uv",
-      "args": ["run", "mcp", "dev", "scripts/jmo_mcp/jmo_server.py"],
+      "command": "jmo",
+      "args": ["mcp-server"],
       "env": {
         "MCP_RESULTS_DIR": "./results",
         "MCP_REPO_ROOT": "."
@@ -498,23 +509,29 @@ For VS Code users with GitHub Copilot, add JMo Security as an MCP server:
 
 ### Security & Privacy
 
-**Read-Only by Default:**
+**What the Tools Can Write:**
 
-- MCP server starts in read-only mode
-- `get_security_findings`, `get_server_info` are always safe
-- `apply_fix` requires careful review (dry_run recommended)
+- `mark_resolved` appends an expiring entry to `jmo.suppress.yml` under the
+  repository root
+- The other tools leave your project's files and the stored findings unchanged,
+  and `apply_fix` only previews
+- A query of the scan history can make SQLite create `history.db-wal` and
+  `history.db-shm` beside the database
 
 **Local Execution:**
 
-- All data stays on your machine
-- No external API calls (except AI assistant communication)
-- Works offline after initial scan
+- The server reads local files, and its tools make no network requests
+- What a tool returns goes to your AI assistant
+- A report, which `jmo scan` runs too, may use the network when it finds CVEs:
+  it sends the CVE IDs that have no valid cached answer to FIRST.org (EPSS
+  scores), and downloads CISA's KEV list unless its cached copy is still valid
 
-**Results Directory Scoping:**
+**What the Server Reads:**
 
-- MCP server only accesses specified `MCP_RESULTS_DIR`
-- Cannot read files outside results directory
-- Repository root (`MCP_REPO_ROOT`) used only for code context display
+- Findings, from the results directory
+- Source files, from the repository root only; a path that leaves it is refused
+- Scan history, from `JMO_HISTORY_DB`, or `.jmo/history.db` under the repository
+  root, or `.jmo/history.db` in the current folder
 
 ### AI Triage Workflow
 
@@ -533,8 +550,9 @@ For VS Code users with GitHub Copilot, add JMo Security as an MCP server:
 # 4. Preview fix (dry_run)
 @jmo-security Apply fix with dry_run=true for finding abc123
 
-# 5. Mark as resolved
-@jmo-security Mark abc123 as fixed with comment "Applied parameterized query"
+# 5. Apply the patch yourself, then re-scan to confirm the fix.
+#    If you decide not to fix it, record that instead:
+@jmo-security Mark abc123 as risk_accepted with comment "Mitigated by WAF"
 ```
 
 **CI/CD Integration Example:**
@@ -545,11 +563,7 @@ For VS Code users with GitHub Copilot, add JMo Security as an MCP server:
   run: |
     jmo scan --repo . --results-dir ./results
 
-- name: Start MCP server for AI triage
-  run: |
-    uv run mcp dev scripts/jmo_mcp/jmo_server.py &
-    sleep 5  # Wait for server to start
-
+# The client starts the server itself, from its MCP configuration
 - name: Generate triage summary
   run: |
     # Use Claude Code or similar to query findings
@@ -564,7 +578,7 @@ For VS Code users with GitHub Copilot, add JMo Security as an MCP server:
 
 We use **project-scoped configuration** via `.mcp.json` for the following reasons:
 
-- ✅ Syncs across multiple development machines via git
+- ✅ The template, `.mcp.json.example`, syncs via git; each machine keeps its own copy
 - ✅ Consistent setup for all developers
 - ✅ Version-controlled (via `.mcp.json.example`)
 - ✅ Works seamlessly with Claude Code CLI
@@ -623,14 +637,13 @@ Reload your shell or run `source ~/.bashrc` (or equivalent).
 ```bash
 cd /path/to/jmo-security-repo
 cp .mcp.json.example .mcp.json
-cp .mcp.json.example .claude/mcp.json
 ```
 
-The MCP configuration files are already set up with all three servers. **Note:** Both files are gitignored to protect your tokens. Claude Code reads from `.claude/mcp.json` for project-scoped servers.
+The template is already set up with all three third-party servers. **Note:** `.mcp.json` is gitignored to protect your tokens. Claude Code reads project-scoped servers from `.mcp.json` in the project's root.
 
 ### Step 3: Verify Setup
 
-Claude Code will automatically detect `.claude/mcp.json` in your project. To verify:
+Claude Code will automatically detect `.mcp.json` in your project's root. To verify:
 
 ```bash
 # List configured MCP servers
@@ -820,21 +833,20 @@ sudo apt-get install -f
 
 **Solution:**
 
-1. Ensure `.claude/mcp.json` exists in the project
+1. Ensure `.mcp.json` exists in the project's root
 2. Restart Claude Code / VS Code completely
 3. Try using `/mcp` within Claude Code to see server status
 4. Check VS Code Output panel (View → Output → select "MCP Servers") for error logs
 
 ## Multi-Computer Setup
 
-Since MCP configuration files are gitignored, you need to set them up on each machine:
+Since `.mcp.json` is gitignored, you need to set it up on each machine:
 
 1. Clone/pull the repository
-2. Copy configuration files:
+2. Copy the configuration file:
 
    ```bash
    cp .mcp.json.example .mcp.json
-   cp .mcp.json.example .claude/mcp.json
    ```
 
 3. Set `GH_TOKEN` environment variable
@@ -848,7 +860,7 @@ The configuration is identical across machines, ensuring consistency.
 - ✅ `.mcp.json` is gitignored to prevent token leaks
 - ✅ `.mcp.json.example` is committed for reference
 - ✅ GitHub token is stored in environment variables, not in files
-- ✅ Pre-commit hooks check for leaked secrets
+- ✅ A pre-commit hook checks for private keys (not for GitHub tokens)
 
 **Never commit `.mcp.json` or any file containing your GitHub token.**
 

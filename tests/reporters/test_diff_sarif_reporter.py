@@ -256,7 +256,47 @@ def test_sarif_empty_location():
     sarif_loc = _convert_location_to_sarif({})
 
     assert sarif_loc["physicalLocation"]["artifactLocation"]["uri"] == "unknown"
-    assert sarif_loc["physicalLocation"]["region"]["startLine"] == 1
+    assert "region" not in sarif_loc["physicalLocation"]
+
+
+@pytest.mark.parametrize(
+    "location,region",
+    [
+        ({"startLine": 0, "endLine": 4, "startColumn": 2}, None),
+        ({"startLine": None}, None),
+        ({"startLine": -1}, None),
+        ({"startLine": True}, None),
+        ({"startLine": 7, "endLine": 3}, {"startLine": 7}),
+        ({"startLine": 7, "endLine": 7}, {"startLine": 7, "endLine": 7}),
+        (
+            {"startLine": 7, "startColumn": 0, "endColumn": 9},
+            {"startLine": 7, "endColumn": 9},
+        ),
+    ],
+)
+def test_sarif_region_holds_only_lines_that_exist(location, region):
+    """SARIF counts lines and columns from 1; one 0 makes the document invalid."""
+    physical = _convert_location_to_sarif(location)["physicalLocation"]
+    assert physical.get("region") == region
+
+
+def test_sarif_null_path_and_rule_are_unknown(tmp_path, sample_diff_result):
+    """As missing ones are. SARIF requires both to be text."""
+    for finding in (*sample_diff_result.new, *sample_diff_result.resolved):
+        finding["ruleId"] = None
+        finding["location"]["path"] = None
+    write_sarif_diff(sample_diff_result, tmp_path / "diff.sarif")
+    document = json.loads((tmp_path / "diff.sarif").read_text(encoding="utf-8"))
+    changed = [
+        r
+        for r in document["runs"][0]["results"]
+        if r["baselineState"] in ("new", "absent")
+    ]
+    assert changed
+    for result in changed:
+        physical = result["locations"][0]["physicalLocation"]
+        assert result["ruleId"] == "unknown"
+        assert physical["artifactLocation"]["uri"] == "unknown"
 
 
 def test_sarif_valid_json(tmp_path, sample_diff_result):

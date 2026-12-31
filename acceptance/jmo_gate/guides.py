@@ -14,7 +14,11 @@ syntax, such as `jmo history list [OPTIONS]`, which nobody can run. Three dots
 mean more arguments, so what is beside them is judged without them.
 
 It is read as a shell reads it. A backslash before a comment, for one, does not
-continue the line. It adds an argument.
+continue the line. It adds an argument. An argument that is only a variable, such
+as `"$NAME"`, is read as the value that its block sets the variable to in a line of
+its own. If the block names the variable anywhere else, even in a comment, the
+argument stays as it is written. Only references, and lines that set the same
+value, do not count.
 """
 
 from __future__ import annotations
@@ -48,6 +52,15 @@ _ARGUMENTS = re.compile(
 # Where in a piece of several lines a call is.
 _CALL_LINE = re.compile(r"\bjmo\s|\bdocker\s+run\b")
 _ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*\+?=")
+# A line that only sets a variable, to a plain word in quotes or not. It is
+# `NAME: VALUE`, `NAME = VALUE`, or `NAME=VALUE`, which can have `export` before it.
+_SETS = re.compile(
+    r"\s*(?:export\s+(?=\w+=))?(?P<name>[A-Za-z_]\w*)(?::\s+|\s+=\s+|=)"
+    r"(?P<quote>['\"])?(?P<value>[\w.,:/@+-]+)(?(quote)(?P=quote)|(?<!,))\s*",
+    re.ASCII,
+)
+# Each name in a line that is no reference, which has `$` or `${` right before it.
+_NAMES = re.compile(r"(?<![\w$])(?<!\$\{)[A-Za-z_]\w*", re.ASCII)
 _BEFORE = {
     *("sudo", "time", "exec", "nohup", "env", "command"),
     *("if", "then", "elif", "else", "while", "until", "do", "!", "{"),
@@ -56,6 +69,11 @@ _BEFORE = {
 
 class Unreadable(ValueError):
     """A line that is not a whole shell command, such as an open quote."""
+
+
+class _AsWritten(str):
+    """A word with a part in single quotes or after a backslash. A shell puts no
+    variable's value there."""
 
 
 @dataclass(frozen=True)
@@ -90,15 +108,17 @@ def simple_commands(text: str) -> Iterator[list[str]]:
     redirections. What is inside `$(...)` follows as commands of its own."""
     words: list[str] = []
     word: str | None = None
+    as_written = False
     inner: list[str] = []
     skip = False  # the next word is a redirection's file
 
     def end_word() -> None:
-        nonlocal word, skip
+        nonlocal word, skip, as_written
         if word is not None:
             if not skip:
-                words.append(word)
+                words.append(_AsWritten(word) if as_written else word)
             word, skip = None, False
+        as_written = False
 
     at = 0
     while at < len(text):
@@ -107,13 +127,13 @@ def simple_commands(text: str) -> Iterator[list[str]]:
             end_word()
         elif char == "\\":
             if text[at + 1 : at + 2] != "\n":
-                word = (word or "") + text[at + 1 : at + 2]
+                word, as_written = (word or "") + text[at + 1 : at + 2], True
             at += 1
         elif char == "'":
             close = text.find("'", at + 1)
             if close < 0:
                 raise Unreadable("an open '")
-            word = (word or "") + text[at + 1 : close]
+            word, as_written = (word or "") + text[at + 1 : close], True
             at = close
         elif char == '"':
             word, at = word or "", at + 1
@@ -132,7 +152,7 @@ def simple_commands(text: str) -> Iterator[list[str]]:
                     "`",
                 ):
                     at += 1
-                    word += text[at]
+                    word, as_written = word + text[at], True
                 elif text[at : at + 2] == "\\\n":
                     at += 1
                 else:
@@ -214,6 +234,35 @@ def _blocks(text: str) -> Iterator[list[tuple[int, str]]]:
         yield block
 
 
+def _values(block: list[tuple[int, str]]) -> dict[str, str]:
+    """`$NAME` and `${NAME}`, each with its value, for each variable that a block
+    names only in references and in lines that set it to one and the same word."""
+    values: dict[str, set[str | None]] = {}
+    for _, line in block:
+        sets = _SETS.fullmatch(line)
+        at, value = (sets.start("name"), sets["value"]) if sets else (-1, None)
+        for named in _NAMES.finditer(line):
+            here = named.start() == at
+            values.setdefault(named[0], set()).add(value if here else None)
+    return {
+        reference: value
+        for name, (value, *others) in values.items()
+        if value is not None and not others
+        for reference in (f"${name}", f"${{{name}}}")
+    }
+
+
+def _filled_in(word: str, values: dict[str, str], piece: str) -> str:
+    """An argument as `jmo` gets it."""
+    if isinstance(word, _AsWritten):
+        return word
+    # Read as shell, Groovy's '''...''' and a YAML value with '' in it lose the
+    # single quotes that are inside. So they are looked for in the text.
+    if "''" in piece and f"'{word}'" in piece:
+        return word
+    return values.get(word, word)
+
+
 def read_text(file: str, text: str) -> tuple[list[Found], list[str]]:
     """The commands in one guide, and its mentions that are not commands."""
     found, mentions, _ = read_all(file, text)
@@ -226,6 +275,7 @@ def read_all(file: str, text: str) -> tuple[list[Found], list[str], int]:
     mentions: list[str] = []
     summaries = 0
     for block in _blocks(text):
+        values = _values(block)
         at = 0
         while at < len(block):
             number, line = block[at]
@@ -250,6 +300,7 @@ def read_all(file: str, text: str) -> tuple[list[Found], list[str], int]:
                 if not words or any(_SUMMARY.match(word) for word in words):
                     summary = True
                     continue
+                words = tuple(_filled_in(word, values, piece) for word in words)
                 where = inside[min(order, len(inside) - 1)] if inside else number
                 found.append(Found(file, where, words, tuple(mounts)))
             summaries += summary

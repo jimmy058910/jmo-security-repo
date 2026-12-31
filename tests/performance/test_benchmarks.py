@@ -37,6 +37,7 @@ from tests.conftest import (
     median_seconds,
     median_seconds_with_setup,
 )
+from tests.scan_records import as_scanned
 
 # ============================================================================
 # Test Fixtures and Helper Functions
@@ -357,6 +358,8 @@ class TestPerformanceBenchmarks:
 
         baseline_json.write_text(json.dumps(baseline_findings), encoding="utf-8")
         current_json.write_text(json.dumps(current_findings), encoding="utf-8")
+
+        as_scanned(baseline_path, current_path)
 
         # Benchmark diff computation
         start = time.time()

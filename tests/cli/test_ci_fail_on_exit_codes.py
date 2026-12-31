@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
 from collections import Counter
 from pathlib import Path
 
 import pytest
 
 from tests.conftest import scanner_states
+from tests.unit.test_malicious_packages import recorded
 
 SAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "samples" / "native"
 EXPECTED = {"HIGH": 7, "LOW": 1}
@@ -128,3 +130,86 @@ def test_report_on_a_directory_with_no_scan_in_it_exits_2(jmo_runner, tmp_path):
     done = jmo_runner(["report", str(empty), "--fail-on", "HIGH"], timeout=120)
     assert done.returncode == 2, done.stderr[-2000:]
     assert list(empty.iterdir()) == [], "a refused report wrote into the directory"
+
+
+# --- a known malicious package (#1984) ------------------------------------------
+
+
+@pytest.fixture
+def malware(jmo_runner, tmp_path):
+    """A results folder that holds osv-scanner's recorded result of a malicious
+    package, a `jmo report` of it that returns the exit code, and its finding."""
+    results = tmp_path / "results"
+    target = results / "individual-repos" / "app"
+    target.mkdir(parents=True)
+    (target / "osv-scanner.json").write_bytes(json.dumps(recorded()[0]).encode())
+
+    def report(threshold: str = "HIGH") -> int:
+        done = jmo_runner(["report", str(results), "--fail-on", threshold])
+        assert done.returncode in (0, 1), done.stderr[-2000:]
+        return done.returncode
+
+    def finding() -> dict:
+        written = json.loads((results / "summaries" / "findings.json").read_bytes())
+        [only] = written["findings"]
+        return only
+
+    return results, report, finding
+
+
+@pytest.mark.parametrize("threshold", ["HIGH", "CRITICAL"])
+def test_a_known_malicious_package_fails_the_gate(malware, threshold: str):
+    results, report, finding = malware
+    assert report(threshold) == 1
+    assert finding()["severity"] == "CRITICAL"
+    sarif = json.loads((results / "summaries" / "findings.sarif").read_bytes())
+    assert [r["level"] for r in sarif["runs"][0]["results"]] == ["error"]
+
+
+@pytest.mark.parametrize("selector", ["id", "ruleId"])
+def test_a_suppressed_malicious_package_passes_the_gate(malware, selector: str):
+    results, report, finding = malware
+    assert report() == 1
+    entry = {selector: finding()["id"] if selector == "id" else "MAL-*"}
+    (results / "jmo.suppress.yml").write_bytes(
+        json.dumps({"suppressions": [entry | {"reason": "accepted"}]}).encode()
+    )
+    assert report() == 0
+
+
+def test_the_history_counts_a_malicious_package_as_critical(
+    malware, jmo_runner, tmp_path
+):
+    results, report, _ = malware
+    report()
+    db = tmp_path / "stored.db"
+    store = ["history", "store", "--results-dir", str(results), "--history-db", str(db)]
+    done = jmo_runner(store)
+    assert done.returncode == 0, done.stderr[-2000:]
+    connection = sqlite3.connect(db)
+    counts = connection.execute("SELECT critical_count, total_findings FROM scans")
+    assert counts.fetchall() == [(1, 1)]
+    connection.close()
+
+
+def test_a_diff_with_an_earlier_scan_shows_one_changed_finding(
+    malware, jmo_runner, tmp_path
+):
+    """An earlier version wrote the scanner's message at MEDIUM, with the same id."""
+    results, report, finding = malware
+    report()
+    now = finding()
+    earlier = now | {"severity": "MEDIUM", "message": now["raw"]["message"]["text"]}
+    old = tmp_path / "old" / "summaries"
+    old.mkdir(parents=True)
+    (old / "findings.json").write_bytes(json.dumps({"findings": [earlier]}).encode())
+
+    out = tmp_path / "diff.json"
+    compare = ["diff", str(old.parent), str(results), "--format", "json"]
+    done = jmo_runner([*compare, "--output", str(out)])
+    assert done.returncode == 0, done.stderr[-2000:]
+    diff = json.loads(out.read_bytes())
+    assert (diff["new_findings"], diff["resolved_findings"]) == ([], [])
+    [changed] = diff["modified_findings"]
+    assert changed["changes"]["severity"] == ["MEDIUM", "CRITICAL"]
+    assert changed["risk_delta"] == "worsened"

@@ -266,6 +266,7 @@ def test_json_valid_format(tmp_path, sample_diff_result):
         "new_findings",
         "resolved_findings",
         "modified_findings",
+        "unchecked_findings",
     }
     assert data["meta"]["diff_version"] == "1.0.0"
     assert data["meta"]["baseline"]["path"] == "baseline-results/"

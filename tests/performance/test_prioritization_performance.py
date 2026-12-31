@@ -58,6 +58,7 @@ def temp_cache_dir(tmp_path):
 class TestEPSSPerformance:
     """Performance tests for EPSS integration."""
 
+    @pytest.mark.benchmark
     def test_cached_score_latency(self, temp_cache_dir):
         """Test that cached EPSS scores are retrieved in <50ms."""
         client = EPSSClient(cache_dir=temp_cache_dir)
@@ -78,6 +79,7 @@ class TestEPSSPerformance:
             f"Cached retrieval took {elapsed_ms:.2f}ms (expected <50ms)"
         )
 
+    @pytest.mark.benchmark
     @patch("requests.get")
     def test_api_call_latency(self, mock_get, temp_cache_dir):
         """Test that uncached EPSS API calls complete in <500ms."""
@@ -107,6 +109,7 @@ class TestEPSSPerformance:
         assert score is not None
         assert elapsed_ms < 500, f"API call took {elapsed_ms:.2f}ms (expected <500ms)"
 
+    @pytest.mark.benchmark
     @patch("requests.get")
     def test_bulk_api_latency(self, mock_get, temp_cache_dir):
         """Test that bulk EPSS API calls for 100 CVEs complete in <2s."""
@@ -192,6 +195,7 @@ class TestEPSSPerformance:
 class TestKEVPerformance:
     """Performance tests for KEV integration."""
 
+    @pytest.mark.benchmark
     @patch("requests.get")
     def test_catalog_download_latency(self, mock_get, temp_cache_dir):
         """Test that KEV catalog download completes in <5s."""
@@ -229,6 +233,7 @@ class TestKEVPerformance:
             f"Catalog download took {elapsed_ms:.2f}ms (expected <5000ms)"
         )
 
+    @pytest.mark.benchmark
     def test_cached_catalog_load_latency(self, temp_cache_dir):
         """Test that cached KEV catalog loads in <200ms.
 
@@ -273,6 +278,7 @@ class TestKEVPerformance:
             f"Cached load took {elapsed_ms:.2f}ms (expected <200ms)"
         )
 
+    @pytest.mark.benchmark
     def test_kev_lookup_latency(self, temp_cache_dir):
         """Test that KEV lookups are instant (<1ms)."""
         # Create client with small catalog
@@ -316,6 +322,7 @@ class TestKEVPerformance:
 class TestPriorityCalculatorPerformance:
     """Performance tests for priority calculation."""
 
+    @pytest.mark.benchmark
     @patch("scripts.core.priority_calculator.EPSSClient")
     @patch("scripts.core.priority_calculator.KEVClient")
     def test_single_finding_calculation_latency(
@@ -369,6 +376,7 @@ class TestPriorityCalculatorPerformance:
             f"means real work crept into the calculation path."
         )
 
+    @pytest.mark.benchmark
     @patch("scripts.core.priority_calculator.EPSSClient")
     @patch("scripts.core.priority_calculator.KEVClient")
     def test_bulk_calculation_latency(
@@ -422,6 +430,7 @@ class TestPriorityCalculatorPerformance:
             f"Bulk calculation took {elapsed_ms:.2f}ms (expected <1000ms)"
         )
 
+    @pytest.mark.benchmark
     @patch("scripts.core.priority_calculator.EPSSClient")
     @patch("scripts.core.priority_calculator.KEVClient")
     def test_cve_extraction_performance(

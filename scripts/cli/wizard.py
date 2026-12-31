@@ -128,6 +128,9 @@ from scripts.cli.wizard_generators import (
     generate_shell_script,
 )
 from scripts.core.exceptions import ToolExecutionException
+from scripts.core.home_folder import home_folder_refusal
+from scripts.core.program_start import run_program
+from scripts.core.search_path import settle_search_paths
 from scripts.core.tool_registry import TOOL_MATRIX, TOOL_SCAN_TYPES
 from scripts.core.wizard_outcome import VARIABLE as OUTCOME_VARIABLE
 
@@ -913,7 +916,7 @@ def execute_scan(
         for directory in output_dirs:
             Path(directory).mkdir(parents=True, exist_ok=True)
 
-        result = subprocess.run(
+        result = run_program(
             command_list,
             shell=False,  # IMPORTANT: shell=False prevents command injection
             check=False,
@@ -1017,7 +1020,10 @@ def run_wizard(
         export_trends_html: Export trend report as HTML after scan
         export_trends_json: Export trend report as JSON after scan
         policies: List of policies to evaluate after scan (e.g., ['owasp-top-10', 'zero-secrets'])
-        skip_policies: Skip policy evaluation entirely
+        skip_policies: Ignore `policies`, and do not offer policy evaluation after
+            the scan. The scan still evaluates what jmo.yml or a JMO_POLICY_*
+            variable turns on; in Docker mode, what the jmo.yml inside the
+            container does
         db_path: Path to the history database (default: .jmo/history.db)
         target_type: Preset target type (repo/image/iac/url)
         target: Preset target value (path, image name, or URL)
@@ -1054,6 +1060,8 @@ def run_wizard(
     config = WizardConfig()
     # Read by a Docker-mode command, the emitted ones included (#1776).
     config.skip_policies = skip_policies
+    # The two other emit options win over --emit-gha, below.
+    writes_workflow = bool(emit_gha) and not (emit_make or emit_script)
 
     try:
         # One ToolManager for the whole run. Its status memo is per instance,
@@ -1112,7 +1120,11 @@ def run_wizard(
 
             # OPA pre-flight check (for policy evaluation)
             should_continue, policies_enabled = _check_policy_tools(
-                policies, skip_policies, yes=True, use_docker=config.use_docker
+                policies,
+                skip_policies,
+                yes=True,
+                use_docker=config.use_docker,
+                for_workflow=writes_workflow,
             )
             if not should_continue:
                 return 0
@@ -1148,7 +1160,11 @@ def run_wizard(
 
             # OPA pre-flight check (for policy evaluation)
             should_continue, policies_enabled = _check_policy_tools(
-                policies, skip_policies, yes=False, use_docker=config.use_docker
+                policies,
+                skip_policies,
+                yes=False,
+                use_docker=config.use_docker,
+                for_workflow=writes_workflow,
             )
             if not should_continue:
                 print(_colorize("\nWizard cancelled", "yellow"))
@@ -1178,8 +1194,9 @@ def run_wizard(
                 print(_colorize("\nWizard cancelled", "yellow"))
                 return 0
 
-        # A native scan's command carries the names, and its report evaluates
-        # them and warns about a name that is no policy's.
+        # A native scan's command carries the names, and so does a workflow, in
+        # both modes. The report there evaluates them, and warns about a name
+        # that is no policy's.
         config.policies = list(policies or []) if config.policies_enabled else []
 
         # Handle artifact generation
@@ -1217,6 +1234,12 @@ def run_wizard(
             gha_path = Path(emit_gha)
             gha_path.parent.mkdir(parents=True, exist_ok=True)
             gha_path.write_bytes(content.encode("utf-8"))  # LF, as above
+            if config.policies:
+                print(
+                    "\nThe workflow evaluates the --policy names, in place of the "
+                    "policies jmo.yml names, with JMo's built-in policies: your own "
+                    "policies in ~/.jmo/policies are not on the runner."
+                )
             print(f"\n{_colorize('Generated:', 'green')} {emit_gha}")
             return 0
 
@@ -1545,7 +1568,10 @@ def main() -> int:
     parser.add_argument(
         "--skip-policies",
         action="store_true",
-        help="Skip policy evaluation entirely (overrides config defaults)",
+        help="Ignore the --policy names, and do not offer policy evaluation after "
+        "the scan. The scan still evaluates the policies that jmo.yml or a "
+        "JMO_POLICY_* variable turns on. In Docker mode it gets no JMO_POLICY_* "
+        "variable, and evaluates those of the jmo.yml inside the container",
     )
 
     # Diff mode arguments
@@ -1561,6 +1587,12 @@ def main() -> int:
     )
 
     args = parser.parse_args()
+
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+    settle_search_paths()
 
     if args.mode == "diff":
         return run_diff_wizard(

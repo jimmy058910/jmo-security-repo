@@ -17,9 +17,10 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from scripts.cli.wizard_flows.ui_helpers import prompt_choice, safe_print
+from scripts.core.program_start import open_in_browser
 
 if TYPE_CHECKING:
     pass  # No type-only imports needed currently
@@ -68,7 +69,8 @@ class TrendArgs:
 
     Attributes:
         db: Path to SQLite history database.
-        last: Number of most recent scans to analyze.
+        last: Number of most recent scans to analyze, or None for a range in days.
+        days: Number of days to analyze. `last` wins when both are given.
         format: Output format ('terminal', 'json', 'html', 'csv', 'prometheus', 'grafana', 'dashboard').
         output: Output file path (None = stdout).
         threshold: Threshold for regression detection (default: None).
@@ -88,7 +90,8 @@ class TrendArgs:
     """
 
     db: str = ""
-    last: int = 30
+    last: int | None = 30
+    days: int | None = None
     format: str = "terminal"
     output: str | None = None
     threshold: int | None = None
@@ -229,7 +232,7 @@ def explore_trends_interactive(db_path: Path, results_dir: str = "results") -> N
             break
 
         if choice == "1":
-            _run_trend_command_interactive(db_path, "analyze", last_n=30)
+            _run_trend_command_interactive(db_path, "analyze", days=30)
         elif choice == "2":
             _run_trend_command_interactive(db_path, "regressions", last_n=30)
         elif choice == "3":
@@ -243,14 +246,21 @@ def explore_trends_interactive(db_path: Path, results_dir: str = "results") -> N
 
 
 def _run_trend_command_interactive(
-    db_path: Path, command: str, last_n: int = 30, *, pause: bool = True
+    db_path: Path,
+    command: str,
+    last_n: int = 30,
+    *,
+    days: int | None = None,
+    pause: bool = True,
 ) -> None:
     """Execute a trend analysis command interactively.
 
     Args:
         db_path: Path to SQLite history database
         command: Trend command (analyze/regressions/score)
-        last_n: Number of days to analyze
+        last_n: Number of most recent scans to analyze
+        days: Number of days to analyze, in place of `last_n`. `analyze` and
+            `score` read it; `regressions` has no range in days.
         pause: Wait for Enter before returning. `--analyze-trends` passes
             False: nothing may wait there, and with stdin closed the
             `EOFError` used to skip the exports that follow it.
@@ -267,7 +277,8 @@ def _run_trend_command_interactive(
         # Build args using dataclass
         args = TrendArgs(
             db=str(db_path),
-            last=last_n,
+            last=last_n if days is None else None,
+            days=days,
             format="terminal",
             output=None,
             threshold=None,
@@ -456,15 +467,28 @@ def _export_trends_interactive(db_path: Path, results_dir: str) -> None:
             default="2",
         )
 
-        last_n = {"1": 7, "2": 30, "3": 90, "4": None}[range_choice]
+        ranges: dict[str, dict[str, Any]] = {
+            "1": {"days": 7},
+            "2": {"days": 30},
+            "3": {"days": 90},
+            "4": {"all_time": True},
+        }
 
         # Generate report
         print(colorize("\n=== Generating Trend Report ===\n", "bold"))
 
         with TrendAnalyzer(db_path) as analyzer:
-            report = analyzer.analyze_trends(last_n=last_n)
+            report = analyzer.analyze_trends(**ranges[range_choice])
 
-        if format_choice == "html":
+        metadata = report.get("metadata", {})
+        empty = metadata.get("status") == "no_data"
+        if empty:
+            safe_print(metadata["message"])
+
+        if empty and format_choice == "html":
+            # The page would show a score and a grade that nobody measured.
+            safe_print(colorize("No report was written.", "yellow"))
+        elif format_choice == "html":
             output_file = Path(results_dir) / "summaries" / "trend_report.html"
             output_file.parent.mkdir(parents=True, exist_ok=True)
 
@@ -474,9 +498,10 @@ def _export_trends_interactive(db_path: Path, results_dir: str) -> None:
             safe_print(colorize(f"✓ HTML report exported: {output_file}", "green"))
 
             if prompt_yes_no("\nOpen report in browser?", default=True):
-                import webbrowser
-
-                webbrowser.open(f"file://{output_file.resolve()}")
+                path = output_file.resolve()
+                if not open_in_browser(f"file://{path}"):
+                    said = f"The report was not opened. It is here: {path}"
+                    safe_print(colorize(said, "yellow"))
         else:
             output_file = Path(results_dir) / "summaries" / "trend_report.json"
             output_file.parent.mkdir(parents=True, exist_ok=True)
@@ -528,7 +553,7 @@ def _explain_metrics_interactive() -> None:
 
 4. COMPARISON
    • Detailed diff between two scans
-   • Shows new, resolved, modified findings
+   • Shows new, resolved and not-checked findings
    • Identifies root causes of changes
 
 Examples:

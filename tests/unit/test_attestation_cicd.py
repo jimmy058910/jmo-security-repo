@@ -582,6 +582,7 @@ class TestCICDErrorHandling:
 class TestCICDPerformance:
     """Test performance requirements for CI/CD attestation."""
 
+    @pytest.mark.benchmark
     @pytest.mark.skipif(
         sys.platform == "win32",
         reason="Windows GitHub Actions runners exhibit highly variable CPU/I/O "

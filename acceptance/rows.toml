@@ -34,6 +34,23 @@ where = "local"
 expected_source = "versions.yaml at the candidate commit; each tool is asked for its own version"
 issues = []
 
+# The next two rows list no issue. When a repair for a row is accepted, every issue
+# that the row lists is closed, and neither issue is finished by its row: #1587 has
+# three other tools, and #1863 has five other points. expected_source names them.
+[[row]]
+id = "J02.1587"
+promise = "A ShellCheck download that was changed on its way is refused, and never run"
+where = "local"
+expected_source = "Issue #1587, and its decision of 2026-12-06: jmo tools install installs ShellCheck only when the download is the right one, and refuses otherwise. So with a changed archive, whichever file in it was changed, it does not exit 0, prints the sha256 of the file it refused or says that it is not the right one, leaves no shellcheck in ~/.jmo/bin and does not run the one it got. With the real archive it exits 0, and the copy it leaves gives the version that versions.yaml pins at the candidate commit"
+issues = []
+
+[[row]]
+id = "J02.1863"
+promise = "With an older ShellCheck on the PATH, a forced install succeeds, and JMo uses its own copy"
+where = "local"
+expected_source = "Issue #1863, point 1: after a forced install, JMo checks the copy that it put in ~/.jmo/bin, and scans prefer it to an older one on the PATH, wherever that is and whatever its version. The older one is not JMo's, so it stays as it was. JMo's copy is asked for its own version, which versions.yaml pins at the candidate commit. The same commands with no older ShellCheck on the PATH are the control"
+issues = []
+
 [[row]]
 id = "J03"
 promise = "The full tool install works"

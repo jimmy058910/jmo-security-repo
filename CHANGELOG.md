@@ -302,6 +302,12 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Changed
 
+- **The CSV of `jmo trends analyze --export-csv` holds the score that `jmo trends score`
+  shows.** Its column `Security Score` had a formula of its own, on a scale from 0 to 10. It
+  now holds each scan's score from 0 to 100, as a whole number: three scans that read 0.0,
+  4.3 and 8.9 now read 0, 82 and 97. **A chart or a threshold made for the old scale has to
+  be changed.** The other columns and the other exports are the same. A program that calls
+  `export_to_csv` with an analysis that holds no score for a scan gets an empty cell.
 - **A scan installs the tools it is missing.** When nobody can answer (its input is not
   a terminal, `CI` or `JMO_NON_INTERACTIVE` is set, or the input ends at the question),
   `jmo scan` and `jmo ci` install the missing tools before they scan, and say so in a
@@ -310,10 +316,11 @@ All notable changes to JMo Security will be documented in this file.
   installed and its pinned rules are not, the rules are fetched with the rest. On a
   machine with none of the scanners, a repository scan downloads ten of them,
   OSV-Scanner's offline databases (about 280 MB) and YARA-X's rules, which takes some
-  minutes. Opengrep, ShellCheck and zizmor are downloaded with no checksum, as
+  minutes. Opengrep and zizmor are downloaded with no checksum, as
   `jmo tools install` downloads them, and the scan prints the installer's warning. A
-  tool whose install fails is named with its reason, and the scan goes on without it.
-  Ctrl-C during the install exits 130. The new `--no-install` installs nothing and asks
+  tool whose install fails is named with its reason, and the scan goes on without it, or
+  with a copy of it that it finds all the same, and says which. Ctrl-C during the install
+  exits 130. The new `--no-install` installs nothing and asks
   nothing, and a missing tool stays `failed:not installed`; `--allow-missing-tools`
   installs nothing either. Scans inside the Docker image and scans the wizard starts
   install nothing.
@@ -526,10 +533,10 @@ All notable changes to JMo Security will be documented in this file.
   under `--allow-missing-tools`, on every target it reads. With every tool stripped from
   `PATH`, a scan writes 12 rows per target, where it used to exit 1 before scanning.
   `--allow-missing-tools` with nothing installed still scans nothing (#811), and exits 2
-  (#1703). A scan in which no tool ran on any target is not stored in history, where its
-  0 findings would read as every earlier finding resolved.
-- **checkov runs only when there is IaC**: Terraform, CloudFormation, a Helm chart or a
-  GitHub Actions workflow. It used to run on every repository. **zap and nuclei are
+  (#1703). A scan in which no tool ran on any target is not stored in history, where
+  `jmo trends` would count it as a scan that found nothing.
+- **checkov runs on a repository only when there is IaC in it**: Terraform or
+  CloudFormation. It used to run on every repository. **zap and nuclei are
   URL-only**, and on any other target their row is `skipped:needs --url`. A tool you did
   not name never produces the "applicable to no target type" warning.
 - **Every target gets its own results folder.** Two `app` repositories scanned together
@@ -609,8 +616,8 @@ All notable changes to JMo Security will be documented in this file.
   `scan_tool_runs` names them, and each row there carries its target's type; a scan of
   two types had no one type to record. The column, its CHECK and its index are dropped
   in place from an existing database, as `profile` was. `jmo history repair` copies
-  only the columns both schemas have, in `scans` and `findings`, and names what it
-  leaves behind: it failed on every database v1.1.0's migration had run on, whose
+  only the columns both schemas have, and names the ordinary columns it leaves behind:
+  it failed on every database v1.1.0's migration had run on, whose
   `findings.finding_status` the current schema lacks, and on a pre-v2 `profile`.
   A results directory from before the per-tool rows existed (#722) stores no targets,
   where it stored its `individual-repos` folder names (#1321).
@@ -620,20 +627,27 @@ All notable changes to JMo Security will be documented in this file.
   TruffleHog findings its violations went from 7 to 71. A merged finding is a copy of its
   most severe member, so when trivy (CRITICAL) or gitleaks led one, the secret had left
   the count even where TruffleHog also found it (#1328).
-- **Breaking. checkov's repository scan covers only Terraform and CloudFormation.** Its
-  content trigger no longer counts `.github/workflows` or a Helm `Chart.yaml`: a
-  repository scan passes `--framework terraform terraform_json cloudformation`, so
-  checkov's other frameworks (secrets, Kubernetes, Dockerfiles, Helm, GitHub Actions,
-  GitLab CI, CircleCI, Azure/Bitbucket pipelines, ARM, Bicep, Ansible and serverless) no
-  longer run there, even beside a Terraform file that does trigger it. Helm was dropped
-  rather than narrowed to: no helm binary exists in either environment, so checkov
-  silently disabled the framework, and a chart-only repository's trigger read `ran` and
-  found nothing. zizmor now covers GitHub Actions (above); Gitleaks and TruffleHog
-  already cover secrets, and Trivy and Hadolint cover Dockerfiles. An IaC file target
-  (`--terraform-state`, `--cloudformation`, `--k8s-manifest`) still keeps every
-  framework. The skip reason changed from `no IaC or workflow files` to `no IaC files`.
-  Measured: an 805-file repository whose only checkov trigger was five workflows went
-  from checkov's 293 s to a 4.25 s skip.
+- **Breaking. checkov's repository scan covers only Terraform and CloudFormation.**
+  v1.1.1 ran checkov on every repository, with every framework it ships. Now neither
+  `.github/workflows` nor a Helm `Chart.yaml` makes it run, and a repository scan
+  passes `--framework terraform terraform_json cloudformation`, so checkov's other
+  frameworks (secrets, Kubernetes, Dockerfiles, Helm, GitHub Actions, GitLab CI,
+  CircleCI, Azure/Bitbucket pipelines, ARM, Bicep, Ansible and serverless) no longer run
+  there, even beside a Terraform file that does trigger it. Helm is left out because no
+  helm binary exists in either environment, and without one checkov silently disables
+  that framework, so it would find nothing. zizmor now covers GitHub Actions (above);
+  Gitleaks and TruffleHog already cover secrets, and Trivy and Hadolint cover
+  Dockerfiles. An IaC file target (`--terraform-state`, `--cloudformation`,
+  `--k8s-manifest`) still keeps every framework. The trigger looks for a name that ends in
+  `.tf`, `.tf.json` or `.hcl`, or a YAML, JSON or `.template` file that holds the text
+  `AWSTemplateFormatVersion` or `AWS::` anywhere in it, however long the file, and in
+  UTF-16 and UTF-32 as in UTF-8 (#2002). A repository with neither is skipped, and its row
+  reads `skipped:no IaC files`. After such a skip `jmo diff` still lists earlier checkov
+  findings that the new scan does not report as not checked, because a `--framework` of
+  your own can make checkov read files the skip does not look for, and a YAML, JSON or
+  `.template` file that JMo could not open or read is not counted as CloudFormation.
+  Measured: an 805-file repository with five workflows and no Terraform or
+  CloudFormation went from checkov's 293 s to a 4.25 s skip.
 - `scan-timings.json` records the `root` a repository target's tools scanned.
 - `jmo report` logs each policy's verdict with its message.
 - **Breaking. trivy's repository scan reads dev dependencies and drops its own secret
@@ -710,9 +724,773 @@ All notable changes to JMo Security will be documented in this file.
   scan asked every requested tool, so a repository scan waited 26 s for zap's `-version`
   on a first run, though zap reads only URLs. They now run after the targets are found,
   so a target that does not exist is refused before any tool is asked (#1581).
+- **The image build compares each program it downloads from a GitHub release with a sha256
+  recorded in the repository**, in `scripts/dev/image_downloads.sha256`, by the file's full
+  URL. A file that differs, or has no value there, stops the build with a message that names
+  it. `update_versions.py --sync` writes the values too: one line for each URL of the
+  `Dockerfile`'s download steps. It asks GitHub, through the `gh` CLI, for the sha256 of a
+  file that has no line yet. When it cannot get one, it changes neither that file nor the
+  `Dockerfile`.
 
 ### Fixed
 
+- **The GitHub workflow that `jmo wizard --emit-gha` writes starts its Docker-mode container
+  as root, and names the permissions it needs in both modes.**
+  - **In Docker mode the job stopped at the checkout step** on a GitHub-hosted runner, with
+    `EACCES: permission denied` and before any scan. The job runs inside the JMo image, and the
+    image's own user cannot write the files of GitHub's own steps. The workflow now has
+    `options: --user root` under `container:`. Such a job was run once, on a repository and with
+    the published v1.1.1 image: without the option it stopped, and with it the checkout and the
+    scan ran and `findings.sarif` was there. That run had no upload steps.
+  - **In both modes the workflow named no permission.** Its last step, the SARIF upload, needs
+    `security-events: write`, and a repository whose default token is read-only does not give
+    it. That is known from GitHub's rules and was not run. The workflow now names
+    `contents: read`, `actions: read` (the upload needs it in a private repository) and
+    `security-events: write`. GitHub can still refuse an upload: a private repository also needs
+    code scanning enabled, and a pull request from a fork typically gets no write permission.
+  - **A workflow that the wizard wrote before does not change by itself.** Write it again with
+    `jmo wizard --emit-gha`, or change it by hand. For Docker mode, add `options: --user root`
+    under `container:`, below the `image:` line. For both modes, add this block between `on:`
+    and `jobs:`. It takes away every permission that it does not name, so also name what steps
+    of your own need:
+
+    ```yaml
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    ```
+- **`jmo trends analyze --format json` writes the JSON and nothing else to standard
+  output.** With `--validate-statistics`, a line about the statistical test came before the
+  JSON, and with each `--export-*` option a line such as `✅ Exported CSV to: trends.csv` came
+  after it, so a program that read the output could not parse it. These lines now go to
+  standard error. With the terminal format they stay on standard output.
+- **`jmo history optimize` says when it failed, and exits 1.** When `VACUUM` or `ANALYZE`
+  failed, for example because another program held the database's write lock, the command
+  logged the error, then printed `✅ Optimization complete` and exited 0. It now prints
+  `❌ Optimization failed: VACUUM, ANALYZE` to standard error, with only the steps that
+  failed, and no success message. With `--json` it writes the same JSON as before and exits
+  1 too. **Behaviour change:** a script that did not notice such a failure now gets exit
+  code 1.
+- **`--k8s-namespace default` scans the namespace `default` only, unless
+  `--k8s-all-namespaces` is given too.** `jmo scan --k8s-context prod --k8s-namespace default`
+  scanned every namespace of the cluster, as if none had been named. It now scans `default`,
+  as it always did for any other name. A `*` still means every namespace.
+  - **To scan every namespace,** leave `--k8s-namespace` out, which keeps the ids of the
+    findings, or give `--k8s-all-namespaces`, whose findings have other ids.
+  - **The wizard's default answer** for the namespace writes `--k8s-namespace default`. A
+    script, a workflow or a schedule that holds it now scans that one namespace. When `kubectl`
+    is not found, the wizard now says that it will scan `current/default`.
+  - **A scan without a namespace** still covers every namespace. It is now recorded as
+    `prod/*`, every namespace of the context, where it was `prod:default`, and
+    `jmo scan --resume` does not take it for a scan of `default`.
+  - **The two share the results folder** `<context>_default`. When the second of two scans
+    covers `default` only, `jmo diff` lists what the first found in other namespaces as not
+    checked. In the other direction those findings are new.
+- **A suppression with a key that JMo does not know suppresses nothing.** JMo dropped only that
+  key and applied the rest of the entry. An entry with `path: ".github/*"` and a misspelled
+  `ruleID` (the key is `ruleId`) suppressed every finding under `.github/`: on one report 195 of
+  them, where the entry spelled right suppressed 12. JMo now ignores the whole entry. The
+  warning says so, and names the entry, the file, the unknown keys and the supported ones. The
+  other entries of the file still apply. Findings that such an entry hid are reported again and
+  can fail a threshold, so look for the warning and correct the key that it names. A note under a
+  key of your own, such as `comment:`, moves to `reason:` or to a YAML comment. A key that YAML
+  does not read as text, such as `on:`, gives the same warning; beside an unknown key that is
+  text, it stopped `jmo report` with a traceback.
+- **A suppression with a value that JMo cannot use suppresses nothing.** In most cases JMo
+  dropped that value and applied the rest of the entry. An entry with `path: "*"` and `line: "999"`, where the
+  quotes make text of the number, suppressed every finding of the report. An entry whose
+  `expires` is no date, such as `soon`, never expired. JMo now ignores the whole entry. The
+  warning says so, and names the entry, the file, the value and what the key takes. The other
+  entries of the file still apply. Findings that such an entry hid are reported again and can
+  fail a threshold, so look for the warning and correct the value that it names. For an entry
+  that never expires, leave `expires` out. An `expires` with a date that does not exist, such as
+  `2026-02-30` without quotes, stopped `jmo report` with a traceback. So did one with a time,
+  such as `2026-01-01 10:00:00`, when the entry matched a finding. Both now give the same
+  warning.
+- **A severity threshold that is not a severity stops the run with exit code 2.** With
+  `jmo ci --fail-on HIHG`, or `fail_on: HIHG` in `jmo.yml`, no finding could fail the run, and
+  only a warning after the whole scan said so. A `fail_on` that is not text, such as `false`,
+  was dropped without a word. `jmo report` and `jmo ci` now refuse such a `--fail-on`. Those two
+  and `jmo scan` refuse such a `fail_on`, also when `--fail-on` gives a right word. Nothing is
+  scanned and no report is written, and the message names the value and the words to choose from.
+  If your pipeline or your `jmo.yml` has such a slip, it passed until now and stops with this
+  version: write `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` or `INFO`, in upper or lower case. For no
+  threshold, leave `fail_on` out or empty; `none` and `false` are refused. An empty
+  `--fail-on ""` is still no threshold.
+- **The MCP resource `finding://<id>` answers for real findings, and `jmo mcp-server` uses
+  `MCP_RESULTS_DIR` and `MCP_REPO_ROOT`.**
+  - **`finding://<id>` failed for nearly every real finding.** The client saw only `Error
+    creating resource from template finding://...`. It now answers, and
+    `remediation.description` holds the finding's own remediation text. For an opengrep rule
+    that has a fix, where it was empty, it holds the fix and the steps as one text.
+  - **`jmo mcp-server` ignored the two variables**, although its help said that they override
+    `--results-dir` and `--repo-root`. It served `./results` and the working folder unless an
+    option was given. Each variable is now used when its option is not given, and an option
+    wins. An empty variable counts as not set, and a leading `~` in one means the home folder.
+    **If you have a variable set and give no option, you are now served that folder:** the
+    findings are read from `MCP_RESULTS_DIR`, and `mark_resolved` writes its suppressions
+    under `MCP_REPO_ROOT`.
+- **`jmo tools install --force` with no tool named reinstalls the installed tools too.** The
+  option was read only for a tool that is named. With no name, every installed tool was left
+  as it was, and when none was missing the command said `All tools are already installed!`,
+  or named the installed tools that cannot run, and exited 0. Now, for each installed tool that a bare `jmo tools install` covers, it does
+  what `jmo tools install <tool> --force` does, and it installs each missing one. What such
+  a reinstall replaces and what it keeps is unchanged.
+  - **This form installs one tool at a time**, whatever `--jobs` says. When the install of
+    one tool reports a failure, the others are still installed, the summary names it, and the
+    command exits 1.
+  - YARA-X is left out when its engine is not installed, as in a bare install. `ruff` and
+    `shfmt` are still reinstalled only by name.
+  - `--dry-run` and `--print-script` with `--force` list the same tools. For YARA-X, the
+    script still holds only a comment.
+  - `jmo setup --auto-install --force-reinstall` does what `jmo tools install --yes --force`
+    does, and `jmo setup --print-commands --force-reinstall` prints that script.
+    **`jmo setup --force-reinstall` alone now exits 2** and says that it needs
+    `--auto-install`. It printed the table of tools and reinstalled nothing.
+- **EPSS scores in a cache folder that two time zones share are kept for their 7 days
+  (#1912).** The cache in `~/.jmo/cache` held the time of a fetch without its time zone. In a
+  folder that two zones share, such as a `~/.jmo` mounted into a container that runs in UTC, a
+  score was fetched again hours too early or used hours too long, by the difference between the
+  two zones. So was the answer that EPSS has no score, which is kept for 1 day. JMo now stores
+  the offset from UTC with each entry. An entry that an older JMo stored has no offset. Until it
+  is fetched again it is read as this machine's local time, and a time in the hour that the clock
+  shows twice when summer time ends as the later of the two, so that it is not fetched early. An
+  older JMo that uses the same folder still misjudges what it finds there. Within one zone, a
+  change to or from summer time no longer makes these times, or the 24 hours that the KEV catalog
+  is kept, an hour longer or shorter.
+- **A schedule's paths and addresses may hold a `%` under BusyBox cron too, and a workflow from
+  the wizard evaluates its `--policy` names (#1868).**
+  - **A `%` in a value of a schedule**, such as its repositories folder, a URL or the results
+    folder, now stands outside the quotes on the line that `jmo schedule install` writes. Inside
+    them, BusyBox cron left a backslash in it: for `/srv/100% coverage/repos` the scan was given
+    `/srv/100\% coverage/repos`, which does not exist. A path with a backslash directly before a
+    `%` stopped the job under Vixie cron (cronie) as well. Under BusyBox cron, run
+    `jmo schedule install NAME` again, from the project's folder: a line that is already
+    installed does not change by itself.
+  - **The help for `jmo wizard --skip-policies`** said that it skips policy evaluation entirely.
+    It ignores the `--policy` names, and the wizard does not offer policy evaluation after the
+    scan. The scan still evaluates the policies that `jmo.yml` or a `JMO_POLICY_*` variable
+    turns on, and in Docker mode those of the `jmo.yml` inside the container. The help and the
+    CLI Reference now say so. What the option does is unchanged.
+  - **`jmo wizard --emit-gha` with `--policy`** left the names out of the workflow, and said
+    so only outside Docker mode, when the machine it ran on had no OPA. The workflow now runs
+    `jmo ci` with each name, in both modes, and OPA on that machine does not matter. The
+    workflow evaluates them in place of the policies that `jmo.yml` or a `JMO_POLICY_*`
+    variable names, so a policy that only `jmo.yml` names is not evaluated there, and it has
+    only JMo's built-in policies, not your own in `~/.jmo/policies`: the wizard says this when
+    it writes the file. A failed policy fails the job only where the repository's `jmo.yml`
+    enforces policies. A name that holds a line break or GitHub's `${{` is refused, and no file
+    is written. A workflow without `--policy` is the same as before.
+- **A tool download that times out is tried again (#1909).** `jmo tools install` downloads
+  a release binary, its checksum file, ZAP and YARA-X's rules with `curl` or `wget`. When
+  such a download failed, it was tried up to four times in all, but the first attempt that
+  timed out ended it. A timeout now counts as a failed attempt like any other, within the
+  same four. When the last attempt times out, the message says so: `Download failed: the last
+  of 4 attempts timed out after 300 seconds`. **A download that stalls on every attempt takes
+  longer to be reported:** about 20 minutes for one file, where it was 5, and about 40 for
+  ZAP, where it was 10.
+- **`jmo verify` reports an attestation that declares another number of findings than the
+  findings file holds (#1069).** An attestation could declare 100 findings in
+  `externalParameters.findings_count` for a file with 2, and nothing said so. `jmo verify` now
+  logs a warning, `[HIGH] Findings count mismatch: attestation declares 100, subject file has 2`,
+  and still exits 0. A declared count that is not a whole number, or a file without a list of
+  findings, gives a warning that the count was not checked. Attestations made by `jmo attest`
+  declare no count and so are not affected.
+- **A finding that names a known malicious package is CRITICAL, whatever its scanner says
+  (#1984).** OSV marks such an advisory with an id that starts with `MAL-`. osv-scanner gives
+  it no score, so JMo rated it MEDIUM, and `jmo ci --fail-on HIGH` passed on a lockfile that
+  names known malware. JMo now goes by the id, as the finding's `ruleId` or among its aliases,
+  for every scanner. The message says that the package is known malware, and the remediation
+  starts with what to do: remove it, and replace every secret its machines held. `SUMMARY.md`
+  lists that first and no longer counts such a package among the dependencies to update.
+  - **After an upgrade, a gate at HIGH or CRITICAL that passed can fail.** A suppression by
+    `id`, `ruleId` or `path` still hides the finding; one by `severity: MEDIUM` does not.
+  - A comparison with an earlier scan shows the finding as changed to CRITICAL, from MEDIUM
+    for a result of osv-scanner. A scan that is already in the history keeps the severity it
+    was stored with.
+  - When two scanners report the package, the malware finding can now lead the merged one,
+    which takes its `id` and its `ruleId` from its lead. A suppression that names the old `id`
+    or the old `ruleId` then stops matching.
+- **`deduplication.similarity_threshold` in `jmo.yml` takes effect (#2003).** It was read
+  and not used: a report merged the findings of different tools at the threshold in the
+  environment variable `JMO_DEDUP_THRESHOLD`, or at 0.65. `jmo report`, `jmo scan` and
+  `jmo ci` now use the variable, then `jmo.yml`, then 0.65.
+  - A threshold set to anything but a number from 0.5 to 1.0 was passed over without a
+    warning, except `true` in the file, which was read as 1.0. It is now ignored with a
+    warning and counts as not set. Neither such a value nor an unknown key under
+    `deduplication:` makes a command exit with 2.
+  - The User Guide and the Results Guide offered `cross_tool_clustering` as a switch, and no
+    version read it. It is out of both: clustering cannot be turned off. A `jmo.yml` that has
+    it, or any other unknown key under `deduplication:`, gets a warning.
+  - **After an upgrade, a threshold other than 0.65 in `jmo.yml` can change what is merged,
+    and with it the result of a gate.** When a finding joins a merged one and the lead stays,
+    the id stays: a suppression by that `id` then covers the new member too, and `--fail-on`
+    can pass where it failed. When its lead is left alone, or another finding leads it, the id
+    changes: the suppression can stop matching, `--fail-on` can fail where it passed, and
+    findings stored before can read as new or resolved
+    ([Known limitations](docs/KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found)).
+- **The wizard's Docker scan uses `JMO_DEDUP_THRESHOLD` (#2044).** The guides offer this
+  variable to merge more or fewer findings, but the wizard's `docker run` did not pass it
+  into the container. A threshold set for a Docker scan did nothing, nothing said so, and the
+  report could have another number of findings than the same scan without Docker. The command
+  that the wizard runs, and the script and Makefile that `--emit-script` and
+  `--emit-make-target` write, now pass `-e JMO_DEDUP_THRESHOLD`, by name and without a value,
+  also with `--skip-policies`. Docker hands it on when it is set where the command runs. A
+  script or a Makefile that an earlier version wrote does not pass it until you write it again.
+- **`jmo` stops with a message and exit code 2 when the home folder is not an absolute
+  path, or cannot be determined; `--help` and `--version` still work.** Importing the MCP
+  server's module (`scripts.jmo_mcp.jmo_server`) then ends the importing process the same
+  way. Before, JMo's own folders under `~/.jmo` were built from a path that is not
+  absolute as it was, and a home folder that cannot be determined ended every command in a
+  traceback.
+- **Entries of `PATH` that are not ordinary absolute folders are not searched.** An empty
+  entry, `.`, any other relative path and a path under `/proc` are left out, for `jmo` and
+  for what it starts, and one line on standard error names them: `jmo: PATH entries that are
+  not ordinary absolute folders are not searched: 'tools', ''`. On Windows an empty entry is
+  left out without being named. If a scanner of yours was found through an entry that is not
+  searched, put its absolute folder on `PATH`.
+  - On Linux and macOS, when `PATH` is not set, is empty or has no entry left, `jmo` and what
+    it starts search the system's default folders, `/bin` and `/usr/bin`. On Windows an
+    absolute folder has a drive or a network share, and a root (`C:\tools`, not `C:tools`),
+    and a `PATH` with no entry left is empty.
+  - The path that JMo finds for a program is absolute, also as `binary_path` in `jmo tools
+    check --json`. On Windows JMo also finds a program in a folder that `PATH` holds in double
+    quotes.
+  - A program whose path leads through `/proc`, itself or by a symbolic link, counts as not
+    there wherever JMo looks for one, and the next place is searched: on `PATH`, in `~/.jmo`,
+    beside JMo's own Python, in `~/.local/bin` and `/usr/local/bin`, and in ZAP's usual
+    folders.
+  - When JMo's own Python was started by a path that leads through `/proc`, JMo uses the
+    ordinary path of that Python for what it starts. If it has none, one line on standard
+    error says so, and jmo-native and yara-x do not run.
+  - A relative entry of `PYTHONPATH` counts from the folder `jmo` was started in, for
+    everything that `jmo` starts. An entry that is that folder itself (`.`), one under
+    `/proc`, and one whose absolute path holds the separator of `PYTHONPATH` are not handed
+    on, and one line on standard error names them.
+  - A home folder under `/proc`, or behind a symbolic link into it, is refused with exit
+    code 2, as one that is not absolute is.
+- **JMo starts every program by its absolute path.** `jmo` looks up each program that it
+  starts by name (`git`, `docker`, `kubectl`, `crontab` and others) in the ordinary absolute
+  folders of `PATH`, and starts it by its absolute path. A program that is a symbolic link
+  into `/proc` is passed over. When the entries of `PATH` are folders that the user may
+  enter, and hold nothing of that name, that is reported as before, unless the path of a
+  folder, with the name added, is too long for the system. If a program of yours is not
+  found, put its absolute folder on `PATH`.
+  - On Windows JMo looks in the system's own folders first (`System32` and the Windows
+    folder) and then on `PATH`, takes only an `.exe`, and does not look in the current
+    folder.
+  - A program counts as not found when no file of its name on `PATH` can be started as a
+    program: there is none, the only one may not be executed, the name is a folder or a link
+    that leads to no program that can be reached, or an entry of `PATH` is not a folder that
+    can be entered. Before, some of these were reported with another error, such as
+    "permission denied" or "not a directory".
+  - When the first program of the name on `PATH` that may be executed cannot be started, JMo
+    reports the error of that one. Before, the next folder was tried on Linux and macOS.
+  - When `BROWSER` is not set or empty, the wizard opens a report in the system's default
+    browser on Windows, and on Linux it starts `xdg-open` and tries no other browser.
+  - When `BROWSER` is set and not empty, JMo starts the command in it itself. A name such as
+    `firefox` is started as `firefox <address>`, without the options that Python added for
+    some names, such as `elinks`. The first command that can be started is used, and when
+    none can, no other browser is tried. The command has no terminal, so a browser that needs
+    one, such as `lynx`, shows nothing.
+  - When no browser could be started, the wizard prints one line that says so and where the
+    report is. On Linux that is when no `xdg-open` can be started or, with `BROWSER` set and
+    not empty, none of its commands. JMo does not wait for them, and does not know whether
+    the page was shown.
+  - A path that is too long for the system to check, by itself or through its symbolic
+    links, is treated as one under `/proc`: an entry of `PATH` or `PYTHONPATH` is left out, a
+    program is passed over, and a home folder is refused with exit code 2.
+- **A failed version lookup no longer passes for "up to date".** `update_versions.py
+  --check-latest` and `--update-all` now exit 3 and name the tools when a latest version
+  could not be looked up, where they exited 0 before. The release preparation stops on it;
+  the weekly tool update goes on with a warning (#1999).
+- **`jmo diff --format md` writes a finding's values as text.** The report wrote a finding's
+  message, remediation, scanner name and rule, and the reasons of a finding that was not
+  checked, as markup. It now writes each value that it shows of a finding and of the two
+  sources as code, apart from a known severity and a priority score: the title of a new
+  finding in a `<code>` element, its whole message and its remediation in an indented code
+  block, and every other value in a code span. The messages in the lists and in the titles are
+  no longer bold, and a remediation with a link or a code block of its own is shown as its
+  source.
+  - In a code span and in a title, each character from U+0000 to U+001F, a line break and a
+    tab among them, and each of U+007F, U+0085, U+2028 and U+2029 is written as a space, and a
+    run of more than 8 backticks as 8.
+  - A block keeps its line breaks and tabs, and has a space for each other of these
+    characters. Lines of only spaces and tabs at its start and at its end are left out, and a
+    message or a remediation that has no other line has no block. A line of only spaces
+    between other lines is shown as an empty one.
+  - The five severities are written plain, and so is JMo's own `unknown severity`, which
+    stands for a missing one in the list of findings not checked. Any other severity is
+    written as code.
+  - A new finding whose message is empty or missing has the title `(no message)`.
+- **`jmo diff --format md` says which way a severity went, and lists every new and resolved
+  finding that it counts (#2038).** A severity that fell was headed "Severity Upgraded", with a
+  warning sign. The heading is now "Severity Upgraded" or "Severity Downgraded", and the lines
+  below it say "worsened" or "improved" for the severity and for the priority, each by its own
+  two values. When either of the two severities is not one of the five that JMo knows, the
+  heading is "Severity Changed" and neither line has such a word. The heading "Priority
+  Changed" has the warning sign only when the priority rose.
+  - A new or resolved finding whose severity is null, or a text that is not one of the five,
+    was counted and not listed. Such findings now stand in groups of their own after the five,
+    and new ones are in the summary by severity too.
+  - The line with a new finding's place in the CWE Top 25 appears. The report looked for the
+    CWE under a name that JMo does not write, so no finding of JMo's own had the line.
+  - A remediation with several parts, such as an opengrep finding's fix and its steps, is
+    written as text, with a label before each part but the summary. It was printed as a Python
+    dictionary.
+  - A location that is null no longer ends the report with an error, and neither does a
+    message that is null, a number, `true`, `false` or an object in a new or resolved finding.
+  - A character that UTF-8 cannot encode, in a remediation or any other value, no longer ends
+    the report either: it is written as its escape, such as `\udcff`.
+- **`SUMMARY.md` and `POLICY_REPORT.md` write outside values as text.** The two reports wrote
+  most values of a finding, of a file that could not be analysed and of a policy as markup.
+  They now write each of them as code. In `SUMMARY.md` a path, a rule, a tool, the due date
+  of a priority and the reason why a file could not be analysed stand in a code span. So do a
+  policy's name, message and warnings in `POLICY_REPORT.md`, and each violation stands in an
+  indented code block with the same JSON as before. Rules and tools in the lists are no
+  longer bold, except the rule after "Fix" under "Remediation Priorities", which is code
+  inside the bold. The full name of a shortened rule is no longer italic.
+  - In a code span, control characters, line breaks and long runs of backticks are written as
+    in the report of `jmo diff --format md`.
+  - In a table, a `|` of a value is written with a backslash before it, which is not shown.
+    Where the value has an odd number of backslashes directly before a `|`, the cell shows
+    one more than the value has.
+  - The five severities are written plain, and so is `(run-level)`, which stands for the
+    path of an item that has none and was in code before.
+  - A policy's message and the reason of an item that was not analysed are written in their
+    text form when they are no text, such as `null` or a number. Before, such a value ended
+    the report with an error. Items that were not analysed and cannot be put in order still
+    end `SUMMARY.md` with an error, such as two of the same tool and path with a text and
+    `null` as their reasons. Other values that are no text, such as a tool's name, can still
+    end a report with an error.
+- **`jmo diff --format html` writes a finding's values as text.** The page wrote a
+  finding's message, path, rule and scanner name, the names of the two sources and the
+  summary's values as markup. It now writes `&`, `<`, `>`, `"` and `'` in each of them as
+  HTML entities, and no value adds a class of its own to an element.
+  - A value of an unexpected type, such as a timestamp that is `null`, no longer leaves the
+    sections after it empty. A finding or a section that cannot be drawn says so in its
+    place, and the others are drawn. As before, a report whose data is inside the page
+    (1,000 findings or fewer) shows nothing when one value is nested thousands of levels
+    deep, because the browser cannot read the page's data at all.
+  - A changed finding whose severity is missing or blank on one side reads `unknown` there,
+    as a missing trend does, and a count that is missing from the summary reads `?`.
+  - A report of more than 1,000 findings keeps them in `diff-data.json` beside the page.
+    When the browser cannot read that file, or a server answers with an error, the page
+    says so and no longer shows "Loading" for ever.
+  - The page is drawn when the browser refuses storage, which holds the dark-mode
+    preference; before, a report with its data inside the page then showed nothing.
+  - The simple HTML report writes a finding's line number as text, as it does the finding's
+    other values.
+- **`jmo diff` no longer calls a finding resolved when its scanner did not run (part 1 of
+  #1979).** When a scanner failed, was not installed or was not asked for in the second of
+  two scans, everything it had found in the first was listed as resolved and the change was
+  called "Improving", though the files had not changed. In SARIF those findings were
+  `absent`, which closes the alert. A finding with no match in the second scan is now
+  resolved only when every scanner that reported it checked its target again. Otherwise it
+  is **not checked**: listed apart with the reason for each scanner that did not check, and
+  counted neither as resolved nor in the net change and the trend.
+  - The summary and Markdown name the count, and Markdown and HTML have a section with the
+    reasons. JSON gains `unchecked_findings`, `statistics.total_unchecked` and
+    `statistics.unchecked_by_severity`; no other key changed. In SARIF a not-checked finding
+    is `unchanged` with no suppression, so its alert stays open.
+  - Deleting the only Dockerfile still resolves hadolint's findings: a scanner that was
+    skipped because the target holds none of the files it reads has nothing left to find.
+  - Whether a scanner checked is decided target by target, by the name the scan recorded
+    and not by the results folder, which can hold another target in the next scan (two URLs
+    on one host). Whether two findings are the same one still depends on that folder: when a
+    target gets another one, its findings are listed as resolved and as new.
+    What the second scan recorded is read from `.scan_metadata.json` and each target's
+    `scan-timings.json`, and a scanner checked only when neither says otherwise.
+  - A second scan with no record of its scanners resolves nothing. That is so for results
+    of JMo v1.x and for a directory that holds only `summaries/`, such as a CI artifact.
+    See [Resolved and Not Checked](docs/DIFF_GUIDE.md#resolved-and-not-checked).
+  - Nor does a scan that did not finish, on either side. Stopped in a results directory
+    that was used before, it left the earlier scan's record there, which said that every
+    scanner ran. `jmo diff` goes by the `.scan_session.json` that a scan keeps until its
+    end, and `jmo history store` stores such a scan without its scanner rows, the
+    record of what ran, and says so. A scan now removes that file after it has written
+    `.scan_metadata.json`, not before.
+- **`jmo history diff` and `jmo trends` no longer count an unchecked finding as resolved
+  (part 2 of #1979).** They took every finding that was gone from the later scan for a
+  resolved one, also when its scanner had failed, was not installed or was not asked for
+  there, and `jmo trends analyze` and `jmo history trends` called that an improvement. All
+  of them now take their answer from the comparison `jmo diff --scan` makes, so they name
+  the same findings as resolved, as not checked and as new.
+  - `jmo history diff` and `jmo trends compare` count the findings not checked and list
+    them with the reason for each scanner (`jmo trends compare` with `--verbose`). The JSON
+    of `jmo history diff` gains the key `unchecked`; each entry is the stored finding plus
+    `not_checked`. The severity table of `jmo trends compare` is still each scan's own
+    counts, and a line under it says when its Change column counts such findings as gone.
+  - `jmo trends analyze` and `jmo history trends` count such a finding as still open: in
+    the net change, the change of each severity, the percentage and the trend. The report
+    names the count, the reasons and the scanners. In the JSON, `improvement_metrics` gains
+    `unchecked`, `unchecked_by_severity` and `unchecked_reasons` (`unchecked` alone in `jmo
+    history trends`).
+  - When the first or the last scan of the window has no record of its scanners (JMo v1.x
+    stored it, or it did not finish), when the comparison could not account for each of
+    their findings, when one of them has a severity that JMo does not know, or when the two
+    cannot be read, the trend is `insufficient_data`,
+    every change is 0, and `message` says why. Every finding id changed with the upgrade
+    from v1.x, so a window that spans it cannot say what was fixed. The terminal report
+    printed "STABLE" for `insufficient_data`; it now prints the message.
+  - `improvement_metrics` has the key `counted`, which is `false`, when the findings
+    `resolved` and `introduced` were not counted, and both are then 0: when nothing was
+    compared, and when the comparison could not account for a finding, whose counterpart in
+    the other scan would read as resolved or introduced. The terminal report says "not
+    counted". In every other window the key is absent.
+  - A finding that cannot be read from the database no longer ends the two commands with a
+    traceback: the report has no trend, and no top rules if those cannot be read either.
+    One scan named twice with `--scan-ids`, whole and short, is one scan and has no trend.
+  - A scan is stored without its scanner rows, with a warning, when a value of one of them
+    cannot be read as what it is, when a key is written twice in `.scan_metadata.json`, or
+    when two different rows stand for one scanner and target. (Two that differ only in a
+    field that JMo does not know are one row.) No comparison of stored scans
+    then calls a finding resolved by it. The other rows were stored, and the scanner was
+    then judged without the target of the lost one. Some such rows, and a scan duration of
+    400 digits, ended `jmo history store` with a traceback, and the scan was not stored.
+    A record that was changed and still reads as one is believed
+    ([Known limitations](docs/KNOWN_LIMITATIONS.md#a-record-of-the-scanners-that-was-changed-is-believed-when-it-still-reads-as-one)).
+  - A scan is stored in the same way when a finding of it could not be stored, because it
+    has no usable id or another one has the same, and when `findings.json` holds no list of
+    findings, neither as `findings` nor as the whole file. The scanner rows were stored
+    beside the findings that were left, and the missing ones read as resolved. `null` and
+    `{"findings": {}}` were stored as a scan that found nothing, without a warning, and
+    other such documents ended `jmo history store` with a traceback. An empty list is still
+    a scan that found nothing.
+  - When the stored rows on a scan's scanners cannot be read, `jmo history diff`, `jmo
+    trends compare` and `jmo diff --scan` end with one line that names the scan and the kind
+    of error, never what is stored there. `jmo trends compare` no longer prints a traceback.
+    They end the same way when a finding of either scan has no usable id in the database,
+    when two have the same, when two rows stand for one scanner and target, when a row
+    of the scan has its id as bytes, which no query for it finds, and when the stored
+    scanner output of a finding is not text or the table has no column for it: such an
+    output counted as empty, however deep it was nested. `jmo diff --scan` left a
+    finding without an id out with a warning, and the same finding of the other scan then
+    read as resolved or as new. A stored output that is text and nested deeper than Python's
+    JSON reader goes ends all three as well, whether or not the rest of it is JSON, with
+    Python's own message; only `jmo diff --scan` read that output before.
+  - The first insight says what the numbers say. The trend weighs CRITICAL and HIGH
+    findings, and one CRITICAL fixed beside three LOW new read "IMPROVING: 2 fewer
+    findings". It now reads "IMPROVING by severity", with the change of the total as it is.
+  - The Prometheus export gains `jmo_findings_unchecked`, and `jmo_trend_comparable`, which
+    is 0 when there is no trend: the rates and the not-checked count mean nothing then. The
+    Grafana dashboard gains a panel for the not-checked count; it and the two panels on
+    remediation show "cannot compare" when there is no trend. The panel "Net Remediation"
+    now shows a fall in findings above 0, which is what its green stands for; the exported
+    `jmo_net_remediation` is still below 0 then. The dashboard file gains
+    `unchecked`, `unchecked_reasons`, `trend` and `message`. The CSV column
+    `Remediation Rate` is now computed from the resolved findings, as the Prometheus rate
+    is, and is empty when there is no trend. It was the size of the net change, so new
+    findings read as remediation. The two rates are per step from one scan to the next, and
+    their help lines and the dashboard no longer say "per day".
+  - The severity trends, the security score, the regressions and the Mann-Kendall test
+    still count what each scan found. See
+    [Known limitations](docs/KNOWN_LIMITATIONS.md#a-trend-over-several-scans-counts-what-each-scan-found).
+- **The lists of `jmo history` and `jmo trends` begin with the worst finding, and the
+  wizard's trend ranges mean days (#2037).** `jmo history diff`, `jmo history show
+  --findings` and `jmo trends compare --verbose` list ten findings, and a severity was sorted
+  as text: MEDIUM came first and CRITICAL last. With eleven MEDIUM findings in a list, no
+  HIGH or CRITICAL one was shown. The order is now CRITICAL, HIGH, MEDIUM, LOW, INFO, then
+  the path, then the finding's id.
+  - The findings in the JSON of `jmo history diff`, `jmo history show --findings`, `jmo
+    history export` and `jmo diff --scan` come in this order too.
+  - Each list of `jmo trends compare --verbose` says how many findings it leaves out, as
+    `jmo history diff` does.
+  - In the wizard, "Overall security trend (last 30 days)" took the last 30 scans, and the
+    export's "Last 7 days", "Last 30 days" and "Last 90 days" took 7, 30 and 90 scans. They
+    now take the scans of those days. When there are none, the export says so and writes no
+    HTML page, and its JSON file has the status `no_data`. "All time" took the last 30 days,
+    and now takes every scan. `--analyze-trends` and the two `--export-trends-*` options
+    still take the last 30 scans.
+  - Scans of one second are ordered as they were stored. `jmo history list` could give the
+    oldest of them first, `--last` could leave out the newest, and `jmo history trends` and
+    `jmo trends analyze` could report the same change with opposite signs.
+  - When a merged finding names another finding of the same scan as its duplicate, that other
+    one is still matched by its own id, whichever comes first. It could be listed as resolved
+    and as unchanged at once.
+  - A reason that a scanner gives for two targets, such as `trivy: not installed`, stands
+    once beside a finding that was not checked. The JSON keeps both entries.
+  - The wizard's help says that a comparison shows new, resolved and not-checked findings,
+    where it said "modified".
+- **`jmo history repair` keeps the record of which scanners ran (#1997).** It copied the
+  scans and their findings, and dropped `scan_tool_runs` and `scan_metadata` without a word.
+  After a repair no comparison called a finding resolved, and `jmo history show` had no
+  "Tool Runs" part. Both tables are now copied, and the rows recovered are counted for each.
+  - The record of a scan's scanners is carried over whole or not at all, because a missing
+    row can make a finding of its target read as resolved. A scan has none after the repair
+    when a comparison's checks of that scan declined it before, when its record cannot be
+    carried over whole, or when the scan does not read back the same. Such a scan resolves
+    nothing. Metadata is left out row by row.
+  - The rows that are left out are reported with the reason, and so is a table that the
+    repair does not copy, such as `attestations`, except SQLite's own. `--json` has them in
+    `left_out`. The exit code does not change for them.
+  - The prompt says what is carried over, and that no earlier backup is replaced. See
+    [Known limitations](docs/KNOWN_LIMITATIONS.md#a-repaired-history-database-can-lack-the-record-of-a-scans-scanners).
+- **The history is read in a folder with `#`, `?` or `%` in its name (#2040).** A scan was
+  stored in a folder such as `C#`, and then `jmo history list`, `jmo trends show` and the
+  other commands that only read the history, except `jmo history query` and
+  `jmo history verify`, failed with "no such table: scans", and left an empty file `C`
+  beside the folder. In a folder such as `a%20b` they failed with "unable to open database
+  file". A `#`, a `?` or a `%` in the folder's name no longer stops them, and they leave no
+  such file; one that they left before is empty and can be deleted. `jmo history query` did
+  read such a folder, by an address of its own. SQLite refuses that one for a database on a
+  Windows network share ("invalid uri authority"), so the command now uses the same address
+  as the others.
+- **`jmo history repair` keeps every backup and puts back the right counts (#2035, #2036).**
+  When a repair failed after it had deleted the old database, a second one copied the new,
+  empty database over the backup, and no file held the scans any more. Each repair now makes
+  a backup of its own, under the first free name of `history.db.backup`,
+  `history.db.backup.2` and so on, and writes to no file that is there already. **Backups
+  now add up:** each is as large as the database, so delete one when you have checked the
+  repaired history.
+  - The backup holds the database's files as they are on disk. The changes that SQLite still
+    had in `history.db-wal` were missing from it. When another process changes the database
+    while it is copied, the repair stops before it changes anything.
+  - The counts of each scan, which `jmo history list`, `jmo history show`, the trends and the
+    security score read, are again the numbers of its findings. A repair added the findings
+    to the counts that were there: 13 read as 26 after one repair and as 39 after two. One
+    more repair corrects a database with such counts.
+  - A repair that fails says whether the old database was replaced, and names the files of
+    its backup. When the new database is empty or incomplete, it prints the steps to put the
+    backup back. `--json` gains `backup_files` and `database_replaced`.
+- **`jmo diff --tool` and `jmo diff --format md` work when a finding names no scanner
+  (#1979).** A `tool` that is null in `findings.json` ended either with `'NoneType' object
+  has no attribute 'get'`. Such a finding matches no `--tool`, and the Markdown report
+  names its scanner "unknown".
+- **`jmo diff --scan` reads a stored finding as it was stored (part 1 of #1979).** The
+  tool's own payload replaced the id, severity and message of the finding: a syft finding
+  was compared by syft's id, a checkov finding had no severity, and a gitleaks, zizmor,
+  osv-scanner or jmo-native finding could end a Markdown report with an error, as a finding
+  of zap's that is in both scans ended the comparison. The tool's version and the finding's
+  last line, which were stored and not read back, are there too.
+- **`jmo diff --format sarif` is valid SARIF for findings without a line.** A package, an
+  image or a URL has none, and the document gave such a finding line 0 or null, which SARIF
+  2.1.0 does not allow: a consumer that checks could refuse the whole file. The finding now
+  has no `region`.
+- **The Jenkins example compares a pull request with its target branch. If you copied
+  `docs/examples/Jenkinsfile`, copy it again:** its stage `Security Diff` asked for the
+  target branch's results in a way that could not find them, logged "Skipping diff
+  analysis" and went on, so no pull request was compared (#2041). A pull request's build
+  now scans twice in that stage, first the target branch and then the pull request, and
+  takes longer for it. It needs no plugin to copy results and no earlier build. When the
+  target branch cannot be fetched or scanned, the build fails and the log says why.
+  - Both scans read fresh clones, so files that Git does not track and submodules are not
+    compared. A private repository needs its credentials for the clone of the target
+    branch; a comment in the example shows where they go.
+- **The Jenkins example's gate counts new findings. If you copied
+  `docs/examples/Jenkinsfile`, copy it again:** its gate never reported a new finding. It
+  read the counts from `statistics.new`, which `jmo diff` does not write, so it counted 0
+  new CRITICAL and 0 new HIGH findings whatever the comparison held, and never marked a
+  build unstable. It now reads `statistics.new_by_severity` (#1995).
+  - Two faults that stopped a pull request's build before that gate are gone. Its scan
+    named `semgrep`, which v2.0.0 removed, and exited 2; it now names `opengrep`. Its report
+    failed the build on any HIGH or CRITICAL finding, also one that the target branch has;
+    only the builds of branches and tags still use `--fail-on`.
+  - The GitLab example stopped before its gate as well: JMo needs Python 3.12 or newer, and
+    it ran in `python:3.11-slim`. If you copied `docs/examples/gitlab-ci-diff.yml`, change its image to
+    `python:3.12-slim`.
+  - The release gates in `docs/DIFF_GUIDE.md` and `docs/examples/diff-workflows.md` read a
+    JSON file that their commands did not write. Both examples now write it beside the
+    report. If you copied one, copy it again: with no such file the gate in the guide
+    stopped every release and the other one stopped none, and with a file left by another
+    comparison they judged that one.
+  - The commands in `docs/examples/diff-workflows.md` that compare the ids of two scans
+    printed `null` for each. They now print the ids. The query for long-term metrics there
+    opened a database and named a column that JMo does not make; it is now a
+    `jmo history query`. The pytest example named `semgrep` too.
+- **The Grafana dashboard and the dashboard export of `jmo trends analyze` read what JMo
+  writes, and several guides are corrected (#2039).**
+  - **A Grafana dashboard that you already imported does not change by itself:** export it
+    again and import the new file over it; the uid is the same. The gauge "Security Score"
+    ended at 10, while the score goes from 0 to 100, so every score of 9 or more was dark
+    green. It now ends at 100 and changes its colour where the grade changes. The panel
+    "Tool Effectiveness" asked for a metric that `--export-prometheus` does not write, so it
+    showed nothing from that file. It is now "Top Rules" and shows up to 10 rules. A finding
+    counts there once for each analyzed scan that has it.
+  - `jmo trends analyze --export-dashboard` wrote 0 as `percent_change`, `{}` as
+    `by_severity`, and 0 as the `current_value` and `previous_value` of each regression. A
+    program that reads the file now finds the real numbers there. It no longer finds
+    `category` and `message` in a regression; both were always empty.
+  - **If you copied a `jq` filter from `docs/RESULTS_GUIDE.md` or
+    `docs/RESULTS_QUICK_REFERENCE.md`, copy it again.** The 26 that read `findings.json`
+    took it for a list. Most ended with an error, and "Find Exploitable CVEs" printed an
+    empty list whatever the scan had found. The filters for secrets now find those of
+    TruffleHog and Gitleaks as well as Trivy's.
+  - **If you copied the FAQ's example that fails CI on new findings, copy it again.** It
+    relied on `jmo diff` to exit with 1. `jmo diff` exits 0 whatever it finds, so the
+    example let every new finding pass. It now counts the new CRITICAL and HIGH findings.
+  - These named what JMo does not have, and are corrected: `jmo trends compare latest
+    previous` and its `--format` in `docs/TRENDS_GUIDE.md`; the calls of
+    `validate_trend_significance` with two numbers, the Prometheus queries, the panels and
+    the JSON of the dashboard export in `docs/API_REFERENCE.md`; and three keys in the
+    samples of `get_scan_diff_for_ai` and `get_recurring_findings` in
+    `docs/HISTORY_GUIDE.md`.
+  - `docs/USER_GUIDE.md` now says that Ctrl-C stops the running scanners, and `UPGRADE.md`
+    gives the version of `scan-timings.json`. `docs/DIFF_GUIDE.md` lists every option of
+    `jmo diff` except `--help`.
+- **The four example policies in `docs/examples/custom-policy-examples.md` now do what
+  the guide says. If you copied one, copy it again:** a file you already have does not
+  change, and the corrected ones say `"version": "1.1.0"`. **The container gate allowed
+  every image**, because it read the EPSS score from a field that JMo does not write.
+  The cloud blocker did not compile, and its steps never installed it. It now also
+  judges JMo's own OpenGrep rules for Terraform, Kubernetes, Dockerfiles, AWS JSON files
+  and AWS CDK code. The SQL injection blocker passed every MEDIUM finding, and one that
+  only its message called SQL injection, and it blocked cross-site scripting and command
+  injection. It now goes by CWE-89 and CWE-564 and by the words of the finding's rule
+  id, in five forms that the guide lists. It reads each entry of `risk.cwe` that is a
+  text or a whole number, and there it reads every CWE-89 and CWE-564 that JMo's
+  compliance mapper reads. In a list or a mapping it reads every text. The mapper reads
+  the whole entry as Python writes it out, where an escape sequence can spell a CWE that
+  no text holds, and the policy misses a CWE-564 of that kind. A digit of another script
+  after the number does not hide it: `CWE-89９` is blocked, where the mapper reads
+  another number. For a finding with no CWE it goes by the words "SQL injection" or the
+  number of the CWE in the message, so a package that is only named `sqlinjection`
+  passes. The CWE Top 25 example failed a scan while it listed no violation and said
+  "PASSED", and the SQL injection blocker did the same for a finding with no source line
+  (#1825).
+- **The policy templates and the example policies in `docs/POLICY_AS_CODE.md` and
+  `policies/README.md` now block what they say (#1996). A policy that you copied, or wrote
+  from either template, does not change by itself.** If you copied one of the three examples,
+  copy it again: the corrected ones say `"version": "1.1.0"`. In a policy that you wrote from
+  a template, replace `finding.location.startLine` by
+  `object.get(finding.location, "startLine", 0)`. Searching `~/.jmo/policies` for
+  `location.startLine` finds the policies that need it.
+  - **Both templates dropped a HIGH finding that has no source line**, such as osv-scanner's
+    finding on a package. When no other violation was left, the scan passed and the message
+    said that all was well. The one in `policies/README.md` also began with a line that is
+    not Rego.
+  - The SQL injection example missed findings. It looked for three texts in the message, one
+    of which could never match, and it left out every finding below HIGH. It now blocks every
+    finding that JMo maps to CWE-89, whatever its severity, and no longer goes by the
+    message. So a HIGH or CRITICAL finding whose message says `sqli` or `sql-injection`, which
+    it blocked, now passes when it has another CWE or none.
+  - When the CWE Top 25 example failed a scan, it listed no violation and said "PASSED". It
+    now lists each finding with its CWEs and its own severity.
+  - The container example blocked every HIGH or CRITICAL finding whose leading tool, the one
+    in its `tool` field, was Trivy or Syft. It now blocks a HIGH or CRITICAL vulnerability
+    that either of them reports in an image or a Kubernetes cluster, also when another
+    scanner leads the finding. A secret, a misconfiguration and a vulnerable package in a
+    repository now pass.
+  - In `docs/examples/custom-policy-examples.md`, the sample Dockerfiles no longer have a
+    comment after an instruction, which Docker does not accept after `FROM`. The sample
+    Deployments have the selector and the pod template that Kubernetes requires.
+- **`jmo schedule install` and `jmo schedule uninstall` keep your other cron jobs.**
+  Both read the whole crontab and write it back, and three faults there could lose or
+  change jobs that were not theirs (points 1 to 3 of #1868). Every line outside the
+  schedule's own block is now written back as `crontab -l` printed it, in the same order.
+  In the cases below, but for a write that fails, JMo stops, says why and writes nothing.
+  When one line is the cause, JMo's own message gives that line's number and not its text,
+  which can hold a password. What `crontab` itself prints when a read or a write fails is
+  repeated.
+  - **A crontab that cannot be read is no longer replaced.** When `crontab -l` ended with
+    an error, an install took that for an empty crontab and wrote the new schedule alone,
+    so your other jobs were gone; a removal said that the schedule was not there. Now only
+    four exact answers mean that you have no crontab yet: `no crontab for NAME` (cronie
+    and Vixie cron), `crontab: no crontab for NAME` (macOS),
+    `crontab: can't open 'NAME': No such file or directory` (BusyBox) and `no crontab`
+    alone. `NAME` is made of ASCII letters, digits, `_`, `.`, `-` and `@`, and can end in
+    a `$`. Any other failure stops the command, and so does a listing that comes with an
+    error message. If your `crontab` answers in another way and you have no crontab yet,
+    make one with `crontab -e` and run the command again.
+  - **A schedule is found by its whole name, and its block is the three lines JMo
+    wrote.** Installing or removing `nightly` also removed `nightly-prod`, and everything
+    between the start of a block and the next `# End JMo Schedule` line. A block is now
+    its start line, one line and its end line. When a start line with the schedule's name
+    does not begin such a block, or the block stands inside another schedule's, the command
+    stops: repair the block with `crontab -e`, then run it again. A job that you switched
+    off with a `#` still belongs to its block.
+  - **An install stops when another schedule's block has lost its end line** and no other
+    end line follows, since JMo could not remove the new block below it again. Complete
+    or remove that block with `crontab -e`, then run the install again.
+  - **Your other lines are not decoded or trimmed.** A line that is not valid UTF-8 came
+    back changed, and blank lines at the start and the end were dropped.
+  - **A last line with no line end stops the command.** cron needs the line end, and
+    adding it could start a job that does not run today.
+  - **A line outside the block that ends in the two characters `\r`, with no backslash
+    before them, stops the command.** `crontab -l` on Debian and Ubuntu prints a carriage
+    return that way, as after a line saved with Windows line ends. The job inside the
+    block goes with it, however it ends.
+  - **A write that prints an error is no longer a success.** BusyBox's `crontab` can print
+    a write error, on a full disk for one, and still exit 0. JMo now says that the crontab
+    may have been written incompletely, and to look at it with `crontab -l`.
+  - **A schedule name that ends in a new line is refused.** It was accepted, and the
+    schedule was then not found by that name.
+  - **A setting that holds a line break stops the install.** A web address or a `threads`
+    value that ended in one was accepted, and split the job over two lines.
+
+  Left as they are:
+  - On Debian and Ubuntu, a carriage return elsewhere in a line, or after a backslash at
+    its end, and a backspace anywhere, are printed as `\r` and `\b`, and are written back
+    as those characters. JMo cannot tell them from the same text in a job of yours, such
+    as `printf 'a\r\n'`.
+  - The crontab is read and then written in two steps, so a job that another program adds
+    between them can be lost.
+  - A listing that `crontab -l` cuts short without an error cannot be told from a whole
+    one, so the jobs it left out are lost.
+  - When `crontab` reports an error after it has replaced the crontab, JMo cannot undo that
+    write.
+  - When a crontab was edited by hand so that another job stands alone between the two
+    marker lines of a schedule, that job is replaced or removed with the schedule, since
+    nothing in a job line names its schedule.
+- **JMo runs its own copy of a tool it installed, and judges an install by that copy.**
+  With an older ShellCheck on `PATH`, `jmo tools install --force shellcheck` put the
+  pinned version in `~/.jmo/bin`, asked the older copy for its version, and failed. `jmo
+  tools check` then showed the older copy, and scans ran it and could miss findings. For
+  the tools that `jmo tools install` puts in `~/.jmo/bin` (the release binaries, ZAP and
+  OPA), scans and `jmo tools` now look there before `PATH`. On Linux and macOS, a file
+  there without permission to run is passed over when `PATH` holds the tool, but for one
+  case of ZAP
+  ([Known limitations](docs/KNOWN_LIMITATIONS.md#on-windows-jmo-uses-its-own-copy-of-a-tool-even-when-you-may-not-run-it));
+  on Windows, JMo's own copy is used when the file is there. **A newer copy on `PATH`
+  now loses to JMo's own.** Removing JMo's from `~/.jmo/bin` makes JMo use the one on
+  `PATH`. When JMo reads an older version than the pinned one from its copy, `jmo tools
+  update` replaces it, and `jmo tools check` shows it as outdated (for OPA, `jmo tools
+  check opa` does) (point 1 of #1863).
+- **A release binary of another version than the pinned one is not installed.** `jmo tools
+  install` without tool names, the wizard and a scan's own install compared nothing. A
+  named or forced install and `jmo tools update` did compare, and failed, but left the
+  refused program in `~/.jmo/bin`. Now each of them asks the new program for its version
+  before it gets the tool's name, and an install that fails leaves the program in
+  `~/.jmo/bin` as it was. The program is replaced in one step, so an install that is cut
+  off leaves no half of one. (Opengrep's DLLs on Windows are replaced one by one before it
+  and not put back, so an install that fails after the first can leave an Opengrep that
+  does not start: see `docs/KNOWN_LIMITATIONS.md`.) When `~/.jmo/bin/<tool>`
+  is a symbolic link, the link is replaced; an install or an update wrote the new version
+  into the program it led to. A folder in the program's place makes the install fail, and
+  an install warns when JMo will run another copy than the new one, or could not tell. A
+  program that reports no version is still installed. The wizard now prints the whole
+  message of a failed install (point 1 of #1863).
+- **A ZAP install that fails leaves the ZAP that was there.** The install removed
+  `~/.jmo/bin/zap` and then unpacked the new ZAP, so an archive that did not unpack left
+  none. An error after that was reported as a failed install with the new ZAP in place, and
+  a scan then said that it went on without ZAP, and ran it. Now the new ZAP is unpacked
+  beside the old one, JMo looks for the launcher and the version in the unpacked folder,
+  and only then does that folder take the old one's place. When an install fails, the old
+  ZAP stays or is put back, and the message says which ZAP is there now; an error once the
+  new one is in place is a warning. A ZAP of another version than the pinned one is refused; it
+  was installed with a warning. A link, a file or a folder with no ZAP in it at
+  `~/.jmo/bin/zap` is refused before the download and left as it is; such a folder was
+  removed with what it held. (An install that is killed at the wrong moment, or cannot put
+  the old ZAP back, leaves it whole in `~/.jmo/bin/.jmo_earlier_zap` for the next one to
+  put back: see `docs/KNOWN_LIMITATIONS.md`.) After a failed install of any tool, the scan
+  now says whether it goes on without the tool or which copy it uses. It said "goes on
+  without it" also when it then ran a ZAP that was on `PATH` as `zap` (#2004).
+- **A ShellCheck download is checked before it is unpacked.** ShellCheck publishes no
+  checksums, so whatever arrived was installed and run. JMo now carries the sha256 of
+  each ShellCheck release file it can download. When a download differs, the install
+  fails with `sha256 mismatch for <file>`, and a ShellCheck installed before stays as it
+  was. A file JMo has no value for is refused too. `jmo tools install` then exits 1; a scan
+  that was installing its missing tools says why and goes on without ShellCheck. zizmor,
+  Opengrep and ZAP still install with a warning that they were not verified, which a failed
+  install and the wizard now show too (the ShellCheck part of #1587).
+- **The pull request diff example no longer runs text from a branch name.**
+  `docs/examples/github-actions-diff.yml` wrote the names of the pull request's two
+  branches straight into its shell scripts. Whoever opens a pull request chooses its
+  branch name, and a name holding `;` or `$(...)` could run a command in the job. The
+  example now passes both names through `env:` and quotes them. **If you copied this
+  example, make the same change in your copy:** a file you already have does not change
+  (#1958).
 - **Offline KEV cache fallback, atomic cache writes, and lazy priority client
   initialization.** `KEVClient` now falls back to an existing expired
   `kev_catalog.json` cache with an age warning when CISA KEV downloads fail,
@@ -786,8 +1564,8 @@ All notable changes to JMo Security will be documented in this file.
   floor to `>=2.2.0`. `jmo tools outdated --json` prints `[]` with exit 0 when all tools
   are up to date. `jmo history optimize|migrate|verify|repair --json` route progress and
   prompts to stderr so stdout carries pure JSON (or stays empty when repair is cancelled),
-  and `jmo history repair` now writes its backup to `<name>.backup` (e.g.
-  `history.db.backup`) to match its confirmation prompt.
+  and `jmo history repair` now writes its first backup to `<name>.backup` (e.g.
+  `history.db.backup`), a name that its confirmation prompt gives.
 
 - **`jmo attest --sign` finishes, writes the signing certificate as PEM, and can sign
   the same file again.** With sigstore 4.6.0, the version `uv.lock` pins, every
@@ -917,6 +1695,14 @@ All notable changes to JMo Security will be documented in this file.
   in `docs/TROUBLESHOOTING.md`, and `jmo wizard --log-level DEBUG` in the user guide,
   with the line that described the wizard's debug output. The mount check in
   `docs/integrations/CLAUDE_CODE.md` runs `ls` in the image with `--entrypoint ls`.
+- **The scan optimization guide no longer adds Checkov frameworks to make a scan
+  faster, and the wizard names `.hcl` (#2043).** The example in
+  `docs/SCAN_OPTIMIZATION.md` passed `--framework terraform,kubernetes,dockerfile`. A
+  repository scan now has a `--framework` of its own and adds yours to it, so that
+  advice would make Checkov read more, not less. It is out of the guide, which says
+  what the option does. If you copied it into `per_tool.checkov.flags`, take it out
+  unless you want those frameworks read. The wizard's list of IaC file types now names
+  `.hcl` as a Terraform file, with `.tf` and `.tf.json`.
 - **The attestation guides attest with `jmo attest` after the scan, and thirteen
   shell commands and one Compose command write `--results-dir` in full.**
   `docs/SLSA_GUIDE.md` and
@@ -1113,8 +1899,7 @@ All notable changes to JMo Security will be documented in this file.
     the `cd`, also with `PYTHONPATH` empty, and the install warns that cron will look for
     it on its own PATH. The confirmation names the folder and the command. A schedule
     installed before this keeps its old line until `jmo schedule install NAME` is run
-    again, from the project's folder, unless installing another schedule removes it
-    first (see below).
+    again, from the project's folder.
   - **A `%` in the folder or the `jmo` path** is written outside the quotes, as `\%`,
     with the rest of the path quoted around it. Vixie cron (cronie) turns `\%` into `%`
     before the shell reads the line; BusyBox cron does not read `%` at all, and hands
@@ -1137,8 +1922,9 @@ All notable changes to JMo Security will be documented in this file.
     at all, absolute entries included, for JMo and for every scanner JMo starts. A JMo, or
     a Python scanner, that is found only through the crontab's `PYTHONPATH` is not found
     by the scheduled scan. Through the Python interface, given neither a folder nor a
-    `jmo` path, the installer writes the line it always wrote; given only a `jmo` path, it
-    calls that path, still from the home folder and with the crontab's `PYTHONPATH`.
+    `jmo` path, the installer writes the line it always wrote, except for a `%` in one of
+    the schedule's values (#1868); given only a `jmo` path, it calls that path, still from
+    the home folder and with the crontab's `PYTHONPATH`.
   - **JMo's own Python children**, the `jmo-native` and `yara-x` scans and their version
     probes, ran JMo's code with the working folder first on Python's import path, so a
     project with its own package called `scripts`, or its own `yara_x.py`, had that
@@ -1235,19 +2021,8 @@ All notable changes to JMo Security will be documented in this file.
     `jmo tools install` installed is.
   - The folder is the one the install is run from, not one recorded when the schedule was
     created, so installing a schedule again from another folder moves it there.
-  - Installing a schedule still also removes the crontab entry of any schedule whose name
-    starts with its name: installing `nightly` removes `nightly-prod`.
-  - The install still reads the crontab with replacement, so a line of the user's own in
-    it that is not valid UTF-8 is rewritten on any install. And when `crontab -l` exits
-    with an error, for any reason and not only because there is no crontab yet, the
-    install still takes that for an empty crontab; a `crontab` that does not answer in
-    time, or is not installed, stops the install with an error.
-  - A `%` in a path that the schedule itself names, such as its repositories folder, is
-    written as before: inside the quotes, as `\%`, which BusyBox cron hands to the shell
-    with the backslash in it.
   - `--skip-policies` passes no policy variable into the container, but does not stop a
     policy that the `jmo.yml` inside the container enforces.
-  - `--emit-gha` drops `--policy` names without a word, in Docker mode and outside it.
 - **`jmo tools install --print-script` installs each tool at the version `versions.yaml`
   pins, and some guides drop install routes JMo no longer has (#1632).**
   The script printed `sudo apt-get install -y shellcheck` on Linux, and
@@ -1256,12 +2031,13 @@ All notable changes to JMo Security will be documented in this file.
   `jmo tools install <name>`, as every tool without an apt or pip line already was. Such
   a line carries `--force` when the command that printed the script was given `--force`:
   without it, a tool present in an older version reads "already installed" and is left as
-  it was. With it, a named tool whose older copy PATH finds first, as PATH finds a
-  ShellCheck installed by apt, can still fail and stop the script: see the first of the
-  installer's faults below. A line carries `--yes`, which skips JMo's question "Proceed
-  with installation?", when that command was given `--yes`, and on the lines that replace
-  an apt or pip line (ShellCheck on Linux, Checkov): `apt-get -y` and `pip install` put
-  no question of their own, though `sudo` could ask for a password. Every other
+  it was. With it, the pinned version goes into `~/.jmo`, and JMo runs that one before an
+  older copy on PATH. Where nothing in `~/.jmo/bin` can be run (a filesystem mounted
+  `noexec`), JMo still takes the copy on PATH, and the install says so. A line carries
+  `--yes`, which skips JMo's question "Proceed with installation?", when that command
+  was given `--yes`, and on the lines that replace an apt or pip line (ShellCheck on
+  Linux, Checkov): `apt-get -y` and `pip install` put no question of their own, though
+  `sudo` could ask for a password. Every other
   `jmo tools install` line asks that question and can be declined, as before; so do the
   lines of `jmo setup --print-commands`, which prints the same script. "Asks" means at a
   terminal with someone there: JMo does not ask, and installs, when standard input is not
@@ -1290,21 +2066,12 @@ All notable changes to JMo Security will be documented in this file.
     as `jmo tools install` does, where the old lines used `apt` and `pip`. So for these
     two tools it behaves as that installer does, faults included, as the installer
     already does for anyone who runs `jmo tools install` directly. This change does not
-    repair the installer: its faults are to be repaired there, under an issue of their
-    own, and the missing ShellCheck checksum is already #1587. Six faults are known:
-    - **An older ShellCheck on PATH, with `--force`.** JMo looks for ShellCheck on PATH
-      before it looks in `~/.jmo/bin`, so when ShellCheck is named with `--force` and the
-      first ShellCheck on PATH is older than the pin, the line puts the pinned one in
-      `~/.jmo/bin`, checks the one PATH finds and reports failure, and the script stops
-      there (`set -e`), before the tools after it, where the old `apt` line installed the
-      distribution's ShellCheck and the script went on; without `--force` this cannot
-      happen, because a ShellCheck that is found gets no line.
-    - **No checksum for ShellCheck.** On Linux, ShellCheck is downloaded from its GitHub
-      release and nothing verifies the download, because ShellCheck publishes no
-      checksums (`jmo tools install` says it was not verified), where the old `apt` line
-      installed a package the distribution signs.
-    - **`curl` or `wget`.** That download needs `curl` or `wget`, and without either the
-      line fails, where the old `apt` line needed neither.
+    repair the installer: its faults are repaired there. Two of the six that were known,
+    an older ShellCheck on PATH and a ShellCheck download that nothing checked, are
+    repaired in this version, in entries of their own. Four are left (#1863):
+    - **`curl` or `wget`.** On Linux, ShellCheck is downloaded from its GitHub release
+      with `curl` or `wget`, and without either the line fails, where the old `apt` line
+      needed neither.
     - **A virtual environment for Checkov.** Checkov goes into a virtual environment of
       its own, and where it has none yet, JMo's own Python must be able to create one
       (for the system Python of Debian and Ubuntu, that takes the `python3-venv`
@@ -1345,11 +2112,10 @@ All notable changes to JMo Security will be documented in this file.
     is still to install, that line comes before the script, and Bash stops at an "already
     installed (...)" line with a syntax error before anything is installed; when none is,
     no script is printed. When YARA-X needs installing, the full script gives it the
-    comment `# yara-x: Unknown tool` and no line, so its rules are not installed. With
-    `--force` and no tool named, a tool that is installed gets no line. ruff's `pip` line
-    does not repair an install whose package metadata is intact and whose program is
-    missing: pip reports the requirement satisfied and installs nothing, and the line
-    gets no `--force-reinstall` when the script is printed with `--force`.
+    comment `# yara-x: Unknown tool` and no line, so its rules are not installed.
+    ruff's `pip` line does not repair an install whose package metadata is intact and whose
+    program is missing: pip reports the requirement satisfied and installs nothing, and the
+    line gets no `--force-reinstall` when the script is printed with `--force`.
 - **In a wheel installation, findings.json, findings.yaml and findings.sarif name the
   installed version, and `jmo attest` writes its statement (#1147).**
   Three writers looked for the version in a `pyproject.toml` beside their own source,
@@ -1695,6 +2461,22 @@ All notable changes to JMo Security will be documented in this file.
   on 3.12 is not lost when JMo itself has moved to 3.15. Measured in a clean
   `debian:13-slim` after the recovery steps: Checkov installs and a scan of a
   Terraform file reports 53 findings, where `dev` read `failed:not installed`.
+- **The guides install JMo on a Python it accepts, and name its Ubuntu and OPA (#2042).**
+  JMo needs Python 3.12 or newer. The GitLab examples in `docs/POLICY_AS_CODE.md` and
+  `docs/examples/policy-workflows.md` ran on `python:3.11`, where pip cannot install a
+  current JMo and can pick an old one that has no `--policy`. They now run on
+  `python:3.12`. **If you copied one of them, change its `image:` line.**
+  - The policy guides downloaded OPA 1.10.0 by hand. They now run `jmo tools install opa`
+    after they install JMo. It installs the version that JMo pins, checks it against the
+    sha256 that the release publishes, and needs no `sudo`.
+  - `docs/MANUAL_INSTALLATION.md` installs JMo with uv on macOS, WSL and Linux, as the
+    README does. It installed Python 3.11 on Linux and WSL, and then called a `pip3` that a
+    current Ubuntu or Debian does not let install anything. For WSL it recommends Ubuntu
+    24.04, and for a Python 3.12 to 3.14 of your own it names pipx. The `Scripts` folder
+    on Windows is the one of Python 3.12, which the guide installs.
+  - `SECURITY.md` and `docs/VERSION_MANAGEMENT.md` say that the Docker image is built on
+    Ubuntu 24.04. `docs/PLATFORM_NOTES.md` lists the systems and the Python versions that
+    CI tests JMo on, and when.
 - **BenchProctor's answer keys can be fetched again (#1722).** Upstream rewrote its
   history on 2026-11-22, so the commit `scripts/dev/fetch_answer_keys.py` pinned,
   `ad70ff85`, no longer exists and both quicktest zips answered 404. The scheduled
@@ -1707,6 +2489,26 @@ All notable changes to JMo Security will be documented in this file.
   the lost commit, and a fallback would go on hiding a vanished upstream after the key
   changes. `scripts/dev/generate_release_notes.py` now takes the previous release
   from `v*` tags only, so that tag cannot cut short the next release's contributor list.
+- **A dependency installed from git no longer fails osv-scanner's row, and the scan names it
+  (#1985).** osv-scanner looks such a dependency up in OSV's `GIT` database, which JMo does
+  not download. When no other package of the lockfile had an advisory, the row read
+  `failed:unaccepted exit code`, and `jmo ci` with osv-scanner alone exited 1 with "every
+  tool failed". When another one had, the row read `ran`, and nothing said that the git
+  dependency had not been checked. The row is now `ran` in both cases, and the findings of
+  the other packages are as before.
+  - The scan names each git dependency in a warning, with its version, its lockfile and its
+    source, and `SUMMARY.md` lists it under "Files that could not be analysed". A user name,
+    a password or a token in the address is not shown. It is not a finding: `--fail-on` does
+    not count it.
+  - The names come from `package-lock.json` and `npm-shrinkwrap.json`. For another kind of
+    lockfile, the scan names the lockfile that may hold such a dependency
+    ([Known limitations](docs/KNOWN_LIMITATIONS.md#a-dependency-installed-from-git-is-not-checked-for-known-vulnerabilities)).
+  - Every other failure of osv-scanner still fails the row, also one beside a git dependency.
+    The lockfiles whose own run worked keep their notes.
+  - The row's new field `left_out` holds the same in `scan-timings.json`, which is now at
+    `schema_version` 6, and in `.scan_metadata.json`.
+  - The report's warning about what could not be analysed counts "item(s)", as `SUMMARY.md`
+    does, where it said "file(s)".
 - **A scan with several targets no longer loses Trivy rows to Trivy's own cache (#1717).**
   Every Trivy run uses one cache directory. An image or Kubernetes run holds a lock on its
   `fanal/`, and a run that waited on that lock for about 5 s exited 1 with no output
@@ -1766,6 +2568,12 @@ All notable changes to JMo Security will be documented in this file.
   other workflow download does (#1629). It was the one with no retry at all, where a
   transient failure costs a tag. It also no longer pipes into `dd`, where a retried
   transfer would have appended to a partial file.
+- **A pull request from a branch of this repository gets its path labels again (#1870).**
+  The labels that follow from the files a pull request changes had been missing since
+  2026-12-03: the workflow ran on `pull_request_target`, which GitHub now blocks in public
+  repositories by default. It runs on `pull_request` now. A pull request from a fork gets
+  no labels, because its token cannot write, and one with a merge conflict gets them only
+  at the first push after the conflict is resolved.
 - **The markdownlint pre-commit hook installs again.** nodejs.org now lists a v27 alpha
   first, and nodeenv 1.10.0 took it for the latest node and crashed parsing it, so on a
   machine where pre-commit finds no system node outside the home directory (nvm's does not
@@ -1790,6 +2598,63 @@ All notable changes to JMo Security will be documented in this file.
   removed when the scan ended. It is now `.scan_session.json` inside the results
   directory. A checkpoint an interrupted earlier version left at the old path is not
   read, so that scan starts fresh.
+- **In a scan of several targets, each target is shown and saved when it finishes (#1908).**
+  A target's progress line appeared, and its checkpoint was written, only when every target
+  before it had finished too, so a slow first target held all of them back. After a crash or
+  a kill, `jmo scan --resume` then scanned again the targets that had finished behind it. It
+  no longer does, except for one that ended just before the kill and was not saved yet. A
+  target whose scan broke off with an error is shown at once as well and, as before, is
+  scanned again. One whose scan finished counts as finished, also when a tool in it failed,
+  as before.
+  - Ctrl-C is also seen while targets keep finishing one after another. Before, the targets
+    behind them were still started.
+- **`jmo scan --resume` resumes only with the targets the scan was stopped with, and the
+  file that marks an unfinished scan is there from start to end (#2000).** A resumed scan
+  skipped a completed target by its name alone. Measured: two URLs on one host, stopped
+  after the first and resumed in the other order, left the second one's output in the first
+  one's folder, both recorded as scanned, exit 0. Another repository of the same folder
+  name was never scanned. When there is a completed target to skip, `--resume` now exits 2
+  if a target is missing, new, another one of the same name, or would get another results
+  folder, and says which. A scan is resumed only under the file-system encoding it was
+  stopped under, which the locale and Python's UTF-8 mode (`PYTHONUTF8`, `-X utf8`) set.
+  With the same configuration and a completed target, `--resume` exits 2 under another one,
+  before it looks at the results. Without `--resume` such a scan starts fresh, and at a
+  terminal it says why. Order alone is no difference. A results directory that the stopped
+  scan made inside `--repos-dir` is left out, unless it has the name that JMo gave to one
+  of that scan's repositories. A repository is known by the place its path leads to and by
+  the results folder JMo gives it, an IaC file by that place, its file name and the option
+  it was given with, and a local `--api-spec` file by its path as given, made absolute. An
+  error of the file system is no answer: a scan that cannot look at the stopped scan's
+  results, or at the place of a target, scans nothing and exits 2. This holds only where
+  the results directory has a stopped scan with the same configuration, the same
+  file-system encoding and at least one completed target, and `--no-resume` passes this
+  comparison by. A scan that cannot make its results directory exits 2 as well, and so does
+  a new one that cannot write `.scan_session.json` there. A new scan writes over the old
+  file, where it removed it first, and the file is written whole or not at all: a disk that
+  took only a part of it left a broken one. A finished scan that cannot remove the file
+  warns, which `--log-level ERROR` hides. A resumed scan scans a completed target with an
+  unreadable row again, and every target whose scan ended after Ctrl-C: a GitLab target
+  stopped during its clone, or while an image found in it was scanned, counted as
+  completed. A checkpoint of an earlier version is not resumed. What remains is in
+  `docs/KNOWN_LIMITATIONS.md`.
+- **`jmo report` treats a stopped scan as unfinished, and says so (#1998).** It wrote the
+  report of a stopped scan as if the scan were whole, and with `--fail-on` it could exit 0.
+  In a directory that was used before, it named the earlier scan's scanners as this one's.
+  Like `jmo diff`, it now treats a scan as unfinished when `.scan_session.json` is in the
+  results directory, or when JMo could not find out whether it is. It still writes the
+  report, and prints a warning that `--log-level ERROR` does not hide. `SUMMARY.md` says it
+  under its title. In `findings.json` and `findings.yaml`, `meta.scan_unfinished` is `true`,
+  and it is `false` when the report treats the scan as finished. For an unfinished scan,
+  `meta.tools` there names the scanners with a finding in the report, because
+  `.scan_metadata.json` can be an earlier scan's.
+  If you run `jmo report --fail-on` as a step of its own: when the scan counts as unfinished,
+  a severity threshold that JMo recognises, or policies that are named and enforced, turn a
+  report that would exit 0 into one that exits 1. Every other exit code is as before. The
+  report that `jmo scan` or `jmo ci` writes itself treats its scan as finished. The
+  dashboard, SARIF, CSV and the other report files do not say it. Where a report infers the
+  scanners from the findings, for `meta.tools` in `findings.json` and `findings.yaml` and for
+  the scan that `jmo scan` or `jmo ci` stores in the history, a merged finding now counts for
+  every scanner that reported it. See `docs/KNOWN_LIMITATIONS.md`.
 - **EPSS keeps the scores it fetched when its cache cannot be written, and checks the
   cache on one connection (#1701, #1702).** With a read-only cache, a
   bulk lookup that fetched 99 scores returned none, and a single lookup returned none
@@ -1899,6 +2764,25 @@ All notable changes to JMo Security will be documented in this file.
   scan 4 s. `--yes` and full presets check their target's tools too, so `--auto-fix`
   installs those rather than the whole matrix. zap's version probe on Linux and macOS
   caps its heap at 512m, as a scan does: 313-365 MB at peak instead of 387-407 MB.
+- **A release moves the image's tags only when both platforms were built (#2045).** When the
+  arm64 build failed, the release gave `:latest` and the version tags to an image for amd64
+  only, which an arm64 machine cannot run without emulation. Without both builds, a release
+  now makes and moves no tag, and it makes no GitHub release that tells you to pull the image.
+  A copy to Docker Hub or ECR Public that failed was ignored, so that registry could keep the
+  old `:latest` after a release that looked complete. Such a copy now fails the release's run.
+  The image is copied only after its checks passed and its scan finished, and the Docker Hub
+  page is updated only after the copies. `docs/RELEASE.md` says how a maintainer repairs a
+  release whose image build or copy failed.
+- **The notes of a GitHub release name an image tag that exists, and fit in a release
+  (#2074).** Their `docker pull` and `docker run` commands named the git tag, such as
+  `v1.1.1`, but the image is published as `1.1.1`, and they now name that tag. The notes also
+  held the version's whole changelog section, and the section of the next release is longer
+  than GitHub has been seen to accept. They now hold a summary, with the number of entries
+  under each heading and the bold phrase each entry starts with, and a link to the full
+  section at the release's tag. When the notes cannot be made or are too long, the release
+  stops before anything is published; only notes that are too long through their list of
+  contributors alone are caught after the publish. A dry run makes the notes of the next
+  release and fails when it cannot.
 - **A release's image-size table reports each platform's image (#1482).** It read the
   multi-arch index's `manifests[].size`, the size of each platform's manifest document,
   and printed `7.8KiB` for both platforms of v1.1.1, beside a hard-coded "155 MB
@@ -1906,6 +2790,12 @@ All notable changes to JMo Security will be documented in this file.
   sums its layers (2156.3 MiB for v1.1.1's linux/amd64, 1964.8 MiB for linux/arm64), the
   same measurement the Docker E2E suite judges `IMAGE_SIZE_RANGE` on, and it fails
   rather than print a size it cannot read.
+- **The Release Artifacts checks of `jmo validate` stay out of `node_modules` when they read
+  JMo's own Python files (#1289).** In a checkout with the dashboard's packages installed
+  (`npm ci` in `scripts/dashboard`), `no-shell-true` went through every folder of those
+  packages, and a package's Python file with `shell=True` in it made the check fail, although
+  the file is not JMo's. These checks now leave out every folder named `node_modules`: they
+  open fewer folders, and a package's Python file can no longer fail `no-shell-true`.
 - **The scheduled tests report a failure where it happened, and only for the default
   branch.** A task dispatched on a feature branch no longer files a nightly-failure issue
   (#1559). A job that hits its time limit ends cancelled, not failed, so a hung nightly
@@ -2632,6 +3522,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Security
 
+- **A schedule's GitLab CI export no longer holds a Slack channel's address.** Whoever has
+  the address of a Slack webhook can post to its channel, and `jmo schedule export
+  --backend gitlab-ci` wrote it out in a `.gitlab-ci.yml` that is meant to be committed.
+  The Slack jobs now read it from `SLACK_WEBHOOK_URL`, which you define as a masked CI/CD
+  variable (Settings > CI/CD > Variables). A schedule with several Slack channels needs
+  one variable for each, `SLACK_WEBHOOK_URL`, `SLACK_WEBHOOK_URL_2` and so on, as the head
+  of the exported file lists them. A file exported before does not change by itself:
+  replace the old exported part with a new export (adding the new export at the end with
+  `>>` leaves the old address in the file), or replace the address by hand, which does not
+  mend the job. Renew in Slack an address that was already committed, because it stays in
+  the repository's history. The Slack job is now one complete command, and its message
+  carries the pipeline's id, project, branch and link. It was split over three lines, so
+  the shell stopped before the message was sent. For both CI backends, `jmo schedule
+  export` now also says when it leaves out a Slack channel, because its `events` name
+  neither `failure` nor `success`.
 - **A release runs other projects' code only at versions this repository names.** Every
   GitHub Action is pinned to a commit instead of a tag its owner can move, and the jobs
   that publish a release or write to the repository install their Python packages from
@@ -2654,13 +3559,15 @@ All notable changes to JMo Security will be documented in this file.
   file (trivy, syft, trufflehog, gitleaks, nuclei, hadolint, osv-scanner, opa): the
   download is checked before it is extracted or installed, and a mismatch, an asset the
   file does not list, or a checksum file that cannot be fetched fails the install and
-  leaves the binary already installed alone. zizmor, shellcheck, opengrep and ZAP publish
-  no checksum file; they install with `[WARN] not verified: <why>` under their row. Every
+  leaves the binary already installed alone. shellcheck, zizmor, opengrep and ZAP publish
+  no checksum file. shellcheck is checked against values pinned in JMo (#1587, under
+  Fixed); the other three install with `[WARN] not verified: <why>` under their row. Every
   binary now comes from its pinned release: Linux no longer installs shellcheck with
   `apt` (the distribution's version, not the pin), and Linux and macOS no longer run
   trivy's and syft's install scripts, which were fetched from their `main` branches.
   hadolint's URLs use its release's own asset names. Measured with real installs from
-  GitHub at the pins: 8 verified, 4 reported unverified, 12 installed.
+  GitHub at the pins, before shellcheck had its values: 8 verified, 4 reported
+  unverified, 12 installed.
 - **The workflow `jmo wizard` generates uploads `results/summaries/`, not all of
   `results/` (#1329).** The raw trufflehog and gitleaks outputs under `results/individual-*/`
   held every secret found in plaintext, and a CI artifact is readable by anyone who can read

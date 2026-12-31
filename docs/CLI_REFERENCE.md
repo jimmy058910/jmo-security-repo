@@ -28,6 +28,7 @@ in `pyproject.toml`. **Bump all three together**; nothing guards this one (#750)
 | `jmo mcp-server` | Start AI remediation server |
 | `jmo setup` | First-time setup |
 | `jmo adapters` | Manage adapter plugins |
+| `jmo validate` | Run JMo's pre-release checks (from a checkout of its repository) |
 
 ---
 
@@ -38,24 +39,28 @@ These flags are shared across multiple commands:
 | Flag | Description | Used By |
 |------|-------------|---------|
 | `--config FILE` | Config file (default: `jmo.yml`) | scan, report, ci |
-| `--human-logs` | Human-friendly colored logs instead of JSON | all commands |
-| `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN`, `ERROR` | all commands |
-| `--results-dir DIR` | Results directory | scan, ci, report |
-| `--history-db PATH` | SQLite database path (default: `.jmo/history.db`) | history, trends, diff, wizard |
-| `--threads N` | Worker thread count | scan, report, ci |
-| `--timeout SECS` | Per-tool timeout | scan, ci |
+| `--human-logs` | Human-friendly colored logs instead of JSON | scan, report, ci, setup, diff, history, trends, policy, attest, verify, mcp-server |
+| `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN`, `ERROR` | scan, report, ci, setup, diff, history, trends, policy, attest, verify, mcp-server |
+| `--results-dir DIR` | Results directory | scan, ci, report, wizard, history store, mcp-server |
+| `--history-db PATH` | SQLite database path (default: `.jmo/history.db`) | scan, ci, history, trends (not `explain`), diff, wizard |
+| `--threads N` | Worker thread count | scan, report, ci, wizard |
+| `--timeout SECS` | Per-tool timeout | scan, ci, wizard |
 | `--memory-budget MB` | Most memory the scan's tool runs hold at once | scan, ci |
 | `--tools TOOL...` | Override tool list (space- or comma-separated; an unknown name exits 2) | scan, ci |
 | `--skip-tools TOOL...` | Remove tools from the list (same rules) | scan, ci |
-| `--fail-on SEV` | Severity threshold for exit code | report, ci |
+| `--fail-on SEV` | Severity threshold for exit code | report, ci, wizard |
 | `--allow-missing-tools` | Skip missing tools instead of failing; installs nothing | scan, ci |
 | `--no-install` | Install nothing and ask nothing before the scan | scan, ci |
+
+The tables of `jmo diff`, `jmo history`, `jmo trends` and `jmo policy` below leave out
+`--human-logs` and `--log-level`, which each of their subcommands also takes. `jmo --version`
+prints JMo's version.
 
 ---
 
 ## Exit Codes
 
-Every `jmo` command uses the same three codes. Individual command sections
+`jmo` commands use the same three codes. Individual command sections
 below say what each code *means* for that command, but never introduce a
 fourth. The exception is `130`, which some commands give for Ctrl-C. `jmo scan`
 and `jmo ci` do when it stops a scan, or is pressed at the install prompt or
@@ -65,7 +70,15 @@ during the install.
 |-----:|---------|----------|
 | `0` | Success. The command ran and the answer is affirmative. | Scan completed; `validate` verdict GO; policy passed; `--help`; `--version` |
 | `1` | The command ran, and the answer is negative — **or** it hit a runtime error. | Findings at or above `--fail-on`; `validate` verdict NO-GO; a policy FAILED; verification failed; `opa` not installed, for a `jmo policy` subcommand that needs it |
-| `2` | **Usage error, or nothing to check.** The command was invoked incorrectly, or had nothing to check, and did not run. | Unknown flag or subcommand; missing required argument; mutually exclusive flags; an unknown name or a path that does not exist; a scan left with no tool (`--skip-tools` naming every one, or `tools: []`); a [policy setting](POLICY_AS_CODE.md#accepted-values) JMo cannot read; `opa` not installed when `jmo report` or `jmo ci` must fail on a policy violation; a scan with no usable target, and two more cases (below) |
+| `2` | **Usage error, or nothing to check.** The command was invoked incorrectly, or had nothing to check, and did not run. | Unknown flag or subcommand; missing required argument; mutually exclusive flags; an unknown name or a path that does not exist; a scan left with no tool (`--skip-tools` naming every one, or `tools: []`); a [policy setting](POLICY_AS_CODE.md#accepted-values) JMo cannot read; a severity threshold (`--fail-on`, or `fail_on` in `jmo.yml`) that is not a severity; `opa` not installed when `jmo report` or `jmo ci` must fail on a policy violation; a scan with no usable target, and six more cases (below) |
+
+Some commands exit `1` where this table says `2`: `jmo diff` (a missing argument, folder or
+scan ID), `jmo schedule` (an unknown schedule, or `create` without a target), `jmo history`
+(an unknown scan ID, or a results folder that is not there), `jmo trends show` and
+`jmo trends compare` (an unknown `SCAN_ID`), a `jmo history` or `jmo trends` subcommand that
+needs a history database and finds none, `jmo adapters validate` (a file that is not there),
+`jmo tools check` (an unknown tool) and `jmo tools debug` without a tool. Leaving out an
+argument that the table of a command below calls required still exits `2`.
 
 The distinction that matters is **1 vs 2**. `1` means the check ran and
 reported a problem; `2` means nothing was checked. A CI gate that treats every
@@ -73,7 +86,7 @@ non-zero code as "blocked" is safe, but a gate that treats `1` as "the scan
 found something" must not also receive `1` for "you typo'd the policy name" —
 that run proved nothing while looking like a working gate.
 
-Consequently, naming something that does not exist is a usage error:
+Consequently, in most commands, naming something that does not exist is a usage error:
 
 ```console
 $ jmo policy test does-not-exist --findings-file results/summaries/findings.json
@@ -82,7 +95,11 @@ $ echo $?
 2                     # usage error - nothing was evaluated
 
 $ jmo policy test owasp-top-10 --findings-file results/summaries/findings.json
-[X] FAILED   Violations: 101
+...
+❌ FAILED
+...
+Violations: 101
+...
 $ echo $?
 1                     # the policy ran and failed - block the release
 ```
@@ -93,9 +110,10 @@ $ echo $?
 > meaning "any problem" are unaffected; scripts that need to tell a failed gate
 > from a broken invocation now can.
 
-`jmo scan` and `jmo ci` also exit `2` in three cases where they stop before
+`jmo scan` and `jmo ci` also exit `2` in seven cases where they stop before
 scanning anything. They write no results, store nothing in history, and leave an
-earlier scan's results as they were:
+earlier scan's results as they were. What `--tsv` cloned or updated under `--dest`
+stays, also when `--dest` lies inside the results directory:
 
 - **No usable target.** None was given, or every one was rejected: a path that
   does not exist, an empty `--repos-dir`, a `--tsv` whose every clone failed.
@@ -103,6 +121,32 @@ earlier scan's results as they were:
   prompt exits `130` instead.
 - **Nothing to scan with.** `--allow-missing-tools` was given, and none of the
   requested tools that read these targets is installed.
+- **`--resume` with other targets, or under another file-system encoding.** The
+  targets are not those of the stopped scan, or one would get another results folder
+  than it had there. And a scan is resumed only under the file-system encoding it was
+  stopped under, because a name can mean another file under another one. The locale
+  and Python's UTF-8 mode (`PYTHONUTF8`, `-X utf8`) set that encoding. The message
+  names the differences. Nothing is installed, and the stopped scan can still be
+  resumed with its own targets under its own encoding, with one exception: if it had
+  completed a target, and the place of one of its repositories or IaC files could not
+  be determined when it started, it cannot be resumed, and `--no-resume` starts
+  afresh. All this is asked only when the stopped scan had the same configuration and
+  had completed a target. When it had not, or when the encoding is the same and the
+  results of its completed targets are gone, the scan skips nothing and starts fresh
+  with the targets it is given.
+- **A target's place or the stopped scan's results cannot be looked at.** The system
+  gives an error for the path of a repository or an IaC file, or for the results
+  directory or a folder in it, so JMo cannot tell whether this scan may go on from
+  the stopped one. This holds only where the results directory has a stopped scan
+  with the same configuration, the same file-system encoding and at least one
+  completed target, and there it holds without `--resume` too. The message names the
+  path and the reason. `--no-resume` passes this comparison by.
+- **The results directory cannot be made.** JMo may not write there, or a file
+  has the name of one of its folders. The message names the folder and the reason.
+- **The session file of a new scan cannot be written.** `.scan_session.json` in the
+  results directory is the sign of a scan that has not finished. Without it, a
+  stopped scan could not be told from a finished one. A resumed scan goes on with
+  the file that is there.
 
 A scan that ran keeps its own code, even when some of its targets were rejected:
 `1` if no tool ran successfully on one of its targets, which includes a scan
@@ -110,9 +154,10 @@ with none installed when it starts scanning and no `--allow-missing-tools`: unde
 `--no-install`, after the answer `[2]` at the install prompt, or when the install
 failed. A scan that raised an error also exits `1`.
 
-> **Changed in v2.0.0.** Both commands exited `1` in these three cases, and for
-> Ctrl-C at the install prompt (measured on v1.1.1). A script that checked for
-> `1` to catch them must check for `2`, or `130` for Ctrl-C.
+> **Changed in v2.0.0.** Both commands exited `1` in the first three cases (no
+> usable target, the scan cancelled at the install prompt, nothing to scan with),
+> and for Ctrl-C at the install prompt (measured on v1.1.1). A script that checked
+> for `1` to catch them must check for `2`, or `130` for Ctrl-C.
 
 ---
 
@@ -130,6 +175,7 @@ Run security scans against repositories, images, URLs, and infrastructure.
 | `--repos-dir DIR` | Directory whose immediate subfolders are repos to scan |
 | `--targets FILE` | File listing repo paths (one per line) |
 | `--tsv FILE` | TSV with a `url` or `full_name` column: clone each repository into `--dest`, then scan the clones ([guide](examples/scan_from_tsv.md)) |
+| `--dest DIR` | Where `--tsv` clones to (required with it) |
 
 `--dest DIR` is required with `--tsv`, and without `--tsv` it is a usage error (exit 2). Clones land at `<dest>/<owner>/<repo>`, and an
 existing clone of the same URL is fast-forwarded. Only `https://`, `ssh://` and
@@ -146,7 +192,7 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 |------|-------------|
 | `--image IMAGE` | Container image to scan (format: `registry/image:tag`; repeatable) |
 | `--images-file FILE` | File with one image per line |
-| `--url URL` | Web application URL to scan |
+| `--url URL` | Web application URL to scan (repeatable) |
 | `--urls-file FILE` | File with URLs (one per line) |
 | `--api-spec FILE\|URL` | OpenAPI definition (a file, or the http(s) URL it is served from) for zap to import. Needs `--url`, the API zap sends its operations to; without it, exit 2 |
 | `--terraform-state FILE` | Terraform file to scan, such as main.tf (Terraform state is refused: no tool JMo runs reads it) |
@@ -166,7 +212,7 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 | Flag | Description |
 |------|-------------|
 | `--k8s-context CONTEXT` | Kubernetes context to scan |
-| `--k8s-namespace NS` | Kubernetes namespace to scan |
+| `--k8s-namespace NS` | Kubernetes namespace to scan (without it: every namespace). Needs `--k8s-context`; use `current` for the current context |
 | `--k8s-all-namespaces` | Scan all namespaces |
 
 **Scan Configuration:**
@@ -182,6 +228,8 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 | `--memory-budget MB` | Most memory, in MB, the scan's tool runs hold at once (default: `jmo.yml`'s `memory_budget_mb`, else half the memory free at scan start, never below 700). Each tool's run is counted at its measured cost; a run larger than the budget runs alone |
 | `--allow-missing-tools` | Skip missing tools instead of failing (creates empty JSON). With none of the tools that read the targets installed, nothing is scanned (exit 2). Installs nothing and asks nothing; with `--no-install` too, it wins |
 | `--no-install` | Install nothing and ask nothing before the scan: a missing tool is recorded as `failed:not installed`, and the exit code is the scan's own. Without it, a scan installs the tools it is missing (and YARA-X's pinned rules) when nobody can answer, and asks at a terminal, where Install is the default: see [Pre-Scan Tool Checks](USER_GUIDE.md#pre-scan-tool-checks) for what that downloads |
+| `--resume` | Resume the stopped scan in the results directory without asking. With no stopped scan there, the scan starts fresh; when it exits 2 is under [Exit Codes](#exit-codes) |
+| `--no-resume` | Start a fresh scan and discard the stopped scan's session. Not together with `--resume` |
 
 **History Storage:**
 
@@ -205,7 +253,7 @@ flag. Two with the same folder name (`alice/app` and `bob/app`, a common case wi
 
 ### jmo report
 
-Generate reports from completed scan results.
+Generate reports from the results of a scan. When the scan counts as unfinished, the command warns and still writes the report. [Known limitations](KNOWN_LIMITATIONS.md#a-scan-that-did-not-finish-is-known-by-a-file-it-leaves) says when that is so, and what the report then holds.
 
 | Flag | Description |
 |------|-------------|
@@ -213,11 +261,11 @@ Generate reports from completed scan results.
 | `--results-dir DIR` | Same as positional argument (optional form) |
 | `--out DIR` | Output directory (default: `<results_dir>/summaries`) |
 | `--config FILE` | Config file (default: `jmo.yml`) |
-| `--fail-on SEV` | Exit non-zero if findings at severity or above (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`) |
+| `--fail-on SEV` | Exit non-zero if findings at severity or above (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`, in upper or lower case). Any other word exits 2 and writes no report; an empty value is no threshold, also when `jmo.yml` sets `fail_on`. When the scan counts as unfinished, each of these thresholds also turns an exit code of 0 into 1 |
 | `--profile` | Write `timings.json`: per-adapter parse timing for the report phase (tool run times are in each target's `scan-timings.json`, written by scan) |
 | `--threads N` | Worker threads for aggregation (default: auto) |
 | `--policy NAME` | Policy to evaluate (repeatable: `--policy owasp-top-10 --policy zero-secrets`) |
-| `--fail-on-policy-violation` | Exit code 2 if there is no policy to evaluate, or if any requested policy could not be evaluated (OPA missing, unknown name, a user policy that cannot be read, evaluation error); otherwise 1 if an evaluated policy fails (its `allow` is false) |
+| `--fail-on-policy-violation` | Exit code 2 if there is no policy to evaluate, or if any requested policy could not be evaluated (OPA missing, unknown name, a user policy that cannot be read, evaluation error); otherwise 1 if an evaluated policy fails (its `allow` is false), or if the scan counts as unfinished |
 | `--allow-missing-tools` | Accepted for compatibility; reporting tolerates missing tool outputs by default |
 | `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN`, `ERROR` |
 | `--human-logs` | Human-friendly colored logs instead of JSON |
@@ -233,11 +281,11 @@ time; `--no-install` turns that off ([Pre-Scan Tool Checks](USER_GUIDE.md#pre-sc
 
 | Flag | Description |
 |------|-------------|
-| `--fail-on SEV` | Exit non-zero at severity threshold |
+| `--fail-on SEV` | Exit non-zero if findings at severity or above (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`, in upper or lower case). Any other word exits 2 before anything is scanned; an empty value is no threshold, also when `jmo.yml` sets `fail_on` |
 | `--profile` | Write `timings.json`: report-phase parse timing, as for `jmo report` |
 | `--policy NAME` | Policy to evaluate (repeatable: `--policy owasp-top-10 --policy zero-secrets`) |
 | `--fail-on-policy-violation` | Exit code 1 if any policy violations found; 2 if there is no policy to evaluate, or if a requested policy could not be evaluated (OPA missing, unknown name, a user policy that cannot be read, evaluation error) |
-| `--strict-versions` | Fail if tool versions don't match `versions.yaml` (for reproducible builds) |
+| `--strict-versions` | Fail if a tool is older than its version in `versions.yaml`, or its version is unknown (for reproducible builds). A newer one passes |
 
 ---
 
@@ -248,15 +296,33 @@ Interactive setup wizard for guided security scanning.
 | Flag | Description |
 |------|-------------|
 | `--yes` | Non-interactive mode with defaults |
+| `--mode MODE` | `scan` (default) or `diff`, which compares two scans |
+| `--baseline DIR` | With `--mode diff`: the baseline results directory. `--mode diff --yes` needs it and `--current` |
+| `--current DIR` | With `--mode diff`: the current results directory |
+| `--target-type TYPE` | Target type to scan: `repo`, `image`, `iac`, `url`. Counts only together with `--target`; with both, the wizard asks no questions |
+| `--target VALUE` | Target to scan: a repository path, an image name, an IaC path or a URL. Counts only together with `--target-type` |
+| `--threads N` | Number of parallel threads for scanning (*) |
+| `--timeout SECONDS` | Per-tool timeout in seconds (*) |
+| `--fail-on SEV` | Severity threshold: `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` (*) |
+| `--results-dir DIR` | Output directory for scan results (default: `results`) (*) |
 | `--auto-fix` | Install the missing tools of the target's scan without prompting. Only the non-interactive wizard reads it: with `--yes`, or with both `--target-type` and `--target` |
 | `--install-deps` | With `--auto-fix`, also install Java for a URL scan when the wizard finds none |
-| `--native` | Force native execution mode (skip Docker check) |
+| `--native` | Force native execution mode (skip Docker check) (*) |
+| `--docker` | Use Docker execution mode, with the tools of the image. Not together with `--native` (*) |
 | `--emit-script [FILE]` | Generate shell script (default: `jmo-scan.sh`) |
 | `--emit-make-target [FILE]` | Generate Makefile target (default: `Makefile.jmo`) |
-| `--emit-gha [FILE]` | Generate GitHub Actions workflow (default: `.github/workflows/jmo-security.yml`) |
+| `--emit-gha [FILE]` | Generate GitHub Actions workflow (default: `.github/workflows/jmo-security.yml`). It carries the `--policy` names, in Docker mode too: its scan step is then `jmo ci` with each name, which evaluates them with JMo's built-in policies, in place of the policies that `jmo.yml` or a `JMO_POLICY_*` variable names. A failed policy fails the job only where the repository's `jmo.yml` enforces policies (`fail_on_violation`) |
 | `--policy NAME` | Policy to evaluate after scan (repeatable) |
-| `--skip-policies` | Skip policy evaluation entirely (overrides config defaults) |
+| `--skip-policies` | Ignore the `--policy` names, and do not offer policy evaluation after the scan. The scan still evaluates the policies that `jmo.yml` or a `JMO_POLICY_*` variable turns on. In Docker mode it gets no `JMO_POLICY_*` variable, and evaluates those of the `jmo.yml` inside the container: for a repository target the target's own, and where nothing is mounted at `/scan`, as for an image or a URL, the one in JMo's image |
 | `--history-db PATH` | Path to the history database (default: `.jmo/history.db`, as for `jmo scan`) |
+| `--analyze-trends` | After the scan, analyze the trend of the last 30 stored scans. Needs two stored scans |
+| `--export-trends-html` | After the scan, write that analysis to `summaries/trend_report.html` in the results directory. Needs two stored scans |
+| `--export-trends-json` | After the scan, write that analysis to `summaries/trend_report.json` in the results directory. Needs two stored scans |
+
+(*) Only the non-interactive wizard reads it: with `--yes`, or with both `--target-type` and
+`--target`. The interactive one offers the choice of execution mode when Docker is running,
+asks for the advanced settings if you choose to customise them, and uses `results` without
+asking for a results directory.
 
 **Tool Pre-flight Check:**
 
@@ -274,29 +340,30 @@ Verify tool installation and optionally auto-install missing tools.
 |------|-------------|
 | `--auto-install` | Attempt to auto-install missing tools |
 | `--print-commands` | Print installation commands without executing |
-| `--force-reinstall` | Force reinstallation of all tools |
+| `--force-reinstall` | Reinstall the installed tools too, and install the missing ones, as `jmo tools install --force` does. Needs `--auto-install`, or `--print-commands`, which only prints the commands; without either, exit 2 |
 | `--strict` | Exit with error if any tools are missing |
 | `--human-logs` | Human-friendly logs |
+| `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN`, `ERROR` |
 
 ---
 
 ### jmo diff
 
-Compare two scans to identify new, resolved, and modified findings.
+Compare two scans to identify new, resolved, and modified findings. A finding whose scanner did not check its target in the second scan is listed as not checked, not as resolved ([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)).
 
 **Modes:**
 
-1. **Auto mode:** Auto-detect scans based on Git context (`--auto`)
+1. **Auto mode:** Find the two results folders by name in the current folder (`--auto`)
 2. **Directory mode:** Compare scan result directories (positional arguments)
 3. **SQLite mode:** Compare historical scan IDs (`--scan abc --scan def`)
 
 | Flag | Description |
 |------|-------------|
 | `BASELINE CURRENT` | Two directories to compare (positional) |
-| `--auto` | Auto-detect baseline/current scans based on Git context |
+| `--auto` | Find the two results folders by name in the current folder: the baseline in `baseline-results`, `results-baseline`, `baseline` or `main-results`, the current one in `current-results`, `results-current`, `current` or `results`. The first that holds `summaries/findings.json` counts. Git context chooses only the format |
 | `--scan ID` | SQLite scan ID (use twice: `--scan abc --scan def`) |
-| `--format FORMAT` | Output: `json`, `md`, `html`, `sarif` (default: `md`) |
-| `--output FILE` | Output file path (default: stdout for md/json) |
+| `--format FORMAT` | Output: `json`, `md`, `html`, `sarif` (default: `md`; with `--auto`, `html`, or in a pull or merge request `sarif` on GitHub and `md` elsewhere) |
+| `--output FILE` | Output file path (default: stdout for md/json, `diff-report.html` for html, `diff.sarif` for sarif; with `--auto`, `diff-report.<format>`) |
 | `--no-modifications` | Disable modification detection (faster) |
 | `--severity SEV` | Filter by severity (comma-separated: `CRITICAL,HIGH`) |
 | `--tool TOOL` | Filter by tool (comma-separated: `opengrep,trivy`) |
@@ -374,7 +441,9 @@ place: `test`, `validate` and `show` exit 2 and say why. See
 
 **jmo policy list**
 
-List all available policies (builtin + user). No flags. Exits 1 if the user
+List all available policies (builtin + user). It has no flags beyond the common
+logging ones. It needs OPA, as
+`validate`, `test` and `show` do: without it, each exits 1. Exits 1 if the user
 policies cannot be listed: it says why, and lists only the built-in ones.
 
 **jmo policy validate**
@@ -420,36 +489,40 @@ The table lists the scanners. Below it, a separate **Policy engine** line report
 
 **Tool Status Categories:**
 
-| Status | Icon | Description |
-|--------|------|-------------|
-| OK | ✅ | Tool installed and ready to use |
-| OUTDATED | ⚠️ | Newer version available (still functional) |
-| SKIPPED | 🚫 | Not applicable for current platform/mode |
-| MISSING | ❌ | Not installed but can be auto-installed via `jmo tools install` |
-| MANUAL | ℹ️ | Requires manual installation — see [docs/MANUAL_INSTALLATION.md](MANUAL_INSTALLATION.md) |
-| FAILED | 💥 | Installed but broken (startup crash, missing deps) |
+| Status | Description |
+|--------|-------------|
+| OK | Installed and able to run |
+| OUTDATED | Older than the version JMo pins; `[!]` marks a critical tool |
+| NOT READY | Installed but cannot run, for example ZAP without Java |
+| MISSING | Not installed |
 
 Example output:
 
 ```text
-  ✅ 8 ready
-  ⚠️ 2 outdated (run 'jmo tools update' when convenient)
-  ❌ 2 not installed (zap, nuclei)
+Tool             Status         Installed     Expected
+----------------------------------------------------------
+trivy            MISSING        -             0.74.0
+  -> jmo tools install trivy | Note: CRITICAL: Outdated versions miss CVEs (see ROADMAP.md #14)
+jmo-native       OK             1.1.1         1.1.1
+
+1 tool(s) missing
+Run `jmo tools install` to install
 ```
 
 **JSON output structure** (`--json`):
 
-Each tool in the per-tool dict carries:
+The tools are under `tools`, by name. When you name no tool, OPA is reported beside it, under `policy_engine`. Each tool carries:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `installed` | bool | Binary found on PATH |
+| `installed` | bool | Binary found: JMo's own copy, else one on PATH, else one in a folder that `jmo tools` also looks in ([which copy JMo runs](TOOLS.md#which-copy-jmo-runs)) |
 | `installed_version` | string \| null | Detected version |
 | `expected_version` | string \| null | Pinned expected version from `versions.yaml` |
 | `is_outdated` | bool | Installed version is older than expected |
 | `is_critical` | bool | Tool is marked `critical` in `versions.yaml` |
-| `binary_path` | string \| null | Absolute path to the discovered binary |
-| `manual_install` | bool | Tool requires manual installation (added v1.0.5) — when `installed=false` AND `manual_install=true`, the tool is intentionally absent in containerized usage rather than truly missing |
+| `execution_ready` | bool | The tool can run |
+| `execution_warning` | string \| null | Why it cannot run, when it cannot |
+| `binary_path` | string \| null | Absolute path to the discovered binary. A scan does not find one in `~/.local/bin` or `/usr/local/bin` unless that folder is on PATH |
 
 **jmo tools install**
 
@@ -461,6 +534,7 @@ Each tool in the per-tool dict carries:
 | `--print-script` | Print install script |
 | `--sequential`, `-S` | Install sequentially (slower, for debugging) |
 | `--jobs N`, `-j N` | Parallel jobs (default: 4, max: 8) |
+| `--force` | Reinstall a named tool even if already present (repairs an incomplete install). With no tool named, reinstall each installed tool that a bare `jmo tools install` covers and install each missing one, one at a time whatever `--jobs` says |
 
 A name JMo does not know, or one v2.0.0 removed, exits 2 and nothing is
 installed, not even the other tools named. The error for an unknown name lists
@@ -600,7 +674,7 @@ Show database statistics.
 
 **jmo history diff**
 
-Compare two scans.
+Compare two scans. A finding whose scanner did not check again in the second scan is listed as not checked, with the reason, and not as resolved ([Diff Guide](DIFF_GUIDE.md#resolved-and-not-checked)). The JSON has the keys `new`, `resolved`, `unchanged` and `unchecked`.
 
 | Flag | Description |
 |------|-------------|
@@ -611,7 +685,7 @@ Compare two scans.
 
 **jmo history trends**
 
-Show security trends over time for a branch.
+Show security trends over time for a branch. The trend and the changes compare the first scan of the window with the last, and count a finding that the last scan did not check as still open; "Not checked" says how many there are. When one of the two scans has no record of which scanners ran (JMo v1.x stored it, or it did not finish), when the comparison could not account for each of their findings, or when they cannot be read, the trend is "INSUFFICIENT DATA" with the reason, and every change is 0.
 
 | Flag | Description |
 |------|-------------|
@@ -658,6 +732,8 @@ Repair corrupted database (dump/reimport).
 | `--json` | Output results as JSON |
 | `--history-db PATH` | Path to SQLite database |
 
+It first copies the database's files beside the database, under the first free name of `<db>.backup`, `<db>.backup.2` and so on. No earlier backup is replaced. In the JSON, `backup_path` is the main file of this backup, or `null` when none was made. `backup_files` lists every file of it: the main file, then `<backup>-wal` and `<backup>-journal` if the database had them. `database_replaced` is `true` from the moment the old database is deleted. When it is `true` and `success` is `false`, the new database can be empty or incomplete: [how to put a backup back](KNOWN_LIMITATIONS.md#a-repaired-history-database-can-lack-the-record-of-a-scans-scanners).
+
 ---
 
 ### jmo trends
@@ -681,6 +757,10 @@ Analyze security trends with flexible filters.
 | `--verbose` | Show detailed output (top rules, etc.) |
 | `--export-json FILE` | Export analysis to JSON file |
 | `--export-html FILE` | Export analysis to HTML file |
+| `--export-csv FILE` | Export analysis to CSV file (Excel, Google Sheets) |
+| `--export-prometheus FILE` | Export analysis as Prometheus metrics (`.prom`) |
+| `--export-grafana FILE` | Export a Grafana dashboard definition (JSON) |
+| `--export-dashboard FILE` | Export a summary of the analysis to a JSON file. The HTML dashboard shows no trends from it |
 | `--history-db PATH` | Path to SQLite database |
 
 **jmo trends show**
@@ -718,7 +798,7 @@ Show security posture score history.
 
 **jmo trends compare**
 
-Compare two specific scans side-by-side.
+Compare two specific scans side-by-side. "Not checked" counts the findings of the first scan whose scanner did not check again in the second; they are not counted as resolved. The severity table shows each scan's own counts, so its Change column does count them as gone, and a line under the table says so.
 
 | Flag | Description |
 |------|-------------|
@@ -766,7 +846,7 @@ Create a new schedule.
 | `--timezone TZ` | Timezone for schedule (default: UTC). **GitHub Actions has no timezone setting** — its cron is always UTC, so a non-UTC value is recorded but cannot be honoured on that backend, and `create`/`export` warn when you set one. GitLab CI surfaces it in the generated setup instructions. |
 | `--description TEXT` | Human-readable description |
 | `--label KEY=VALUE` | Label in KEY=VALUE format (repeatable) |
-| `--slack-webhook URL` | Slack webhook URL for notifications |
+| `--slack-webhook URL` | Slack webhook URL for notifications. An exported file does not hold it: define it as `SLACK_WEBHOOK_URL`, a masked CI/CD variable in GitLab or a repository secret in GitHub. The local cron job sends no notification |
 
 **jmo schedule list**
 
@@ -788,8 +868,8 @@ Create a new schedule.
 |------|-------------|
 | `NAME` | Schedule name (positional, required) |
 | `--cron EXPR` | New cron expression |
-| `--suspend` | Suspend schedule (mutually exclusive with `--resume`) |
-| `--resume` | Resume schedule (mutually exclusive with `--suspend`) |
+| `--suspend` | Mark the schedule as suspended in `jmo schedule list` (mutually exclusive with `--resume`). It stops nothing: use `jmo schedule uninstall`, or disable the workflow or the pipeline schedule |
+| `--resume` | Mark it as active again (mutually exclusive with `--suspend`) |
 
 At least one of these three flags is required; `jmo schedule update NAME` with
 none of them exits 1 rather than reporting a successful no-op.
@@ -851,7 +931,7 @@ Build the JMo Security Docker image from the repository's `Dockerfile`. There is
 | `--local` | Use a local tag for testing |
 | `--tag TAG` | Image tag (default: `latest`) |
 | `--registry REGISTRY` | Docker registry (default: `ghcr.io`) |
-| `--org ORG` | Docker organization (default: `jmosecurity`) |
+| `--org ORG` | Docker organization (default: `jimmy058910`) |
 | `--push` | Push images to registry after building |
 | `--no-cache` | Build without using cache |
 | `--skip-validate` | Skip version validation before building |
@@ -869,7 +949,7 @@ Test a built Docker image.
 |------|-------------|
 | `--local` | Test local-tagged image |
 | `--registry REGISTRY` | Docker registry (default: `ghcr.io`) |
-| `--org ORG` | Docker organization (default: `jmosecurity`) |
+| `--org ORG` | Docker organization (default: `jimmy058910`) |
 | `--tag TAG` | Image tag (default: `latest`) |
 
 ---
@@ -882,8 +962,8 @@ The MCP server provides a standardized interface for AI tools to query security 
 
 | Flag | Description |
 |------|-------------|
-| `--results-dir DIR` | Path to results directory (default: `./results`) |
-| `--repo-root PATH` | Path to repository root (default: current directory) |
+| `--results-dir DIR` | Path to results directory (default: `MCP_RESULTS_DIR` if set, else `./results`) |
+| `--repo-root PATH` | Path to repository root (default: `MCP_REPO_ROOT` if set, else the current directory) |
 | `--api-key KEY` | Registers a key by setting `JMO_MCP_API_KEYS`. **Does not enable authentication** — nothing enforces access control (see below). The server warns at startup |
 | `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN`, `ERROR` |
 | `--human-logs` | Terser, human-friendly log format |
@@ -892,8 +972,8 @@ The MCP server provides a standardized interface for AI tools to query security 
 
 | Variable | Description |
 |----------|-------------|
-| `MCP_RESULTS_DIR` | Path to results directory (overrides `--results-dir`) |
-| `MCP_REPO_ROOT` | Path to repository root (overrides `--repo-root`) |
+| `MCP_RESULTS_DIR` | Path to results directory (used when `--results-dir` is not given) |
+| `MCP_REPO_ROOT` | Path to repository root (used when `--repo-root` is not given) |
 | `JMO_MCP_API_KEYS` | Comma-separated API keys. Hashed at import and **never compared against anything** — setting this grants and denies nothing |
 | `MCP_LOG_LEVEL` | Log level (set by `--log-level`) |
 | `MCP_HUMAN_LOGS` | Terse log format (set by `--human-logs`) |
@@ -929,13 +1009,16 @@ Validate an adapter plugin file.
 Pre-release validation system with GO/NO-GO scorecard. Runs 243 checks across 4
 categories (271 with `--tier full`), measured on the current CLI surface.
 
+Run it from a checkout of JMo's repository with the development tools installed. From an
+installed package it reports NO-GO, because the files it checks are not there.
+
 ```text
 jmo validate [OPTIONS]
 ```
 
 | Flag | Description |
 |------|-------------|
-| `--tier {quick,full}` | Validation tier (default: quick). Quick uses fixtures only; full runs real tools. |
+| `--tier {quick,full}` | Validation tier (default: quick). Quick runs no scanner; full runs real tools. |
 | `--category CAT[,CAT]` | Run specific categories only. Values: cli, scans, platform, release |
 | `--verbose, -v` | Show individual check details per category |
 | `--fail-fast` | Stop after first category with failures |
@@ -966,7 +1049,7 @@ errored, **or nothing ran at all**), 2 = usage error — for example an unknown
 **Examples:**
 
 ```bash
-# Quick validation (no external tools needed)
+# Quick validation (no scanner needed; run it in a checkout)
 jmo validate
 
 # Full validation with real tool checks
@@ -1038,7 +1121,7 @@ jmo trends regressions --fail-on-any
 # Compare two scan directories
 jmo diff baseline-results/ current-results/ --format md
 
-# Auto-detect scans based on Git context
+# Compare baseline-results/ and results/, found by their names
 jmo diff --auto
 
 # Compare historical scans from database

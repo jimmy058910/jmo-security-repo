@@ -4,7 +4,7 @@ Migration guide for users upgrading JMo Security. [Upgrading to v2.0.0](#upgradi
 
 ## Upgrading to v2.0.0
 
-v2.0.0 removes scan profiles, 17 tools and all but one Docker image, replaces Semgrep with opengrep, and replaces yara with YARA-X. There are no aliases and no deprecation period: a removed flag or subcommand now fails with an argument error (exit code 2).
+v2.0.0 removes scan profiles, 18 tools and all but one Docker image, replaces Semgrep with opengrep, and replaces yara with YARA-X. There are no aliases and no deprecation period: a removed flag or subcommand now fails with an argument error (exit code 2).
 
 ### Scan profiles are removed
 
@@ -36,6 +36,8 @@ jmo tools install
 ```
 
 `jmo tools install` installs the scanners plus OPA, the policy engine; jmo-native is part of JMo and needs no install. `jmo tools check` lists the scanners in its table and OPA on its own "Policy engine" line below it.
+
+`jmo setup --force-reinstall` now needs `--auto-install` (or `--print-commands`) and exits 2 without it. v1.1.1 printed the table of tools then, and reinstalled nothing.
 
 ### `jmo.yml`: profile settings move to the top level
 
@@ -84,14 +86,14 @@ opengrep, a fork of Semgrep's engine, is the code scanner. It is a single static
   ```
 
   `configs` replaces the bundle, as it replaced `auto`; it takes rule files and directories. A registry pack such as `p/python` still works through opengrep, but it fetches its rules over the network, which the bundle never does. A flag in `flags` that sets the output format, the number of jobs or rule-id rewriting is dropped with a warning, because JMo sets those itself ([docs/TOOLS.md](docs/TOOLS.md#opengrep)).
-- **Every SAST finding id changes, once.** A finding's id hashes the tool's name, so each finding that semgrep reported has a new id under opengrep, even when it is the same flaw at the same line. A suppression in `jmo.suppress.yml` that names a finding by its id stops matching, and `jmo diff` against a scan stored before the upgrade reports the old findings as fixed and the same flaws as new. This change alters no other tool's ids; trivy's misconfiguration and secret ids change in this release for a different reason ([CHANGELOG.md](CHANGELOG.md)). Suppress by rule or path instead of by id where you can.
+- **Every SAST finding id changes, once.** A finding's id hashes the tool's name, so each finding that semgrep reported has a new id under opengrep, even when it is the same flaw at the same line. A suppression in `jmo.suppress.yml` that names a finding by its id stops matching, and `jmo diff` against a scan stored before the upgrade reports the same flaws as new and the old findings as not checked, never as resolved. This change alters no other tool's ids; trivy's misconfiguration and secret ids change in this release for a different reason ([CHANGELOG.md](CHANGELOG.md)). Suppress by rule or path instead of by id where you can.
 - **The rules are the bundle's.** It holds security rules only, one file per language, and a scan loads the files of the languages the repository has. Do not expect the same findings as `--config auto`: read an empty result on JavaScript or TypeScript as the bundle's coverage, not as current coverage ([Known limitations](docs/KNOWN_LIMITATIONS.md#most-of-the-rule-bundle-is-a-frozen-snapshot-javascript-and-typescript-included)). A repository with no file in a language the bundle covers, and none that only `generic.yaml`'s rules read (an nginx config, Bicep, Handlebars), is `skipped:no files in a language the rule bundle reads`; one that has such a file runs with `generic.yaml`. If you scan incrementally with `--baseline-commit` in `per_tool.opengrep.flags`, a commit that changes no file opengrep reads (it only deletes files, or touches only `tests/` or `*.min.js`) is `skipped:no changed file opengrep reads since the baseline commit`, and the scan still exits 0 ([docs/SCAN_OPTIMIZATION.md](docs/SCAN_OPTIMIZATION.md)).
 - **The results directory holds matched source text.** opengrep's debug log lands in `<results-dir>/individual-*/<target>/.opengrep/semgrep.log` and records the source text of each match. Treat the results directory like the code it scanned, for example before uploading it as a CI artifact ([docs/RESULTS_GUIDE.md](docs/RESULTS_GUIDE.md#the-results-directory-structure)).
 - **Installing.** `jmo tools install opengrep` downloads the pinned release binary into `~/.jmo/bin/`. The semgrep virtual environment is not removed for you; `jmo tools clean --force` removes the isolated venvs, and checkov's is recreated by `jmo tools install checkov`.
 
 ### yara is replaced by yara-x
 
-YARA-X is the malware-pattern scanner. Its engine is the `yara-x` Python package, a dependency of JMo, so it arrives with `pip install jmo-security`; yara-python is no longer used. Its rules are signature-base's, pinned and fetched by `jmo tools install yara-x`, in place of ReversingLabs' bundle, which matched nothing on nine test targets ([docs/TOOLS.md](docs/TOOLS.md#yara-x)).
+YARA-X is the malware-pattern scanner. Its engine is the `yara-x` Python package, the optional extra `jmo-security[yara]`, so install or upgrade with `pip install --upgrade "jmo-security[yara]"`; yara-python is no longer used. Its rules are signature-base's, pinned and fetched by `jmo tools install yara-x`, in place of ReversingLabs' bundle, which matched nothing on nine test targets ([docs/TOOLS.md](docs/TOOLS.md#yara-x)).
 
 - **The tool's name changed.** `--tools yara`, `--skip-tools yara`, a `yara` entry in `tools:` and `jmo tools install yara` fail with exit code 2, saying yara was removed in v2.0.0 and naming yara-x. Use `yara-x`. The raw output is `yara-x.json`, where it was `yara.json`.
 - **`per_tool.yara` becomes `per_tool.yara-x`.** A `jmo.yml` that still carries `per_tool.yara` loads, logs one warning saying to move it to `per_tool.yara-x`, and ignores the entry: your own `rules_path` stops applying until you move it.
@@ -108,7 +110,7 @@ YARA-X is the malware-pattern scanner. Its engine is the `yara-x` Python package
       rules_path: ./rules/yara
   ```
 
-- **Every YARA finding id changes, once.** A finding's id hashes the tool's name, so the same match has a new id under yara-x. A suppression in `jmo.suppress.yml` that names a finding by its id stops matching, and `jmo diff` against a scan stored before the upgrade reports the old findings as fixed and the same matches as new. Suppress by rule or path instead of by id where you can.
+- **Every YARA finding id changes, once.** A finding's id hashes the tool's name, so the same match has a new id under yara-x. A suppression in `jmo.suppress.yml` that names a finding by its id stops matching, and `jmo diff` against a scan stored before the upgrade reports the same matches as new and the old findings as not checked, never as resolved. Suppress by rule or path instead of by id where you can.
 - **Install the new rules.** The rules v1 put in `~/.jmo/yara-rules` are not the pinned bundle, so `jmo tools check` reports yara-x not ready until `jmo tools install yara-x` (or `jmo tools install` with no names, or a scan that installs what it is missing) replaces them. yara-python is not uninstalled for you, and nothing uses it.
 - **Vendored trees are read.** YARA-X reads `node_modules`, `vendor`, `.venv` and `venv`, which v1's yara skipped, because a compromised npm package can be found nowhere else. Findings can now come from dependencies, and a large `node_modules` adds to a scan: 27 s for one of 24,942 files, measured on Linux.
 - **Each finding names its rule's author**, and the rule's reference when it has one: the rules' Detection Rule License requires it of every match.
@@ -128,7 +130,7 @@ These 18 tools are no longer installed, run or parsed. Their `per_tool` blocks i
 | gosec | It examined 0 files on every run, because neither the image nor `jmo tools install` provides the Go toolchain it loads packages with. opengrep's Go rules cover Go |
 | noseyparker, prowler, akto, scancode, cdxgen, dependency-check, horusec, falco (with falcoctl), afl++, mobsf, lynis | Never installable on Windows, not a repository scanner, a duplicate of a kept tool, or abandoned upstream |
 
-**grype's departure changes some dependency finding ids, once.** A finding several tools report is one consensus finding whose id is its lead's (`cluster-<lead id>`), and the lead is the highest severity, then the tool name in alphabetical order, so at equal severity grype led every finding it was part of. Those findings are now led by OSV-Scanner or Trivy and take that tool's id. A suppression in `jmo.suppress.yml` that names one by id stops matching, and `jmo diff` against a scan stored before the upgrade reports it as fixed and new. No other finding's id changes.
+**grype's departure changes some dependency finding ids, once.** A finding several tools report is one consensus finding whose id is its lead's (`cluster-<lead id>`), and the lead is the highest severity, then the tool name in alphabetical order, so at equal severity grype led every finding it was part of. Those findings are now led by OSV-Scanner or Trivy and take that tool's id. A suppression in `jmo.suppress.yml` that names one by id stops matching, and `jmo diff` against a scan stored before the upgrade reports it as new, and the old one as not checked. No other finding's id changes.
 
 Bandit remains this repository's own pre-commit hook and lint step; only bandit as a JMo scanner is gone. Details: [docs/TOOLS.md](docs/TOOLS.md#removed-in-v200).
 
@@ -136,7 +138,11 @@ Bandit remains this repository's own pre-commit hook and lint step; only bandit 
 
 `--tools`, `--skip-tools` and `jmo.yml`'s `tools:` split on commas as well as spaces. `--tools trivy,syft` now selects two tools. In v1.x it was one tool named `trivy,syft`, which ran nowhere.
 
-A name that is not in the matrix is a usage error, exit code 2, naming it. That includes the 17 removed tools, whose error says so. In v1.x, `--tools bandit` scanned with nothing and exited 1, and a typo selected nothing without a word.
+A name that is not in the matrix is a usage error, exit code 2, naming it. That includes the 18 removed tools, semgrep and yara, whose error says so. In v1.x, `--tools bandit` scanned with nothing and exited 1, and a typo selected nothing without a word.
+
+### A scan that nobody can answer installs missing scanners
+
+A scan that nobody can answer (CI, cron, a pipe) now downloads the scanners it is missing before it starts. v1.1.1 installed nothing then, and scanned with the tools it had. Pass `--no-install` to `jmo scan` or `jmo ci` to install nothing, as before. A scan in JMo's Docker image installs nothing.
 
 ### A scan that scans nothing exits 2
 
@@ -149,6 +155,18 @@ A name that is not in the matrix is a usage error, exit code 2, naming it. That 
 Ctrl-C at the install prompt exits 130, where v1.1.1 exited 1. It is the code Ctrl-C gives during a scan.
 
 A script that treats every non-zero code as a failure needs no change. One that tests for 1 to catch any of these must test for 2, or 130 for Ctrl-C. One that lets 1 through as "findings" now stops on them. A scan where no tool worked on a target exits 1, and so does one with nothing installed when it starts scanning and no `--allow-missing-tools`, or one that raised an error. See [Exit Codes](docs/CLI_REFERENCE.md#exit-codes).
+
+### `jmo report --fail-on` exits 1 on a scan that did not finish
+
+After a scan that was stopped, `jmo report --fail-on HIGH` (or another severity), run as a step of its own, exits 1 where v1.1.1 could exit 0 because no finding in the partial results reached the threshold. Policies enforced with `--fail-on-policy-violation`, which `jmo report` did not take in v1.1.1, work the same way: the report exits 1 even if they all pass. `jmo scan` now keeps `.scan_session.json` in the results directory until the scan ends, and `jmo report` counts the scan as unfinished when that file is there, or when it cannot find out whether it is ([Known limitations](docs/KNOWN_LIMITATIONS.md#a-scan-that-did-not-finish-is-known-by-a-file-it-leaves)). Finish the scan with `jmo scan --resume` and the same targets, or scan again; the report that `jmo scan` or `jmo ci` writes itself is not affected.
+
+### A threshold that is not a severity stops the run
+
+A threshold that is not a severity now stops the run with exit code 2, before anything is scanned and before a report is written. With `jmo ci --fail-on HIHG`, or with `fail_on: HIHG` in `jmo.yml` and no `--fail-on`, v1.1.1 logged a warning and no finding could fail the run. A `fail_on` in `jmo.yml` that is not a severity is now refused even when `--fail-on` gives a severity; v1.1.1 went by `--fail-on` alone then. Write `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` or `INFO`, in upper or lower case; for no threshold, leave `--fail-on` and `fail_on` out or give an empty value, because `none` and `false` are refused.
+
+### A suppression with a mistake in it suppresses nothing
+
+An entry of `jmo.suppress.yml` with a key that JMo does not know, or a value that it cannot use, such as a `line` in quotes or an `expires` that is not a date, is now ignored whole, with a warning. v1.1.1 ignored the key, and in most cases the value, and applied the rest of the entry, which could then suppress more, or for longer, than was written. Findings that such an entry hid are reported again and can fail `--fail-on`: correct the entry that the warning names ([Handling False Positives](docs/USER_GUIDE.md#handling-false-positives)).
 
 ### `jmo policy test` and `list` do not ignore a policy they cannot read
 
@@ -171,19 +189,25 @@ policy:
     timeout: 30
 ```
 
-JMo runs the OPA on `PATH` or in `~/.jmo/bin`, as before, and warns by itself when that OPA is older than 0.70.0. `timeout` now works: each policy evaluation in `jmo scan`, `jmo ci` and `jmo report` may take that many seconds, from 1 to 3600. Any other value is ignored, and 30 is used.
+JMo runs the OPA in `~/.jmo/bin`, or else the one on `PATH`, and warns by itself when that OPA is older than 0.70.0. `timeout` now works: each policy evaluation in `jmo scan`, `jmo ci` and `jmo report` may take that many seconds, from 1 to 3600. Any other value is ignored, and 30 is used.
 
-### Every tool gets a row: `scan-timings.json` v4
+### JMo's own copy of a tool comes before the one on `PATH`
 
-Each target's `scan-timings.json` is at `schema_version` 4. It has one row for **every requested tool**, including the ones that did not run. Each row is `ran`, `skipped:<reason>` or `failed:<reason>`, so a tool that was not installed, had nothing to read, or read zero files says so. v2 listed only the tools that ran, and those tools' fields changed:
+v1.x ran the copy of a tool that `PATH` found first, and the one `jmo tools install` had put in `~/.jmo/bin` only when `PATH` had none. v2.0.0 looks in `~/.jmo/bin` first, for the release binaries, ZAP and OPA. If you keep a newer copy of such a tool on `PATH` and want JMo to use it, remove JMo's own from `~/.jmo/bin`. See [Which copy JMo runs](docs/TOOLS.md#which-copy-jmo-runs).
 
-| v2 | v4 |
+### Every tool gets a row: `scan-timings.json` v6
+
+Each target's `scan-timings.json` is at `schema_version` 6. It has one row for **every requested tool**, including the ones that did not run. Each row is `ran`, `skipped:<reason>` or `failed:<reason>`, so a tool that was not installed, had nothing to read, or read zero files says so. v2 listed only the tools that ran, and those tools' fields changed:
+
+| v2 | v6 |
 |----|----|
 | `status`, `timed_out`, `error_message` | `state` (`ran` / `skipped` / `failed`), `reason` (for example `timed out`, `not installed`, `no Dockerfiles`), `detail` |
 | `duration` | `seconds` |
 | `returncode` (`-1` for any failure) | `exit_code` (a failed run's own code, or `null` when there was none) |
 | `output_file` | removed: the output is `<tool>.json` beside the document |
 | (none) | `kept_findings`: on a failed row, what its runs that worked still found, counted before de-duplication ([What a scan records](docs/TOOLS.md#what-a-scan-records)) |
+| (none) | `own_config`: the target's own configuration files that the tool read, `null` when it read none |
+| (none) | `left_out`: what the tool said it did not check in the files it read, each with its file and why, `null` when it said nothing of the kind |
 
 `.scan_metadata.json` loses `stubbed_tools` and gains `tool_runs`, the same rows for every target.
 
@@ -224,19 +248,24 @@ Scans no longer record a profile, so the history database has no `profile` colum
 
 The database also gains a `scan_tool_runs` table: one row per target and tool, with its state, reason and seconds. `jmo history show <scan-id>` prints it. It is created the first time a scan stores into the database. Scans stored before then have no rows.
 
+`jmo history optimize` now exits 1 when `VACUUM` or `ANALYZE` failed, for example because another program was writing to the database; v1.1.1 said that it was complete and exited 0. The `Security Score` column of `jmo trends analyze --export-csv` now holds the score from 0 to 100 that `jmo trends score` shows, where v1.1.1 wrote one from 0 to 10: change a chart or a threshold made for the old scale.
+
 ### Findings name their target, and every id changes
 
 Each finding now carries `target`, the kind of target it was scanned from and the name of its results folder, which for a repository is the checkout's directory name: `"target": {"type": "repo", "name": "app-one"}`. A finding's id is derived from that target, so the same finding in two targets of one scan is two findings. Before, the second was dropped as a duplicate of the first, and two repositories' root `package-lock.json` were one dependency cluster.
 
-- **Every finding id changes, once.** A suppression in `jmo.suppress.yml` that names a finding by its id stops matching, and `jmo diff` against a scan stored before the upgrade reports every old finding as fixed and every one of them as new. Suppress by rule or path instead where you can.
-- **Ids now change when a checkout directory is renamed**, because the directory's name is part of the id. Keep a repository's directory name stable between scans you mean to compare. For an image the name is its reference with the tag (`nginx:1.27` is `nginx_1.27`), so two tags of one image are two targets and share no id: `jmo diff` between tags shows the image's findings as fixed and new.
-- `location.path` is unchanged: it is still relative to the target. The target is `properties.target` on a SARIF result, a `target` column in `findings.csv` (before `path`), and a column in the dashboard. A `csv.columns` list in `jmo.yml` is used as written, so add `target` to it.
+- **Every finding id changes, once.** A suppression in `jmo.suppress.yml` that names a finding by its id stops matching, and `jmo diff` against a scan made before the upgrade reports every one of them as new and every old finding as not checked: it names no target, or the old scan has no record of the targets it checked ([Diff Guide](docs/DIFF_GUIDE.md#resolved-and-not-checked)). `jmo history diff` and `jmo trends compare` say the same of two such scans. `jmo trends analyze` and `jmo history trends` give no trend (`insufficient_data`) for a window whose first or last scan was stored before the upgrade; `jmo trends analyze --last N` can begin the window after it. Suppress by rule or path instead where you can.
+- **Ids now change when a checkout directory is renamed**, because the directory's name is part of the id. Keep a repository's directory name stable between scans you mean to compare. For an image the name is its reference with the tag (`nginx:1.27` is `nginx_1.27`), so two tags of one image are two targets and share no id: `jmo diff` between tags shows the second tag's findings as new and the first's as not checked, "target not in the second scan".
+- `location.path` is unchanged: it is still relative to the target. The target is `properties.target` on a SARIF result, a `target` column in `findings.csv` (before `path`), and a column in the dashboard.
+- **`--k8s-namespace default` scans the namespace `default` only.** v1.1.1 scanned every namespace for it. A script that the v1.1.1 wizard wrote can hold it, because `default` was the wizard's suggested answer, and so can a workflow or a schedule of your own: leave the option out to scan every namespace.
 
 ### Schedules
 
 Stored schedules (`~/.jmo/schedules.json`) lose their `profile`. An existing schedule still loads, its `profile` is ignored, and the command it generates no longer passes `--profile-name`.
 
 A copy generated before the upgrade still passes the old flag and will fail. Regenerate it: `jmo schedule export <name>` for a CI workflow file, or `jmo schedule install <name>` for a local cron entry.
+
+A GitLab export made before the upgrade can hold the address of a Slack webhook in plain text. The new export reads it from the CI/CD variable `SLACK_WEBHOOK_URL` instead (`SLACK_WEBHOOK_URL_2` for the second channel that sends; the head of the file lists them): define it as a masked variable, replace the old export in `.gitlab-ci.yml` instead of adding the new one at the end, and renew in Slack an address that was committed.
 
 ### `jmo trends developers` is removed
 
@@ -246,7 +275,7 @@ A copy generated before the upgrade still passes the old flag and will fail. Reg
 
 ## Scope
 
-The only pre-v1.0 release tag currently available is **v0.8.0** (2025-10). If you're on an earlier version (v0.3.x through v0.7.x), upgrade to v0.8.0 first — see [its release notes](https://github.com/jimmy058910/jmo-security-repo/releases/tag/v0.8.0) — then follow this guide.
+This migration starts from **v0.8.0** (2025-10). If you're on an earlier version (v0.3.x through v0.7.x), upgrade to v0.8.0 first — see [its release notes](https://github.com/jimmy058910/jmo-security-repo/releases/tag/v0.8.0) — then follow this guide.
 
 This guide is evidence-based: every migration step below is grounded in a diff between `v0.8.0` and the current `v1.0.x` tree. If you hit a behavior change that isn't covered here, please [open an issue](https://github.com/jimmy058910/jmo-security-repo/issues/new).
 
@@ -308,13 +337,15 @@ If you're upgrading in place:
 
 - You won't have a `.jmo/history.db` file. That's expected. The first v1.0.x scan creates it automatically.
 - If you want backfill, re-run historical scans (or just accept that history starts fresh from your v1.0.x adoption date).
-- The DB lives at `.jmo/history.db` by default. Docker users should mount the `.jmo/` directory to persist across container runs:
+- The DB lives at `.jmo/history.db` by default. Docker users should mount the `.jmo/` directory to persist across container runs (`:latest` is the newest release, not 1.0.1):
 
   ```bash
+  # Make .jmo first, writable by the image's user (uid 1000): one that Docker creates is root's
+  mkdir -p .jmo
   docker run --rm \
     -v "$(pwd)/.jmo:/scan/.jmo" \
     -v "$(pwd):/scan" \
-    ghcr.io/jimmy058910/jmo-security:v1.0.1 scan --repo /scan
+    ghcr.io/jimmy058910/jmo-security:latest scan --repo /scan
   ```
 
 No manual schema migration is required — the DB is versioned and auto-initialized on first use.
@@ -325,15 +356,13 @@ No manual schema migration is required — the DB is versioned and auto-initiali
 
 ### Image reference
 
-v0.8.0 was published as `jmo-security:v0.8.0`. v1.0.x uses the same registry but new tag format:
+v0.8.0 was published as `jmo-security:v0.8.0`. v1.0.x uses the same registry but new tag format: the v1.0.1 release workflow names its full image `1.0.1-full`. The tag `:latest` is the newest release:
 
 ```bash
 # Before
 docker pull ghcr.io/jimmy058910/jmo-security:v0.8.0
 
-# After — pin to a specific version
-docker pull ghcr.io/jimmy058910/jmo-security:v1.0.1
-# OR pull the latest tag for the :latest rolling pointer
+# After
 docker pull ghcr.io/jimmy058910/jmo-security:latest
 ```
 
@@ -357,8 +386,10 @@ Install/upgrade command is the same:
 
 ```bash
 pip install --upgrade jmo-security
-jmo --version  # should print 1.0.1
+jmo --version  # prints JMo Security v1.0.1 for that release
 ```
+
+When you upgrade to v2.0.0, use `pip install --upgrade "jmo-security[yara]"` to include YARA-X. The v1.x packages do not have this extra.
 
 ### New optional extras
 
@@ -421,9 +452,15 @@ See [docs/POLICY_AS_CODE.md](docs/POLICY_AS_CODE.md).
 Recurring scans via GitHub Actions, GitLab CI, or local cron:
 
 ```bash
-jmo schedule create --name weekly --cron "0 2 * * 1" --repos-dir ~/repos
+jmo schedule create --name weekly --cron "0 2 * * 1" --repos-dir ~/repos --backend gitlab-ci
 jmo schedule export weekly > .gitlab-ci.yml
 ```
+
+Before you use this GitLab export, change three things in it by hand:
+
+- `--repos-dir` holds the path of the machine that made the export. Give one that the runner has, or replace the option with `--repo .` to scan the project that the job checked out.
+- The image's entry point is `jmo`, not a shell. Replace the `image:` line with `image: {name: "ghcr.io/jimmy058910/jmo-security:latest", entrypoint: [""]}`.
+- Change `sast:` to `sarif:`. This needs GitLab 19.2 or newer on the Ultimate tier. On other tiers the file is kept as an ordinary artifact (`paths:`).
 
 See [docs/SCHEDULE_GUIDE.md](docs/SCHEDULE_GUIDE.md).
 
@@ -456,11 +493,11 @@ Run `jmo <command> --help` for each.
 
 ## Post-upgrade checklist
 
-- [ ] `jmo --version` prints `1.0.1` (or current)
+- [ ] `jmo --version` prints `JMo Security v1.0.1` (or current)
 - [ ] CI/CD configs updated: no `--profile <name>` or `--profile-name` on `scan` and `ci` subcommands
 - [ ] Docker volume mount for `.jmo/` directory if you want persistent history
 - [ ] First scan completes — history DB auto-creates at `.jmo/history.db`
-- [ ] Verify Docker pull: `docker pull ghcr.io/jimmy058910/jmo-security:v1.0.1`
+- [ ] Verify Docker pull: `docker pull ghcr.io/jimmy058910/jmo-security:latest`
 
 ---
 

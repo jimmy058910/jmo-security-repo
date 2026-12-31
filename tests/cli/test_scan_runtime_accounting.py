@@ -229,11 +229,12 @@ class TestRunTimed:
         def job(a, b, *, c):
             return f"{a}{b}{c}", rows(trivy="ran")
 
-        name, result, elapsed = _run_timed(job, "x", "y", c="z")
+        name, result, elapsed, stopped = _run_timed(job, "x", "y", c="z")
         assert name == "xyz"
         assert result == rows(trivy="ran")
         assert isinstance(elapsed, float)
         assert elapsed >= 0.0
+        assert stopped is False
 
     def test_exceptions_propagate_to_the_future(self):
         def job():
@@ -444,12 +445,12 @@ class TestScanStoresHistory:
         assert by_tool["trufflehog"]["own_config"] is None
 
     def test_a_scan_in_which_no_tool_ran_is_not_stored(
-        self, scan_env, tmp_path, caplog
+        self, scan_env, tmp_path, capsys
     ):
         """With pre-flight keeping missing tools, a host with none installed now
         scans (every row `failed:not installed`) instead of exiting before the
-        report. Stored, that run is a scan with 0 findings, which `jmo trends`
-        and `jmo diff` read as every earlier finding resolved."""
+        report. Stored, that run would count as a scan that found nothing in the
+        severity trends and the score of `jmo trends`."""
         db = tmp_path / "history.db"
         args = self._args(scan_env, tmp_path, db)
         result = {
@@ -466,6 +467,11 @@ class TestScanStoresHistory:
             finally:
                 con.close()
             assert stored == 0, "a scan in which nothing ran reached history"
+        # Which of its earlier findings a comparison would call resolved depends
+        # on why each scanner did not run.
+        warning = capsys.readouterr().err
+        assert "would count it as a scan that found nothing" in warning
+        assert "resolved" not in warning
 
     def test_each_row_keeps_its_targets_type(self, scan_env, tmp_path):
         """The key is (target_type, target, tool): a repository and an image

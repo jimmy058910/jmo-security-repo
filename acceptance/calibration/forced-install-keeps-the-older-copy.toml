@@ -1,0 +1,9 @@
+row = "J02.1863"
+problem = "download-not-seen"
+status = "blocked"
+breaks = "A wrong fix for #1863: with an older ShellCheck on the PATH, `--force` exits 0 because it installs nothing. The row saw no download, and cannot tell this from one that it could not see"
+
+[[change]]
+file = "scripts/cli/tool_commands.py"
+find = '''            if force or needs_install(status):'''
+replace = '''            if needs_install(status):'''

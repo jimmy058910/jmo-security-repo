@@ -10,7 +10,7 @@ import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 from scripts.cli.build_commands import add_build_args, cmd_build
 from scripts.cli.ci_orchestrator import SCAN_RAISED, SCAN_WROTE_RESULTS
@@ -37,12 +37,15 @@ from scripts.cli.schedule_commands import cmd_schedule
 from scripts.cli.terminal import stream_is_tty, stream_supports_color
 from scripts.cli.trend_commands import cmd_trends
 from scripts.core import wizard_outcome
+from scripts.core.common_finding import SEVERITY_ORDER
 from scripts.core.config import load_config, load_config_with_env_overrides
 from scripts.core.exceptions import (
     ConfigurationException,
 )
 from scripts.core.history_db import CRYPTOGRAPHY_INSTALL_HINT
+from scripts.core.home_folder import home_folder_refusal
 from scripts.core.scan_timings import OFF_TARGET_REASONS, Reason, State, ToolRun
+from scripts.core.search_path import settle_search_paths
 from scripts.core.unicode_utils import (
     harden_console_streams,
     safe_write,
@@ -232,7 +235,10 @@ def _add_target_args(parser: argparse.ArgumentParser, target_group: Any = None) 
 
     # Kubernetes cluster scanning
     parser.add_argument("--k8s-context", help="Kubernetes context to scan")
-    parser.add_argument("--k8s-namespace", help="Kubernetes namespace to scan")
+    parser.add_argument(
+        "--k8s-namespace",
+        help="Kubernetes namespace to scan (without it: every namespace)",
+    )
     parser.add_argument(
         "--k8s-all-namespaces", action="store_true", help="Scan all namespaces"
     )
@@ -412,6 +418,19 @@ def _log_level(value: str) -> str:
     return normalized
 
 
+def _severity_threshold(value: str) -> str:
+    """argparse type refusing a --fail-on value that is not a severity.
+
+    An empty one is no threshold, because a pipeline passes an empty variable.
+    """
+    if value and value.upper() not in SEVERITY_ORDER:
+        raise argparse.ArgumentTypeError(
+            f"{value!r} is not a severity. Use one of {', '.join(SEVERITY_ORDER)}, "
+            "or leave it empty for no threshold"
+        )
+    return value
+
+
 def _add_logging_args(parser: argparse.ArgumentParser) -> None:
     """Add common logging arguments."""
     parser.add_argument(
@@ -471,7 +490,12 @@ def _add_report_args(subparsers: argparse._SubParsersAction) -> Any:
         help="Config file (default: jmo.yml)",
     )
     rp.add_argument(
-        "--fail-on", default=None, help="Severity threshold to exit non-zero"
+        "--fail-on",
+        type=_severity_threshold,
+        default=None,
+        help="Severity threshold to exit non-zero: CRITICAL, HIGH, MEDIUM, LOW or "
+        "INFO. If the scan counts as unfinished, a threshold also turns exit code 0 "
+        "into 1",
     )
     rp.add_argument(
         "--profile",
@@ -495,7 +519,7 @@ def _add_report_args(subparsers: argparse._SubParsersAction) -> Any:
         action="store_true",
         help="Exit 2 if there is no policy to evaluate or any requested policy could "
         "not be evaluated; otherwise exit 1 if an evaluated policy fails (its allow "
-        "is false)",
+        "is false), or if the scan counts as unfinished",
     )
     # argparse takes the start of an option's name, and each start of --fail-on
     # (--f to --fail-o) is also the start of --fail-on-policy-violation. Named
@@ -503,6 +527,7 @@ def _add_report_args(subparsers: argparse._SubParsersAction) -> Any:
     rp.add_argument(
         *("--fail-on"[:n] for n in range(3, len("--fail-on"))),
         dest="fail_on",
+        type=_severity_threshold,
         help=argparse.SUPPRESS,
     )
     _add_logging_args(rp)
@@ -525,8 +550,10 @@ def _add_ci_args(subparsers: argparse._SubParsersAction) -> Any:
     _add_scan_config_args(cp)
     cp.add_argument(
         "--fail-on",
+        type=_severity_threshold,
         default=None,
-        help="Severity threshold to exit non-zero (for report)",
+        help="Severity threshold to exit non-zero (for report): CRITICAL, HIGH, "
+        "MEDIUM, LOW or INFO",
     )
     cp.add_argument(
         "--profile",
@@ -716,7 +743,10 @@ def _add_wizard_args(subparsers: argparse._SubParsersAction) -> Any:
     wizard_parser.add_argument(
         "--skip-policies",
         action="store_true",
-        help="Skip policy evaluation entirely (overrides config defaults)",
+        help="Ignore the --policy names, and do not offer policy evaluation after "
+        "the scan. The scan still evaluates the policies that jmo.yml or a "
+        "JMO_POLICY_* variable turns on. In Docker mode it gets no JMO_POLICY_* "
+        "variable, and evaluates those of the jmo.yml inside the container",
     )
     wizard_parser.add_argument(
         "--history-db",
@@ -746,7 +776,8 @@ def _add_setup_args(subparsers: argparse._SubParsersAction) -> Any:
     setup_parser.add_argument(
         "--force-reinstall",
         action="store_true",
-        help="Force reinstallation of all tools",
+        help="Reinstall the installed tools too, and install the missing ones. "
+        "Needs --auto-install (or --print-commands, which only prints the commands)",
     )
     # `--human-logs` used to be declared here on its own, which left `jmo setup`
     # as the only command carrying one half of the pair: it could change the
@@ -877,7 +908,10 @@ Examples:
     install_parser.add_argument(
         "--force",
         action="store_true",
-        help="Reinstall even if already present (repairs an incomplete install)",
+        help="Reinstall a named tool even if already present (repairs an incomplete "
+        "install). With no tool named, take the tools that a bare 'jmo tools install' "
+        "covers, one at a time: reinstall each installed one as if it were named, "
+        "and install each missing one",
     )
 
     # UPDATE
@@ -1183,8 +1217,8 @@ Usage:
     jmo mcp-server --results-dir ./results --repo-root .
 
 Environment Variables:
-    MCP_RESULTS_DIR: Path to results directory (overrides --results-dir)
-    MCP_REPO_ROOT: Path to repository root (overrides --repo-root)
+    MCP_RESULTS_DIR: Path to results directory (used when --results-dir is not given)
+    MCP_REPO_ROOT: Path to repository root (used when --repo-root is not given)
     JMO_MCP_API_KEYS: Comma-separated API keys (see --api-key; NOT enforced)
 
 SECURITY: this server does not authenticate callers. Rate limiting is enforced;
@@ -1194,17 +1228,17 @@ check a key against. Every client that can reach the process is trusted.
 See: docs/MCP_SETUP.md for GitHub Copilot and Claude Code integration guides.
         """,
     )
+    # No `default=` on these two: `cmd_mcp_server` has to tell an option that was not
+    # given from one given with the default's own value, which wins over the variable.
     mcp_parser.add_argument(
         "--results-dir",
-        default="./results",
         type=_expand_home,
-        help="Path to results directory (default: ./results)",
+        help="Path to results directory (default: MCP_RESULTS_DIR if set, else ./results)",
     )
     mcp_parser.add_argument(
         "--repo-root",
         type=_expand_home,
-        default=".",
-        help="Path to repository root (default: current directory)",
+        help="Path to repository root (default: MCP_REPO_ROOT if set, else current directory)",
     )
     mcp_parser.add_argument(
         "--api-key",
@@ -2214,9 +2248,9 @@ def _check_scan_tools(
         chose [3] Cancel scan, and None only when they pressed Ctrl-C at the
         prompt or during the install (both logged here): `cmd_scan` exits 2 and
         130. The missing names are the requested tools that are not installed,
-        after an install those whose install failed. YARA-X with its engine is
-        never one of them, even when its rules could not be fetched: it runs,
-        and fails without them.
+        after an install those whose install failed and of which the scan finds
+        no other copy. YARA-X with its engine is never one of them, even when its
+        rules could not be fetched: it runs, and fails without them.
 
         A missing tool is no longer removed from the scan (v2.0.0 Phase 3). It
         was, and on this host it then had no row anywhere: the scan jobs, which
@@ -2368,6 +2402,20 @@ def _check_scan_tools(
         return requested_tools, []
 
 
+def _copy_a_scan_runs(tool: str) -> str | None:
+    """The program that a scan runs for a tool, asked for as the scan asks for it
+    on each target, or None. An answer that cannot be had is None as well: a
+    lookup can raise, and a name can have no descriptor."""
+    try:
+        from scripts.cli.scan_jobs import tool_loop
+
+        descriptor = tool_loop._descriptor(tool)
+        return tool_loop._resolve(descriptor, tool_loop.find_tool)
+    except Exception as e:  # Acceptable: the scan goes on, and asks again
+        logger.debug(f"Could not tell which copy of {tool} the scan runs: {e}")
+        return None
+
+
 def _install_missing_tools(
     args, manager, missing: list[str], rules_only: list[str]
 ) -> list[str] | None:
@@ -2378,12 +2426,15 @@ def _install_missing_tools(
     Each tool gets a line before and after its install, with how long it took,
     the installer's message for a failure in full, and every warning the
     installer returns (a download that was not verified, OSV databases that
-    could not be fetched). A tool whose install fails stays missing, and the
-    scan goes on.
+    could not be fetched). A tool whose install fails stays missing, unless the
+    scan finds a copy of it all the same: ZAP on PATH as `zap`, which the check
+    before the install does not ask for, or one that the failed install put back.
+    The line says which of the two it is, and the scan goes on.
 
     Returns:
-        The names in `missing` whose install did not succeed, or None when
-        Ctrl-C stopped the install (logged here: `cmd_scan` exits 130).
+        The names in `missing` that were not installed and that the scan finds no
+        copy of, also when the installer did not start, or None when Ctrl-C stopped
+        the install (logged here: `cmd_scan` exits 130).
     """
     import time
 
@@ -2404,7 +2455,7 @@ def _install_missing_tools(
                 "ERROR",
                 f"The tool installer did not start, nothing was installed: {e}",
             )
-            return list(missing)
+            return [name for name in missing if _copy_a_scan_runs(name) is None]
 
         for number, name in enumerate(names, 1):
             what = f"{name}'s rules" if name in rules_only else name
@@ -2430,12 +2481,17 @@ def _install_missing_tools(
                     "is installed, so it runs, and fails without them.",
                 )
             else:
-                still_missing.append(name)
+                copy = _copy_a_scan_runs(name)
+                if copy is None:
+                    still_missing.append(name)
+                    then = "The scan goes on without it."
+                else:
+                    then = f"The scan uses the copy at {copy}."
                 _log(
                     args,
                     "ERROR",
-                    f"{name} could not be installed ({took}): {message}. The "
-                    "scan goes on without it.",
+                    f"{name} could not be installed ({took}): "
+                    f"{message.rstrip('.')}. {then}",
                 )
             if warning:
                 _log(args, "WARN", f"{name}: {warning}", always=True)
@@ -2822,7 +2878,18 @@ class ProgressTracker:
     """
 
     # Braille spinner frames for smooth animation
-    _SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+    _SPINNER_FRAMES: ClassVar[list[str]] = [
+        "⠋",
+        "⠙",
+        "⠹",
+        "⠸",
+        "⠼",
+        "⠴",
+        "⠦",
+        "⠧",
+        "⠇",
+        "⠏",
+    ]
 
     def __init__(self, total: int, args, total_tools: int = 0):
         """Initialize progress tracker.
@@ -3378,7 +3445,7 @@ def cmd_scan(args) -> int:
     # `jmo tools check`. The two cases are reported differently because they
     # are different mistakes.
     #
-    # 2 here and at the two exits below, as `jmo ci` gives: nothing was
+    # 2 here and at the six exits below, as `jmo ci` gives: nothing was
     # checked. 1 says a check ran and the answer is negative (#1703, decided
     # 2026-11-28; a scan that raised keeps its 1, decided 2026-11-27).
     if targets.is_empty():
@@ -3400,6 +3467,100 @@ def cmd_scan(args) -> int:
 
     # Log scan targets summary
     _log(args, "INFO", f"Scan targets: {targets.summary()}")
+
+    # --- What this scan can resume ---
+    # Decided before anything is installed, asked about a tool or written: a
+    # scan with other targets than the stopped one's is refused with the results
+    # directory as it was. It would skip a completed target by its name, and
+    # could give that target's folder to another (#2000). An error of the file
+    # system on the way is no answer: the scan ends, with or without `--resume`.
+    from scripts.cli.scan_orchestrator import identify_targets, without_new_results_dir
+    from scripts.cli.scan_session import (
+        SESSION_FILE,
+        ScanSession,
+        compute_config_hash,
+        delete_session,
+        format_differences,
+        format_session_summary,
+        load_session,
+        save_session,
+        validate_session_results,
+    )
+
+    session_path = results_dir / SESSION_FILE
+    config_hash = compute_config_hash(Path(getattr(args, "config", "jmo.yml")))
+    explicit_resume = getattr(args, "resume", False)
+    at_terminal = stream_is_tty(sys.stdin) and stream_is_tty(sys.stdout)
+    resumable: ScanSession | None = None
+    resumed_targets = targets
+    left_out: list[Path] = []
+    existing = None if getattr(args, "no_resume", False) else load_session(session_path)
+    results_there = False
+    differences: list[str] = []
+    unlike = "the targets are not those of the stopped scan"
+    remedy = "Give the same targets"
+    if (
+        existing is not None
+        and existing.config_hash == config_hash
+        and existing.completed_count > 0
+    ):
+        # First, and then alone: what is asked below goes by the stored names.
+        differences = existing.other_encoding()
+        if differences:
+            unlike = "a name can mean another file than in the stopped scan"
+            remedy = "Run it under the stopped scan's file-system encoding"
+    asked = "look at the stopped scan's results in"
+    try:
+        if (
+            existing is not None
+            and existing.config_hash == config_hash
+            and not differences
+        ):
+            results_there = validate_session_results(existing, results_dir)
+            if results_there and existing.completed_count > 0:
+                asked = "determine the place of"
+                resumed_targets, left_out = without_new_results_dir(
+                    targets, results_dir, existing
+                )
+                differences = existing.differences(
+                    identify_targets(resumed_targets, comparing=True)
+                )
+    except OSError as exc:
+        _log(
+            args,
+            "ERROR",
+            f"Could not {asked} {exc.filename or results_dir} "
+            f"({exc.strerror or type(exc).__name__}), so nothing was scanned. "
+            "Try again, or start afresh with --no-resume.",
+        )
+        return 2
+    if existing is None:
+        pass
+    elif existing.config_hash != config_hash:
+        _log(args, "WARN", "Config changed since last session, starting fresh scan.")
+    elif differences:
+        said = format_differences(differences, len(targets.rejected))
+        if explicit_resume:
+            _log(
+                args,
+                "ERROR",
+                f"--resume: {unlike}, so nothing was scanned. {remedy}, or start "
+                f"again with --no-resume. {said}",
+            )
+            return 2
+        if at_terminal:
+            _log(
+                args,
+                "WARN",
+                f"{unlike.capitalize()}, starting fresh scan. {said}",
+            )
+    elif not results_there:
+        _log(args, "WARN", "Previous session results missing, starting fresh scan.")
+    elif existing.completed_count > 0:
+        resumable = existing
+    if resumable is not None and explicit_resume:
+        # Here already, so that no tool is asked about for what is left out.
+        targets = resumed_targets
 
     # Startup asks only the requested tools some target here reads, so after
     # discovery: zap's `-version` alone was 25.9 s of a repository scan's 44.5 s
@@ -3454,17 +3615,17 @@ def cmd_scan(args) -> int:
                 f"will not run: {', '.join(missing_tools)}",
             )
 
-    total_targets = (
-        len(targets.repos)
-        + len(targets.images)
-        + len(targets.iac_files)
-        + len(targets.urls)
-        + len(targets.gitlab_repos)
-        + len(targets.k8s_resources)
-    )
-
     # Setup results directories for each target type
-    orchestrator.setup_results_directories(targets)
+    try:
+        orchestrator.setup_results_directories(targets)
+    except OSError as exc:
+        _log(
+            args,
+            "ERROR",
+            f"Could not make the results directory {exc.filename or results_dir} "
+            f"({exc.strerror or type(exc).__name__}), so nothing was scanned.",
+        )
+        return 2
 
     # Prepare per-tool config. A `--timeout` given here wins over a tool's
     # floor (#1486); `jmo.yml`'s does not.
@@ -3475,72 +3636,42 @@ def cmd_scan(args) -> int:
     )
 
     # --- Session checkpointing ---
-    from scripts.cli.scan_jobs.iac_scanner import iac_target_name
-    from scripts.cli.scan_session import (
-        SESSION_FILE,
-        ScanSession,
-        compute_config_hash,
-        delete_session,
-        format_session_summary,
-        load_session,
-        save_session,
-        validate_session_results,
-    )
-
-    session_path = results_dir / SESSION_FILE
-    config_path = Path(getattr(args, "config", "jmo.yml"))
-    config_hash = compute_config_hash(config_path)
     scan_session: ScanSession | None = None
+    if resumable is not None:
+        summary = format_session_summary(resumable)
+        if explicit_resume:
+            _log(args, "INFO", f"Resuming: {summary}")
+            scan_session = resumable
+        elif at_terminal:
+            # Interactive: prompt user
+            _log(args, "INFO", summary)
+            try:
+                answer = input("Resume previous scan? [Y/n] ").strip().lower()
+                if answer in ("", "y", "yes"):
+                    scan_session = resumable
+                    _log(
+                        args,
+                        "INFO",
+                        f"Resuming: skipping {resumable.completed_count} completed target(s)",
+                    )
+            except (EOFError, KeyboardInterrupt):
+                pass  # Starts fresh, Ctrl-C too (#1759).
+        # Non-interactive (CI): default to fresh
 
-    # Check for existing session
-    explicit_resume = getattr(args, "resume", False)
-    explicit_no_resume = getattr(args, "no_resume", False)
-
-    if not explicit_no_resume:
-        existing = load_session(session_path)
-        if existing is not None:
-            # Validate config hash matches
-            if existing.config_hash != config_hash:
-                _log(
-                    args,
-                    "WARN",
-                    "Config changed since last session, starting fresh scan.",
-                )
-                delete_session(session_path)
-            elif not validate_session_results(existing, results_dir):
-                _log(
-                    args,
-                    "WARN",
-                    "Previous session results missing, starting fresh scan.",
-                )
-                delete_session(session_path)
-            elif existing.completed_count > 0:
-                summary = format_session_summary(existing)
-                if explicit_resume:
-                    _log(args, "INFO", f"Resuming: {summary}")
-                    scan_session = existing
-                elif stream_is_tty(sys.stdin) and stream_is_tty(sys.stdout):
-                    # Interactive: prompt user
-                    _log(args, "INFO", summary)
-                    try:
-                        answer = input("Resume previous scan? [Y/n] ").strip().lower()
-                        if answer in ("", "y", "yes"):
-                            scan_session = existing
-                            _log(
-                                args,
-                                "INFO",
-                                f"Resuming: skipping {existing.completed_count} completed target(s)",
-                            )
-                        else:
-                            delete_session(session_path)
-                    except (EOFError, KeyboardInterrupt):
-                        delete_session(session_path)
-                else:
-                    # Non-interactive (CI): default to fresh
-                    delete_session(session_path)
-
-    # Create new session if not resuming
-    if scan_session is None:
+    if scan_session is not None:
+        targets = resumed_targets
+        if left_out:
+            _log(
+                args,
+                "INFO",
+                f"Not scanning {', '.join(str(repo) for repo in left_out)}: the "
+                "results directory is there, and it was no target of the stopped "
+                "scan",
+            )
+    else:
+        # A new session, written over the file of the scan before: from the
+        # first moment to the last one of the two says that a scan has not
+        # finished (#2000).
         import uuid
 
         scan_session = ScanSession(
@@ -3549,27 +3680,23 @@ def cmd_scan(args) -> int:
             started_at=time.time(),
             pid=os.getpid(),
         )
-        # Register all targets. A repository is keyed by its results folder,
-        # unique in the scan, not its folder name (#1303).
-        for repo_name in targets.repo_names:
-            scan_session.register_target("repo", repo_name, tools)
-        for image in targets.images:
-            scan_session.register_target("image", image, tools)
-        for iac_type, iac_path in targets.iac_files:
+        for t in identify_targets(targets):
             scan_session.register_target(
-                "iac", iac_target_name(iac_type, iac_path), tools
+                t.target_type, t.target_id, tools, source=t.source, folder=t.folder
             )
-        for url in targets.urls:
-            scan_session.register_target("url", url, tools)
-        for gl_info in targets.gitlab_repos:
-            scan_session.register_target(
-                "gitlab", gl_info.get("full_path", "unknown"), tools
+        if not save_session(scan_session, session_path):
+            # The scan writes its metadata there at its end, so it would
+            # normally fail then, after all its work.
+            _log(
+                args,
+                "ERROR",
+                f"Could not write {session_path}, the sign of a scan that has not "
+                "finished. Without it a stopped scan could not be told from a "
+                "finished one, so nothing was scanned.",
             )
-        for k8s_info in targets.k8s_resources:
-            ctx = k8s_info.get("context", "unknown")
-            ns = k8s_info.get("namespace", "unknown")
-            scan_session.register_target("k8s", f"{ctx}:{ns}", tools)
-        save_session(scan_session, session_path)
+            return 2
+
+    total_targets = targets.total_count()
 
     # Ctrl-C and SIGTERM stop the scan (v2.0.0 Phase 7, B4). The scanners run
     # in sessions of their own, so the signal never reaches them: measured, the
@@ -3840,9 +3967,6 @@ def cmd_scan(args) -> int:
 
     _log(args, "INFO", f"Scan complete. Results written to {results_dir}")
 
-    # Clean exit: delete session file (no crash recovery needed)
-    delete_session(session_path)
-
     # Write scan metadata for the report phase
     scan_metadata_path = results_dir / ".scan_metadata.json"
     scan_metadata = {
@@ -3876,6 +4000,12 @@ def cmd_scan(args) -> int:
         "repo_paths": [str(Path(r).resolve()) for r in targets.repos],
     }
     scan_metadata_path.write_text(json.dumps(scan_metadata), encoding="utf-8")
+
+    # Clean exit: delete session file (no crash recovery needed). After the
+    # metadata, never before: while the session file is there, the metadata is
+    # read as an earlier scan's (`scan_unfinished`), which it still is when the
+    # write above fails (#1979).
+    delete_session(session_path)
     setattr(args, SCAN_WROTE_RESULTS, True)
     wizard_outcome.note(scanned=True)
 
@@ -3911,7 +4041,8 @@ def cmd_scan(args) -> int:
     if not hasattr(args, "allow_missing_tools"):
         args.allow_missing_tools = False
 
-    report_code = _cmd_report_impl(args, _log)
+    # This scan has ended, also when its session file could not be removed (#1998).
+    report_code = _cmd_report_impl(args, _log, scan_ended=True)
 
     # Report's threshold verdict wins when it fails -- it is the more specific
     # answer. Otherwise a target that produced nothing is itself a failure: the
@@ -3929,7 +4060,13 @@ def cmd_report(args) -> int:
 
 def cmd_ci(args) -> int:
     """Wrapper for CI orchestrator."""
-    return _cmd_ci_impl(args, cmd_scan, _cmd_report_impl)
+
+    # It reports only on a scan of its own that has ended: `cmd_scan` returns to
+    # the report from one place, after `delete_session` (#1998).
+    def report(report_args, log_fn) -> int:
+        return _cmd_report_impl(report_args, log_fn, scan_ended=True)
+
+    return _cmd_ci_impl(args, cmd_scan, report)
 
 
 def cmd_adapters(args) -> int:
@@ -4056,6 +4193,17 @@ def cmd_setup(args):
     This is a wrapper around `jmo tools` commands for backwards compatibility.
     Replaces the previous bash script implementation to work cross-platform.
     """
+    # --force-reinstall only acts on an install or on the script of one. Without
+    # either, this command only looks, and the table it printed read as a
+    # reinstall that was done.
+    force = args.force_reinstall
+    if force and not (args.auto_install or args.print_commands):
+        sys.stderr.write(
+            "ERROR: --force-reinstall needs --auto-install "
+            "(or --print-commands, to print the commands only)\n"
+        )
+        return 2
+
     from scripts.cli.tool_commands import cmd_tools_check, cmd_tools_install
 
     # --print-commands: Show what would be installed without installing
@@ -4068,6 +4216,7 @@ def cmd_setup(args):
             yes=False,
             sequential=False,
             jobs=4,
+            force=force,
         )
         return cmd_tools_install(tools_args)
 
@@ -4080,7 +4229,7 @@ def cmd_setup(args):
             yes=True,  # Non-interactive
             sequential=False,
             jobs=4,
-            force=getattr(args, "force_reinstall", False),
+            force=force,
         )
         rc = cmd_tools_install(tools_args)
         if rc != 0 and args.strict:
@@ -4232,9 +4381,16 @@ def cmd_mcp_server(args):
         else:
             return 1
 
-    # Set environment variables for MCP server configuration
-    os.environ["MCP_RESULTS_DIR"] = str(Path(args.results_dir).resolve())
-    os.environ["MCP_REPO_ROOT"] = str(Path(args.repo_root).resolve())
+    # The server module reads both folders from the environment when it is imported.
+    # An option wins, also an empty one, which names the working folder; then the
+    # variable, unless it is empty; then the default.
+    for variable, option, default in (
+        ("MCP_RESULTS_DIR", args.results_dir, "./results"),
+        ("MCP_REPO_ROOT", args.repo_root, "."),
+    ):
+        if option is None:
+            option = _expand_home(os.environ.get(variable) or default)
+        os.environ[variable] = str(Path(option).resolve())
 
     # This set MCP_API_KEY, which nothing in scripts/jmo_mcp/ reads -- the
     # server reads JMO_MCP_API_KEYS. So `--api-key`, advertised as "enables
@@ -4541,15 +4697,24 @@ def main():
     harden_console_streams()
 
     args = parse_args()
+    # Asked before anything is written, the record below included. --help and
+    # --version have already ended, in parse_args().
+    refusal = home_folder_refusal()
     # Once the arguments are parsed, before any command runs: forget an earlier
     # call's handle, so that only a scan or ci command writes to the wizard's,
     # and take its variable away, so that no tool the scan starts inherits it.
-    wizard_outcome.begin(getattr(args, "cmd", None) in ("scan", "ci"))
+    # A refused run keeps no record.
+    wizard_outcome.begin(not refusal and getattr(args, "cmd", None) in ("scan", "ci"))
 
     try:
         # Handle empty namespace (--help called during pytest)
         if not hasattr(args, "cmd"):
             return 0
+
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 2
+        settle_search_paths()
 
         # Route the scan path's stdlib loggers through the same stream and format
         # as _log(). Until this existed they fell to logging.lastResort, which is

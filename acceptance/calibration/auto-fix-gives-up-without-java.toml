@@ -1,0 +1,8 @@
+row = "J15.1697"
+problem = "url-not-installed"
+breaks = "`jmo wizard --yes --auto-fix` asks nothing, and when a tool needs Java and there is none, it installs no tool at all. So a scan of a URL has none"
+
+[[change]]
+file = "scripts/cli/wizard_flows/tool_checker.py"
+find = '''            # Nobody to ask: install the tools, not the dependencies.'''
+replace = '''            return True, available'''

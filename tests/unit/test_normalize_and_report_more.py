@@ -3,6 +3,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 import scripts.core.normalize_and_report as nr
 from scripts.core.common_finding import target_id
 
@@ -64,6 +66,7 @@ class TestDedupMemoryEfficient:
         assert len(result) == 2
         assert [f["id"] for f in result] == ["fp1", "fp2"]
 
+    @pytest.mark.benchmark
     def test_large_dataset_performance(self):
         """Test deduplication of 10k+ findings performs well."""
         import time

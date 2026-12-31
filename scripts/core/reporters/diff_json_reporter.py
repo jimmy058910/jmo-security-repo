@@ -1,11 +1,12 @@
 """JSON Reporter for Security Scan Diff Results.
 
 Generates machine-readable JSON output comparing two security scans,
-identifying new, resolved, and modified findings between baseline and current.
+identifying new, resolved, and modified findings between baseline and current,
+and the ones the current scan did not check.
 
 Output Format:
     - **DIFF.json**: Structured JSON with comprehensive diff metadata,
-      statistics, and categorized findings (new/resolved/modified)
+      statistics, and categorized findings (new/resolved/modified/unchecked)
 
 v1.0.0 Metadata Wrapper Schema:
     {
@@ -31,7 +32,9 @@ v1.0.0 Metadata Wrapper Schema:
             "total_resolved": 9,
             "total_modified": 3,
             "net_change": -4,
-            "trend": "improving"
+            "trend": "improving",
+            "total_unchecked": 1,
+            "unchecked_by_severity": {"HIGH": 1, ...}
         },
         "new_findings": [...],
         "resolved_findings": [...],
@@ -42,6 +45,14 @@ v1.0.0 Metadata Wrapper Schema:
                 "risk_delta": -1,
                 "baseline": {...},
                 "current": {...}
+            }
+        ],
+        "unchecked_findings": [
+            {
+                ...,  # the baseline finding, as resolved_findings gives one
+                "not_checked": [
+                    {"tool": "hadolint", "state": "failed", "reason": "timed out"}
+                ]
             }
         ]
     }
@@ -58,6 +69,7 @@ Usage:
     >>> write_json_diff(diff, Path("results/summaries/DIFF.json"))
 
 Functions:
+    build_json_diff: The document itself, which `jmo diff` also prints on stdout
     write_json_diff: Generate JSON diff report with v1.0.0 metadata wrapper
 
 See Also:
@@ -87,13 +99,12 @@ def _get_jmo_version() -> str:
     return get_jmo_version()
 
 
-def write_json_diff(diff: DiffResult, out_path: Path) -> None:
+def build_json_diff(diff: DiffResult) -> dict[str, Any]:
     """
-    Write diff result to JSON file with v1.0.0 metadata wrapper schema.
+    Build the JSON document for a diff, for a file and for stdout alike.
 
     Args:
         diff: DiffResult object from DiffEngine
-        out_path: Output file path for JSON
 
     Schema:
         {
@@ -107,10 +118,11 @@ def write_json_diff(diff: DiffResult, out_path: Path) -> None:
           "statistics": {...},
           "new_findings": [...],
           "resolved_findings": [...],
-          "modified_findings": [...]
+          "modified_findings": [...],
+          "unchecked_findings": [...]
         }
     """
-    output: dict[str, Any] = {
+    return {
         "meta": {
             "diff_version": "1.0.0",
             "jmo_version": _get_jmo_version(),
@@ -141,7 +153,19 @@ def write_json_diff(diff: DiffResult, out_path: Path) -> None:
             }
             for m in diff.modified
         ],
+        "unchecked_findings": [u.to_dict() for u in diff.unchecked],
     }
+
+
+def write_json_diff(diff: DiffResult, out_path: Path) -> None:
+    """
+    Write diff result to JSON file with v1.0.0 metadata wrapper schema.
+
+    Args:
+        diff: DiffResult object from DiffEngine
+        out_path: Output file path for JSON
+    """
+    output = build_json_diff(diff)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(out_path, json.dumps(output, indent=2, ensure_ascii=False) + "\n")

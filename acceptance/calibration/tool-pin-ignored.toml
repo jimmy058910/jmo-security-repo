@@ -1,14 +1,10 @@
 row = "J02"
 problem = "wrong-version"
-breaks = "shellcheck is downloaded at 0.10.0, whatever versions.yaml pins"
+breaks = "JMo takes gitleaks' pin to be 8.30.0, whatever versions.yaml says. So it downloads that release, checks it against that release's own checksums, and installs it"
 
 [[change]]
-file = "scripts/cli/tool_installer.py"
-find = '''
-        url = url_template.format(
-            version=tool_info.version,
-'''
-replace = '''
-        url = url_template.format(
-            version="0.10.0" if tool_name == "shellcheck" else tool_info.version,
-'''
+file = "scripts/core/tool_registry.py"
+find = '''                version=str(info.get("version", "unknown")),'''
+replace = '''                version="8.30.0"
+                if name == "gitleaks"
+                else str(info.get("version", "unknown")),'''

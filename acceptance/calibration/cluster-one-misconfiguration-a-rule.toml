@@ -1,0 +1,11 @@
+row = "J17"
+problem = "all-misconfigurations"
+breaks = "Each misconfiguration's rule is reported once. So in a scan of every namespace, a rule that several resources break is reported for only one of them"
+
+[[change]]
+file = "scripts/core/adapters/trivy_adapter.py"
+find = '''                    findings.append(finding)'''
+replace = '''                    if tag != "misconfig" or all(
+                        one.ruleId != finding.ruleId for one in findings
+                    ):
+                        findings.append(finding)'''

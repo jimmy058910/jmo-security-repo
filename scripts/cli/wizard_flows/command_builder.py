@@ -254,6 +254,11 @@ def build_command_parts(config: WizardConfig) -> list[str]:
             for name in POLICY_ENV_VARS:
                 cmd_parts.extend(["-e", name])
 
+        # The threshold a native scan merges findings at reached no Docker-mode
+        # scan either (#2044). By name alone, set or not, as above; and with
+        # --skip-policies too, since it is no policy setting.
+        cmd_parts.extend(["-e", "JMO_DEDUP_THRESHOLD"])
+
         # Image and base command
         cmd_parts.append(JMO_DOCKER_IMAGE_FULL)
         cmd_parts.append(subcommand)

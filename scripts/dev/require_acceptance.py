@@ -1,30 +1,45 @@
 #!/usr/bin/env python3
-"""Refuse a release unless `acceptance-release` passed on the tagged commit.
+"""Refuse a release unless all four acceptance checks passed on the tagged commit.
 
     python3 scripts/dev/require_acceptance.py <check-runs.json> <commit>
-        [--name acceptance-release] [--release-run <run id>]
+        [--name <check>]... [--release-run <run id>]
 
-release.yml's `pre-release-check` runs this right after the checkout, on what
-`gh api ".../commits/<commit>/check-runs?filter=all&check_name=...&per_page=100"
---paginate --slurp` wrote: a JSON array of pages, each with a `check_runs` list.
-It reads that file and nothing else, and uses the standard library only, so the
-runner's own python3 runs it before anything is installed.
+The four are in REQUIRED, below. One run of the Acceptance workflow makes them
+all. release.yml's `pre-release-check` gives no --name, so it requires all four;
+--name, given once or more, is for a run by hand and replaces them.
 
-A run counts if its name is exactly the required one and GitHub Actions made it.
-`acceptance-pr` never counts: a commit that reaches `dev` by fast-forward has the
-pull request's green checks as well as the push's (acceptance.yml says why the
-names differ). Of the runs that count, the newest check suite decides, and in it
-the newest run: ordered by check suite id, then run id, never by a time. A re-run
-copies its run's `started_at` (two `acceptance-pr` runs of 093a7858 share one),
-and GitHub's required checks read the latest check suite too.
+release.yml runs this right after the checkout, on what
+`gh api ".../commits/<commit>/check-runs?filter=all&per_page=100" --paginate
+--slurp` wrote: a JSON array of pages, each with a `check_runs` list, which holds
+every check run of the commit. This script reads that file and nothing else, and
+uses the standard library only, so the runner's own python3 runs it before
+anything is installed.
+
+A run counts for a check if its name is exactly that check's and GitHub Actions
+made it. The names begin alike, and none stands in for another. `acceptance-pr`
+and its -j03, -j13 and -j14 never count: a commit that reaches `dev` by
+fast-forward has the pull request's green checks as well as the push's
+(acceptance.yml says why the names differ). Of the runs that count, the newest
+check suite decides, and in it the newest run: ordered by check suite id, then
+run id, never by a time. A re-run copies its run's `started_at` (two
+`acceptance-pr` runs of 093a7858 share one), and GitHub's required checks read
+the latest check suite too.
 
 That run passes only when it is `completed` with conclusion `success`. GitHub's
 required checks also accept `skipped` and `neutral`; a release does not. It never
-waits: `pre-release-check` has ten minutes, and a gate job can take hours.
+waits: `pre-release-check` has ten minutes, and the Docker check's job alone may
+take three hours.
 
-Exit 0: passed. 1: refused. 2: the file is not the API's answer, the newest run
-is in it twice with a different status or conclusion, or the commit is not a
-full sha. The workflow fails the job on both.
+Every check is decided, whatever an earlier one gave, and each prints its reason.
+The last line is `Passed: ` or `Refused: ` and names, one space between them:
+every name when all passed, and otherwise each one that did not.
+
+Exit 0: all passed. 1: at least one was refused, and each could be decided.
+2: a check cannot be decided, because its newest run is in the file twice with a
+different status or conclusion, or a run of it has no id. The other checks are
+still decided, and `Refused: ` names that one too. Also 2, with one message and
+no last line of names, because nothing was judged: the file is not the API's
+answer, or the commit is not a full sha. The workflow fails the job on 1 and on 2.
 """
 
 from __future__ import annotations
@@ -35,6 +50,14 @@ import re
 import sys
 from pathlib import Path
 
+# What the Acceptance workflow's release rule makes: the local rows, those that
+# install every tool, those that build the Docker image, and the Windows one.
+REQUIRED = (
+    "acceptance-release",
+    "acceptance-release-j03",
+    "acceptance-release-j13",
+    "acceptance-release-j14",
+)
 APP = "github-actions"
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 # Conclusions that say nothing about the rows: the run did not finish judging.
@@ -146,7 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("runs", type=Path, help="what gh api --paginate --slurp wrote")
     ap.add_argument("commit", help="the tagged commit's full sha")
-    ap.add_argument("--name", default="acceptance-release", help="the required check")
+    ap.add_argument(
+        "--name", action="append", help="a required check, in place of the four"
+    )
     ap.add_argument(
         "--release-run", default="<this run's id>", help="the release run's id"
     )
@@ -156,12 +181,26 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         runs = read_runs(args.runs)
-        code, lines = decide(runs, args.commit, args.name, args.release_run)
     except Unreadable as exc:
         print(f"Cannot decide: {exc}")
         return 2
-    print(lines)
-    return code
+    codes: dict[str, int] = {}
+    for name in args.name or REQUIRED:
+        try:
+            codes[name], lines = decide(runs, args.commit, name, args.release_run)
+        except Unreadable as exc:
+            codes[name], lines = 2, f"Cannot decide: {exc}"
+        print(lines)
+    failed = [name for name, code in codes.items() if code != 0]
+    if failed and len(codes) > 1:
+        # Each reason above speaks of its own check only.
+        print(
+            "One run of the Acceptance workflow makes all of these checks, so start "
+            "it once at most, and re-run the failed jobs of this release run only "
+            "when every one of them is green."
+        )
+    print(f"Refused: {' '.join(failed)}" if failed else f"Passed: {' '.join(codes)}")
+    return max(codes.values())
 
 
 if __name__ == "__main__":

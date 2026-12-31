@@ -324,7 +324,8 @@ class TestHistoryPermissionEnforcement:
     def test_recover_database_enforces_0o600_on_db_sidecars_and_backup(
         self, tmp_path: Path, initial_db_mode: int, precreate_backup: bool
     ):
-        """recover_database leaves DB, sidecars, and backup at 0o600."""
+        """recover_database leaves DB, sidecars, and backup at 0o600, and an earlier
+        backup as it was."""
         db_path = tmp_path / "recover.db"
         backup_path = db_path.with_name(f"{db_path.name}.backup")
 
@@ -332,11 +333,13 @@ class TestHistoryPermissionEnforcement:
             init_database(db_path)
             original_bytes = db_path.read_bytes()
             os.chmod(db_path, initial_db_mode)
+            earlier = backup_path
             old_ino: int | None = None
             if precreate_backup:
-                backup_path.write_bytes(b"old-backup")
-                os.chmod(backup_path, 0o644)
-                old_ino = os.stat(backup_path).st_ino
+                earlier.write_bytes(b"old-backup")
+                os.chmod(earlier, 0o644)
+                old_ino = os.stat(earlier).st_ino
+                backup_path = db_path.with_name(f"{db_path.name}.backup.2")
 
             result = recover_database(db_path)
 
@@ -346,7 +349,9 @@ class TestHistoryPermissionEnforcement:
             assert backup_path.read_bytes() == original_bytes
             assert _file_mode(backup_path) == 0o600
             if old_ino is not None:
-                assert os.stat(backup_path).st_ino != old_ino
+                assert os.stat(earlier).st_ino == old_ino
+                assert earlier.read_bytes() == b"old-backup"
+                assert _file_mode(earlier) == 0o644
             assert not [
                 p for p in backup_path.parent.iterdir() if p.name.endswith(".tmp")
             ]
@@ -387,20 +392,27 @@ class TestHistoryPermissionEnforcement:
             _assert_db_and_sidecars_mode(db_path, 0o600)
             assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
 
-    def test_recover_database_rejects_alias_and_non_regular_source(
+    def test_recover_database_passes_over_alias_and_rejects_non_regular_source(
         self, tmp_path: Path
     ):
-        """recover_database rejects symlink/hardlink backup aliases and FIFOs."""
+        """recover_database never writes through a symlink or hardlink at the backup's
+        name that leads to the database, and rejects FIFOs."""
         for name, link_fn in (("alias.db", os.symlink), ("hardlink.db", os.link)):
             db_path = tmp_path / name
             init_database(db_path)
             original = db_path.read_bytes()
-            link_fn(db_path, db_path.with_name(f"{db_path.name}.backup"))
+            alias = db_path.with_name(f"{db_path.name}.backup")
+            link_fn(db_path, alias)
+            alias_ino = os.lstat(alias).st_ino
 
             result = recover_database(db_path)
-            assert result["success"] is False
-            assert result["backup_path"] is None
-            assert db_path.read_bytes() == original
+            assert result["success"] is True, result["errors"]
+            assert result["backup_path"] == f"{alias}.2"
+            assert Path(f"{alias}.2").read_bytes() == original
+            assert os.lstat(alias).st_ino == alias_ino
+            assert alias.is_symlink() == (link_fn is os.symlink)
+            if link_fn is os.link:
+                assert alias.read_bytes() == original
 
         fifo_db = tmp_path / "stream.db"
         os.mkfifo(fifo_db)

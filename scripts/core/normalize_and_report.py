@@ -21,6 +21,7 @@ import argparse
 import json
 import logging
 import os
+import sys
 import time
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
@@ -33,10 +34,19 @@ from scripts.core.adapters.common import (
     scan_root_pattern,
     strip_scan_roots,
 )
-from scripts.core.common_finding import fingerprint, package_of, target_id
+from scripts.core.common_finding import (
+    Severity,
+    fingerprint,
+    malicious_package_id,
+    named_advisories,
+    package_of,
+    target_id,
+)
 from scripts.core.compliance_mapper import enrich_findings_with_compliance
+from scripts.core.config import dedup_threshold_from_env
 from scripts.core.cwe_extraction import backfill_risk_cwe
 from scripts.core.exceptions import AdapterParseException
+from scripts.core.home_folder import home_folder_refusal
 
 # Plugin system (v0.9.0)
 from scripts.core.plugin_loader import get_plugin_loader, get_plugin_registry
@@ -46,10 +56,13 @@ from scripts.core.priority_calculator import PriorityCalculator
 from scripts.core.reporters.basic_reporter import write_json, write_markdown
 from scripts.core.scan_timings import (
     SCAN_TIMINGS_FILENAME,
+    TARGET_FOLDERS,
     State,
-    ToolRun,
+    TargetRows,
     read_scan_root,
+    read_scan_timings,
 )
+from scripts.core.search_path import settle_search_paths
 from scripts.core.secret_output_redaction import (
     has_unfinished_pass,
     redact_secret_outputs,
@@ -73,6 +86,16 @@ PROFILE_TIMINGS: dict[str, Any] = {
 #: `raw` may name the scanning machine's directories (J5, #1007). The dashboard
 #: redacts it on its way out; `findings.json` and `findings.yaml` keep it.
 _VERBATIM_KEYS = frozenset({"raw"})
+
+
+#: What a finding that names a known malicious package says first (#1984).
+_MALWARE_ADVICE = (
+    "This package is known malware. Remove it from the project and from every "
+    "machine where it was installed. An upgrade alone is not enough. Replace every "
+    "secret those machines held (passwords, tokens, API keys, SSH keys), because "
+    "the malware may have read them. If you still need the package, use only a "
+    "version that no advisory names as malware."
+)
 
 
 def deduplicate_findings_memory_efficient(
@@ -377,12 +400,18 @@ def _scope_ids_to_targets(findings: list[dict[str, Any]]) -> None:
 
 
 def collect_tool_diagnostics(results_dir: Path) -> list[ToolDiagnostic]:
-    """Files the tools said they could not analyse (#837).
+    """What the tools said they could not analyse: files (#837), and what a tool
+    left out of a file that it read (#1985).
 
     Walks the same tree as :func:`gather_results` but answers a different
     question, so it is a separate pass rather than a second return value: the
-    adapters' contract stays `list[Finding]`, and only the five tools with a
-    known error channel pay an extra parse.
+    adapters' contract stays `list[Finding]`, and only a tool with a known error
+    channel pays an extra parse.
+
+    A file comes from the tool's own output. What was left out of one comes from
+    the tool's row in the target's `scan-timings.json` (`ToolRun.left_out`), since
+    osv-scanner says it only on stderr. A failed row is read too: its other runs
+    worked. The path is then `<file>: <item>`.
 
     A file a tool could not read is not "clean" - it was never looked at - and
     before this nothing in the report distinguished the two. Measured: bandit
@@ -402,6 +431,15 @@ def collect_tool_diagnostics(results_dir: Path) -> list[ToolDiagnostic]:
             for tool_output in _outputs_of_this_scan(target, logger.debug):
                 adapter_name = loader._tool_to_adapter_name(tool_of_output(tool_output))
                 out.extend(extract_tool_diagnostics(adapter_name, tool_output, roots))
+            timings = read_scan_timings(target, logger.debug)
+            for row in (timings.rows if timings else None) or ():
+                for entry in row.left_out or ():
+                    # A folder whose name is not UTF-8 has a lone surrogate in it,
+                    # which would end the report at SUMMARY.md.
+                    path = f"{entry.file}: {entry.item}".encode(
+                        "utf-8", "backslashreplace"
+                    )
+                    out.append(ToolDiagnostic(row.tool, entry.reason, path.decode()))
     return out
 
 
@@ -508,16 +546,6 @@ def pair_history_with_tree(
     return [f for f in findings if id(f) not in dropped]
 
 
-# The six kinds of target a scan can have, as `scan_orchestrator` names them,
-# and the results folder each one's output lands in.
-TARGET_FOLDERS: dict[str, str] = {
-    "repo": "individual-repos",
-    "image": "individual-images",
-    "iac": "individual-iac",
-    "url": "individual-web",
-    "gitlab": "individual-gitlab",
-    "k8s": "individual-k8s",
-}
 _TARGET_TYPES = {folder: kind for kind, folder in TARGET_FOLDERS.items()}
 
 
@@ -529,73 +557,6 @@ def _target_dirs(results_dir: Path) -> list[Path]:
     would go unreported in exactly the silent way #837 is about.
     """
     return [results_dir / folder for folder in TARGET_FOLDERS.values()]
-
-
-def _scan_rows(target: Path, warn: Callable[..., None]) -> dict[str, ToolRun] | None:
-    """The rows `jmo scan` recorded for one target, by tool.
-
-    None when there are none to go by: the folder has no `scan-timings.json`
-    (output `jmo scan` did not write), or it has one that cannot be read, which
-    is said, since reading everything on its account is a guess. A row that
-    does not parse is left out and said: its tool then has no row. A document
-    JMo v1.x wrote (`schema_version` below 3, rows without a `state`) is also
-    None, and said once, when it lists any tool.
-    """
-    timings = target / SCAN_TIMINGS_FILENAME
-    try:
-        document = json.loads(timings.read_bytes())
-    except FileNotFoundError:
-        return None
-    # `UnicodeDecodeError` is a `ValueError`, not a `JSONDecodeError`.
-    except (OSError, ValueError) as e:
-        warn(
-            "%s/%s cannot be read, so every tool output is reported: %s",
-            target.name,
-            timings.name,
-            e,
-        )
-        return None
-    entries = document.get("tools") if isinstance(document, dict) else None
-    if not isinstance(entries, list):
-        warn(
-            "%s/%s has no list of tool rows, so every tool output is reported",
-            target.name,
-            timings.name,
-        )
-        return None
-    # v1.1.x wrote `schema_version` 2 (dev builds before v1.1.0 wrote 1; v1.0.x
-    # wrote no such file), with rows that name a `status` and no `state`. None
-    # of them parses, which would withhold every output as "a tool this scan
-    # did not run". Its scan had no accounting of this kind, so it is read
-    # whole, as for a folder with no document. No release left the version
-    # out; a document without one is read the same way. With no row at all
-    # (`failed-before-tools`) there is nothing to read by: that stays withheld.
-    # A bool is an int to Python (`True < 3`), and no JMo wrote one.
-    version = document.get("schema_version")
-    is_v1 = isinstance(version, int) and not isinstance(version, bool) and version < 3
-    if entries and (version is None or is_v1):
-        warn(
-            "%s/%s was written by JMo v1.x (%s); its rows name no state, so "
-            "every tool output is reported",
-            target.name,
-            timings.name,
-            "no schema_version" if version is None else f"schema_version {version}",
-        )
-        return None
-    rows: dict[str, ToolRun] = {}
-    for entry in entries:
-        try:
-            row = ToolRun.from_dict(entry)
-        except (AttributeError, KeyError, TypeError, ValueError) as e:
-            warn(
-                "%s/%s: a tool row cannot be read and is ignored: %s",
-                target.name,
-                timings.name,
-                e,
-            )
-            continue
-        rows[row.tool] = row
-    return rows
 
 
 def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]:
@@ -615,7 +576,10 @@ def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]
     row's file is a stub the scan itself wrote, which would warn on every
     report (#784).
     """
-    rows = _scan_rows(target, warn)
+    timings = read_scan_timings(target, warn)
+    rows: TargetRows | None = None
+    if timings is not None and timings.rows is not None:
+        rows = {row.tool: row for row in timings.rows}
     outputs: list[Path] = []
     for path in target.glob("*.json"):
         # JMo's own scan-phase instrumentation, written by write_scan_timings
@@ -658,8 +622,15 @@ def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]
     return outputs
 
 
-def gather_results(results_dir: Path) -> list[dict[str, Any]]:
+def gather_results(
+    results_dir: Path, *, similarity_threshold: float | None = None
+) -> list[dict[str, Any]]:
     """Every finding in the outputs this scan's tools wrote.
+
+    ``similarity_threshold`` is how alike the findings of two tools must be to
+    match by similarity. `jmo report` hands in its configuration's, which has
+    JMO_DEDUP_THRESHOLD over jmo.yml over 0.65, and the variable is then not
+    read here. Without one, it is the variable or 0.65, and never jmo.yml.
 
     Raises OSError when a results folder, or a target's folder in it, cannot be
     checked. Python 3.14's `is_dir()` and `exists()` return False there, which
@@ -826,6 +797,11 @@ def gather_results(results_dir: Path) -> list[dict[str, Any]]:
     # This avoids double memory storage (dict + list copy)
     deduped = deduplicate_findings_memory_efficient(findings)
 
+    # After the ids are final, since an id hashes the message; before the priority
+    # and the merging of several tools' findings, which read the severity. Not
+    # best-effort like the stages below: a failure must not leave malware at MEDIUM.
+    _rate_malicious_packages(deduped)
+
     # The three enrichment stages below are best-effort by design: a failure must
     # not block the report. But each catches every exception around a call that
     # enriches the WHOLE list, so a single failure costs every finding its
@@ -904,24 +880,11 @@ def gather_results(results_dir: Path) -> list[dict[str, Any]]:
         )
 
     # Cross-tool deduplication clustering (v1.0.0 Feature #4 - Phase 2)
-    # Threshold configurable via JMO_DEDUP_THRESHOLD env var or jmo.yml deduplication section
+    if similarity_threshold is None:
+        similarity_threshold = dedup_threshold_from_env()
     try:
-        dedup_threshold = 0.65  # Default threshold
-        env_threshold = os.getenv("JMO_DEDUP_THRESHOLD")
-        if env_threshold:
-            try:
-                threshold_val = float(env_threshold)
-                if 0.5 <= threshold_val <= 1.0:
-                    dedup_threshold = threshold_val
-                else:
-                    logger.debug(
-                        f"JMO_DEDUP_THRESHOLD {threshold_val} out of range [0.5-1.0], using default"
-                    )
-            except ValueError:
-                logger.debug(f"Invalid JMO_DEDUP_THRESHOLD value: {env_threshold}")
-
         deduped = _cluster_cross_tool_duplicates(
-            deduped, similarity_threshold=dedup_threshold
+            deduped, similarity_threshold=similarity_threshold
         )
     except Exception as e:  # Acceptable: dedup clustering is best-effort — continue with unfiltered results
         logger.warning(
@@ -929,6 +892,45 @@ def gather_results(results_dir: Path) -> list[dict[str, Any]]:
         )
 
     return deduped
+
+
+def _rate_malicious_packages(findings: list[dict[str, Any]]) -> None:
+    """Make each finding that names a known malicious package CRITICAL, and say
+    in its message and its remediation what that means (#1984).
+
+    Whatever the scanner made of it: osv-scanner writes such a result as a
+    `warning` with no score, which is MEDIUM, and `--fail-on HIGH` passed. Its
+    message calls the package vulnerable and its help text advises an upgrade.
+    `cvss` and `raw` keep what the scanner gave.
+
+    Args:
+        findings: Findings whose ids are final (modified in-place)
+    """
+    for finding in findings:
+        malware_id = malicious_package_id(finding)
+        if malware_id is None:
+            continue
+        finding["severity"] = Severity.CRITICAL.value
+
+        package = package_of(finding.get("dependency"))
+        # Every id stays in the message: the priority step reads CVE ids there.
+        others = [f"'{i}'" for i in named_advisories(finding) if i != malware_id]
+        message = (
+            (f"Package '{package}'" if package else "A package")
+            + f" is known malware: '{malware_id}'"
+            + (f" (also known as {', '.join(others)})" if others else "")
+            + ". Remove the package, and replace every secret held on any machine "
+            "where it was installed."
+        )
+        said = finding.get("message")
+        if not package and isinstance(said, str) and said:
+            message += f" The scanner says: {said}"
+        finding["message"] = message
+
+        remediation = finding.get("remediation")
+        finding["remediation"] = _MALWARE_ADVICE
+        if isinstance(remediation, str) and remediation.strip():
+            finding["remediation"] += f"\n\nWhat the scanner says:\n\n{remediation}"
 
 
 def _safe_load_plugin(
@@ -1240,8 +1242,8 @@ def _cluster_cross_tool_duplicates(
     Args:
         findings: List of deduplicated findings from Phase 1 (fingerprint-based)
         similarity_threshold: Minimum similarity score (0.5-1.0) for clustering.
-            Configurable via jmo.yml deduplication.similarity_threshold or
-            JMO_DEDUP_THRESHOLD environment variable. Default: 0.65
+            Under `jmo report` it is JMO_DEDUP_THRESHOLD, else jmo.yml's
+            deduplication.similarity_threshold, else 0.65 (`gather_results`)
 
     Returns:
         List of consensus findings with cross-tool duplicates clustered
@@ -1265,7 +1267,6 @@ def _cluster_cross_tool_duplicates(
     # Lower threshold (0.65 vs 0.75) enables better cross-tool clustering
     # Rule equivalence mapping in metadata_similarity prevents false positives
     # Example: Trivy "DS-0001" + Hadolint "DL3006" on same line → clustered
-    # Threshold is configurable via jmo.yml deduplication section or JMO_DEDUP_THRESHOLD env
     logger.debug(f"Using similarity threshold: {similarity_threshold}")
     clusterer = FindingClusterer(similarity_threshold=similarity_threshold)
 
@@ -1304,6 +1305,12 @@ def main() -> int:
         help="Output directory (default: <results_dir>/summaries)",
     )
     args = ap.parse_args()
+
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+    settle_search_paths()
 
     results_dir = Path(args.results_dir).resolve()
     out_dir = Path(args.out) if args.out else results_dir / "summaries"

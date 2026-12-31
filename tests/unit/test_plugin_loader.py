@@ -10,6 +10,8 @@ Tests cover:
 import time
 from pathlib import Path
 
+import pytest
+
 from scripts.core.plugin_api import AdapterPlugin, PluginMetadata, adapter_plugin
 from scripts.core.plugin_loader import (
     LazyPluginRegistry,
@@ -598,6 +600,7 @@ class TestLazyLoadingPerformance:
     over eager loading.
     """
 
+    @pytest.mark.benchmark
     def test_path_discovery_is_fast(self, tmp_path):
         """Test that path discovery is much faster than module loading."""
         registry = PluginRegistry()

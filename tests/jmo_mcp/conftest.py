@@ -117,10 +117,11 @@ def sample_findings() -> list[dict[str, Any]]:
             "title": "Cross-Site Scripting (XSS)",
             "description": "User input is rendered without sanitization",
             "remediation": {
-                "description": "Use a sanitization library like DOMPurify",
-                "references": [
-                    "https://owasp.org/www-community/attacks/xss/",
-                    "https://cwe.mitre.org/data/definitions/79.html",
+                "fix": "element.textContent = userInput;",
+                "steps": [
+                    "Apply the suggested fix above",
+                    "Test the changes",
+                    "Commit the fix",
                 ],
             },
             "risk": {
@@ -148,12 +149,7 @@ def sample_findings() -> list[dict[str, Any]]:
             "message": "SQL injection vulnerability",
             "title": "SQL Injection",
             "description": "User input concatenated into SQL query",
-            "remediation": {
-                "description": "Use parameterized queries",
-                "references": [
-                    "https://owasp.org/www-community/attacks/SQL_Injection",
-                ],
-            },
+            "remediation": "Use parameterized queries",
             "risk": {
                 "cwe": ["CWE-89"],
                 "confidence": "HIGH",
@@ -179,12 +175,7 @@ def sample_findings() -> list[dict[str, Any]]:
             "message": "AWS Access Key detected",
             "title": "Hardcoded AWS Credentials",
             "description": "AWS access key found in source code",
-            "remediation": {
-                "description": "Remove credentials and use environment variables or AWS IAM roles",
-                "references": [
-                    "https://docs.aws.amazon.com/general/latest/gr/aws-access-keys-best-practices.html",
-                ],
-            },
+            "remediation": "Remove credentials and use environment variables or AWS IAM roles",
             "risk": {
                 "cwe": ["CWE-798"],
                 "confidence": "HIGH",
@@ -206,12 +197,7 @@ def sample_findings() -> list[dict[str, Any]]:
             "message": "Vulnerable dependency: lodash@4.17.19",
             "title": "Known Vulnerability in lodash",
             "description": "Prototype pollution vulnerability in lodash",
-            "remediation": {
-                "description": "Update lodash to version 4.17.21 or later",
-                "references": [
-                    "https://nvd.nist.gov/vuln/detail/CVE-2023-12345",
-                ],
-            },
+            "remediation": "Update lodash to version 4.17.21 or later",
             "risk": {
                 "cwe": ["CWE-1321"],
                 "confidence": "HIGH",
@@ -233,10 +219,7 @@ def sample_findings() -> list[dict[str, Any]]:
             "message": "Use of assert detected",
             "title": "Assert Statement Used",
             "description": "Assert statements are removed when Python is run with -O flag",
-            "remediation": {
-                "description": "Use proper exception handling instead of assert",
-                "references": [],
-            },
+            "remediation": "Use proper exception handling instead of assert",
             "risk": {
                 "cwe": [],
                 "confidence": "MEDIUM",

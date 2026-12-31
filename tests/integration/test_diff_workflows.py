@@ -18,6 +18,8 @@ import sys
 
 import pytest
 
+from tests.scan_records import as_scanned
+
 
 @pytest.fixture
 def sample_findings():
@@ -88,6 +90,7 @@ class TestDirectoryDiffWorkflows:
         )
 
         # Run diff
+        as_scanned(baseline_dir, current_dir)
         output_path = tmp_path / "diff.json"
         result = subprocess.run(
             [
@@ -588,6 +591,7 @@ class TestCICDIntegrationPatterns:
             json.dumps(current_findings, indent=2)
         )
 
+        as_scanned(baseline_dir, current_dir)
         output_path = tmp_path / "diff.json"
         result = subprocess.run(
             [

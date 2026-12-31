@@ -25,7 +25,7 @@ def interpreter_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     under ~/.jmo."""
     bindir = tmp_path / "usr-bin"
     bindir.mkdir()
-    monkeypatch.setattr(tool_utils.sys, "executable", str(bindir / "python3"))
+    monkeypatch.setattr(sys, "executable", str(bindir / "python3"))
     monkeypatch.setattr(tool_utils.shutil, "which", lambda _name: None)
     monkeypatch.setattr(tool_utils, "get_isolated_tool_path", lambda _name: None)
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path / "home"))

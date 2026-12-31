@@ -9,8 +9,11 @@ Tests the TamperDetector class which detects:
 """
 
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
+
+import pytest
 
 from scripts.core.attestation.tamper_detector import (
     TamperDetector,
@@ -18,6 +21,7 @@ from scripts.core.attestation.tamper_detector import (
     TamperIndicatorType,
     TamperSeverity,
 )
+from scripts.core.attestation.tamper_detector import logger as detector_logger
 
 
 class TestTamperDetectorInitialization:
@@ -848,6 +852,146 @@ class TestSuspiciousPatterns:
             i for i in indicators if "Suspicious builder ID" in i.description
         ]
         assert len(file_uri_indicators) == 1
+
+    TWO_FINDINGS = '{"findings": [{"id": "1"}, {"id": "2"}]}'
+
+    @staticmethod
+    def _check_declared(tmp_path, external, subject, name="findings.json"):
+        """What the detector says of an attestation with these externalParameters.
+
+        `subject` is the subject file's content; None leaves the file out."""
+        subject_file = tmp_path / "findings.json"
+        if subject is not None:
+            subject_file.write_bytes(subject.encode("utf-8", "surrogateescape"))
+        attestation_file = tmp_path / "attestation.json"
+        attestation_file.write_text(
+            json.dumps(
+                {
+                    "predicate": {
+                        "buildDefinition": {"externalParameters": external},
+                        "runDetails": {
+                            "builder": {"id": "https://github.com/test/repo"}
+                        },
+                    },
+                    "subject": [{"name": name, "digest": {"sha256": "abc"}}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return TamperDetector().check_suspicious_patterns(
+            str(subject_file), str(attestation_file)
+        )
+
+    @staticmethod
+    def _assert_is_warning(caplog, message):
+        """The detector logged `message` once, at WARNING, and nothing at ERROR or
+        above: `jmo verify --log-level ERROR` must not show it."""
+        assert [
+            (record.name, record.levelno)
+            for record in caplog.records
+            if record.getMessage() == message
+        ] == [(detector_logger.name, logging.WARNING)]
+        assert not [
+            record
+            for record in caplog.records
+            if record.name == detector_logger.name and record.levelno >= logging.ERROR
+        ]
+
+    @pytest.mark.parametrize(
+        ("subject", "declared", "actual"),
+        [
+            pytest.param('[{"id": "1"}, {"id": "2"}]', 100, 2, id="bare-list"),
+            pytest.param('[{"id": "1"}, 3]', 1, 2, id="entry-that-is-no-object"),
+            pytest.param('{"findings": []}', 4, 0, id="no-findings"),
+            pytest.param(TWO_FINDINGS, 0, 2, id="declared-zero"),
+            pytest.param(TWO_FINDINGS, -2, 2, id="declared-negative"),
+        ],
+    )
+    def test_wrong_declared_count(self, tmp_path, subject, declared, actual):
+        """A whole number that is not the file's count gives one HIGH indicator."""
+        assert self._check_declared(
+            tmp_path, {"findings_count": declared}, subject
+        ) == [
+            TamperIndicator(
+                severity=TamperSeverity.HIGH,
+                indicator_type=TamperIndicatorType.SUSPICIOUS_PATTERN,
+                description=f"Findings count mismatch: attestation declares {declared}, "
+                f"subject file has {actual}",
+                evidence={"declared_count": declared, "actual_count": actual},
+            )
+        ]
+
+    @pytest.mark.parametrize(
+        ("subject", "declared"),
+        [
+            pytest.param('[{"id": "1"}, {"id": "2"}]', 2, id="bare-list"),
+            pytest.param('[{"id": "1"}, 3]', 2, id="entry-that-is-no-object"),
+            pytest.param('{"findings": []}', 0, id="no-findings"),
+        ],
+    )
+    def test_right_declared_count(self, tmp_path, caplog, subject, declared):
+        """Every entry of the list counts, in both shapes that JMo reads."""
+        external = {"findings_count": declared}
+        assert self._check_declared(tmp_path, external, subject) == []
+        assert caplog.messages == []
+
+    @pytest.mark.parametrize("declared", ["100", [100], True, 100.0], ids=repr)
+    def test_declared_count_that_is_no_whole_number(self, tmp_path, caplog, declared):
+        """It is not compared, and the one warning does not repeat it: it can
+        be any text."""
+        external = {"findings_count": declared}
+        assert self._check_declared(tmp_path, external, self.TWO_FINDINGS) == []
+        assert caplog.messages == [
+            "Findings count not checked: the declared count is not a whole number"
+        ]
+        self._assert_is_warning(caplog, caplog.messages[0])
+
+    @pytest.mark.parametrize(
+        ("subject", "reason"),
+        [
+            pytest.param(None, "cannot read the subject file", id="missing"),
+            pytest.param("\udcff", "cannot read the subject file", id="not-utf-8"),
+            pytest.param("no json", "cannot read the subject file", id="not-json"),
+            pytest.param(
+                '{"version": "2.1.0", "runs": []}', "no list of findings", id="sarif"
+            ),
+            pytest.param('{"findings": null}', "no list of findings", id="null"),
+            pytest.param('{"findings": "ab"}', "no list of findings", id="text"),
+            pytest.param('{"findings": {}}', "no list of findings", id="object"),
+        ],
+    )
+    def test_subject_that_cannot_be_counted(self, tmp_path, caplog, subject, reason):
+        """There is nothing to compare: no indicator, and one warning says why."""
+        external = {"findings_count": 100}
+        assert self._check_declared(tmp_path, external, subject) == []
+        (message,) = caplog.messages
+        assert message.startswith("Findings count not checked: ")
+        assert reason in message
+        self._assert_is_warning(caplog, message)
+
+    @pytest.mark.parametrize(
+        "external", [{}, {"findings_count": None}], ids=["absent", "null"]
+    )
+    def test_no_declared_count_reads_no_subject(self, tmp_path, caplog, external):
+        """`jmo attest` declares none. The subject is missing, so reading it for
+        this check would leave a warning."""
+        caplog.set_level(logging.DEBUG)
+        assert self._check_declared(tmp_path, external, None) == []
+        assert caplog.messages == []
+
+    def test_count_mismatch_stands_between_its_neighbours(self, tmp_path):
+        """An attestation that trips three rules gets all three, in this order."""
+        indicators = self._check_declared(
+            tmp_path,
+            {"tools": ["a", "b", "c", "d", "e"], "findings_count": 4},
+            '{"findings": []}',
+            name="../findings.json",
+        )
+        assert [ind.description for ind in indicators] == [
+            "Zero findings with 5 tools (possible scan bypass)",
+            "Findings count mismatch: attestation declares 4, subject file has 0",
+            "Suspicious subject name: ../findings.json",
+        ]
 
 
 class TestCheckAll:

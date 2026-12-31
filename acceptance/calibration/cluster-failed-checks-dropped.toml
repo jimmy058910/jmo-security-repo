@@ -1,0 +1,8 @@
+row = "J17"
+problem = "one-misconfigurations"
+breaks = "The test that leaves a cluster's passed checks out is the wrong way round. It leaves the failed ones out, so no misconfiguration is reported"
+
+[[change]]
+file = "scripts/core/adapters/trivy_adapter.py"
+find = '''                        and item.get("Status") not in (None, "FAIL")'''
+replace = '''                        and item.get("Status") in (None, "FAIL")'''

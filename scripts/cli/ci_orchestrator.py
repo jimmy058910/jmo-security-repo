@@ -153,8 +153,11 @@ def cmd_ci(args, cmd_scan_fn, cmd_report_fn) -> int:
     if scan_rc in (2, 130):
         # 2: nothing was scanned. A usage error (an unknown name in jmo.yml's
         # `tools:`, `--dest` without `--tsv`), no target, every target
-        # rejected, [3] chosen at the install prompt, or nothing installed to
-        # scan with.
+        # rejected, [3] chosen at the install prompt, nothing installed to
+        # scan with, `--resume` with other targets than the stopped scan's or
+        # under another file-system encoding, an error of the system in looking
+        # at its results or at a target's place, or a results directory or
+        # session file that cannot be written.
         # 130: Ctrl-C, at the install prompt or during the scan, whose runs'
         # output is then partial. Decided 2026-11-05: no report after Ctrl-C.
         return scan_rc

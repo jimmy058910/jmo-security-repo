@@ -10,9 +10,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from scripts.core.common_finding import malicious_package_id
 from scripts.core.jmo_version import get_jmo_version
 from scripts.core.reporters.atomic_write import atomic_write_text
 from scripts.core.reporters.compliance_reporter import FRAMEWORK_TAGS_NOTICE
+from scripts.core.reporters.markdown_text import cell_span, code_span
 
 SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
 SEV_EMOJI = {
@@ -40,6 +42,7 @@ def _generate_metadata(
     tools: list[str] | None = None,
     target_count: int | None = None,
     own_config: list[dict[str, Any]] | None = None,
+    scan_unfinished: bool | None = None,
 ) -> dict[str, Any]:
     """Generate metadata block for findings output.
 
@@ -51,6 +54,8 @@ def _generate_metadata(
         own_config: The targets' own config files their tools read, one
             entry per target, tool and file (#1430); the key is left out
             when there are none
+        scan_unfinished: Whether the report treats the scan as unfinished
+            (#1998); the key is left out when nobody asked (None)
 
     Returns:
         Metadata dictionary with output version, jmo version, timestamp, etc.,
@@ -69,6 +74,8 @@ def _generate_metadata(
         "platform": platform.system(),
         "compliance_notice": FRAMEWORK_TAGS_NOTICE,
     }
+    if scan_unfinished is not None:
+        metadata["scan_unfinished"] = scan_unfinished
     if own_config:
         metadata["own_config"] = own_config
     return metadata
@@ -115,7 +122,7 @@ def _truncate_path(path: str, max_len: int = 50) -> str:
 
 
 def _get_top_issue_summary(findings_for_file: list[dict[str, Any]]) -> str:
-    """Generate a summary of top issue for a file."""
+    """Generate a summary of top issue for a file, for a cell of a table."""
     if not findings_for_file:
         return "N/A"
 
@@ -127,13 +134,26 @@ def _get_top_issue_summary(findings_for_file: list[dict[str, Any]]) -> str:
     display_rule: str = str(top_rule.split(".")[-1] if "." in top_rule else top_rule)
 
     if count > 1:
-        return f"{display_rule} ({count}×)"
-    return display_rule
+        return f"{cell_span(display_rule)} ({count}×)"
+    return cell_span(display_rule)
 
 
 def _get_remediation_priorities(findings: list[dict[str, Any]]) -> list[str]:
     """Generate top 3-5 actionable remediation priorities."""
     priorities = []
+
+    # Before all others: known malicious packages, which no update makes safe (#1984)
+    count = sum(malicious_package_id(f) is not None for f in findings)
+    if count == 1:
+        priorities.append(
+            "**Remove 1 known malicious package** → Remove it and replace every "
+            "secret its machines held"
+        )
+    elif count > 1:
+        priorities.append(
+            f"**Remove {count} known malicious packages** → Remove them and replace "
+            "every secret their machines held"
+        )
 
     # Priority 1: Secrets (highest impact)
     secret_findings = [
@@ -170,7 +190,7 @@ def _get_remediation_priorities(findings: list[dict[str, Any]]) -> list[str]:
             top_rule, count = rule_counts.most_common(1)[0]
             display_rule = top_rule.split(".")[-1] if "." in top_rule else top_rule
             priorities.append(
-                f"**Fix {display_rule}** ({count} finding{'s' if count > 1 else ''}) → Review container security best practices"
+                f"**Fix {code_span(display_rule)}** ({count} finding{'s' if count > 1 else ''}) → Review container security best practices"
             )
 
     # Priority 3: IaC misconfigurations
@@ -182,7 +202,7 @@ def _get_remediation_priorities(findings: list[dict[str, Any]]) -> list[str]:
             for tag in ["iac", "terraform", "cloudformation", "kubernetes"]
         )
     ]
-    if iac_findings and len(priorities) < 3:
+    if iac_findings and len(priorities) < 5:
         high_iac = [
             f for f in iac_findings if f.get("severity") in ["CRITICAL", "HIGH"]
         ]
@@ -216,6 +236,7 @@ def _get_remediation_priorities(findings: list[dict[str, Any]]) -> list[str]:
         if any(
             tag in f.get("tags", []) for tag in ["vulnerability", "cve", "dependency"]
         )
+        and malicious_package_id(f) is None
     ]
     if vuln_findings and len(priorities) < 5:
         critical_vulns = [f for f in vuln_findings if f.get("severity") == "CRITICAL"]
@@ -271,12 +292,25 @@ def _get_category_summary(findings: list[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(categories.items(), key=lambda x: x[1], reverse=True))
 
 
-def to_markdown_summary(findings: list[dict[str, Any]]) -> str:
+# Under the title of SUMMARY.md when the report treats its scan as unfinished (#1998).
+UNFINISHED_NOTICE = (
+    "> **The scan did not finish**, so this summary holds only what is in the results "
+    "directory (scanners and targets that the scan had not reached are missing, or "
+    "are there from an earlier scan); finish it with `jmo scan --resume`, or scan "
+    "again."
+)
+
+
+def to_markdown_summary(
+    findings: list[dict[str, Any]], scan_unfinished: bool = False
+) -> str:
     """Generate enhanced markdown summary with actionable insights."""
     total = len(findings)
     sev_counts = Counter(f.get("severity", "INFO") for f in findings)
 
     lines = ["# Security Summary", ""]
+    if scan_unfinished:
+        lines += [UNFINISHED_NOTICE, ""]
 
     # Enhanced header with emoji badges
     severity_badges = []
@@ -352,7 +386,7 @@ def to_markdown_summary(findings: list[dict[str, Any]]) -> str:
             top_issue = _get_top_issue_summary(file_finds)
 
             lines.append(
-                f"| {truncated_path} | {count} | {emoji} {max_sev} | {top_issue} |"
+                f"| {cell_span(truncated_path)} | {count} | {emoji} {max_sev} | {top_issue} |"
             )
 
         lines.append("")
@@ -399,9 +433,9 @@ def to_markdown_summary(findings: list[dict[str, Any]]) -> str:
 
                 emoji = _get_severity_emoji(severity)
                 lines.append(
-                    f"- {emoji} **{rule_id}** (Priority: {priority_score:.0f}/100, Due: {due_date})"
+                    f"- {emoji} {code_span(rule_id)} (Priority: {priority_score:.0f}/100, Due: {code_span(due_date)})"
                 )
-                lines.append(f"  - File: `{_truncate_path(path)}`")
+                lines.append(f"  - File: {code_span(_truncate_path(path))}")
 
             lines.append("")
 
@@ -441,9 +475,9 @@ def to_markdown_summary(findings: list[dict[str, Any]]) -> str:
 
                 emoji = _get_severity_emoji(severity)
                 lines.append(
-                    f"- {emoji} **{rule_id}** (EPSS: {epss * 100:.1f}%, {percentile * 100:.0f}th percentile)"
+                    f"- {emoji} {code_span(rule_id)} (EPSS: {epss * 100:.1f}%, {percentile * 100:.0f}th percentile)"
                 )
-                lines.append(f"  - File: `{_truncate_path(path)}`")
+                lines.append(f"  - File: {code_span(_truncate_path(path))}")
 
             lines.append("")
 
@@ -495,9 +529,9 @@ def to_markdown_summary(findings: list[dict[str, Any]]) -> str:
             path = f.get("location", {}).get("path", "unknown")
 
             lines.append(
-                f"- {emoji} **{rule_id}** ({severity}) - detected by {count} tools: {', '.join(tool_names)}"
+                f"- {emoji} {code_span(rule_id)} ({severity}) - detected by {count} tools: {', '.join(map(code_span, tool_names))}"
             )
-            lines.append(f"  - File: `{_truncate_path(path)}`")
+            lines.append(f"  - File: {code_span(_truncate_path(path))}")
 
         lines.append("")
 
@@ -536,7 +570,7 @@ def to_markdown_summary(findings: list[dict[str, Any]]) -> str:
 
             sev_str = ", ".join(sev_parts) if sev_parts else "INFO"
             lines.append(
-                f"- **{tool}**: {total_tool} finding{'s' if total_tool > 1 else ''} ({sev_str})"
+                f"- {code_span(tool)}: {total_tool} finding{'s' if total_tool > 1 else ''} ({sev_str})"
             )
 
         lines.append("")
@@ -570,9 +604,11 @@ def to_markdown_summary(findings: list[dict[str, Any]]) -> str:
         # Simplify long rule IDs
         display_rule = rule.split(".")[-1] if len(rule) > 40 and "." in rule else rule
         if display_rule != rule:
-            lines.append(f"- {display_rule}: {count} *(full: {rule})*")
+            lines.append(
+                f"- {code_span(display_rule)}: {count} (full: {code_span(rule)})"
+            )
         else:
-            lines.append(f"- {rule}: {count}")
+            lines.append(f"- {code_span(rule)}: {count}")
     lines.append("")
 
     return "\n".join(lines)
@@ -582,6 +618,7 @@ def write_markdown(
     findings: list[dict[str, Any]],
     out_path: str | Path,
     unanalysed: list[tuple[str, str, str]] | None = None,
+    scan_unfinished: bool = False,
 ) -> None:
     """Write findings to Markdown SUMMARY.md file.
 
@@ -595,6 +632,8 @@ def write_markdown(
             it could not analyse (#837). A reader cannot otherwise tell
             "0 findings in this file" from "this file was never looked at".
             The section is omitted entirely when there are none.
+        scan_unfinished: The report treats the scan as unfinished (#1998); a
+            notice under the title then says so.
 
     Returns:
         None (writes file to disk)
@@ -617,7 +656,7 @@ def write_markdown(
     """
     p = Path(out_path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    body = to_markdown_summary(findings)
+    body = to_markdown_summary(findings, scan_unfinished)
     if unanalysed:
         body += _unanalysed_section(unanalysed)
     atomic_write_text(p, body)
@@ -644,7 +683,8 @@ def _unanalysed_section(unanalysed: list[tuple[str, str, str]]) -> str:
         "| --- | --- | --- |",
     ]
     for tool, path, reason in sorted(unanalysed):
-        safe = reason.replace("|", "\\|")
-        lines.append(f"| {tool} | `{path or '(run-level)'}` | {safe} |")
+        lines.append(
+            f"| {cell_span(tool)} | {cell_span(path) if path else '(run-level)'} | {cell_span(reason)} |"
+        )
     lines.append("")
     return "\n".join(lines)

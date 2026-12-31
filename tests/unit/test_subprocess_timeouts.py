@@ -23,7 +23,8 @@ from scripts.core.cron_installer import CronInstaller, CronInstallError
 
 REPO = Path(__file__).resolve().parents[2]
 SCOPE = [REPO / "scripts" / "cli", REPO / "scripts" / "core"]
-CALLS = {"run", "call", "check_call", "check_output"}
+CALLS = {"run", "call", "check_call", "check_output", "run_program"}
+MODULES = {"subprocess", "scripts.core.program_start"}
 
 # (module, enclosing function) -> why it needs no timeout
 ALLOWED = {
@@ -34,11 +35,12 @@ ALLOWED = {
 
 
 def _subprocess_calls(tree: ast.AST) -> list[tuple[ast.Call, str]]:
-    """(call, enclosing function) for each subprocess.<CALLS>(...) in `tree`."""
+    """(call, enclosing function) for each subprocess.<CALLS>(...) and
+    run_program(...) in `tree`."""
     imported = {
         alias.asname or alias.name
         for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "subprocess"
+        if isinstance(node, ast.ImportFrom) and node.module in MODULES
         for alias in node.names
         if alias.name in CALLS
     }
@@ -121,7 +123,7 @@ def test_a_hung_crontab_is_a_schedule_error_not_a_traceback() -> None:
         with pytest.raises(CronInstallError, match="crontab -l"):
             installer._get_crontab()
         with pytest.raises(CronInstallError, match="installing"):
-            installer._set_crontab(["# line"])
+            installer._set_crontab([b"# line"])
 
 
 @pytest.mark.parametrize(

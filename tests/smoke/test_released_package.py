@@ -2,153 +2,157 @@
 Smoke tests for released JMo Security package.
 
 These tests verify the PyPI package and Docker images are correctly published
-and functional. Run after release to catch deployment issues early.
+and functional. `release.yml`'s job `released-package-smoke` runs them after a
+release (#1731). Each one is tied to the version it is told to test, so none can
+pass on an older release that is still there.
 
-Usage:
-    pytest tests/smoke/test_released_package.py -v
+Usage, with the released version:
+    JMO_SMOKE_VERSION=2.0.0 python -m pytest tests/smoke -m smoke -v -rs
+
+`-m smoke` is needed, since pyproject.toml deselects these tests by default.
+Without JMO_SMOKE_VERSION all of them skip, and `-rs` shows why. The module
+release_under_test.py explains it and the four other variables.
 """
 
 import json
+import os
 import shutil
 import subprocess
-import sys
-import tempfile
 from pathlib import Path
 
 import pytest
 
 from tests.conftest import run_container
-
-# Tests that invoke `jmo` directly require it on PATH (only after PyPI install)
-_JMO_ON_PATH = shutil.which("jmo") is not None
-_skip_no_jmo = pytest.mark.skipif(
-    not _JMO_ON_PATH, reason="jmo not on PATH (requires PyPI installation)"
+from tests.smoke.release_under_test import (
+    COMMAND_TIMEOUT,
+    PACKAGE,
+    PULL_TIMEOUT,
+    SCAN_HELP,
+    TOP_HELP,
+    BadSetting,
+    Installed,
+    Release,
+    check_a_scan_finds_the_planted_key,
+    install,
+    keep_trying,
+    must_print,
+    read_settings,
+    time_limit,
 )
+
+README = Path(__file__).resolve().parents[2] / "README.md"
+
+# Read here for the time limit below. A bad value fails the tests, not the import.
+RELEASE: Release | None = None
+BAD_SETTING = ""
+try:
+    RELEASE = read_settings(os.environ)
+except BadSetting as error:
+    BAD_SETTING = str(error)
+
+pytestmark = pytest.mark.timeout(time_limit(RELEASE.wait if RELEASE else 0))
+
+
+@pytest.fixture(scope="module", autouse=True)
+def release() -> Release:
+    """What to test. Every test needs it, so every test skips or fails with it."""
+    if BAD_SETTING:
+        pytest.fail(BAD_SETTING, pytrace=False)
+    if RELEASE is None:
+        pytest.skip("JMO_SMOKE_VERSION is not set: it names the release to test")
+    return RELEASE
+
+
+def _curl(url: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["curl", "-fsSL", url],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=COMMAND_TIMEOUT,
+    )
+
+
+# The three fixtures below are shared, and each compares the version before a test
+# may use what it gives. A test alone would pass on another version's `--help`.
+
+
+@pytest.fixture(scope="module")
+def installed(release: Release, tmp_path_factory) -> Installed:
+    """The release, installed once in a virtual environment of its own."""
+    found = install(release, tmp_path_factory.mktemp("released"))
+    # Two constants, in pyproject.toml and in jmo.py: one can be right alone.
+    asked = f"{PACKAGE} {release.version}"
+    must_print(asked, "the installed distribution", found.distribution())
+    asked = f"JMo Security v{release.version}"
+    must_print(asked, "the installed `jmo --version`", found.run("jmo", "--version"))
+    return found
+
+
+@pytest.fixture(scope="module")
+def image(release: Release) -> str:
+    """The image, pulled once."""
+    if shutil.which("docker") is None:
+        pytest.skip("Docker not available")
+    result = subprocess.run(
+        ["docker", "pull", release.image],
+        capture_output=True,
+        text=True,
+        timeout=PULL_TIMEOUT,
+    )
+    assert result.returncode == 0, f"Failed to pull {release.image}: {result.stderr}"
+    ran = run_container([release.image, "--version"], timeout=COMMAND_TIMEOUT)
+    must_print(f"JMo Security v{release.version}", f"{release.image} --version", ran)
+    return release.image
+
+
+@pytest.fixture(scope="module")
+def pypi_info(release: Release) -> dict:
+    """What PyPI says about this version, asked for once: a wait for each test
+    would take the job past its time limit."""
+    url = f"https://pypi.org/pypi/{PACKAGE}/{release.version}/json"
+    failure = f"PyPI has no {PACKAGE} {release.version} at {url}"
+    answer = keep_trying(lambda: _curl(url), failure, release.wait)
+    info = json.loads(answer.stdout)["info"]
+    asked, found = (PACKAGE, release.version), (info["name"], info["version"])
+    if found != asked:
+        pytest.fail(f"asked for {asked}, and {url} says {found}", pytrace=False)
+    return info
 
 
 @pytest.mark.smoke
 class TestPyPIPackage:
     """Smoke tests for PyPI package."""
 
-    def test_install_from_pypi(self):
-        """Test installing from PyPI works."""
-        with tempfile.TemporaryDirectory() as tmpdir:
-            # Create virtual environment
-            venv_path = Path(tmpdir) / "venv"
-            result = subprocess.run(
-                [sys.executable, "-m", "venv", str(venv_path)],
-                capture_output=True,
-                text=True,
-            )
-            assert result.returncode == 0, f"Failed to create venv: {result.stderr}"
+    def test_install_gives_the_version_asked_for(self, installed, release):
+        """Test the install works and leaves exactly this version."""
+        result = installed.distribution()
 
-            # Determine pip path (OS-specific)
-            pip = venv_path / "bin" / "pip"
-            if not pip.exists():
-                pip = venv_path / "Scripts" / "pip.exe"  # Windows
+        assert result.returncode == 0, f"{PACKAGE} not installed: {result.stderr}"
+        assert result.stdout.strip() == f"{PACKAGE} {release.version}"
 
-            # Install from PyPI
-            result = subprocess.run(
-                [str(pip), "install", "jmo-security", "--no-cache-dir"],
-                capture_output=True,
-                text=True,
-                timeout=120,
-            )
-            assert result.returncode == 0, f"Failed to install: {result.stderr}"
-
-    @_skip_no_jmo
-    def test_cli_help_works(self):
+    def test_cli_help_works(self, installed):
         """Test CLI --help command works."""
-        result = subprocess.run(
-            ["jmo", "--help"], capture_output=True, text=True, timeout=10
-        )
+        result = installed.run("jmo", "--help")
 
         # Should succeed
         assert result.returncode == 0, f"jmo --help failed: {result.stderr}"
 
         # Should contain expected help text
-        assert "JMo Security" in result.stdout or "usage" in result.stdout.lower()
+        assert all(text in result.stdout for text in TOP_HELP), result.stdout
         assert "scan" in result.stdout.lower()
         assert "report" in result.stdout.lower()
 
-    @_skip_no_jmo
-    def test_cli_version_command(self):
-        """Test CLI version can be retrieved."""
-        # jmo doesn't have --version, so we use help to verify it works
-        result = subprocess.run(
-            ["jmo", "scan", "--help"], capture_output=True, text=True, timeout=10
-        )
+    def test_cli_version_command(self, installed, release):
+        """Test the program says the version that was asked for."""
+        result = installed.run("jmo", "--version")
 
-        assert result.returncode == 0, f"jmo scan --help failed: {result.stderr}"
-        assert "usage" in result.stdout.lower()
+        assert result.returncode == 0, f"jmo --version failed: {result.stderr}"
+        assert result.stdout.strip() == f"JMo Security v{release.version}"
 
-    @_skip_no_jmo
-    def test_basic_scan_command(self, tmp_path):
-        """Test basic scan command executes (dry-run mode)."""
-        # Create minimal test repository
-        test_repo = tmp_path / "test-repo"
-        test_repo.mkdir()
-        (test_repo / "test.py").write_text("print('hello')\n")
-
-        # Initialize git (required for some tools)
-        subprocess.run(
-            ["git", "init"],
-            cwd=test_repo,
-            capture_output=True,
-            check=True,
-        )
-        subprocess.run(
-            ["git", "config", "user.email", "test@example.com"],
-            cwd=test_repo,
-            capture_output=True,
-            check=True,
-        )
-        subprocess.run(
-            ["git", "config", "user.name", "Test User"],
-            cwd=test_repo,
-            capture_output=True,
-            check=True,
-        )
-        subprocess.run(
-            ["git", "add", "."],
-            cwd=test_repo,
-            capture_output=True,
-            check=True,
-        )
-        subprocess.run(
-            ["git", "commit", "-m", "initial"],
-            cwd=test_repo,
-            capture_output=True,
-            check=True,
-        )
-
-        # Run scan with minimal profile (allow missing tools)
-        results_dir = tmp_path / "results"
-        result = subprocess.run(
-            [
-                "jmo",
-                "scan",
-                "--repo",
-                str(test_repo),
-                "--results-dir",
-                str(results_dir),
-                "--tools",
-                "trufflehog",  # Single tool to minimize dependencies
-                "--allow-missing-tools",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-
-        # Should complete (exit 0 or 1 if findings detected)
-        assert result.returncode in (
-            0,
-            1,
-        ), f"Scan failed with exit {result.returncode}: {result.stderr}"
-
-        # Results directory should exist
-        assert results_dir.exists(), "Results directory not created"
+    def test_basic_scan_command(self, installed, tmp_path):
+        """Test a scan and its report find what is planted for them."""
+        check_a_scan_finds_the_planted_key([installed.programs / "jmo"], tmp_path)
 
 
 @pytest.mark.smoke
@@ -156,131 +160,67 @@ class TestPyPIPackage:
 class TestDockerImages:
     """Smoke tests for Docker images."""
 
-    @pytest.mark.skipif(
-        shutil.which("docker") is None,
-        reason="Docker not available",
-    )
-    def test_docker_image_available(self):
-        """Test Docker image can be pulled."""
-        result = subprocess.run(
-            ["docker", "pull", "ghcr.io/jimmy058910/jmo-security:latest"],
-            capture_output=True,
-            text=True,
-            timeout=300,  # 5 minutes for image pull
-        )
+    def test_docker_image_available(self, image, release):
+        """Test the image can be pulled and holds the version asked for."""
+        result = run_container([image, "--version"], timeout=COMMAND_TIMEOUT)
 
-        assert result.returncode == 0, f"Failed to pull Docker image: {result.stderr}"
+        assert result.returncode == 0, f"Docker --version failed: {result.stderr}"
+        assert result.stdout.strip() == f"JMo Security v{release.version}"
 
-    @pytest.mark.skipif(
-        shutil.which("docker") is None,
-        reason="Docker not available",
-    )
-    def test_docker_image_help_works(self):
+    def test_docker_image_help_works(self, image):
         """Test Docker image runs and --help works."""
-        result = run_container(
-            ["ghcr.io/jimmy058910/jmo-security:latest", "--help"], timeout=60
-        )
+        result = run_container([image, "--help"], timeout=COMMAND_TIMEOUT)
 
         # Should succeed
         assert result.returncode == 0, f"Docker --help failed: {result.stderr}"
 
         # Should contain expected help text
-        assert "JMo Security" in result.stdout or "usage" in result.stdout.lower()
+        assert all(text in result.stdout for text in TOP_HELP), result.stdout
 
-    @pytest.mark.skipif(
-        shutil.which("docker") is None,
-        reason="Docker not available",
-    )
-    def test_docker_scan_help_works(self):
+    def test_docker_scan_help_works(self, image):
         """Test Docker image scan --help works."""
-        result = run_container(
-            ["ghcr.io/jimmy058910/jmo-security:latest", "scan", "--help"], timeout=60
-        )
+        result = run_container([image, "scan", "--help"], timeout=COMMAND_TIMEOUT)
 
         assert result.returncode == 0, f"Docker scan --help failed: {result.stderr}"
-        assert "usage" in result.stdout.lower()
+        assert all(text in result.stdout for text in SCAN_HELP), result.stdout
 
 
 @pytest.mark.smoke
 class TestDocumentation:
-    """Smoke tests for documentation availability."""
+    """Smoke tests for documentation availability, at the release's own ref."""
 
-    def test_readme_accessible_on_github(self):
+    @staticmethod
+    def _read(path: str, ref: str) -> str:
+        result = _curl(
+            f"https://raw.githubusercontent.com/jimmy058910/jmo-security-repo/{ref}/{path}"
+        )
+        assert result.returncode == 0, f"{path} not readable at {ref}: {result.stderr}"
+        return result.stdout
+
+    def test_readme_accessible_on_github(self, release):
         """Test README.md is accessible on GitHub."""
-        # Use curl to check if README renders on GitHub
-        result = subprocess.run(
-            [
-                "curl",
-                "-sf",
-                "https://raw.githubusercontent.com/jimmy058910/jmo-security-repo/main/README.md",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        text = self._read("README.md", release.ref)
+        assert len(text) > 1000, "README.md too short (likely missing content)"
 
-        assert result.returncode == 0, "README.md not accessible on GitHub"
-        assert len(result.stdout) > 1000, "README.md too short (likely missing content)"
-
-    def test_user_guide_accessible(self):
+    def test_user_guide_accessible(self, release):
         """Test USER_GUIDE.md is accessible on GitHub."""
-        result = subprocess.run(
-            [
-                "curl",
-                "-sf",
-                "https://raw.githubusercontent.com/jimmy058910/jmo-security-repo/main/docs/USER_GUIDE.md",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-
-        assert result.returncode == 0, "USER_GUIDE.md not accessible"
-        assert len(result.stdout) > 2000, "USER_GUIDE.md too short"
+        text = self._read("docs/USER_GUIDE.md", release.ref)
+        assert len(text) > 2000, "USER_GUIDE.md too short"
 
 
 @pytest.mark.smoke
 class TestPyPIMetadata:
     """Smoke tests for PyPI metadata."""
 
-    def test_pypi_package_exists(self):
-        """Test package exists on PyPI."""
-        result = subprocess.run(
-            [
-                "curl",
-                "-sf",
-                "https://pypi.org/pypi/jmo-security/json",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+    def test_pypi_package_exists(self, pypi_info, release):
+        """Test this version of the package exists on PyPI."""
+        assert (pypi_info["name"], pypi_info["version"]) == (PACKAGE, release.version)
 
-        assert result.returncode == 0, "Package not found on PyPI"
+    def test_pypi_has_the_readme_as_markdown(self, pypi_info):
+        """Test PyPI holds the README's text, and has it down as Markdown."""
+        lines = README.read_text(encoding="utf-8").splitlines()
+        heading = next(line for line in lines if line.startswith("# "))
 
-        # Parse JSON metadata
-        metadata = json.loads(result.stdout)
-        assert "info" in metadata
-        assert metadata["info"]["name"] == "jmo-security"
-
-    def test_pypi_readme_renders(self):
-        """Test README renders correctly on PyPI page."""
-        result = subprocess.run(
-            [
-                "curl",
-                "-sf",
-                "https://pypi.org/project/jmo-security/",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-
-        assert result.returncode == 0, "PyPI project page not accessible"
-
-        # Check for key content markers
-        assert "jmo" in result.stdout.lower() or "security" in result.stdout.lower()
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
+        assert pypi_info["description_content_type"] == "text/markdown"
+        assert heading in pypi_info["description"].splitlines()
+        assert len(pypi_info["description"]) > 1000, "README too short on PyPI"

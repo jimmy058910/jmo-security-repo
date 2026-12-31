@@ -478,6 +478,7 @@ class TestScheduleNameValidation:
             "-starts-dash",  # Starts with dash
             "a" * 65,  # Too long
             "name\ninjection",  # Newline
+            "nightly\n",  # `$` also matches before a last newline
         ],
     )
     def test_invalid_schedule_names(self, name):

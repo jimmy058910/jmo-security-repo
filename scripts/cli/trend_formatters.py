@@ -282,9 +282,13 @@ def _format_improvement_metrics(improvement: dict[str, Any]) -> str:
     net_change = improvement.get("net_change", 0)
     resolved = improvement.get("resolved", 0)
     introduced = improvement.get("introduced", 0)
+    if not improvement.get("counted", True):
+        resolved = introduced = "not counted"
     # `_compute_improvement_metrics` emits "percentage_change"; this read
     # "percent_change", so the headline showed (+0.0%) on a 90% reduction.
     percent_change = improvement.get("percentage_change", 0.0)
+    unchecked = improvement.get("unchecked", 0)
+    trend = improvement.get("trend")
 
     # Net change indicator
     if net_change < 0:
@@ -297,11 +301,30 @@ def _format_improvement_metrics(improvement: dict[str, Any]) -> str:
         icon = "➡️"
         status = "STABLE"
 
-    lines.append(
-        f"  {icon} Net Change: {net_change:+d} findings ({percent_change:+.1f}%) - {status}"
-    )
+    if trend == "insufficient_data":
+        # A change of 0 is no finding here: nothing could be compared.
+        lines.append(f"  ❓ {improvement['message']}")
+    else:
+        lines.append(
+            f"  {icon} Net Change: {net_change:+d} findings ({percent_change:+.1f}%) - {status}"
+        )
     lines.append(f"  🔧 Resolved: {resolved}")
     lines.append(f"  ➕ Introduced: {introduced}")
+    lines.append(f"  ❔ Not checked: {unchecked}")
+    if unchecked:
+        reasons = improvement["unchecked_reasons"]
+        for r in reasons[:5]:
+            lines.append(f"      {r['tool']}: {r['reason']} ({r['findings']})")
+        if len(reasons) > 5:
+            lines.append(f"      ... and {len(reasons) - 5} more")
+        lines.append(
+            "     These are counted as still open, not as resolved: a scanner that"
+        )
+        lines.append(
+            "     found them is not known to have checked again in the last scan."
+        )
+    if trend == "insufficient_data":
+        return "\n".join(lines)
 
     # Per-severity breakdown. The producer emits these flat as
     # "critical_change", "high_change", ... and never as a "by_severity"
@@ -453,7 +476,8 @@ def format_comparison(
     Args:
         scan1: First scan metadata
         scan2: Second scan metadata
-        diff: Diff results from compute_diff()
+        diff: How many findings of `compute_diff()` are in each of its lists:
+            "new_count", "resolved_count", "unchecked_count", "unchanged_count"
 
     Returns:
         Formatted comparison string
@@ -493,6 +517,13 @@ def format_comparison(
     total_change = total2 - total1
     lines.append("  " + "-" * 76)
     lines.append(f"  {'TOTAL':<12} {total1:<12} {total2:<12} {total_change:+d}")
+    unchecked_count = diff.get("unchecked_count", 0)
+    if unchecked_count:
+        # The table is each scan's own counts, so it cannot leave them out.
+        lines.append(
+            f"  {unchecked_count} finding(s) of scan 1 were not checked in scan 2, "
+            "and the Change column counts them as gone."
+        )
     lines.append("")
 
     # Diff summary
@@ -503,6 +534,7 @@ def format_comparison(
     lines.append("Change Summary:")
     lines.append(f"  ➕ New findings: {new_count}")
     lines.append(f"  ✅ Resolved: {resolved_count}")
+    lines.append(f"  ❔ Not checked: {unchecked_count}")
     lines.append(f"  ➡️  Unchanged: {unchanged_count}")
 
     return "\n".join(lines)

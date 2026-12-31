@@ -21,7 +21,7 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 2. **Bump + CHANGELOG.** **Pick the level before you bump, from the CHANGELOG's section headings rather than the commit subjects** — a `### Removed`, or an entry marked "a behaviour change a script may notice", is a *minor* under semver even when every commit beneath it says `fix:`. See [release.rules.md → Choosing the bump level](../.claude/rules/release.rules.md#choosing-the-bump-level) for why v1.1.1 shipped a `### Removed` as a patch deliberately, and the condition that ends that exemption. Method 1 does this. Manual: bump the version in **all three** files — `pyproject.toml`, `scripts/cli/jmo.py` (`__version__`), `scripts/jmo_mcp/__init__.py` (`__version__`) — and move CHANGELOG `[Unreleased]` → `[X.Y.Z] - YYYY-MM-DD`. `tests/unit/test_version_consistency.py` fails if the three drift apart, so a partial bump is caught in CI rather than shipped.
    **Then run `make deps-lock` and commit `uv.lock` in the same PR — always, not only when a dependency changed.** `uv.lock` pins the project's *own* version (`name = "jmo-security"` / `version = "X.Y.Z"`), so the bump alone makes the lock stale: verified on the 1.0.8 bump, where `uv lock --check` failed on nothing but the three version edits. CI runs that check as a hard gate on every event, so a missed relock fails the release PR with an error that looks unrelated to the bump. A local `uv sync` refreshes the lock silently, which is why the drift stays invisible until CI.
 3. **Merge the release-prep PR to `main`.** No workflow creates the tag, in either method.
-4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`, once the Acceptance run for the push to `main` has finished with `acceptance-release` green; before that the release may stop and publish nothing (see "The publish." [below](#v200-what-blocks-the-tag)). The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge → GitHub release → badge verify.** (Tagging `origin/main` directly works even if your local tree is dirty.)
+4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`, once all four checks of the Acceptance run for the push to `main` have finished green (`acceptance-release` and its `-j03`, `-j13` and `-j14`); before that the release may stop and publish nothing. Do not move `dev` from that green run until everything is published (see "The publish." [below](#v200-what-blocks-the-tag)). The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge.** Four things follow the PyPI publish, and none of them waits for another: **the GitHub release** (only after the merge succeeded), **the copies to Docker Hub and ECR Public** (only after the merge and the image scan succeeded; the Docker Hub page is updated only after them), **[the smoke tests of the published package](#v200-release-day-steps)** and **the badge check**. If a build, the merge, the scan or a copy fails, see [below](#when-an-image-build-or-a-copy-fails). (Tagging `origin/main` directly works even if your local tree is dirty.)
 5. **Post-release:** confirm PyPI shows the new version; **rerun the pre-tag `main` CI run** so its badge check re-reads PyPI and goes green (gotcha #1); resync `dev` == `main`.
 
 > **One file, two triggers.** `release.yml` runs on **`workflow_dispatch`** (Method 1's `prepare-release`: bump + tools + PR) **and** on **tag push `v*`** (build + publish). **Never `workflow_dispatch` after a manual bump** — `prepare-release` bumps again, double-incrementing the version.
@@ -29,7 +29,7 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 ### Release gotchas (hard-won, v1.0.6 manual cycle)
 
 1. **`verify_badges.sh` is chicken-and-egg on a version bump.** It compares `pyproject.toml` against **live PyPI**, so a bumped-but-unpublished version *fails* the `quick-checks` badge step by design (it prints "Action needed: Tag and release"). It auto-skips when: the latest commit subject starts with `release: v`, HEAD is a `vX.Y.Z` tag, or the branch prefix is allowlisted (`dev|feature|refactor|hotfix|dependabot|chore|release|release-prep` — `scripts/dev/verify_badges.sh:100`). **Manual-release tips:** put release-prep work on a `release-prep/…` or `chore/…` branch (skips on the PR), and after the release publishes, **rerun the pre-tag `main` CI run** (`gh run rerun <id>`) so the badge check re-reads PyPI and turns green. Until then `main` shows red on *only* the badge check — expected, not broken.
-2. **The tag-push gate is `jmo validate --tier quick` (`release.yml`), which exits non-zero → aborts the release.** Its job checks `acceptance-release` before it, and that check can abort the release too (see "The publish." [below](#v200-what-blocks-the-tag)). Run it locally *before* tagging — but **`uv sync --group dev` first** (it needs the pinned `ruff` + `jsonschema`), or it false-fails the ruff checks and reports a bogus `NO-GO`. A clean pass reads `Verdict: GO`. (The "quick" tier is offline/structural; it does *not* hard-check tool currency, so a slightly-stale tool backlog won't block a tag.) **For v2.0.0**, its verdict is not a condition for the tag (see [below](#v200-what-blocks-the-tag)). But until `release.yml` is changed, a `NO-GO` still stops the publish after the tag is pushed, so run it first.
+2. **The tag-push gate is `jmo validate --tier quick` (`release.yml`), which exits non-zero → aborts the release.** Before it, its job requires the four acceptance checks, and any one of them can abort the release too (see "The publish." [below](#v200-what-blocks-the-tag)). Run it locally *before* tagging — but **`uv sync --group dev` first** (it needs the pinned `ruff` + `jsonschema`), or it false-fails the ruff checks and reports a bogus `NO-GO`. A clean pass reads `Verdict: GO`. (The "quick" tier is offline/structural; it does *not* hard-check tool currency, so a slightly-stale tool backlog won't block a tag.) **For v2.0.0**, its verdict is not a condition for the tag (see [below](#v200-what-blocks-the-tag)). But until `release.yml` is changed, a `NO-GO` still stops the publish after the tag is pushed, so run it first.
 3. **`update_versions.py --update-all --level=minor` skips `0.x` tools.** It classifies any bump to a `0.y.z` tool (e.g. `ruff`, `trivy`) as "major" and skips it alongside the true majors. Always run **`--validate`** after `--sync` to confirm every bumped tool's download URL resolves *before* tagging — a bad URL passes PR CI but breaks the **Docker build on release** (images build only on the `v*` tag, not on PRs). Distinguish *new* failures from baseline noise: run `--validate` on `main` too, and treat only failures `main` does not have as yours.
 4. **Resync `dev` after every squash-merge.** `dev` mirrors `main`. Normal case fast-forwards: `git push origin origin/main:dev`. After promoting a *dev-ahead* branch, the two diverge — resync with a lease guard: `git push --force-with-lease=dev:<old-sha> origin origin/main:dev`.
 
@@ -43,24 +43,18 @@ to J18 must be `pass` **on the commit being tagged**. One that is `fail`, `block
 [v2.0.0 plan](superpowers/plans/2026-09-12-v2.0.0-program.md#what-blocks-the-tag) lists the
 rows and the issues under each one.
 
-Before you tag, read these for that commit:
+Before you tag, read these four checks for that commit. One run of the Acceptance workflow
+makes all four, on GitHub's runners, and the release requires each of them:
 
-1. **The local rows:** the `acceptance-release` check.
-2. **J03, J13 and J14:** `acceptance-release-j03`, `acceptance-release-j13` and
-   `acceptance-release-j14`. They run on GitHub's runners.
-3. **J15's sub-row for the full install (#1697):** it also needs a GitHub runner, so one of
-   those checks must include it once it is written.
-4. **J17, the Kubernetes row:** run it on the gate host, which is the maintainer's Linux
-   machine with Docker and `kind`. It starts a throwaway cluster. Keep its result for the
-   GitHub release notes, with the commit it is for. If J17 is part of a GitHub check by
-   then, that check is the record instead.
-5. **J18, a secret in a deleted commit:** in `acceptance-release` if any host can run it.
-   Otherwise, it is in a check on GitHub's runners. That is settled when the row is written.
+| Check | Rows | Runner |
+|---|---|---|
+| `acceptance-release` | the local rows, J17 (Kubernetes) and J18 (a secret in a deleted commit) among them | Linux |
+| `acceptance-release-j03` | J03, J03.1696 and J15.1697, which install every tool | Linux |
+| `acceptance-release-j13` | J13 and J13.1341, the Docker image | Linux |
+| `acceptance-release-j14` | J14 | Windows |
 
 A check can be green while some rows in it are `not_run`, as J03 always is in the first one.
-So read the scorecard in each check's artifact, and J17's if it ran on the gate host.
-Between them, every row must be
-`pass`.
+So read the scorecard in each check's artifact. Between them, every row must be `pass`.
 
 **Required checks.** `acceptance-release` becomes a required check on `main` once every
 local row passes on `dev` and the check has run on `main`. The J03, J13 and J14 checks
@@ -68,54 +62,205 @@ follow as each one turns green and stays green. Until a check is required, GitHu
 enforce it.
 
 **What does not block the v2.0.0 tag.** The [Pre-Release Checklist](#pre-release-checklist)
-below is preparation, even where it says mandatory, critical or enforced by CI. The same is
-true of `jmo validate` and the WSL and macOS checks. Three things still apply, and only the
-third reads a verdict on the product:
+below is preparation, even where it says mandatory or critical. The same is
+true of `jmo validate` and the WSL and macOS checks. Four things still apply, and only the
+last reads a verdict on the product:
 
 - **Issues that should close.** Before `main` is fast-forwarded to `dev`, run
   `python scripts/dev/phase_audit.py closers --check`. An issue without a closing keyword
   stays open, and the scorecard cannot see that. Do this before you read the scorecard: a
   commit that adds a missing keyword is a new commit, and needs a scorecard of its own.
+- **Issues that the plan does not place.** At the same point, before `main` is
+  fast-forwarded and before you read the scorecard, run
+  `python scripts/dev/phase_audit.py verify` in a checkout of the commit that `main` will
+  get. It needs a `gh` that is logged in.
+
+  Exit 0 shows two things. Every open issue is in the plan, apart from the two kinds that
+  the script reports as exempt: the version checker's own issues, and work packages, which
+  are issues with sub-issues. And the `phase:N` labels agree with the plan, apart from those
+  on a work package that is in no roster. A green `phase-audit` check is not enough, because
+  on most pull requests it only warns.
+
+  - On `unclaimed open issues`, give each one a line in the plan, in a phase's roster or
+    under "After the tag", and correct the counts. That is a new commit, and needs a
+    scorecard of its own.
+  - On `phase-label drift`, the plan decides. Read what
+    `python scripts/dev/phase_audit.py labels` would change: without `--apply` it writes
+    nothing. Then run it with `--apply`, which changes labels on GitHub. It does not clear
+    "is scheduled but does not exist": take that issue out of its roster and correct the
+    counts. When the plan is what is wrong, correct the plan. Either change to the plan is a
+    new commit, and needs a scorecard of its own.
+
+  After any correction, run `verify` again until it exits 0. An issue that you just placed
+  in a phase needs its label first.
 - **The push to `main`.** GitHub applies `main`'s required checks to it.
 - **The publish.** After the tag is pushed, `release.yml` stops if the tag does not match
   the version. Until it is changed, it also stops if `jmo validate --tier quick` is not
   `GO`.
 
-  It also stops unless `acceptance-release` is green on the tagged commit, and
-  `pre-release-check` asks that first. Only that name counts: `acceptance-release-j03`,
-  `-j13` and `-j14` are not required yet. Only a finished, green run passes, and the
-  check does not wait for one still going. So tag only after the Acceptance run for the
-  push to `main` has finished. The pushes of one commit to `dev` and to `main` share a
-  concurrency group in `acceptance.yml`, so the run for `main` starts after the one for
-  `dev` has ended. Of several runs, the newest check suite decides, and in it the newest
-  run. After a refusal, the step's message says which of these it is:
+  It also stops when the notes of the GitHub release cannot be made. The notes hold a
+  summary of the version's section in `CHANGELOG.md`, a link to that section at the tag, the
+  contributors and the install commands, and for a major or minor release the upgrade notes.
+  The summary gives each heading with its number of entries, and the bold phrase that an
+  entry starts with; a heading with no entry says "See the changelog." `pre-release-check`
+  makes the notes before anything is published. It fails when `CHANGELOG.md` has no section
+  for the version, when the section has fewer than 50 characters outside its code blocks,
+  or when the notes are longer than a GitHub release may be.
 
-  - **Red:** fix the rows that check fails, and tag a commit whose `acceptance-release` is
-    green.
-  - **Still going:** wait for it to finish, then re-run the failed jobs of the release
-    run, `gh run rerun <run id> --failed`. Do not run the release workflow again: a manual
-    run without `dry_run` starts `prepare-release`, which bumps the version.
+  One case it cannot see. Its checkout holds one commit, so its notes name one contributor.
+  Notes that are too long only through their list of contributors are refused in a dry run,
+  but in a release only by `github-release`, after the publish. That takes more than 25,000
+  characters of contributor lines; all the names in the history have about 200.
+
+  **Before you tag,** run `python3 scripts/dev/generate_release_notes.py vX.Y.Z` in a
+  checkout of the release commit, and read what it prints. If a release has stopped there,
+  nothing was published, and a re-run builds the same text. Correct the changelog, or the
+  part of the notes that is too long, in a new commit, and tag that commit once its four
+  acceptance checks are green.
+
+  It also stops unless all four checks in the table above are green on the tagged commit,
+  and `pre-release-check` asks that first. Only a finished, green run passes, and the step
+  does not wait for one still going. `acceptance-pr` and its `-j03`, `-j13` and `-j14`,
+  which a pull request makes, never count.
+
+  **Tag only after all four checks of the Acceptance run for the push to `main` have
+  finished green.** The Docker check, `acceptance-release-j13`, usually takes about five
+  minutes, and its job's limit is three hours.
+
+  **Do not move `dev` from that green run until everything is published.** The pushes of
+  one commit to `dev` and to `main` share a concurrency group in `acceptance.yml`, so the
+  run for `main` starts after the one for `dev` has ended. A push of the same commit to
+  `dev` after the run for `main` starts a newer run. For each check the newest check suite
+  decides, and in it the newest run, so a release is then refused until all four checks of
+  that newer run have finished green. `pre-release-check` reads the checks once, after the
+  tag is pushed, and reads them again each time that job is re-run. So the tag alone does
+  not end this rule.
+
+  After a refusal, the step prints the reason for each check. Its last line is `Refused:`
+  and the names of the checks that did not pass. The reasons are:
+
+  - **Red:** fix the rows that check fails, and tag a commit whose four checks are green.
+  - **Still going:** wait until all four have finished green, then re-run the failed jobs
+    of the release run, `gh run rerun <run id> --failed`. Do not run the release workflow
+    again: a manual run without `dry_run` starts `prepare-release`, which bumps the
+    version.
   - **Cancelled, timed out or stale:** re-run that Acceptance run, the newest one, which
-    the message names by URL, then re-run the failed jobs of the release run. Re-running
-    an older Acceptance run changes nothing: it stays in its older check suite.
+    the message names by URL. When all four checks are green, re-run the failed jobs of
+    the release run. Re-running an older Acceptance run changes nothing: it stays in its
+    older check suite.
   - **Any other outcome** (`skipped`, `neutral`, `action_required`, no conclusion, or one
     the check does not know): the same as for a cancelled run.
-  - **No run:** the commit has no `acceptance-release`. That check comes from a push to
-    `dev` or `main`, a pull request into `main`, or a manual run of the Acceptance
-    workflow. To keep the tag, once `acceptance.yml` is on `main`, start that run from it,
-    `gh workflow run acceptance.yml --ref vX.Y.Z`: `acceptance.yml` names a manual run's
-    check `acceptance-release` and checks out the commit it was started from. Once it has
-    finished green, re-run the failed jobs of the release run,
-    `gh run rerun <run id> --failed`. Or tag a commit whose `acceptance-release` is
-    already green. On 2026-12-06 this way had not yet been used on a real release.
+  - **No run:** the commit has no run of that check. The four come from a push to `dev` or
+    `main`, a pull request into `main`, or a manual run of the Acceptance workflow. To keep
+    the tag, once `acceptance.yml` is on `main`, start that run from it,
+    `gh workflow run acceptance.yml --ref vX.Y.Z`. **Start it once, also when the step names
+    more than one check:** one run makes all four, and checks out the commit it was started
+    from. Only when all four are green, re-run the failed jobs of the release run,
+    `gh run rerun <run id> --failed`. Or tag a commit whose four checks are already green.
+    On 2026-12-21 this way had not yet been used on a real release.
+  - **Cannot decide:** GitHub's answer caught a run while it was changing, or could not be
+    read. Re-run the failed jobs of the release run. When nothing could be read, that
+    message is the only line.
 
   GitHub re-runs a run only within 30 days of it. A release run older than that needs a
-  new tag, and whether to make one is the maintainer's call. On 2026-12-06
-  `acceptance-release` is red on `dev`. A v2.0.0 tag can still be pushed, but nothing is
-  published until that check is green on the tagged commit. That is intended.
+  new tag, and whether to make one is the maintainer's call. A tag can be pushed while a
+  check is red, but nothing is published until all four are green on the tagged commit.
+  That is intended.
 
-  Start a dry run from a branch. A dry run started from a `v*` tag is not held back by
-  this check.
+  Start a dry run from a branch. A run started from a tag uses that tag's own copy of
+  `release.yml`. If the copy has the fix for #1871, the run stops in the first step of
+  `pypi-publish`, before anything is built or pushed, and its error says to start it from a
+  branch. The copies in `v1.1.0` and `v1.1.1` do not have it: a dry run started from one of
+  those tags also pushes image tags of the release, and its clean-up then deletes them.
+  From a branch that has the fix, a dry run pushes one image tag, `dryrun-<run id>`, never a
+  release's own, and at the end deletes the package version that holds it. If that version
+  also holds another tag, it is left alone and a warning names it.
+
+  Give that branch a name without a `/`, since an artifact is named after it. Dry run
+  50569197660, from `ci/pin-actions`, failed with "The artifact name is not valid:
+  dist-ci/pin-actions ... Forward slash /". The next one, from `dryrun-pin-actions`, passed.
+
+  A dry run makes the notes of the next release: from `[Unreleased]` in `CHANGELOG.md` when
+  that has entries, otherwise from the section of the version in `pyproject.toml`. It fails
+  when they cannot be made.
+
+  A dry run also smoke-tests what it built, in the job `released-package-smoke`. That shows
+  that its wheel installs, says the right version and scans, that its amd64 image runs, and
+  that the two guides can be read at its commit. It cannot show what only a publish makes:
+  the install from PyPI, PyPI's page of the version, and the image's version tag. Those are
+  tested for the first time on the real release. If one of the two builds failed, there is
+  no merged image, and the three Docker tests fail because of that.
+
+  The first dry run with this job will show two things that nobody has tried: that the amd64
+  image can still be pulled by its digest, without a login, after the clean-up, and that the
+  runner has room for it.
+
+  When only this job failed, `gh run rerun <run id> --failed` runs it again within 30 days.
+  GitHub re-runs a run for that long, and the image's digest is an artifact that is kept for
+  that long (`digests-amd64`). After that a new dry run is needed.
+
+  **One try before the first tag.** After a green dry run, run `released-package-smoke` alone
+  again, with `gh run rerun --job <job id>`. It downloads the package files and the amd64
+  image's digest that the first attempt uploaded, and it publishes nothing. So it shows
+  whether a later attempt can read the files of an earlier one. GitHub's documentation does
+  not say that, and [the repair of a failed build](#when-an-image-build-or-a-copy-fails)
+  needs it. The id comes from
+  `gh run view <run id> --json jobs --jq '.jobs[] | {name, databaseId}'`. The number in the
+  browser's address is another one, and `gh` answers it with 404.
+
+### When an image build or a copy fails
+
+A release publishes to PyPI first. Then it builds the image for amd64 and for arm64, merges
+the two on GHCR, scans the merged image, and copies it to Docker Hub and then to ECR Public.
+When one of these fails after the package is on PyPI, run the failed jobs again:
+
+```bash
+gh run rerun <run id> --failed
+```
+
+That runs each failed job again, and then every job that waits for it. It works only once the
+whole run has ended, and the smoke tests alone may take 120 minutes. It also works only within
+30 days of the run. On 2026-12-23 no re-run of this workflow had been tried yet.
+
+What is public until then depends on what failed:
+
+- **A build.** PyPI has the package. No image tag has moved, on any registry. The GitHub
+  release, the copies and the Docker Hub page wait. The build that succeeded is not repeated:
+  the re-run has to read its digest, and the package files, from the earlier attempt.
+- **The merge job, in its attestation check or its image test.** PyPI has the package, and the
+  version tags and `:latest` on GHCR have already moved. No GitHub release, post, copy or
+  update of the Docker Hub page follows. If the fault is in the commit, a new version is
+  needed. It moves the tags that it shares with this one, such as `:latest`. The others, such
+  as `:2.0.0`, keep the faulty image.
+- **The image scan.** It fails when it cannot run or cannot upload its result, not because of
+  what it finds. The GitHub release and its post in Discussions do not wait for it, so they
+  are normally out. GHCR is complete. Docker Hub and ECR Public have not changed, and the
+  Docker Hub page is not updated.
+- **A copy.** GHCR is complete, and the GitHub release does not wait for the copies. Docker
+  Hub comes first, and the first failure stops the job:
+  - If a login or the download of crane failed, neither registry has changed.
+  - If the copy to Docker Hub failed, Docker Hub has the new image under the tags copied
+    before the failure, if any. The other tags are as they were: one that existed before, such
+    as `:latest`, still names the old image, and one that is new with this version is missing.
+    ECR Public has not changed.
+  - If the copy to ECR Public failed, Docker Hub is complete, or unchanged when
+    `DOCKERHUB_ENABLED` is not `true`. ECR Public is then in the mixed state that the case
+    above describes for Docker Hub.
+
+  The re-run copies every tag from GHCR again. That is safe: each tag gets the image that it
+  names on GHCR at that time.
+
+Three things to know before a re-run:
+
+- **Do not use "Re-run all jobs".** It leaves the files on PyPI alone, but it builds the wheel
+  and the sdist again. A GitHub release made then would carry those new files and their
+  checksums, which need not be the ones on PyPI.
+- **Do not re-run an old release after a newer version is out.** A merge in that re-run moves
+  `:latest` on GHCR back to the old version, and also a short version tag, such as `:2`, that
+  the newer version shares with it. The copies after the merge then carry that to the other
+  registries.
+- **A re-run builds the same commit.** If the commit itself is at fault, a new version is
+  needed.
 
 ---
 
@@ -328,7 +473,7 @@ builds a distribution without cleaning first.
 
 **🔴 CRITICAL FIRST STEP: Update ALL security tools to latest versions**
 
-1. **Update ALL security tools (MANDATORY - enforced by CI):**
+1. **Update ALL security tools (MANDATORY - CI does not check it):**
 
    ```bash
    # Check for available updates
@@ -339,7 +484,7 @@ builds a distribution without cleaning first.
    python3 scripts/dev/update_versions.py --sync         # Sync the Dockerfile
 
    # Commit tool updates
-   git add versions.yaml Dockerfile
+   git add versions.yaml Dockerfile scripts/dev/image_downloads.sha256
    git commit -m "deps(tools): update all to latest before vX.Y.Z
 
    Updated all security tools before release vX.Y.Z:
@@ -356,7 +501,7 @@ builds a distribution without cleaning first.
 
    - Outdated tools miss security vulnerabilities (semgrep 41 versions behind = 200+ missing rules)
    - Users expect latest security tools in fresh releases
-   - CI will BLOCK release if tools are outdated (pre-release-check job)
+   - Nothing else will stop you: `pre-release-check` does not compare the tools with their latest releases, so a tag with outdated tools is published. Method 1 updates them, and stops if it cannot look up a tool's latest version; here, the commands above are the only check. `--check-latest` exits 3 and names the tools when a lookup fails
 
 2. **Run full test suite locally:**
 
@@ -746,9 +891,9 @@ echo "# Test" > README.md
 
 # Run scan with volume mount
 docker run --rm \
-  -v $(pwd):/repo \
+  -v $(pwd):/scan \
   jmogaming/jmo-security:latest \
-  scan --repo /repo --tools trufflehog semgrep trivy --allow-missing-tools
+  scan --repo /scan --results-dir /scan/results --tools trufflehog opengrep trivy --allow-missing-tools
 
 # Verify results created
 ls results/
@@ -756,7 +901,7 @@ ls results/
 
 **Success Criteria:**
 
-- [ ] Volume mount works (`/repo` accessible inside container)
+- [ ] Volume mount works (`/scan` accessible inside container)
 - [ ] Results written back to macOS filesystem
 - [ ] No permission errors
 
@@ -941,27 +1086,48 @@ docker run --rm --platform linux/amd64 jmogaming/jmo-security:latest --help
 ### v2.0.0 release-day steps
 
 These act on what the tag publishes or replaces, so they come after it, in this order. None
-of them blocks the tag. Each issue stays open until its step is done.
+of them blocks the tag. The issues of steps 3 and 4 stay open until their step is done.
 
 1. **Check what was published.** PyPI has 2.0.0. `:2.0.0`, `:2` and `:latest` can each be
    pulled from GHCR, Docker Hub and ECR Public.
 
-2. **Run the released package's smoke tests (#1731).** No workflow runs them yet. The issue
-   asks for a job in `release.yml` that runs after the publish. Until it exists, run them by
-   hand, on a host with Docker, from a checkout of the tag with its `.venv` set up:
+2. **Read the job `Smoke-test the released package` (#1731)** in the release's run. It
+   installs 2.0.0 from PyPI, pulls `ghcr.io/jimmy058910/jmo-security:2.0.0`, reads the two
+   guides at the tag, and runs the 11 tests of `tests/smoke` on them. Green means that all
+   11 passed, since a skipped test fails the job. The other tags and registries are step 1,
+   and nothing tests the arm64 image.
+
+   When it is red, nothing is undone and no other job stops: the package is public. The
+   job's last step says which of two cases it is:
+
+   - **"The job failed before the smoke tests ran",** in the checkout, the setup or a
+     download. That says nothing about the package. The failed step says why, and
+     `gh run rerun <run id> --failed` runs the job again.
+   - **"The smoke test step ran, and the run has no complete passing result".** If the test
+     step failed, its log names a failed test, or an error of pytest itself, in collecting
+     the tests or in writing its report. If the step after it failed, a test skipped, fewer
+     tests passed than the 11 it must have, or the report is missing.
+
+   In the second case:
+
+   - **Only pytest itself failed.** With every test passed, or none started, that says
+     nothing against the package. `gh run rerun <run id> --failed` runs the job again.
+   - **PyPI was only slow.** The install or the metadata tests say "Seconds waited: ... of
+     900", and the error under it says that 2.0.0 was not found. When PyPI shows it,
+     `gh run rerun <run id> --failed` runs the job again.
+   - **The image is missing.** The Docker tests say "Failed to pull". See the Docker jobs of
+     the same run, and [what to do when one failed](#when-an-image-build-or-a-copy-fails).
+   - **The package is broken.** The maintainer decides between yanking 2.0.0 on PyPI and a
+     new version.
+
+   To run them by hand, on a host with Docker, from a checkout of the tag with its `.venv`
+   set up:
 
    ```bash
-   uv tool install --force --python 3.12 "jmo-security[yara]==2.0.0"
-   export PATH="$(uv tool dir --bin):$PATH"
-   command -v jmo && jmo --version    # not the checkout's .venv, and 2.0.0
-   jmo tools install trufflehog       # one test scans with it, and fails without it
-   .venv/bin/python -m pytest tests/smoke -m smoke --junitxml=smoke.xml
+   export JMO_SMOKE_VERSION=2.0.0
+   .venv/bin/python -m pytest tests/smoke -m smoke -v -rs --junitxml=smoke.xml
    python3 scripts/dev/require_passed.py smoke.xml --min 11 --max-skipped 0
    ```
-
-   Do not use `uv run` or an activated `.venv` here. Both put the checkout's `jmo` first on
-   `PATH`, so the tests would not run the released one. PyPI can serve the old version for
-   some minutes after the publish, so if 2.0.0 is not found, wait and try again.
 
 3. **Delete the moving v1 image tags (#1295).** On all three registries these still serve
    v1.1.1: `balanced`, `deep`, `slim` and `fast`, and their `1-*` and `1.1-*` forms. The

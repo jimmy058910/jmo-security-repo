@@ -1,0 +1,8 @@
+row = "J02.1587"
+problem = "control-exit"
+breaks = "A fix for #1587 that looks for the pinned sha256 by the version, and not by the file's name, so it never finds one. `jmo tools install` refuses every ShellCheck download, the real one too"
+
+[[change]]
+file = "scripts/cli/tool_installer.py"
+find = '''            expected = PINNED_SHA256[tool_name].get(asset.name)'''
+replace = '''            expected = PINNED_SHA256[tool_name].get(version)'''

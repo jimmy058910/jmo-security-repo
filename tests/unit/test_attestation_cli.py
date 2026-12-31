@@ -772,6 +772,62 @@ class TestErrorHandling:
         assert isinstance(exit_code, int)
 
 
+def _declare_count(attestation, count):
+    """Add a findings count to an attestation: `jmo attest` writes none."""
+    doc = json.loads(attestation.read_bytes().decode("utf-8"))
+    external = doc["predicate"]["buildDefinition"]["externalParameters"]
+    assert "findings_count" not in external
+    external["findings_count"] = count
+    attestation.write_bytes(json.dumps(doc).encode("utf-8"))
+
+
+class TestOwnAttestationHasNoCountMismatch:
+    """What `jmo attest` has just made for a file gives no tamper indicator for
+    that file, and neither does the file's own count added to it."""
+
+    @pytest.mark.parametrize(
+        ("ids", "suppressed", "bare", "entries"),
+        [
+            pytest.param([], [], False, 0, id="no-findings"),
+            pytest.param(["a", "b", "c"], [], False, 3, id="some-findings"),
+            pytest.param(["a", "b", "c"], ["b"], False, 2, id="one-suppressed"),
+            pytest.param(["a", "b", "c"], [], True, 3, id="bare-list"),
+        ],
+    )
+    def test_no_indicator(self, tmp_path, ids, suppressed, bare, entries):
+        from scripts.cli.jmo import cmd_attest
+        from scripts.core.attestation.tamper_detector import TamperDetector
+        from scripts.core.reporters.basic_reporter import write_json
+        from scripts.core.suppress import Suppression, filter_suppressed_with_summary
+
+        findings, _ = filter_suppressed_with_summary(
+            [{"id": i, "severity": "HIGH"} for i in ids],
+            {i: Suppression(id=i, reason="reviewed") for i in suppressed},
+        )
+        subject = tmp_path / "findings.json"
+        if bare:
+            subject.write_text(json.dumps(findings), encoding="utf-8")
+        else:
+            write_json(findings, subject)
+        args = Namespace(
+            subject=str(subject),
+            output=None,
+            sign=False,
+            rekor=False,
+            scan_args=None,
+            tools=["trivy"],
+            human_logs=False,
+            log_level="INFO",
+        )
+        assert cmd_attest(args) == 0
+        attestation = tmp_path / "findings.json.att.json"
+
+        assert TamperDetector().check_all(str(subject), str(attestation)) == []
+
+        _declare_count(attestation, entries)
+        assert TamperDetector().check_all(str(subject), str(attestation)) == []
+
+
 class TestVerifyReportsWhatItDidNotCheck:
     """A verification that never ran must never be reported as a pass.
 
@@ -871,6 +927,35 @@ class TestVerifyReportsWhatItDidNotCheck:
         output = capsys.readouterr().err
         assert "[HIGH]" in output
         assert "localhost" in output
+
+    @pytest.mark.parametrize(
+        ("declared", "line"),
+        [
+            pytest.param(
+                100,
+                "[HIGH] Findings count mismatch: attestation declares 100, "
+                "subject file has 0",
+                id="wrong",
+            ),
+            pytest.param(0, None, id="right"),
+        ],
+    )
+    def test_declared_findings_count_is_compared(
+        self, attested, capsys, declared, line
+    ):
+        """A wrong count is a warning, not a failure (#1069)."""
+        from scripts.cli.jmo import cmd_verify
+
+        subject, attestation = attested
+        _declare_count(attestation, declared)
+
+        assert cmd_verify(self._args(subject, attestation)) == 0
+
+        output = capsys.readouterr().err
+        if line is None:
+            assert "[HIGH]" not in output
+        else:
+            assert line in output
 
     def test_clean_attestation_reports_no_indicators(self, attested, capsys):
         """Negative control: the reporter must be capable of staying silent."""

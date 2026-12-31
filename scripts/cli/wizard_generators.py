@@ -39,6 +39,16 @@ JMO_DOCKER_IMAGE = "ghcr.io/jimmy058910/jmo-security"
 JMO_DOCKER_TAG = __version__  # pinned to this release, not :latest
 JMO_DOCKER_IMAGE_FULL = f"{JMO_DOCKER_IMAGE}:{JMO_DOCKER_TAG}"
 
+# What the generated workflow's steps need of the job's token, in both modes. A
+# repository whose default token is read-only gave the SARIF upload no write
+# permission. The block takes away every permission it does not name, so a step
+# that needs another one has to add it here.
+_WORKFLOW_PERMISSIONS = """permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
+"""
+
 
 def generate_makefile_target(config: Any, command: str) -> str:
     """
@@ -212,6 +222,26 @@ def _workflow_target_flags(target: Any) -> list[str]:
     return flags
 
 
+def _workflow_policy_flags(names: list[str]) -> list[str]:
+    """A `--policy` flag for each name the wizard was given, the name quoted.
+
+    Raises:
+        ValueError: A name holds `${{`, which GitHub evaluates (see
+            `_workflow_target_flags`), or a line break, which would end the
+            command in the workflow's `run:` block.
+    """
+    flags = []
+    for name in names:
+        reject_github_expression(name, "--policy")
+        if "\n" in name or "\r" in name:
+            raise ValueError(
+                f"the --policy name {name!r} holds a line break, which would "
+                f"end the command in the workflow; remove it"
+            )
+        flags.append(f"--policy {shlex.quote(name)}")
+    return flags
+
+
 def generate_github_actions(config: Any) -> str:
     """
     Generate a GitHub Actions workflow for security scanning.
@@ -233,9 +263,12 @@ def generate_github_actions(config: Any) -> str:
     threads_flag = [] if config.threads is None else [f"--threads {config.threads}"]
     timeout_flag = [] if config.timeout is None else [f"--timeout {config.timeout}"]
     # `jmo scan` defines no --fail-on (it abbreviates to --fail-on-store-error
-    # and the severity is then an unrecognised argument); a threshold is what
-    # `jmo ci` is for. Same rule as command_builder.build_command_parts.
-    subcommand = "ci" if config.fail_on else "scan"
+    # and the severity is then an unrecognised argument) and no --policy: a
+    # threshold or a policy makes it `jmo ci`. Same rule as
+    # command_builder.build_command_parts, except that a workflow carries the
+    # policy names in Docker mode too, where the `docker run` command does not.
+    policy_flags = _workflow_policy_flags(config.policies)
+    subcommand = "ci" if config.fail_on or policy_flags else "scan"
 
     # Detect required secrets based on target type
     setup_steps = []
@@ -277,6 +310,7 @@ def generate_github_actions(config: Any) -> str:
 
         if config.fail_on:
             scan_cmd_lines.append(f"--fail-on {config.fail_on}")
+        scan_cmd_lines.extend(policy_flags)
         scan_cmd = " \\\n            ".join(scan_cmd_lines)
 
         return f"""name: Security Scan
@@ -287,11 +321,15 @@ on:
   schedule:
     - cron: '0 0 * * 0'  # Weekly
 
+{_WORKFLOW_PERMISSIONS}
 jobs:
   security-scan:
     runs-on: ubuntu-latest
     container:
       image: {JMO_DOCKER_IMAGE_FULL}
+      # GitHub's own steps, such as the checkout, write their files as the job's
+      # user. The image's own user cannot write them, so the container runs as root.
+      options: --user root
     steps:
       - uses: actions/checkout@v7
 {setup_steps_str}
@@ -324,6 +362,7 @@ jobs:
 
         if config.fail_on:
             scan_cmd_lines.append(f"--fail-on {config.fail_on}")
+        scan_cmd_lines.extend(policy_flags)
         scan_cmd = " \\\n            ".join(scan_cmd_lines)
 
         tools_list = ", ".join(TOOL_MATRIX)
@@ -345,6 +384,7 @@ on:
   schedule:
     - cron: '0 0 * * 0'  # Weekly
 
+{_WORKFLOW_PERMISSIONS}
 jobs:
   security-scan:
     runs-on: ubuntu-latest

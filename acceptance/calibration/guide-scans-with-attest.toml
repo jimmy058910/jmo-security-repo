@@ -1,0 +1,9 @@
+row = "J16.1050"
+problem = "rejected"
+breaks = "The SLSA guide's GitLab job is again the one command that the fix for #1050 took out, `jmo scan --repo . --attest --sign`, and `jmo` rejects it: a scan does not attest"
+
+[[change]]
+file = "docs/SLSA_GUIDE.md"
+find = '''    - jmo scan --repo .
+    - jmo attest results/summaries/findings.json --sign'''
+replace = '''    - jmo scan --repo . --attest --sign'''

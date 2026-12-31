@@ -10,7 +10,8 @@ Usage:
   # Validate all versions exist upstream BEFORE building (RECOMMENDED)
   python3 scripts/dev/update_versions.py --validate
 
-  # Check for latest versions of all tools (informational; exits 0 even if outdated)
+  # Check for latest versions of all tools (exits 0 even if outdated, and 3 if
+  # the latest version of a tool could not be looked up)
   python3 scripts/dev/update_versions.py --check-latest
 
   # Opt into strict gating: exit 1 if outdated tools are found
@@ -23,7 +24,9 @@ Usage:
   python3 scripts/dev/update_versions.py --tool trivy --version 0.68.0
 
   # Sync the Dockerfile from versions.yaml (the workflows read it at run time,
-  # through scripts/dev/tool_pins.py, so --sync fails if one carries a copy)
+  # through scripts/dev/tool_pins.py, so --sync fails if one carries a copy), and
+  # scripts/dev/image_downloads.sha256 from the Dockerfile's download steps: one
+  # line for each file they download from a GitHub release
   python3 scripts/dev/update_versions.py --sync
 
   # Generate version consistency report
@@ -35,7 +38,8 @@ Usage:
 Requirements:
   - PyYAML: pip install pyyaml
   - packaging: pip install packaging (for semver bump classification)
-  - GitHub CLI (gh) for --create-issues
+  - GitHub CLI (gh) for --create-issues, and for --sync when a download step's
+    file has no line in image_downloads.sha256
   - Internet connection for GitHub API access
 
 Exit codes:
@@ -43,6 +47,9 @@ Exit codes:
      --fail-if-outdated for strict CI gating)
   1: Validation errors OR strict-gating triggered OR real operational failure
   2: Missing dependencies
+  3: --check-latest or --update-all could not look up the latest version of at
+     least one tool; the last line names each. It goes before the 1 of
+     --fail-if-outdated. --update-all has updated the other tools.
 """
 
 from __future__ import annotations
@@ -50,7 +57,11 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import re
+import secrets
+import shutil
+import string
 import subprocess
 import sys
 import urllib.error
@@ -59,7 +70,7 @@ import urllib.request
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 try:
     import yaml
@@ -100,6 +111,9 @@ DOCKERFILE = REPO_ROOT / "Dockerfile"
 INSTALL_TOOLS = REPO_ROOT / "scripts" / "dev" / "install_tools.sh"
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 ACTIONS_DIR = REPO_ROOT / ".github" / "actions"
+
+# The exit code for a lookup that failed. release.yml and maintenance.yml read it.
+EXIT_LOOKUP_FAILED = 3
 
 # ANSI colors
 BLUE = "\033[0;34m"
@@ -575,77 +589,81 @@ def validate_all_versions() -> tuple[list[str], list[str]]:
     return passed, failed
 
 
-def check_latest_versions() -> dict[str, tuple[str, str, bool]]:
+def _check_tool(
+    tool: str,
+    info: dict,
+    results: dict[str, tuple[str, str, bool]],
+    failed: list[str],
+) -> None:
+    """
+    Look up one tool's latest version, print its line, and record the outcome.
+
+    The field an entry carries decides where to look, not its section, in the
+    order of `_validate_one`. The registry makes both fields optional. An entry
+    with neither (no key, null or empty) gets a warning and is not recorded.
+    Reading `github_repo` for a whole section ended the run on the first entry
+    without it, with the tools after it unchecked.
+    """
+    current = info["version"]
+    pypi_package = info.get("pypi_package")
+    github_repo = info.get("github_repo")
+    if pypi_package:
+        latest = get_latest_pypi_version(pypi_package)
+    elif github_repo:
+        latest = get_latest_github_release(github_repo)
+    else:
+        warn(f"{tool}: no pypi_package or github_repo to check against")
+        return
+    if latest:
+        is_outdated = current != latest
+        results[tool] = (current, latest, is_outdated)
+        if is_outdated:
+            warn(f"{tool}: {current} → {latest} (UPDATE AVAILABLE)")
+        else:
+            ok(f"{tool}: {current} (latest)")
+    else:
+        warn(f"{tool}: Failed to check latest version")
+        failed.append(tool)
+
+
+def check_latest_versions() -> tuple[dict[str, tuple[str, str, bool]], list[str]]:
     """
     Check for latest versions of all tools.
 
     Returns:
-        Dict mapping tool name to (current_version, latest_version, is_outdated)
+        (results, failed): a dict mapping tool name to (current_version,
+        latest_version, is_outdated), and the tools whose latest version could
+        not be looked up. A tool with no source to look up is in neither.
     """
     versions = load_versions()
-    results = {}
+    results: dict[str, tuple[str, str, bool]] = {}
+    failed: list[str] = []
 
     log("Checking latest versions for Python tools...")
     for tool, info in versions.get("python_tools", {}).items():
-        current = info["version"]
-        pypi_package = info.get("pypi_package")
-        if not pypi_package:
-            # Skip tools without a PyPI package
-            continue
-        latest = get_latest_pypi_version(pypi_package)
-        if latest:
-            is_outdated = current != latest
-            results[tool] = (current, latest, is_outdated)
-            if is_outdated:
-                warn(f"{tool}: {current} → {latest} (UPDATE AVAILABLE)")
-            else:
-                ok(f"{tool}: {current} (latest)")
-        else:
-            warn(f"{tool}: Failed to check latest version")
+        _check_tool(tool, info, results, failed)
 
     log("Checking latest versions for binary tools...")
     for tool, info in versions.get("binary_tools", {}).items():
-        current = info["version"]
-        latest = get_latest_github_release(info["github_repo"])
-        if latest:
-            is_outdated = current != latest
-            results[tool] = (current, latest, is_outdated)
-            if is_outdated:
-                warn(f"{tool}: {current} → {latest} (UPDATE AVAILABLE)")
-            else:
-                ok(f"{tool}: {current} (latest)")
-        else:
-            warn(f"{tool}: Failed to check latest version")
+        _check_tool(tool, info, results, failed)
 
     log("Checking latest versions for special tools...")
     for tool, info in versions.get("special_tools", {}).items():
-        current = info["version"]
-        # `special_tools` is a mixed section: most entries are GitHub releases,
-        # but `yara` is a PyPI package. Indexing `github_repo` unconditionally
-        # raised `KeyError: 'github_repo'` and took the whole command down --
-        # AFTER printing every other tool's result, so it read as a successful
-        # run with a stray traceback rather than a failure. `python_tools`
-        # already dispatches on which key is present; this now does the same.
-        pypi_package = info.get("pypi_package")
-        github_repo = info.get("github_repo")
-        if pypi_package:
-            latest = get_latest_pypi_version(pypi_package)
-        elif github_repo:
-            latest = get_latest_github_release(github_repo)
-        else:
-            warn(f"{tool}: no pypi_package or github_repo to check against")
-            continue
-        if latest:
-            is_outdated = current != latest
-            results[tool] = (current, latest, is_outdated)
-            if is_outdated:
-                warn(f"{tool}: {current} → {latest} (UPDATE AVAILABLE)")
-            else:
-                ok(f"{tool}: {current} (latest)")
-        else:
-            warn(f"{tool}: Failed to check latest version")
+        _check_tool(tool, info, results, failed)
 
-    return results
+    return results, failed
+
+
+def _name_failed_lookups(failed: list[str]) -> None:
+    """Name the tools nothing is known about, in one line.
+
+    On stdout, like the lines about each tool: written to a file together, stderr
+    would come first there, and this has to be the last line.
+    """
+    warn(
+        f"Could not look up the latest version of {len(failed)} tool(s): "
+        + ", ".join(failed)
+    )
 
 
 def _print_classification_json() -> int:
@@ -672,7 +690,7 @@ def _print_classification_json() -> int:
     # The checks report progress with print(). Send it to stderr so stdout is
     # the JSON alone: maintenance.yml writes stdout to classify_before.json.
     with contextlib.redirect_stdout(sys.stderr):
-        results = check_latest_versions()
+        results, _ = check_latest_versions()
     manifest: dict[str, dict[str, Any]] = {}
 
     for tool, (current, latest, _is_outdated) in results.items():
@@ -692,6 +710,44 @@ def _print_classification_json() -> int:
     ordered = {k: manifest[k] for k in sorted(manifest)}
     print(json.dumps(ordered, indent=2))
     return 0
+
+
+def _print_sha256_to_pin(
+    tool: str, old_version: str, version: str, repo: str | None
+) -> None:
+    """Say which release files of `tool` need a sha256 in PINNED_SHA256 before
+    `jmo tools install` accepts this version. Nothing for a tool with no pins,
+    or when the pins are this version's already.
+
+    It only prints: a hash is worth pinning after someone has looked at the
+    release, and until then the unit test on the pins fails.
+    """
+    try:  # not at the top: it needs requests, and --help only PyYAML and packaging
+        from scripts.core.install_config import PINNED_SHA256
+    except ImportError as e:
+        warn(f"{tool}: could not read whether JMo pins its sha256 values: {e}")
+        return
+
+    def whole(number: str) -> re.Pattern[str]:
+        """`number` as the whole version in a file name: v0.11.0.linux.x86_64"""
+        return re.compile(rf"(?<=v){re.escape(number)}(?=\.[a-z])")
+
+    pinned = PINNED_SHA256.get(tool, {})
+    if all(whole(version).search(name) for name in pinned):
+        return
+    warn(
+        f"{tool}: `jmo tools install` refuses {version} until PINNED_SHA256 "
+        "(scripts/core/install_config.py) holds the sha256 of its release files."
+    )
+    print("  Download each file, run sha256sum on it, compare the value with the")
+    print("  digest GitHub shows for it, and replace the entries of the old version.")
+    for name in pinned if repo else ():
+        # Pins of a still older version do not hold the old one: no address then.
+        new_name, moved = whole(old_version).subn(lambda _: version, name)
+        if moved:
+            print(
+                f"    https://github.com/{repo}/releases/download/v{version}/{new_name}"
+            )
 
 
 def update_tool_version(tool: str, new_version: str) -> bool:
@@ -728,6 +784,12 @@ def update_tool_version(tool: str, new_version: str) -> bool:
 
             save_versions(versions)
             ok(f"Updated {tool}: {old_version} → {new_version}")
+            _print_sha256_to_pin(
+                tool,
+                old_version,
+                new_version,
+                versions[category][tool].get("github_repo"),
+            )
             updated = True
             break
 
@@ -870,11 +932,459 @@ def find_dropped_tools(
     return sorted(set(found))
 
 
+#: The architectures the image is built for.
+IMAGE_ARCHITECTURES = ("amd64", "arm64")
+
+# The lines of a download step. `image_downloads` knows these and reads no other shell.
+#: It begins with a letter or a digit: `echo "-n"` prints nothing.
+_WORD = r"[0-9A-Za-z][0-9A-Za-z._+-]*"
+_NAME = r"[A-Z][A-Z0-9_]*_(?:VERSION|ARCH)"
+_RELEASE_URL = rf"https://github\.com/{_WORD}/{_WORD}/releases/download/{_WORD}/{_WORD}"
+_LITERAL = rf'(?P<name>{_NAME})="(?P<word>{_WORD})" && \\'
+_STEP_FIRST = re.compile(f"RUN {_LITERAL}")
+_STEP_LITERAL = re.compile(rf"[ \t]*{_LITERAL}")
+_STEP_ARCH = re.compile(
+    rf'[ \t]*(?P<name>{_NAME})=\$\(\[ "\$TARGETARCH" = "arm64" \] '
+    rf'&& echo "(?P<arm64>{_WORD})" \|\| echo "(?P<amd64>{_WORD})"\) && \\'
+)
+_STEP_CALL = re.compile(
+    r"[ \t]*sh /image-downloads/fetch_image_download\.sh "
+    rf'"(?P<url>(?:[0-9A-Za-z._+/:-]|\$\{{{_NAME}\}})+)" \\'
+)
+_STEP_OUTPUT = re.compile(r"[ \t]*/[0-9A-Za-z._/-]+ && \\")
+_ARCH_ARGUMENT = "ARG TARGETARCH"
+_SCRIPT_COPY = (
+    "COPY scripts/dev/fetch_image_download.sh scripts/dev/image_downloads.sha256 "
+    "/image-downloads/"
+)
+#: What only the COPY line above and the call of a download step may hold.
+_MARKERS = re.compile(
+    "releases/download|releases/latest"
+    "|fetch_image_download|image_downloads|image-downloads"
+)
+#: BuildKit reads a `syntax` directive behind `//` too.
+_DIRECTIVE = re.compile(r"\s*(?:#|//)\s*(?:escape|syntax)\s*=", re.IGNORECASE)
+#: A line that Docker reads otherwise than it stands there, and what is expected instead.
+_OTHER_READINGS = {
+    r"[^\S \t\r]": "white space is a space or a tab",
+    r"\\[ \t]+\Z|(?<![ \t])\\\Z": "a line that goes on ends in a space and `\\`",
+    r"<<": "no heredoc stands in a Dockerfile with a download step",
+    r"\A\s*(?i:SHELL)(?!\S)": "no SHELL stands in a Dockerfile with a download step",
+    r"\A(?!FROM )\s*(?i:FROM)(?!\S)": "a stage begins with `FROM `",
+}
+
+
+class ImageDownload(NamedTuple):
+    """A download step of the Dockerfile: two of its lines, by number, and its URLs."""
+
+    first: int  # `RUN NAME="word" && \`
+    call: int  # the line that calls the script; the next one is the output file
+    urls: dict[str, str]  # architecture -> URL
+
+
+def _is_comment(line: str) -> bool:
+    return re.match(r"[ \t]*#", line) is not None
+
+
+def _goes_on(line: str) -> bool:
+    """Whether the next line belongs to this one's instruction."""
+    return not _is_comment(line) and re.search(r"\\[ \t]*\Z", line) is not None
+
+
+class _Dockerfile:
+    """A Dockerfile's download steps, and each line that makes it one to refuse.
+
+    Lines are counted from 0 here, and from 1 in `steps`.
+    """
+
+    def __init__(self, text: str) -> None:
+        # Docker passes over a byte-order mark, and ends a line at "\n" or "\r\n".
+        *ended, last = text.removeprefix("\ufeff").split("\n")
+        self.lines = [line.removesuffix("\r") for line in ended] + [last]
+        #: Number, line, and the line without quotes and backslashes; no comments.
+        self.instructions = [
+            (number, line, re.sub(r"[\"'\\]", "", line))
+            for number, line in enumerate(self.lines)
+            if not _is_comment(line)
+        ]
+        self.refused: set[tuple[int, str]] = set()
+        self.steps: list[ImageDownload] = []
+        #: The first line of each step; for a call that is in none, the call.
+        self.firsts: list[int] = []
+        self.arch_lines: set[int] = set()
+        self.copies: list[int] = []
+
+        for number, line in enumerate(self.lines):
+            if "\r" in line:
+                self.refuse(number, "a carriage return that is not at a line's end")
+        self.read_markers()
+        self.check_architecture()
+        if self.firsts:
+            self.check_lines()
+            self.check_stages()
+
+    def refuse(self, number: int, why: str) -> None:
+        self.refused.add((number, why))
+
+    def read_markers(self) -> None:
+        """Find the steps, and refuse any other line that holds a marker."""
+        for number, line, bare in self.instructions:
+            if not _MARKERS.search(bare):
+                continue
+            if line == _SCRIPT_COPY:
+                self.copies.append(number)
+            elif call := _STEP_CALL.fullmatch(line):
+                self.read_step(number, call["url"])
+            else:
+                self.refuse(
+                    number,
+                    "a release file, the script and the table are named in a download "
+                    'step\'s call, `sh /image-downloads/fetch_image_download.sh "URL" \\`,'
+                    f" and in `{_SCRIPT_COPY}`, and not in {line!a}",
+                )
+                if "fetch_image_download" in bare:
+                    self.firsts.append(number)
+        for number in self.copies[1:]:
+            self.refuse(number, f"a second `{_SCRIPT_COPY}`")
+
+    def read_step(self, call: int, url: str) -> None:
+        """The step whose call is line `call`, from its first line to its output file."""
+        known = len(self.refused)
+        first = max(call - 1, 0)
+        while first and (
+            _STEP_LITERAL.fullmatch(self.lines[first])
+            or _STEP_ARCH.fullmatch(self.lines[first])
+        ):
+            first -= 1
+        begins = _STEP_FIRST.fullmatch(self.lines[first]) is not None
+        self.firsts.append(first if begins else call)
+        if not begins:
+            self.refuse(
+                call,
+                'the lines above a call are `RUN NAME="word" && \\` and then any of '
+                '`NAME="word" && \\` and `NAME=$([ "$TARGETARCH" = "arm64" ] && '
+                f'echo "word" || echo "word") && \\`; line {first + 1} is not: '
+                f"{self.lines[first]!a}",
+            )
+
+        words: dict[str, dict[str, str]] = {}  # name -> architecture -> word
+        for number, line in enumerate(self.lines[first:call], first):
+            if match := _STEP_ARCH.fullmatch(line):
+                self.arch_lines.add(number)
+                given = {arch: match[arch] for arch in IMAGE_ARCHITECTURES}
+            elif match := _STEP_FIRST.fullmatch(line) or _STEP_LITERAL.fullmatch(line):
+                given = dict.fromkeys(IMAGE_ARCHITECTURES, match["word"])
+            else:
+                continue
+            if match["name"] in words:
+                self.refuse(number, f"a second value for {match['name']}")
+            words[match["name"]] = given
+
+        output = min(call + 1, len(self.lines) - 1)
+        if not _STEP_OUTPUT.fullmatch(self.lines[output]):
+            self.refuse(
+                output,
+                "the line below a call is the output file, `/path && \\`: "
+                f"{self.lines[output]!a}",
+            )
+
+        urls = {
+            arch: string.Template(url).safe_substitute(
+                {name: given[arch] for name, given in words.items()}
+            )
+            for arch in IMAGE_ARCHITECTURES
+        }
+        wrong = [a for a in urls if not re.fullmatch(_RELEASE_URL, urls[a])]
+        if begins and wrong:
+            self.refuse(
+                call,
+                f"for {wrong[0]} this step gives {urls[wrong[0]]!a}, and not https://"
+                "github.com/<owner>/<repo>/releases/download/<tag>/<file>",
+            )
+        if len(self.refused) == known:
+            self.steps.append(ImageDownload(first + 1, call + 1, urls))
+
+    def check_architecture(self) -> None:
+        """TARGETARCH has the value Docker gives it, everywhere it is used."""
+        for number, line, bare in self.instructions:
+            if (
+                "TARGETARCH" in bare
+                and line != _ARCH_ARGUMENT
+                and number not in self.arch_lines
+            ):
+                self.refuse(
+                    number,
+                    f"only `{_ARCH_ARGUMENT}` and the architecture line of a "
+                    f"download step name TARGETARCH: {line!a}",
+                )
+
+    def check_lines(self) -> None:
+        """Refuse each line that Docker reads otherwise than it stands here."""
+        for number, line in enumerate(self.lines):
+            if _DIRECTIVE.match(line):
+                self.refuse(
+                    number,
+                    f"no `escape` or `syntax` directive stands above it: {line!a}",
+                )
+        for number, line, _ in self.instructions:
+            for pattern, why in _OTHER_READINGS.items():
+                if re.search(pattern, line):
+                    self.refuse(number, f"{why}: {line!a}")
+
+    def check_stages(self) -> None:
+        """The lines that this reading rests on stand where they count.
+
+        A stage's FROM line, its ARG and the COPY stand above its first step, and none
+        of them, nor a step's first line, is the rest of the line above.
+        """
+        seen: set[str] = set()
+        checked = False
+        above = ""  # the last line that is neither empty nor a comment
+        for number, line in enumerate(self.lines):
+            step = number in self.firsts
+            if (
+                line.startswith("FROM ")
+                or line in (_ARCH_ARGUMENT, _SCRIPT_COPY)
+                or (step and _STEP_FIRST.fullmatch(line))
+            ) and _goes_on(above):
+                self.refuse(number, f"the line above goes on in this one: {above!a}")
+            if line.startswith("FROM "):
+                seen, checked = {"FROM "}, False
+            seen.add(line)
+            if step and not checked:
+                checked = True
+                for needed in ("FROM ", _ARCH_ARGUMENT, _SCRIPT_COPY):
+                    if needed not in seen:
+                        self.refuse(number, f"no `{needed}` above it in its stage")
+            if line.strip(" \t") and not _is_comment(line):
+                above = line
+
+
+def image_downloads(dockerfile_text: str) -> list[ImageDownload]:
+    """The download steps of a Dockerfile, and the URL each gives for each architecture.
+
+    A download step is written in one fixed form. A Dockerfile is refused when another
+    line names a GitHub release file, the script or the table, and when Docker would
+    read a step otherwise than it stands there. Raises ValueError, which names every
+    refused line by its number, one below the other.
+    """
+    dockerfile = _Dockerfile(dockerfile_text)
+    if dockerfile.refused:
+        raise ValueError(
+            "\n".join(f"line {n + 1}: {why}" for n, why in sorted(dockerfile.refused))
+        )
+    return dockerfile.steps
+
+
+def _release_digests(repo: str, tag: str) -> dict[str, Any]:
+    """File name -> the digest GitHub gives for it, over one release's files.
+
+    Raises LookupError, saying why, when GitHub's answer cannot be had.
+    """
+    address = f"repos/{repo}/releases/tags/{tag}"
+    try:
+        result = subprocess.run(
+            ["gh", "api", address],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise LookupError(f"`gh api {address}` did not answer in 30 seconds") from e
+    except OSError as e:
+        raise LookupError(f"gh could not be run: {e}") from e
+    if result.returncode != 0:
+        raise LookupError(
+            f"`gh api {address}` exited with {result.returncode}: "
+            + (result.stderr.strip() or "no message")
+        )
+    try:
+        assets = json.loads(result.stdout)["assets"]
+        return {asset["name"]: asset.get("digest") for asset in assets}
+    except (ValueError, KeyError, TypeError) as e:
+        raise LookupError(f"`gh api {address}` listed no release files") from e
+
+
+def _lines_by_url(table: bytes) -> dict[str, str]:
+    """URL -> its line. Raises ValueError, naming each line that is not
+    `<64 lower-case hex digits>  <release URL>` or is a second one for its URL."""
+    lines: dict[str, str] = {}
+    problems: list[str] = []
+    for number, raw in enumerate(table.removesuffix(b"\n").split(b"\n"), 1):
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            line = repr(raw)
+        parts = re.fullmatch(rf"[0-9a-f]{{64}}  ({_RELEASE_URL})", line)
+        if parts is None:
+            problems.append(
+                f"line {number} is not `<64 lower-case hex digits>  <release URL>`: "
+                f"{line!a}"
+            )
+        elif parts[1] in lines:
+            problems.append(f"line {number} is a second line for {parts[1]}")
+        else:
+            lines[parts[1]] = line
+    if problems:
+        raise ValueError("\n".join(problems))
+    return lines
+
+
+class _Table(NamedTuple):
+    """What a sync makes of image_downloads.sha256."""
+
+    content: bytes
+    changed: bool
+    added: list[str]
+    left_out: list[str]
+
+
+def _table_for(
+    dockerfile: Path, text: str, table: Path, dry_run: bool
+) -> _Table | None:
+    """The table that belongs to the Dockerfile's `text`: one line for each URL of its
+    download steps, sorted by URL.
+
+    A URL that has a line keeps it; for the others GitHub is asked for the sha256, once
+    per release. A line for any other URL is left out. None, with each reason printed,
+    when a line of the Dockerfile or the table is refused or a value cannot be had. A dry run
+    asks for nothing: there it is None when the lines and the URLs differ.
+    """
+    not_utf8 = r"[\udc80-\udcff]"  # what `surrogateescape` makes of such a byte
+    urls: set[str] = set()
+    lines: dict[str, str] = {}
+    old = b""
+    refused = [
+        f"{dockerfile.name} line {number} is not UTF-8"
+        for number, line in enumerate(text.split("\n"), 1)
+        if re.search(not_utf8, line)
+    ]
+    try:
+        steps = image_downloads(re.sub(not_utf8, "", text))
+        urls = {url for step in steps for url in step.urls.values()}
+    except ValueError as e:
+        refused += [f"{dockerfile.name} {problem}" for problem in str(e).split("\n")]
+    try:
+        with contextlib.suppress(FileNotFoundError):
+            old = table.read_bytes()
+        lines = _lines_by_url(old) if old else {}
+    except (OSError, ValueError) as e:
+        refused += [f"{table.name} {problem}" for problem in str(e).split("\n")]
+    if refused:
+        for problem in refused:
+            err(problem)
+        return None
+
+    added = sorted(urls - lines.keys())
+    left_out = sorted(lines.keys() - urls)
+    if dry_run:
+        for url in added:
+            err(f"{table.name} has no line for {url}")
+        for url in left_out:
+            err(f"{table.name} has a line for {url}, which is not downloaded")
+        return None if added or left_out else _Table(old, False, [], [])
+
+    releases: dict[tuple[str, str], dict[str, str]] = {}
+    for url in added:
+        _, _, _, owner, repo, _, _, tag, name = url.split("/")
+        releases.setdefault((f"{owner}/{repo}", tag), {})[name] = url
+    complete = True
+    for (repo, tag), files in releases.items():
+        try:
+            digests = _release_digests(repo, tag)
+        except LookupError as e:
+            for url in files.values():
+                err(f"No sha256 for {url}: {e}")
+            complete = False
+            continue
+        for name, url in files.items():
+            digest = re.fullmatch(r"sha256:([0-9a-fA-F]{64})", str(digests.get(name)))
+            if digest:
+                lines[url] = f"{digest[1].lower()}  {url}"
+                continue
+            why = (
+                f"its digest there is {digests[name]!r}"
+                if name in digests
+                else "the release has no file of that name"
+            )
+            err(f"No sha256 for {url}: {why}")
+            complete = False
+    if not complete:
+        return None
+    new = "".join(f"{lines[url]}\n" for url in sorted(urls)).encode()
+    return _Table(new, new != old, added, left_out)
+
+
+def _replace_files(files: dict[Path, bytes]) -> bool:
+    """Give every file its new content; when that fails, say why and return False.
+
+    Each file is whole at every moment: `os.replace` moves its new content over it from
+    a temporary file in the same folder. No file is touched before all of these are
+    written, the old contents included. After a failure every file has its old content.
+    One that cannot be put back has its new content, and a message names it. It also
+    names the temporary file with the old content, which stays then, if there was one.
+    The messages are printed at the end, and one that cannot be printed is passed over.
+    """
+    temporary: list[Path] = []
+    messages: list[str] = []
+
+    def store(content: bytes, file: Path) -> Path:
+        """`content` in a new file beside `file`, with the mode of `file`."""
+        path = file.with_name(f".{file.name}.{secrets.token_hex(8)}.tmp")
+        temporary.append(path)
+        path.write_bytes(content)
+        if file.exists():
+            shutil.copymode(file, path)
+        return path
+
+    moves: list[tuple[Path, Path, Path | None]] = []
+    moved: list[tuple[Path, Path | None]] = []
+    try:
+        for file, content in files.items():
+            file = file.resolve()  # what a link leads to, and not the link
+            old = store(file.read_bytes(), file) if file.exists() else None
+            moves.append((file, store(content, file), old))
+        for file, new, old in moves:
+            os.replace(new, file)
+            moved.append((file, old))
+    except OSError as e:
+        messages.append(f"Could not write {file.name}: {e}")
+        for file, old in moved:
+            try:
+                if old is None:
+                    file.unlink()
+                else:
+                    os.replace(old, file)
+            except OSError as e2:
+                why = f"{file} has its new content and could not be put back: {e2}"
+                if old is not None:
+                    temporary.remove(old)
+                    why += f"; its old content is in {old}"
+                messages.append(why)
+        return False
+    finally:
+        for path in temporary:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as e:
+                messages.append(f"Could not remove the temporary file {path}: {e}")
+        for message in messages:
+            with contextlib.suppress(OSError):
+                err(message)
+    return True
+
+
 def sync_dockerfiles(dry_run: bool = False) -> bool:
     """Sync the Dockerfile with versions.yaml, and refuse a pin copied into a workflow.
 
     The Dockerfile carries shell-style `TOOL_VERSION="X.Y.Z"` pins and pip
     `package==X.Y.Z` pins; both are rewritten here.
+
+    scripts/dev/image_downloads.sha256, beside the Dockerfile, has the sha256 of each
+    GitHub release file it downloads (`image_downloads`). It follows the Dockerfile's
+    new text (`_table_for`), and the two files are replaced together (`_replace_files`).
 
     The workflows carry no pins: they read versions.yaml at run time through
     `scripts/dev/tool_pins.py`. They used to hold copies that this function
@@ -922,7 +1432,9 @@ def sync_dockerfiles(dry_run: bool = False) -> bool:
             warn(f"{dockerfile_path.name} not found, skipping")
             continue
 
-        content = dockerfile_path.read_text(encoding="utf-8")
+        # As bytes: `read_text` also ends a line at a lone "\r", and Docker does not.
+        # `_table_for` names a line that is not UTF-8, and then nothing is written.
+        content = dockerfile_path.read_bytes().decode("utf-8", "surrogateescape")
         original_content = content
 
         dropped = find_dropped_tools(content, version_map)
@@ -961,16 +1473,40 @@ def sync_dockerfiles(dry_run: bool = False) -> bool:
             if n:
                 matched.add(tool)
 
-        if content != original_content:
-            changes_needed = True
-            if dry_run:
+        table_path = dockerfile_path.parent / "scripts/dev/image_downloads.sha256"
+        table = _table_for(dockerfile_path, content, table_path, dry_run)
+        if table is None:
+            all_success = False
+        changes_needed = content != original_content
+        if dry_run:
+            if changes_needed:
                 warn(f"{dockerfile_path.name} needs updates (dry-run, not writing)")
             else:
-                # newline="\n": keep LF on Windows (see #555).
-                dockerfile_path.write_text(content, encoding="utf-8", newline="\n")
-                ok(f"Updated {dockerfile_path.name}")
-        else:
-            ok(f"{dockerfile_path.name} already in sync")
+                ok(f"{dockerfile_path.name} already in sync")
+            if table is not None:
+                ok(f"{table_path.name} already in sync")
+            continue
+        if table is None:
+            err(
+                f"Wrote neither {dockerfile_path.name} nor {table_path.name}, "
+                "for the reason above"
+            )
+            continue
+
+        files = {table_path: table.content} if table.changed else {}
+        if changes_needed:
+            # LF on every platform (see #555).
+            files[dockerfile_path] = content.replace("\r\n", "\n").encode()
+        if not _replace_files(files):
+            all_success = False
+            continue
+        for path in (dockerfile_path, table_path):
+            done = "Updated {}" if path in files else "{} already in sync"
+            ok(done.format(path.name))
+        for url in table.added:
+            log(f"  added the line for {url}")
+        for url in table.left_out:
+            log(f"  left out the line for {url}")
 
     # The workflows read their pins from versions.yaml at run time, so --sync
     # writes none of them. A copy in one is a pin the weekly job cannot move.
@@ -1107,15 +1643,17 @@ def _close_superseded_version_issues(tool_names: list[str]) -> None:
                 warn(f"  Failed to close issue #{issue['number']}")
 
 
-def check_outdated_and_create_issues(create_issues: bool = False) -> int:
+def check_outdated_and_create_issues(
+    create_issues: bool = False,
+) -> tuple[int, list[str]]:
     """
     Check for outdated tools and optionally create GitHub issues.
 
     Returns:
-        Number of outdated tools found
+        (number of outdated tools found, tools that could not be looked up)
     """
     versions = load_versions()
-    results = check_latest_versions()
+    results, failed_lookups = check_latest_versions()
 
     outdated_critical = []
     outdated_normal = []
@@ -1250,14 +1788,14 @@ python3 scripts/dev/update_versions.py --sync
 
     # Manual tools are counted as outdated (messaging/`--fail-if-outdated`
     # stay honest) even though no issue is filed for them.
-    return len(outdated_critical) + len(outdated_normal)
+    return len(outdated_critical) + len(outdated_normal), failed_lookups
 
 
 def update_all_tools(
     critical_only: bool = False,
     level: str = "all",
     dry_run: bool = False,
-) -> int:
+) -> tuple[int, list[str]]:
     """
     Update tools to their latest versions, optionally filtered by bump level.
 
@@ -1272,10 +1810,11 @@ def update_all_tools(
                  versions.yaml. Useful for verification and maintainer preview.
 
     Returns:
-        Number of tools updated (0 if all already up-to-date).
+        (number of tools updated, tools that could not be looked up). The second
+        list's tools keep their versions; the others are updated all the same.
     """
     log("Checking for tool updates...")
-    results = check_latest_versions()
+    results, failed_lookups = check_latest_versions()
     versions = load_versions()
 
     to_update, skipped_tools = _select_tools_for_update(
@@ -1322,19 +1861,23 @@ def update_all_tools(
             log(
                 "Dry run — versions.yaml was NOT modified. Re-run without --dry-run to apply."
             )
-            return 0
+            return 0, failed_lookups
         log("Next steps:")
         print("  1. Run: python3 scripts/dev/update_versions.py --sync")
         print("  2. Test: make docker-build")
-        print("  3. Commit: git add versions.yaml Dockerfile*")
+        print(
+            "  3. Commit: git add versions.yaml Dockerfile* "
+            "scripts/dev/image_downloads.sha256"
+        )
         print('  4. Commit: git commit -m "deps(tools): update all to latest"')
-        return len(updated_tools)
+        return len(updated_tools), failed_lookups
     elif failed_tools:
         err("Some tool updates failed. Fix errors and retry.")
-        return 1
+        return 1, failed_lookups
     else:
-        ok("All tools are already up-to-date!")
-        return 0
+        if not failed_lookups:
+            ok("All tools are already up-to-date!")
+        return 0, failed_lookups
 
 
 def main() -> int:
@@ -1367,7 +1910,10 @@ def main() -> int:
     group.add_argument(
         "--sync",
         action="store_true",
-        help="Sync the Dockerfile with versions.yaml; fails if a workflow hard-codes a pin",
+        help=(
+            "Sync the Dockerfile with versions.yaml, and image_downloads.sha256 with "
+            "the Dockerfile; fails if a workflow hard-codes a pin"
+        ),
     )
     group.add_argument(
         "--report", action="store_true", help="Generate version consistency report"
@@ -1452,16 +1998,17 @@ def main() -> int:
     # Execute commands
     try:
         if args.check_latest:
-            results = check_latest_versions()
+            results, failed = check_latest_versions()
             outdated = sum(1 for _, _, is_outdated in results.values() if is_outdated)
             if outdated > 0:
                 warn(f"{outdated} tool(s) have updates available")
-                if args.fail_if_outdated:
-                    return 1
-                return 0
-            else:
-                ok("All tools are up to date")
-                return 0
+            if failed:
+                _name_failed_lookups(failed)
+                return EXIT_LOOKUP_FAILED
+            if outdated > 0:
+                return 1 if args.fail_if_outdated else 0
+            ok("All tools are up to date")
+            return 0
 
         elif args.classify:
             return _print_classification_json()
@@ -1486,18 +2033,17 @@ def main() -> int:
             return 0
 
         elif args.check_outdated:
-            count = check_outdated_and_create_issues(args.create_issues)
+            count, failed = check_outdated_and_create_issues(args.create_issues)
             if count > 0:
                 warn(f"{count} outdated tool(s) found")
-                if args.fail_if_outdated:
-                    return 1
-                return 0
-            else:
+            elif not failed:
                 ok("All tools are up to date")
-                return 0
+            if failed:
+                _name_failed_lookups(failed)
+            return 1 if count > 0 and args.fail_if_outdated else 0
 
         elif args.update_all:
-            updated_count = update_all_tools(
+            updated_count, failed = update_all_tools(
                 critical_only=args.critical_only,
                 level=args.level,
                 dry_run=args.dry_run,
@@ -1506,6 +2052,9 @@ def main() -> int:
                 log(
                     "Don't forget to run: python3 scripts/dev/update_versions.py --sync"
                 )
+            if failed:
+                _name_failed_lookups(failed)
+                return EXIT_LOOKUP_FAILED
             return 0
 
         elif args.validate:

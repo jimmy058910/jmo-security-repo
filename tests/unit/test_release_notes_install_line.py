@@ -7,17 +7,24 @@ notes name the install the docs name, `jmo-security[yara]`.
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from scripts.dev import generate_release_notes as notes_module
 
 
-def test_the_release_notes_install_the_yara_extra() -> None:
-    with (
-        patch.object(notes_module, "extract_changelog_section", return_value=""),
-        patch.object(
-            notes_module, "get_contributors_since_last_release", return_value=[]
-        ),
+def test_the_release_notes_install_the_yara_extra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("CHANGELOG.md").write_text(
+        "## [2.0.1] - 2027-01-15\n\n### Fixed\n\n- **A fix.** What it was, and what it is.\n",
+        encoding="utf-8",
+    )
+    with patch.object(
+        notes_module, "get_contributors_since_last_release", return_value=[]
     ):
         notes = notes_module.format_release_notes("2.0.1", "v2.0.1")
 

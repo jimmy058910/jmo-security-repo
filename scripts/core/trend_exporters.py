@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from scripts.core.history_db import SEVERITIES
 from scripts.core.trend_analyzer import normalize_insight
 
 
@@ -30,6 +31,11 @@ def export_to_csv(analysis: dict[str, Any], output_path: Path) -> None:
     CSV Schema:
         Timestamp, Scan ID, CRITICAL, HIGH, MEDIUM, LOW, INFO,
         Total, Security Score, Score Trend, Remediation Rate
+
+    Security Score is the scan's score from 0 to 100, as `jmo trends score`
+    shows it: row i holds analysis["security_score"]["historical_scores"][i]
+    as given. The cell is empty when the analysis holds no score for the row,
+    and in every row when `historical_scores` is not a list or a tuple.
     """
     with open(output_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
@@ -62,12 +68,18 @@ def export_to_csv(analysis: dict[str, Any], output_path: Path) -> None:
 
         security_score = analysis.get("security_score", {})
         score_trend = security_score.get("trend", "")
+        scores = security_score.get("historical_scores")
+        if not isinstance(scores, (list, tuple)):
+            scores = []
 
         improvement = analysis.get("improvement_metrics", {})
-        # Calculate remediation rate (resolved findings / days)
-        net_change = improvement.get("net_change", 0)
-        days = (len(timestamps) - 1) if len(timestamps) > 1 else 1
-        remediation_rate = abs(net_change) / days if days > 0 else 0.0
+        # Resolved findings per step from one scan to the next, as the
+        # Prometheus export does. The size of the net change is not it: new
+        # findings read as remediation there. A message says that the first and
+        # the last scan could not be compared, and then there is no rate.
+        resolved = improvement.get("resolved", 0)
+        steps = max(len(timestamps) - 1, 1)
+        remediation_rate = "" if "message" in improvement else f"{resolved / steps:.2f}"
 
         # Build timeline data
         critical = by_severity.get("CRITICAL", [])
@@ -92,11 +104,7 @@ def export_to_csv(analysis: dict[str, Any], output_path: Path) -> None:
             timestamp = timestamps[i] if i < len(timestamps) else ""
             scan_id = scan_ids[i] if i < len(scan_ids) else ""
 
-            # Calculate per-scan score (approximation)
-            scan_score = 10.0 - (
-                crit_count * 3.0 + high_count * 1.0 + med_count * 0.3 + low_count * 0.1
-            )
-            scan_score = max(0.0, min(10.0, scan_score))
+            scan_score = scores[i] if i < len(scores) else ""
 
             # Only include trend and remediation rate for latest scan
             is_latest = i == max_len - 1
@@ -111,9 +119,9 @@ def export_to_csv(analysis: dict[str, Any], output_path: Path) -> None:
                     low_count,
                     info_count,
                     total,
-                    f"{scan_score:.1f}",
+                    scan_score,
                     score_trend if is_latest else "",
-                    f"{remediation_rate:.2f}" if is_latest else "",
+                    remediation_rate if is_latest else "",
                 ]
             )
 
@@ -166,12 +174,16 @@ def export_to_prometheus(analysis: dict[str, Any], output_path: Path) -> None:
     net_change = improvement.get("net_change", 0)
     resolved = improvement.get("resolved", 0)
     introduced = improvement.get("introduced", 0)
+    unchecked = improvement.get("unchecked", 0)
+    # Without it, a 0 of the metrics above cannot be told from "not compared".
+    trend = improvement.get("trend", "insufficient_data")
+    comparable = int(trend != "insufficient_data")
 
-    # Calculate rates (resolved/introduced per day)
+    # Per step from one scan to the next, whatever the days between them
     timestamps = severity_trends.get("timestamps", [])
-    days = (len(timestamps) - 1) if len(timestamps) > 1 else 1
-    remediation_rate = resolved / days if days > 0 else 0.0
-    introduction_rate = introduced / days if days > 0 else 0.0
+    steps = max(len(timestamps) - 1, 1)
+    remediation_rate = resolved / steps
+    introduction_rate = introduced / steps
 
     metrics = f"""# HELP jmo_security_findings Total security findings by severity
 # TYPE jmo_security_findings gauge
@@ -185,17 +197,25 @@ jmo_security_findings{{severity="info"}} {latest_info}
 # TYPE jmo_security_score gauge
 jmo_security_score {current_score}
 
-# HELP jmo_remediation_rate Findings remediated per day
+# HELP jmo_remediation_rate Findings resolved per step from one scan to the next, from the first scan to the last
 # TYPE jmo_remediation_rate gauge
 jmo_remediation_rate {remediation_rate:.2f}
 
-# HELP jmo_introduction_rate Findings introduced per day
+# HELP jmo_introduction_rate Findings introduced per step from one scan to the next, from the first scan to the last
 # TYPE jmo_introduction_rate gauge
 jmo_introduction_rate {introduction_rate:.2f}
 
-# HELP jmo_net_remediation Net findings resolved (resolved - introduced)
+# HELP jmo_net_remediation Change in the number of findings from the first scan to the last, findings not checked counted as still open; below 0 when findings fell
 # TYPE jmo_net_remediation gauge
 jmo_net_remediation {net_change}
+
+# HELP jmo_findings_unchecked Findings of the first scan not checked in the last
+# TYPE jmo_findings_unchecked gauge
+jmo_findings_unchecked {unchecked}
+
+# HELP jmo_trend_comparable Whether the first and the last scan were compared (1) or could not be (0)
+# TYPE jmo_trend_comparable gauge
+jmo_trend_comparable {comparable}
 
 # HELP jmo_scan_count Total scans analyzed
 # TYPE jmo_scan_count counter
@@ -217,6 +237,14 @@ jmo_scan_count {scan_count}
     output_path.write_text(metrics, encoding="utf-8")
 
 
+def _compared(metric: str) -> list[dict[str, Any]]:
+    """The Grafana target for a number of the first-to-last comparison. A window
+    that cannot be compared has no value there, and `instant` keeps an older one
+    of the dashboard's time range away."""
+    expr = f"{metric} and (jmo_trend_comparable == 1)"
+    return [{"expr": expr, "instant": True, "refId": "A"}]
+
+
 def export_to_grafana(analysis: dict[str, Any], output_path: Path) -> None:
     """
     Export as Grafana dashboard JSON.
@@ -231,7 +259,8 @@ def export_to_grafana(analysis: dict[str, Any], output_path: Path) -> None:
         - Severity timeline chart
         - Remediation rate stat
         - Net remediation stat
-        - Rule effectiveness bar gauge
+        - Not checked stat
+        - Top rules bar gauge
     """
     dashboard = {
         "dashboard": {
@@ -255,15 +284,17 @@ def export_to_grafana(analysis: dict[str, Any], output_path: Path) -> None:
                     "fieldConfig": {
                         "defaults": {
                             "min": 0,
-                            "max": 10,
+                            "max": 100,
+                            # The bounds of the grades F, D, C, B and A in
+                            # TrendAnalyzer._calculate_security_score.
                             "thresholds": {
                                 "mode": "absolute",
                                 "steps": [
                                     {"value": 0, "color": "red"},
-                                    {"value": 3, "color": "orange"},
-                                    {"value": 5, "color": "yellow"},
-                                    {"value": 7, "color": "green"},
-                                    {"value": 9, "color": "dark-green"},
+                                    {"value": 60, "color": "orange"},
+                                    {"value": 70, "color": "yellow"},
+                                    {"value": 80, "color": "green"},
+                                    {"value": 90, "color": "dark-green"},
                                 ],
                             },
                         }
@@ -328,18 +359,20 @@ def export_to_grafana(analysis: dict[str, Any], output_path: Path) -> None:
                     "title": "Remediation Rate",
                     "type": "stat",
                     "gridPos": {"h": 4, "w": 6, "x": 0, "y": 8},
-                    "targets": [{"expr": "jmo_remediation_rate", "refId": "A"}],
+                    "targets": _compared("jmo_remediation_rate"),
                     "options": {
                         "textMode": "value_and_name",
                         "colorMode": "background",
                     },
                     "fieldConfig": {
                         "defaults": {
-                            "unit": "findings/day",
+                            "unit": "findings/scan",
                             "decimals": 2,
+                            "noValue": "cannot compare",
                             "thresholds": {
                                 "mode": "absolute",
                                 "steps": [
+                                    {"value": None, "color": "blue"},
                                     {"value": 0, "color": "red"},
                                     {"value": 1, "color": "yellow"},
                                     {"value": 5, "color": "green"},
@@ -353,7 +386,9 @@ def export_to_grafana(analysis: dict[str, Any], output_path: Path) -> None:
                     "title": "Net Remediation",
                     "type": "stat",
                     "gridPos": {"h": 4, "w": 6, "x": 6, "y": 8},
-                    "targets": [{"expr": "jmo_net_remediation", "refId": "A"}],
+                    # The gauge is below 0 when findings fell, and that is what
+                    # this panel is green for.
+                    "targets": _compared("(-jmo_net_remediation)"),
                     "options": {
                         "textMode": "value_and_name",
                         "colorMode": "background",
@@ -361,6 +396,10 @@ def export_to_grafana(analysis: dict[str, Any], output_path: Path) -> None:
                     "fieldConfig": {
                         "defaults": {
                             "unit": "findings",
+                            "noValue": "cannot compare",
+                            # No blue step for "no value" below these, as the
+                            # two others have: a large rise in findings would
+                            # be blue too.
                             "thresholds": {
                                 "mode": "absolute",
                                 "steps": [
@@ -373,15 +412,40 @@ def export_to_grafana(analysis: dict[str, Any], output_path: Path) -> None:
                     },
                 },
                 {
+                    "id": 6,
+                    "title": "Not Checked",
+                    "type": "stat",
+                    "gridPos": {"h": 4, "w": 12, "x": 0, "y": 12},
+                    "targets": _compared("jmo_findings_unchecked"),
+                    "options": {
+                        "textMode": "value_and_name",
+                        "colorMode": "background",
+                    },
+                    "fieldConfig": {
+                        "defaults": {
+                            "unit": "findings",
+                            "noValue": "cannot compare",
+                            "thresholds": {
+                                "mode": "absolute",
+                                "steps": [
+                                    {"value": None, "color": "blue"},
+                                    {"value": 0, "color": "green"},
+                                    {"value": 1, "color": "yellow"},
+                                ],
+                            },
+                        }
+                    },
+                },
+                {
                     "id": 5,
-                    "title": "Tool Effectiveness",
+                    "title": "Top Rules",
                     "type": "bargauge",
                     "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
                     "targets": [
                         {
-                            "expr": "jmo_tool_findings",
+                            "expr": "jmo_rule_findings",
                             "refId": "A",
-                            "legendFormat": "{{tool}}",
+                            "legendFormat": "{{rule}}",
                         }
                     ],
                     "options": {"orientation": "horizontal", "displayMode": "gradient"},
@@ -448,19 +512,24 @@ def export_for_dashboard(analysis: dict[str, Any], output_path: Path) -> None:
         "regressions": [
             {
                 "severity": r.get("severity", ""),
-                "category": r.get("category", ""),
-                "message": r.get("message", ""),
-                "current_value": r.get("current_value", 0),
-                "previous_value": r.get("previous_value", 0),
+                "current_value": r.get("current_count", 0),
+                "previous_value": r.get("previous_count", 0),
             }
             for r in regressions
         ],
         "improvement_metrics": {
+            "trend": improvement.get("trend", "insufficient_data"),
+            **{k: improvement[k] for k in ("message", "counted") if k in improvement},
             "net_change": improvement.get("net_change", 0),
             "resolved": improvement.get("resolved", 0),
             "introduced": improvement.get("introduced", 0),
-            "percent_change": improvement.get("percent_change", 0.0),
-            "by_severity": improvement.get("by_severity", {}),
+            "unchecked": improvement.get("unchecked", 0),
+            "unchecked_reasons": improvement.get("unchecked_reasons", []),
+            "percent_change": improvement.get("percentage_change", 0.0),
+            "by_severity": {
+                severity: improvement.get(f"{severity.lower()}_change", 0)
+                for severity in SEVERITIES
+            },
         },
         "top_rules": analysis.get("top_rules", [])[:10],  # Top 10 rules
     }

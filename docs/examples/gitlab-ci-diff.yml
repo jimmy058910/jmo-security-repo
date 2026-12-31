@@ -13,7 +13,7 @@
 
 security-diff:
   stage: test
-  image: python:3.11-slim
+  image: python:3.12-slim
   timeout: 30m
 
   # Only run on merge requests
@@ -22,8 +22,10 @@ security-diff:
 
   variables:
     PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
-    BASELINE_DIR: "baseline-results"
-    CURRENT_DIR: "current-results"
+    # Outside the checkout: a scan leaves out only its own results directory, so
+    # the second scan would read the first one's files.
+    BASELINE_DIR: "/tmp/baseline-results"
+    CURRENT_DIR: "/tmp/current-results"
 
   cache:
     paths:
@@ -57,6 +59,11 @@ security-diff:
     - git checkout $CI_COMMIT_REF_NAME
     - jmo scan --repo . --tools trufflehog opengrep trivy --results-dir $CURRENT_DIR/
     - echo "✅ Current scan complete"
+
+    # GitLab keeps only files inside the project directory as artifacts
+    - mkdir -p baseline-results current-results
+    - cp -r $BASELINE_DIR/summaries baseline-results/
+    - cp -r $CURRENT_DIR/summaries current-results/
 
     # ========================================================================
     # Step 3: Generate diff reports
@@ -134,12 +141,14 @@ security-diff:
 
       if [ "$GATE_TOTAL" -gt 0 ]; then
         echo "❌ FAILED: Found $GATE_TOTAL new CRITICAL/HIGH findings"
-        echo "::error::Security gate failed: $GATE_TOTAL new CRITICAL/HIGH findings detected"
         exit 1
       else
         echo "✅ PASSED: No new CRITICAL/HIGH findings"
       fi
 
+  # summaries/ only: the full results directories hold the tools' raw output.
+  # A later `jmo diff` on two downloaded artifacts has no record of which
+  # scanners ran, and lists every finding without a match as "not checked".
   artifacts:
     when: always
     expire_in: 30 days
@@ -147,13 +156,10 @@ security-diff:
       - diff.md
       - diff.json
       - diff-report.html
-      - $BASELINE_DIR/summaries/
-      - $CURRENT_DIR/summaries/
-    reports:
-      # Optional: Generate test report from findings
-      junit: diff.json
+      - baseline-results/summaries/
+      - current-results/summaries/
 
-  # Allow failure for informational runs (optional)
+  # A failed gate fails the pipeline. For informational runs, set this to true (optional)
   # allow_failure: false
 
 # ============================================================================
@@ -182,6 +188,9 @@ security-diff-informational:
     - echo "📊 Scanning current ($CI_COMMIT_REF_NAME)..."
     - git checkout $CI_COMMIT_REF_NAME
     - jmo scan --repo . --tools trufflehog opengrep trivy --results-dir $CURRENT_DIR/
+    - mkdir -p baseline-results current-results
+    - cp -r $BASELINE_DIR/summaries baseline-results/
+    - cp -r $CURRENT_DIR/summaries current-results/
     - jmo diff $BASELINE_DIR/ $CURRENT_DIR/ --format md --output diff.md --severity CRITICAL,HIGH,MEDIUM
     - jmo diff $BASELINE_DIR/ $CURRENT_DIR/ --format json --output diff.json
     # Informational only - no gating
@@ -210,6 +219,7 @@ security-diff-weekly:
 
     # Download last week's results from artifacts or storage
     - curl -o scan-last-week.tar.gz "$LAST_WEEK_SCAN_URL"
+    - mkdir -p $BASELINE_DIR
     - tar -xzf scan-last-week.tar.gz -C $BASELINE_DIR/
 
     # Generate comparison
@@ -220,3 +230,9 @@ security-diff-weekly:
     # Post to Slack/Teams/etc. (add your integration)
     - echo "📤 Posting to team chat..."
     # curl -X POST $SLACK_WEBHOOK_URL -d @weekly-diff.md
+
+  artifacts:
+    paths:
+      - weekly-diff.md
+      - $BASELINE_DIR/summaries/
+      - $CURRENT_DIR/summaries/

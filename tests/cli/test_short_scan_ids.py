@@ -18,6 +18,7 @@ import pytest
 
 from scripts.cli.jmo import main
 from scripts.core.history_db import store_scan
+from tests.scan_records import ran, write_metadata
 
 # The first two share their first eight characters, which is all that
 # `jmo history list` shows of them.
@@ -57,6 +58,7 @@ def _store(tmp_path, db_path, scan_id, findings):
         json.dumps({"meta": {"scan_id": scan_id}, "findings": findings}),
         encoding="utf-8",
     )
+    write_metadata(results_dir, {"app": [ran("trivy")]})
     assert (
         store_scan(
             results_dir=results_dir,
@@ -125,6 +127,7 @@ class TestTheDiffsOfShortIds:
             "new": ["fp-three"],
             "resolved": ["fp-one"],
             "unchanged": ["fp-two"],
+            "unchecked": [],
         }
         assert diff(TWIN_A[:10], OTHER[:8]) == whole
 
@@ -134,10 +137,11 @@ class TestTheDiffsOfShortIds:
             assert code == 0
             lines = out.splitlines()
             start = lines.index("Change Summary:")
-            return [line.strip() for line in lines[start + 1 : start + 4]]
+            return [line.strip() for line in lines[start + 1 : start + 5]]
 
         whole = summary(TWIN_A, OTHER)
-        assert [line.split()[-1] for line in whole] == ["1", "1", "1"]
+        # New, resolved, not checked, unchanged.
+        assert [line.split()[-1] for line in whole] == ["1", "1", "0", "1"]
         assert summary(TWIN_A[:10], OTHER[:8]) == whole
 
     def test_jmo_diff(self, history, capsys):

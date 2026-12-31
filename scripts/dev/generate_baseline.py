@@ -65,6 +65,8 @@ SCHEMA_FILE = BASELINES_DIR / "baseline_schema.json"
 if __package__ in (None, ""):  # pragma: no cover - only on direct execution
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from scripts.core.home_folder import home_folder_refusal  # noqa: E402
+from scripts.core.search_path import settle_search_paths  # noqa: E402
 from tests.integration.targets import (  # noqa: E402
     PINNED_TARGETS,
     clone_at_commit,
@@ -243,6 +245,12 @@ def main() -> int:
     )
 
     args = parser.parse_args()
+
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+    settle_search_paths()
 
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)

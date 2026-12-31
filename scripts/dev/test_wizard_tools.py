@@ -35,6 +35,8 @@ from scripts.cli.tool_installer import (  # noqa: E402
 from scripts.cli.tool_manager import (  # noqa: E402
     ToolManager,
 )
+from scripts.core.home_folder import home_folder_refusal  # noqa: E402
+from scripts.core.search_path import settle_search_paths  # noqa: E402
 from scripts.core.tool_registry import (  # noqa: E402
     TOOL_EXECUTION_COMMANDS,
     TOOL_MATRIX,
@@ -325,6 +327,12 @@ def main() -> int:
     )
 
     args = parser.parse_args()
+
+    refusal = home_folder_refusal()
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
+    settle_search_paths()
 
     tester = WizardToolTester(verbose=args.verbose)
     stats = tester.run_all()

@@ -18,6 +18,7 @@ Architecture Note:
 """
 
 import json
+import sys
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -45,6 +46,7 @@ from scripts.core.schedule_manager import (
     BackendConfig,
     JobTemplateSpec,
     ScanSchedule,
+    ScheduleManager,
     ScheduleMetadata,
     ScheduleSpec,
     ScheduleStatus,
@@ -744,6 +746,120 @@ def test_export_unsupported_backend(sample_schedule):
     assert result == 1
     mock_error.assert_called()
     assert "Cannot export backend type" in mock_error.call_args[0][0]
+
+
+# These use the real manager and the real generators: the mocks above hide what
+# an export holds.
+SLACK_ADDRESS = "https://hooks.slack.example/services/T00/B00/MADEUP"
+
+
+@pytest.mark.parametrize("webhook", [SLACK_ADDRESS, None])
+def test_gitlab_steps_name_the_slack_variable(tmp_path, capsys, webhook):
+    """The exported job reads a variable, so `create` says to define it."""
+    manager = ScheduleManager(config_dir=tmp_path / ".jmo")
+    args = create_mock_args(
+        name="nightly",
+        cron="0 2 * * *",
+        backend="gitlab-ci",
+        repos_dir=".",
+        slack_webhook=webhook,
+    )
+    assert _cmd_schedule_create(args, manager) == 0
+    export = create_mock_args(name="nightly", backend=None)
+    assert _cmd_schedule_export(export, manager) == 0
+
+    captured = capsys.readouterr()
+    assert SLACK_ADDRESS not in captured.out + captured.err
+    assert ("notify-slack-failure-0" in yaml.safe_load(captured.out)) is bool(webhook)
+    # Whole lines: a part of one also matches "unmasked" and SLACK_WEBHOOK_URL_2.
+    steps = ["Export workflow: jmo schedule export nightly >> .gitlab-ci.yml"]
+    if webhook:
+        steps.append(
+            "Define SLACK_WEBHOOK_URL, the address of the Slack webhook, as a masked "
+            "CI/CD variable in GitLab: Settings > CI/CD > Variables"
+        )
+    steps.append("Commit and push to GitLab")
+    printed = captured.err.partition("Next steps:\n")[2].splitlines()
+    assert printed == [f"    {n}. {step}" for n, step in enumerate(steps, 1)]
+
+
+_NO_EVENTS = {"type": "slack", "url": SLACK_ADDRESS}
+
+
+def _store_with_channels(schedule, tmp_path, channels, enabled=True):
+    """Store `schedule` with these notification channels, in a manager of its own."""
+    manager = ScheduleManager(config_dir=tmp_path / ".jmo")
+    schedule.spec.jobTemplate.notifications = {"enabled": enabled, "channels": channels}
+    manager.create(schedule)
+    return manager
+
+
+@pytest.mark.parametrize("backend", ["github-actions", "gitlab-ci"])
+@pytest.mark.parametrize(
+    ("enabled", "channels", "left_out", "has_slack"),
+    [
+        (True, [_NO_EVENTS], 1, False),
+        (True, [_NO_EVENTS | {"events": []}], 1, False),
+        (True, [_NO_EVENTS | {"events": ["finished"]}], 1, False),
+        (True, [_NO_EVENTS, _NO_EVENTS | {"events": ["success"]}, _NO_EVENTS], 2, True),
+        (True, [_NO_EVENTS | {"events": ["failure", "success"]}], 0, True),
+        (True, [_NO_EVENTS | {"events": ["failure"]}], 0, True),
+        (True, [_NO_EVENTS | {"events": ["success"]}], 0, True),
+        (False, [_NO_EVENTS], 0, False),
+        (True, [{"type": "email", "to": "team@example.com"}], 0, False),
+    ],
+    ids=["none", "empty", "other", "two", "both", "failure", "success", "off", "email"],
+)
+def test_export_says_which_slack_channels_it_leaves_out(
+    sample_schedule, tmp_path, capsys, backend, enabled, channels, left_out, has_slack
+):
+    """Such a channel exports nothing, and only this line tells the user."""
+    manager = _store_with_channels(sample_schedule, tmp_path, channels, enabled)
+    args = create_mock_args(name="nightly-deep", backend=backend)
+
+    assert _cmd_schedule_export(args, manager) == 0
+
+    captured = capsys.readouterr()
+    assert yaml.safe_load(captured.out)
+    assert ("slack" in captured.out.lower()) is has_slack
+    assert SLACK_ADDRESS not in captured.err
+    # All of stderr, with the mark of a warning.
+    line = (
+        f"\u26a0 Slack channels left out of this export: {left_out}. A channel's "
+        f'"events" needs "failure" or "success"; add it in {manager.schedules_file}.'
+    )
+    assert captured.err.splitlines() == ([line] if left_out else [])
+
+
+@pytest.mark.parametrize("backend", ["github-actions", "gitlab-ci"])
+def test_export_without_stderr_holds_only_the_file(
+    sample_schedule, tmp_path, capsys, monkeypatch, backend
+):
+    """`2>&-` makes `sys.stderr` None, and `safe_print` then writes to stdout."""
+    manager = _store_with_channels(sample_schedule, tmp_path, [_NO_EVENTS])
+    args = create_mock_args(name="nightly-deep", backend=backend)
+    assert _cmd_schedule_export(args, manager) == 0
+    exported = yaml.safe_load(capsys.readouterr().out)
+
+    monkeypatch.setattr(sys, "stderr", None)
+    assert _cmd_schedule_export(args, manager) == 0
+    text = capsys.readouterr().out
+    assert "left out" not in text
+    assert list(yaml.safe_load(text)) == list(exported)
+
+
+def test_a_failed_export_names_no_slack_channel(sample_schedule, tmp_path, capsys):
+    """The line describes the exported file, so without a file there is none."""
+    manager = _store_with_channels(sample_schedule, tmp_path, [_NO_EVENTS])
+    stored = manager.schedules_file.read_text(encoding="utf-8")
+    edited = stored.replace("nginx:latest", "${{ secrets.X }}")
+    manager.schedules_file.write_text(edited, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="images"):
+        _cmd_schedule_export(
+            create_mock_args(name="nightly-deep", backend=None), manager
+        )
+    assert "Slack" not in capsys.readouterr().err
 
 
 # ========== Test Category 7: _cmd_schedule_install ==========
