@@ -734,6 +734,16 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **Every address in `findings.sarif` and in the SARIF file of `jmo diff` is a relative URI.**
+  Both gave a finding's `location.path` as its address, and not every such path is a URI.
+  GitHub refused the whole file, with all its findings, for one address of these kinds: an
+  image's packages (`alpine:3.20 (alpine 3.20.10)`, which it read as a URI of the scheme
+  `alpine`), a URL, a finding without a place, and a file name with a bare `%`.
+  - **Characters that a relative URI cannot hold are now percent-encoded.** The packages above
+    have the address `alpine%3A3.20%20(alpine%203.20.10)`. Decoding an address once gives the
+    finding's `location.path`. A finding without a place has the address `unknown`.
+  - **An address with a space or another encoded character differs from the one in an earlier
+    file.** An address such as `src/app.py` is the same as before.
 - **A scan's report leaves out target folders that the scan did not write.** A results
   directory that is used again keeps the target folders of the earlier scan. The report that
   `jmo scan` and `jmo ci` make at their end held the findings in them too, and so did the

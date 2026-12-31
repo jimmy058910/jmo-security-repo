@@ -425,6 +425,48 @@ def test_the_sarif_result_names_its_target_and_keeps_its_uri(scan):
     } == {"deploy.sh"}
 
 
+def test_the_sarif_address_of_a_place_that_is_no_file_is_a_relative_uri(scan):
+    """trivy names an image's packages `alpine:3.20 (alpine 3.20.10)` and nuclei
+    names a URL. GitHub read the text before the first colon as a scheme and
+    refused the whole file. The findings keep the tools' own names."""
+    trivy = json.loads(trivy_openssl_doc("alpine:3.20 (alpine 3.20.10)"))
+    trivy["Results"] += json.loads(trivy_npm_doc("app/package-lock.json", *LODASH))[
+        "Results"
+    ]
+    scan.add(
+        "individual-images",
+        "alpine_3.20",
+        {"trivy.json": json.dumps(trivy).encode()},
+        target_type="image",
+    )
+    scan.add(
+        "individual-web",
+        "example.com",
+        {"nuclei.json": nuclei_doc("https://example.com/login")},
+        target_type="url",
+    )
+
+    done = scan.run()
+
+    image, site = ("image", "alpine_3.20"), ("url", "example.com")
+    assert sorted((named(f), f["location"]["path"]) for f in done.findings) == [
+        (image, "alpine:3.20 (alpine 3.20.10)"),
+        (image, "app/package-lock.json"),
+        (site, "https://example.com/login"),
+    ]
+    assert sorted(
+        (
+            named(r["properties"]),
+            r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+        )
+        for r in done.sarif["runs"][0]["results"]
+    ) == [
+        (image, "alpine%3A3.20%20(alpine%203.20.10)"),
+        (image, "app/package-lock.json"),
+        (site, "https%3A//example.com/login"),
+    ]
+
+
 def test_the_csv_has_a_target_column(scan):
     for repo in ("app-one", "app-two"):
         scan.add("individual-repos", repo, {"shellcheck.json": shellcheck_doc()})
@@ -706,14 +748,14 @@ def syft_doc(
 APK_DB = "/lib/apk/db/installed"
 
 
-def trivy_openssl_doc() -> bytes:
+def trivy_openssl_doc(target: str = "nginx:1.27 (alpine 3.20)") -> bytes:
     """trivy's report of openssl 3.0.0 in an image's operating-system packages."""
     return json.dumps(
         {
             "SchemaVersion": 2,
             "Results": [
                 {
-                    "Target": "nginx:1.27 (alpine 3.20)",
+                    "Target": target,
                     "Class": "os-pkgs",
                     "Type": "alpine",
                     "Vulnerabilities": [
