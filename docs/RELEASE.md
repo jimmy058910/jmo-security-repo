@@ -11,27 +11,27 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 
 ## ⭐ Release Playbook — read this first
 
-**For a normal release, use Method 1 (Automated Release) below.** From GitHub Actions → **Release** → *Run workflow* with a bump type + changelog entry. It updates all tools, bumps the version in `pyproject.toml` only, updates the CHANGELOG, syncs the Dockerfile, and opens a `release: vX.Y.Z` PR. **You add the rest of the bump to that PR before you merge it:** step 2 below lists the files. **Merging that PR releases nothing: you push the tag yourself, and the tag starts the release** (step 4 below). Because its commit subject starts with `release: v`, it automatically sidesteps the badge-check trap (gotcha #1). Prefer this for ~95% of releases.
+**For a normal release, use Method 1 (Automated Release) below.** From GitHub Actions → **Release** → *Run workflow* on `dev`, with a bump type + changelog entry. It updates all tools, bumps the version in `pyproject.toml` only, adds your entry to the CHANGELOG without moving `[Unreleased]`, syncs the Dockerfile, and opens a `release: vX.Y.Z` PR into `main`. **You change that PR's base to `dev`, and then push the rest of the bump to it before you merge it:** step 2 below lists the files. **Merging that PR releases nothing: you push the tag yourself, and the tag starts the release** (step 4 below). Because its commit subject starts with `release: v`, it automatically sidesteps the badge-check trap (gotcha #1). Prefer this for ~95% of releases.
 
-**Use Method 2 (Manual) only when you're already mid-manual work** — e.g. a CVE-hotfix cycle where you've hand-merged fixes and the version is already bumped on `main`. This is how **v1.0.6** shipped; it works but has sharp edges — follow the gotchas below.
+**Use Method 2 (Manual) for v2.0.0, and otherwise only when you're already mid-manual work** — e.g. a CVE-hotfix cycle where you've hand-merged fixes and the version is already bumped on `dev`. This is how **v1.0.6** shipped; it works but has sharp edges — follow the gotchas below. v2.0.0 needs it because its whole `[Unreleased]` section becomes the release's section, and Method 1 does not move that section.
 
 ### The release, end-to-end (both methods)
 
-1. **Get `main` green & current** — merge all intended PRs; confirm `dev` == `main`; tools reasonably current (Method 1 handles tools for you).
+1. **Get `dev` green & current** — merge all intended PRs into `dev`; run `git fetch origin` and confirm that `git log origin/dev..origin/main` lists nothing (gotcha #4 says what to do when it does); tools reasonably current (Method 1 handles tools for you).
 2. **Bump + CHANGELOG.** **Pick the level before you bump, from the CHANGELOG's section headings rather than the commit subjects** — a `### Removed`, or an entry marked "a behaviour change a script may notice", is a *minor* under semver even when every commit beneath it says `fix:`. See [release.rules.md → Choosing the bump level](../.claude/rules/release.rules.md#choosing-the-bump-level) for why v1.1.1 shipped a `### Removed` as a patch deliberately, and the condition that ends that exemption. Method 1 bumps `pyproject.toml` and writes the CHANGELOG entry; the rest of this step is yours in both methods. Manual: bump the version in **both** files — `pyproject.toml` and `scripts/core/jmo_version.py` (`__version__`) — and move CHANGELOG `[Unreleased]` → `[X.Y.Z] - YYYY-MM-DD`. `tests/unit/test_version_consistency.py` fails if the two drift apart, so a partial bump is caught in CI rather than shipped. The lines in the documents that state the current release must move too. The same test names each of those it checks that is still old, with its file and line. It does not check sample output or the prose under those lines, so read these yourself.
    **Then run `make deps-lock` and commit `uv.lock` in the same PR — always, not only when a dependency changed.** `uv.lock` pins the project's *own* version (`name = "jmo-security"` / `version = "X.Y.Z"`), so the bump alone makes the lock stale: verified on the 1.0.8 bump, where `uv lock --check` failed on nothing but the three version edits. CI runs that check as a hard gate on every event, so a missed relock fails the release PR with an error that looks unrelated to the bump. A local `uv sync` refreshes the lock silently, which is why the drift stays invisible until CI.
-3. **Merge the release-prep PR to `main`.** No workflow creates the tag, in either method.
+3. **Land the release PR on `dev`, then fast-forward `main` to `dev`.** Title the PR `release: vX.Y.Z` and squash-merge it as the last landing before the release. When the CI and Acceptance runs for that push to `dev` are green, run `git fetch origin`, check that `git log -1 origin/dev` shows the commit of those runs, and run `git push origin origin/dev:main`. For v2.0.0, [two checks](#v200-what-blocks-the-tag) come before that push. No workflow creates the tag, in either method.
 4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`, once all four checks of the Acceptance run for the push to `main` have finished green (`acceptance-release` and its `-j03`, `-j13` and `-j14`); before that the release may stop and publish nothing. Do not move `dev` from that green run until everything is published (see "The publish." [below](#v200-what-blocks-the-tag)). The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge.** Four things follow the PyPI publish, and none of them waits for another: **the GitHub release** (only after the merge succeeded), **the copies to Docker Hub and ECR Public** (only after the merge and the image scan succeeded; the Docker Hub page is updated only after them), **[the smoke tests of the published package](#v200-release-day-steps)** and **the badge check**. If a build, the merge, the scan or a copy fails, see [below](#when-an-image-build-or-a-copy-fails). (Tagging `origin/main` directly works even if your local tree is dirty.)
-5. **Post-release:** confirm PyPI shows the new version; **rerun the pre-tag `main` CI run** so its badge check re-reads PyPI and goes green (gotcha #1); resync `dev` == `main`.
+5. **Post-release:** confirm PyPI shows the new version; if the `main` CI run is red on the badge check, rerun it now (gotcha #1). `dev` needs no resync, because `main` is a commit of `dev`.
 
-> **One file, two triggers.** `release.yml` runs on **`workflow_dispatch`** (Method 1's `prepare-release`: bump + tools + PR) **and** on **tag push `v*`** (build + publish). **Never `workflow_dispatch` after a manual bump** — `prepare-release` bumps again, double-incrementing the version.
+> **One file, two triggers.** `release.yml` runs on **`workflow_dispatch`** (Method 1's `prepare-release`: bump + tools + PR) **and** on **tag push `v*`** (build + publish). **Never `workflow_dispatch` without `dry_run` after a manual bump** — `prepare-release` bumps again, double-incrementing the version. A dry run does not start `prepare-release`.
 
 ### Release gotchas (hard-won, v1.0.6 manual cycle)
 
-1. **`verify_badges.sh` is chicken-and-egg on a version bump.** It compares `pyproject.toml` against **live PyPI**, so a bumped-but-unpublished version *fails* the `quick-checks` badge step by design (it prints "Action needed: Tag and release"). It auto-skips when: the latest commit subject starts with `release: v`, HEAD is a `vX.Y.Z` tag, or the branch prefix is allowlisted (`dev|feature|refactor|hotfix|dependabot|chore|release|release-prep` — `scripts/dev/verify_badges.sh:100`). **Manual-release tips:** put release-prep work on a `release-prep/…` or `chore/…` branch (skips on the PR), and after the release publishes, **rerun the pre-tag `main` CI run** (`gh run rerun <id>`) so the badge check re-reads PyPI and turns green. Until then `main` shows red on *only* the badge check — expected, not broken.
+1. **`verify_badges.sh` is chicken-and-egg on a version bump.** It compares `pyproject.toml` against **live PyPI**, so a bumped-but-unpublished version *fails* the `quick-checks` badge step by design (it prints "Action needed: Tag and release"). It auto-skips when: the PR title or the latest commit subject starts with `release: v`, HEAD is a `vX.Y.Z` tag, the branch is `dev`, or the branch prefix is allowlisted (`feature|refactor|hotfix|dependabot|chore|docs|release|release-prep` — `scripts/dev/verify_badges.sh`). So the check passes on the release PR, and on `main` while the release commit is its newest commit. **If `main` gets a newer commit before the publish,** its CI run is red on the badge check until PyPI has the version. That is expected and does not stop the release: once it is published, rerun that run (`gh run rerun <id>`).
 2. **The tag-push gate is `jmo validate --tier quick` (`release.yml`), which exits non-zero → aborts the release.** Before it, its job requires the four acceptance checks, and any one of them can abort the release too (see "The publish." [below](#v200-what-blocks-the-tag)). Run it locally *before* tagging — but **`uv sync --group dev` first** (it needs the pinned `ruff` + `jsonschema`), or it false-fails the ruff checks and reports a bogus `NO-GO`. A clean pass reads `Verdict: GO`. (The "quick" tier is offline/structural; it does *not* hard-check tool currency, so a slightly-stale tool backlog won't block a tag.) **For v2.0.0**, its verdict is not a condition for the tag (see [below](#v200-what-blocks-the-tag)). But until `release.yml` is changed, a `NO-GO` still stops the publish after the tag is pushed, so run it first.
 3. **`update_versions.py --update-all --level=minor` skips `0.x` tools.** It classifies any bump to a `0.y.z` tool (e.g. `ruff`, `trivy`) as "major" and skips it alongside the true majors. Always run **`--validate`** after `--sync` to confirm every bumped tool's download URL resolves *before* tagging — a bad URL passes PR CI but breaks the **Docker build on release** (images build only on the `v*` tag, not on PRs). Distinguish *new* failures from baseline noise: run `--validate` on `main` too, and treat only failures `main` does not have as yours.
-4. **Resync `dev` after every squash-merge.** `dev` mirrors `main`. Normal case fast-forwards: `git push origin origin/main:dev`. After promoting a *dev-ahead* branch, the two diverge — resync with a lease guard: `git push --force-with-lease=dev:<old-sha> origin origin/main:dev`.
+4. **`main` only ever fast-forwards to `dev`, by a push and never by a PR.** A commit that is on `main` and not on `dev` makes that push fail. If `git log origin/dev..origin/main` lists one, merge `origin/main` into `dev` as a merge commit before the release PR lands. A squash merge would leave the commit outside `dev`, and the push would still fail. Never force-push `dev`.
 
 ### v2.0.0: what blocks the tag
 
@@ -368,15 +368,15 @@ window is the trade-off for not filtering `--create-issues` by bump level.
 
 ### Quick Start
 
-1. Navigate to GitHub Actions → **Release** → **Run workflow**
+1. Navigate to GitHub Actions → **Release** → **Run workflow**, and choose the branch `dev`
 2. Fill in parameters:
    - **Version bump:** patch (0.7.1→0.7.2) / minor (0.7.1→0.8.0) / major (0.7.1→1.0.0)
    - **Changelog entry:** Brief summary (e.g., "Add AWS scanning support and fix CLI argument parsing")
 3. Click **Run workflow**
 4. Wait for PR creation (~3-5 minutes)
-5. Review PR, verify CI passes
-6. Merge the PR
-7. Push the tag (step 4 of [the playbook](#the-release-end-to-end-both-methods)); it starts the publish
+5. Change the PR's base from `main` to `dev`. Then, on its branch, make the rest of the bump (step 2 of [the playbook](#the-release-end-to-end-both-methods)), move the `[Unreleased]` entries under the new version's heading, and push both. Expect no CI run on the PR before that push, because the workflow opens it with its own token. On 2026-12-31 this way had not yet been used on a real release
+6. Review the PR, and squash-merge it into `dev` when that CI run is green. Its description still names `main` as the target: follow this guide
+7. Fast-forward `main` and push the tag (steps 3 and 4 of the playbook); the tag starts the publish
 
 ### What It Does Automatically
 
@@ -404,7 +404,7 @@ https://github.com/jimmy058910/jmo-security-repo/actions/workflows/release.yml
 
 # 2. Click "Run workflow"
 # 3. Select:
-#    - Branch: main
+#    - Branch: dev
 #    - Version bump: patch
 #    - Changelog entry: "Fix badge verification and add weekly tool updates"
 
@@ -415,8 +415,8 @@ https://github.com/jimmy058910/jmo-security-repo/actions/workflows/release.yml
 #   - Tool version updates (e.g. semgrep version bump)
 #   - Pre-release checklist
 
-# 5. Review PR, merge when CI passes
-# 6. Push the tag v1.0.1 yourself
+# 5. Change the PR's base to dev, push the rest of the bump, merge when CI passes
+# 6. Fast-forward main to dev, then push the tag v1.0.1 yourself
 # 7. Release workflow publishes to PyPI and Docker Hub
 ```
 
@@ -1010,44 +1010,62 @@ docker run --rm --platform linux/amd64 jmogaming/jmo-security:latest --help
    says how to find those lines and why the lock changes.
 
 2. **Update CHANGELOG.md:**
-   - Move "Unreleased" section content to a new version section:
+   - Rename the `## [Unreleased]` heading to the new version and its date, and leave the
+     entries under it as they are:
 
      ```markdown
-     ## 0.4.0 (2025-10-15)
-
-     Highlights:
-
-     - [Content from Unreleased section]
-
-     ## Unreleased
-
-     [Empty for now]
+     ## [0.4.0] - 2025-10-15
      ```
 
-3. **Commit the version bump and changelog:**
+   - Add a new, empty `## [Unreleased]` only after the release is published. The release
+     notes leave out an entry that lands under it before the tag.
+
+3. **Commit the version bump and changelog, and land them on `dev`:**
 
    ```bash
+   git switch -c release-prep/vX.Y.Z  # from an up-to-date dev
    git add pyproject.toml scripts/core/jmo_version.py uv.lock
    git add -u -- '*.md'  # CHANGELOG.md and the documents that state the release
-   git commit -m "release: v1.0.1"
+   git commit -m "release: vX.Y.Z"
+   git push origin release-prep/vX.Y.Z
    ```
 
-4. **Create and push the tag:**
+   Open a PR into `dev` with the title `release: vX.Y.Z`. Squash-merge it when its checks are
+   green, as the last landing before the release.
+
+4. **Fast-forward `main` to `dev`,** when the CI and Acceptance runs for that push to `dev`
+   are green:
 
    ```bash
-   git tag v1.0.1
-   git push origin main
-   git push origin v1.0.1
+   git fetch origin
+   git log --oneline origin/dev..origin/main  # must list nothing
+   git log --oneline -1 origin/dev  # must be the commit whose runs are green
+   git push origin origin/dev:main
    ```
 
-5. **Monitor the Release workflow:**
+   If the second command lists a commit, see gotcha 4 of
+   [the playbook](#release-gotchas-hard-won-v106-manual-cycle). For v2.0.0,
+   [two checks](#v200-what-blocks-the-tag) come before the push.
+
+5. **Create and push the tag,** only when all four checks of the Acceptance run for the push
+   to `main` have finished green: `acceptance-release` and its `-j03`, `-j13` and `-j14`.
+
+   ```bash
+   git fetch origin
+   git tag -a vX.Y.Z origin/main -m "vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+
+   Do not move `dev` from that green run until everything is published.
+
+6. **Monitor the Release workflow:**
    - Go to Actions tab in GitHub
-   - The `Release (PyPI)` workflow will automatically:
+   - The `Release` workflow will automatically:
      - Build the package
      - Publish to PyPI using Trusted Publishers (OIDC)
      - No token/secret required!
 
-6. **Verify the release:**
+7. **Verify the release:**
 
    ```bash
    # Wait a few minutes for PyPI to update, then (substitute the version you just tagged):
@@ -1097,8 +1115,8 @@ docker run --rm --platform linux/amd64 jmogaming/jmo-security:latest --help
 These act on what the tag publishes or replaces, so they come after it, in this order. None
 of them blocks the tag. The issues of steps 3 and 4 stay open until their step is done.
 
-1. **Check what was published.** PyPI has 2.0.0. `:2.0.0`, `:2` and `:latest` can each be
-   pulled from GHCR, Docker Hub and ECR Public.
+1. **Check what was published.** PyPI has 2.0.0. `:2.0.0`, `:2.0`, `:2` and `:latest` can each
+   be pulled from GHCR, Docker Hub and ECR Public.
 
 2. **Read the job `Smoke-test the released package` (#1731)** in the release's run. It
    installs 2.0.0 from PyPI, pulls `ghcr.io/jimmy058910/jmo-security:2.0.0`, reads the two

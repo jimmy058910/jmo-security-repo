@@ -991,6 +991,32 @@ target's results folder, as it does for two URLs on one host. Under a file-syste
 which two different names on the disk read as one text (some multi-byte encodings, Big5 among
 them, have such names), JMo cannot tell those two apart, as no path given as text can.
 
+### Outputs of scanners that JMo no longer has are not reported, and no gate passes on them
+
+A results directory of v1.x can hold the output of a scanner that v2.0.0 removed
+([docs/TOOLS.md](TOOLS.md#removed-in-v200)), such as `semgrep.json`. JMo has no adapter for it,
+so its findings are not in the report. `jmo report` says so in a warning that
+`--log-level ERROR` does not hide, in `SUMMARY.md` under its title, and in
+`meta.unread_outputs` of `findings.json` and `findings.yaml`. The other report files, such as
+the dashboard, `simple-report.html`, `findings.sarif` and `findings.csv`, do not say what is
+missing.
+
+A severity threshold, or policies that are named and enforced, turn a report that would end
+with exit code 0 into one that ends with 1. Whether an output counts does not depend on what it
+holds, so the gate also fails when the old output held no findings. A file whose name begins
+with a dot, such as the `._hadolint.json` that macOS can leave beside a copied file, is no tool
+output: neither a warning nor a gate counts it.
+
+The report that `jmo scan` or `jmo ci` makes leaves out the folders of an earlier scan, so it
+meets such an output only in rare cases. One is an adapter that cannot be loaded, such as a
+broken one of your own in `~/.jmo/adapters`. Another is a scan that could not record its
+folders, in a directory that holds an old output. The gate does not pass there either.
+
+**What to do about it.** Scan again into a new results directory, or delete the old output or
+its folder. For `jmo report`, a scan into the same directory is not enough when the old output
+lies in the folder of another target, such as `individual-repos/unknown`: that folder stays,
+and `jmo report` reads it.
+
 ### Two scans from the history database are compared less exactly
 
 `jmo diff --scan A --scan B`, `jmo history diff` and `jmo trends compare` read the

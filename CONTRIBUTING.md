@@ -612,19 +612,19 @@ git branch -d feature/add-snyk-adapter
 
 ### Release Process
 
+[docs/RELEASE.md](docs/RELEASE.md#the-release-end-to-end-both-methods) is the guide. In short:
+
 ```bash
-# After all features complete on dev
-git checkout main
-git pull origin main
-git merge dev
+# The release PR, titled "release: vX.Y.Z", is the last landing on dev.
+# When the CI and Acceptance runs for that push are green, fast-forward main to dev:
+git fetch origin
+git push origin origin/dev:main
 
-# Tag release
-git tag vX.Y.Z
+# Tag only when acceptance-release and its -j03, -j13 and -j14 are green for the push to main:
+git tag -a vX.Y.Z origin/main -m "vX.Y.Z"
+git push origin vX.Y.Z
 
-# Push to trigger CI/CD
-git push origin main --tags
-
-# CI automatically publishes to PyPI + Docker Hub
+# The tag starts the Release workflow, which publishes to PyPI and the image registries
 ```
 
 ### Hotfix for Released Version
@@ -1526,7 +1526,7 @@ The `dist-verify` target:
 - CI publishes on tags matching `v*` (see `.github/workflows/release.yml`).
 - Steps to publish:
   1. Bump the version in both places. [docs/RELEASE.md](docs/RELEASE.md) says what else changes with it.
-  2. Commit with a message like `release: vX.Y.Z` and create a tag: `git tag vX.Y.Z && git push --tags`.
+  2. Commit with a message like `release: vX.Y.Z`, and land it on `dev` in a PR with that title. Then follow [Release Process](#release-process): fast-forward `main`, wait for the four acceptance checks, and push the tag.
   3. Ensure the project is configured as a Trusted Publisher in PyPI for this GitHub repo (no `PYPI_API_TOKEN` required). The workflow uses OIDC with `pypa/gh-action-pypi-publish@v1`.
 
 ### Workspace Cleanup
