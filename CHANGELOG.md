@@ -756,6 +756,36 @@ All notable changes to JMo Security will be documented in this file.
   - **`.scan_metadata.json` has a new key,** `target_folders`, with the folders that the scan
     wrote. Without it, as in a directory that only v1.x wrote, JMo cannot tell the folders
     apart. It then reads them all, as before.
+- **The GitHub workflows that JMo writes name their target and open the results folder.**
+  These are the files that `jmo wizard --emit-gha` and
+  `jmo schedule export <name> --backend github-actions` write. None of these faults, and
+  none of the repairs, was run on GitHub.
+  - **The wizard's workflow dropped a file of images, a file of URLs and an API definition,**
+    in both modes. With a list file its scan command named no target, and such a command stops
+    with `No scan targets provided` and exit code 2. With an API definition it scanned the
+    address without the definition. The workflow now has `--images-file`, `--urls-file` or
+    `--api-spec`, with the file's path in the repository. The file must be committed in the
+    repository, because the job reads it from its checkout. The wizard does not check that. It
+    refuses a file outside the folder it runs in, and then writes no workflow. A definition
+    given as an `http(s)` address is written as it is. A path that begins with `-` gets
+    `./` before it, or `jmo scan` would take it for an option. A list file, a definition file or
+    an IaC file whose path in the repository begins with `~` is refused, because the scan reads
+    it as a home folder.
+  - **With `--emit-gha` the wizard refuses a target that holds a line break or another control
+    character,** and writes no workflow. The rest of such a file name stood in the workflow as a
+    line of its own and could change the step. This holds for each value of an image, URL, IaC,
+    GitLab or Kubernetes target.
+  - **The wizard's Docker-mode workflow for a Kubernetes cluster called `kubectl`,** which the
+    JMo image does not have, so the step "Configure kubectl" would stop before the scan. The
+    step now only writes the configuration file. In native mode it is as before.
+  - **The workflow that `jmo schedule export` writes made no results folder that the container
+    can write.** The image runs as uid 1000 and a GitHub-hosted runner as uid 1001. A new step,
+    "Open the results folder", makes the folder before the scan and opens it to every user. It
+    stops, and no scan runs, when `results` is a symbolic link, which can lead out of the
+    checkout. The workflow now also names `actions: read`, which the SARIF upload needs in a
+    private repository, beside the two permissions it had.
+  - **A workflow that JMo wrote before does not change by itself.** Write it again with
+    `jmo wizard --emit-gha` or `jmo schedule export <name> --backend github-actions`.
 - **In an editable install, every output names the version that `jmo --version` prints, also
   after a version change (#1147).** An editable install records the version when it is made.
   After the source moved to another version, `jmo --version` named the new one, but these

@@ -647,18 +647,14 @@ The generator emits a complete pipeline:
 
 - **Name:** `JMo Security Scan: <schedule-name>`
 - **Triggers:** cron schedule (from `spec.schedule`) + manual `workflow_dispatch`
-- **Permissions:** `contents: read`, `security-events: write` (required for SARIF upload)
-- **Job:** runs on `ubuntu-latest`: checks out the code, runs `jmo scan` (`jmo ci` when the schedule has a `fail_on`) in the `ghcr.io/jimmy058910/jmo-security` image with `docker run`, uploads the results as an artifact and uploads SARIF. When notifications are enabled (`"enabled": True` in the schedule's `notifications`), it also posts to Slack for each event, `success` or `failure`, that a Slack channel lists
+- **Permissions:** `contents: read`, `actions: read` (the SARIF upload needs it in a private repository), `security-events: write` (for the SARIF upload)
+- **Job:** runs on `ubuntu-latest`: checks out the code, makes the `results` folder and opens it to every user, runs `jmo scan` (`jmo ci` when the schedule has a `fail_on`) in the `ghcr.io/jimmy058910/jmo-security` image with `docker run`, uploads the results as an artifact and uploads SARIF. When notifications are enabled (`"enabled": True` in the schedule's `notifications`), it also posts to Slack for each event, `success` or `failure`, that a Slack channel lists
 
 The job mounts the checkout at `/workspace`, so the schedule's repository target has to be
 `{"repositories": {"repo": "/workspace"}}`. The image runs as uid 1000 and a GitHub-hosted runner
-as uid 1001, so the container cannot create `results/` in the checkout. Add a step between the
-checkout and the scan that does:
-
-```yaml
-    - name: Open the results folder
-      run: mkdir -p results && chmod 777 results
-```
+as uid 1001, so the step "Open the results folder" makes the folder before the scan. It stops, and
+no scan runs, when `results` is a symbolic link. A file you exported earlier does not have this
+step: export it again.
 
 The Slack steps read the webhook address from a repository secret named
 `SLACK_WEBHOOK_URL`. Add it under **Settings → Secrets and variables → Actions**. Without
