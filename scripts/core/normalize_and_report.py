@@ -35,6 +35,7 @@ from scripts.core.adapters.common import (
     collect_not_read,
     normalize_finding_path,
     note_not_read,
+    own_root_pattern,
     scan_root_pattern,
     strip_scan_roots,
 )
@@ -231,7 +232,15 @@ def deduplicate_findings_streaming(
     return out
 
 
-def scan_roots(results_dir: Path) -> tuple[str, ...]:
+class ScanRoots(tuple[str, ...]):
+    """What `scan_roots` returns: the roots, each once, and in `of_target` the one
+    that each target folder (`individual-repos/app`) recorded. Both are from one
+    reading: a second one would repeat the warning for a file it cannot read."""
+
+    of_target: Mapping[str, str]
+
+
+def scan_roots(results_dir: Path) -> ScanRoots:
     """Absolute directories this scan visited, for #861 path normalization.
 
     Read from ``repo_paths`` in ``.scan_metadata.json``, the same key
@@ -254,15 +263,21 @@ def scan_roots(results_dir: Path) -> tuple[str, ...]:
     raw = meta.get("repo_paths") if isinstance(meta, dict) else None
     if isinstance(raw, list):
         roots.extend(entry for entry in raw if isinstance(entry, str) and entry)
+    of_target: dict[str, str] = {}
     for timings in sorted(results_dir.glob(f"individual-*/*/{SCAN_TIMINGS_FILENAME}")):
         root = read_scan_root(timings)
         if root:
             roots.append(root)
-    return tuple(dict.fromkeys(roots))
+            of_target[f"{timings.parent.parent.name}/{timings.parent.name}"] = root
+    found = ScanRoots(dict.fromkeys(roots))
+    found.of_target = of_target
+    return found
 
 
 def _normalize_paths_and_ids(
-    findings: list[dict[str, Any]], roots: tuple[str, ...]
+    findings: list[dict[str, Any]],
+    roots: tuple[str, ...],
+    target_of: Mapping[int, str] | None = None,
 ) -> tuple[int, int]:
     """Normalize ``location.path`` in place, drop the scan root from every other
     string, and re-key the ids derived from either (#861, #1007).
@@ -275,6 +290,40 @@ def _normalize_paths_and_ids(
     osv-scanner's ``remediation`` told the reader where to put an ignore rule,
     ``C:\\Users\\...\\osv-scanner.toml``, and that reached ``findings.sarif``
     1,896 times, as ``properties.remediation`` and as every rule's ``help``.
+
+    **A finding whose path lies under its own target's root, written in that root's
+    form, is reported with the path relative to that root, whatever other roots the
+    results folder holds.** One target can lie inside another, in one scan or from
+    an earlier one. The longest root that matches is taken off, so
+    ``<app>/lib/run.sh`` of the target ``app`` lost the root of the target
+    ``<app>/lib`` and became ``run.sh``, the name of ``<app>/run.sh`` too: two
+    findings, one id, and one was dropped. All roots are still looked for in one
+    pass, for each finding. Only what takes the place of a match differs: where the
+    matched text itself starts with the finding's own root, what is below that root
+    stays (`own_root_pattern`). No root is compared with another one.
+
+    It does not hold where
+
+    - the target's root was not recorded or cannot be read (a folder that v1.x
+      wrote, a damaged ``scan-timings.json``);
+    - the path has another form than the root: ``/srv/git/app/run.sh`` is not known
+      to lie in ``\\\\srv\\git\\app``;
+    - another whole root stands later in the path, after a sign, as in
+      ``old-/srv/app/run.sh``: that one is taken out too;
+    - the file lies outside the own root. It can be named from another target's root,
+      or lose its first slash. A root is also found without regard to case, and can be
+      found at the start of a longer name: ``/x/app`` in ``/x/app copy/lib/run.sh``;
+    - the scanner wrote a path from the target's folder with a slash in front, and it
+      begins with a root all the same: Checkov's ``/app/lib/main.tf``, for the file
+      ``app/lib/main.tf`` of ``/app``, is read as a whole path.
+
+    There two files can still get one path, and two findings one id.
+
+    JMo records whole paths. A relative root, written by hand, is still taken off the
+    start of what is left of a path.
+
+    ``target_of`` maps each finding (by ``id()``) to its target folder, as in
+    :func:`pair_history_with_tree`, and `ScanRoots` has the folder's root.
 
     **The id is only recomputed when the existing one can be shown to have come
     from the old path.** That check is not defensive padding -- it is load
@@ -302,9 +351,12 @@ def _normalize_paths_and_ids(
     """
     paths_changed = 0
     ids_rekeyed = 0
+    of_target = roots.of_target if isinstance(roots, ScanRoots) else {}
     pattern = scan_root_pattern(roots)
+    own_roots = {folder: own_root_pattern(root) for folder, root in of_target.items()}
 
     for finding in findings:
+        own = own_roots.get((target_of or {}).get(id(finding), ""))
         location = finding.get("location")
         original = location.get("path") if isinstance(location, dict) else None
         rule_id = finding.get("ruleId", "") or ""
@@ -317,13 +369,17 @@ def _normalize_paths_and_ids(
             # root, so a path equal to the root would come out as `home/u/app`;
             # it also leaves alone a path equal to a Windows root, and a URL
             # naming the root.
-            candidate = strip_scan_roots(original, pattern) if pattern else original
+            candidate = (
+                strip_scan_roots(original, pattern, own=own) if pattern else original
+            )
             normalized = normalize_finding_path(candidate, roots)
             location["path"] = normalized
         if pattern:
             # The same objects, so `target_of`, which keys on `id(finding)`,
             # still finds this finding.
-            finding.update(strip_scan_roots(finding, pattern, verbatim=_VERBATIM_KEYS))
+            finding.update(
+                strip_scan_roots(finding, pattern, verbatim=_VERBATIM_KEYS, own=own)
+            )
             location = finding.get("location")
         if normalized != original:
             paths_changed += 1
@@ -935,7 +991,7 @@ def gather_results(
     # arrived under both `C:\...\repos\fixturecopy\python\vulnerable_app.py`
     # (bandit) and `python\vulnerable_app.py` (horusec).
     paths_changed, ids_rekeyed = _normalize_paths_and_ids(
-        findings, scan_roots(results_dir)
+        findings, scan_roots(results_dir), target_of
     )
     if paths_changed:
         logger.info(

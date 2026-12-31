@@ -743,13 +743,16 @@ def run_tools(
         tools: The requested tools, all of them: a tool that does not read this
             kind of target still gets its row.
         target_type: 'repo', 'gitlab', 'image', 'iac', 'url' or 'k8s'.
-        target: What the builders scan (a path, an image, a URL, k8s info).
+        target: What the builders scan (a path, an image, a URL, k8s info). A
+            repository is resolved here first, however it was spelled; checkov
+            alone still starts in it as given (`ScanContext.named`).
         target_label: The name the timings document records.
         out_dir: This target's output directory, already created.
         runner_cls: `ToolRunner`, passed by each job from its own module so a
             test patching `<job>.ToolRunner` still reaches it.
         repo_root: The directory to walk for content triggers and G2; None for
-            targets that are not a tree.
+            targets that are not a tree. For a repository it is the resolved
+            target, whatever is passed.
         results_name: The in-tree results directory's name, for the flags.
         results_tree: The same directory, resolved, for JMo's own walk.
         api_spec: An OpenAPI definition (a file or an http(s) URL) whose
@@ -758,6 +761,14 @@ def run_tools(
     find = find_tool_func or find_tool
     stub = write_stub_func or write_stub
     key = invocation_key(target_type)
+    given = target
+    if key == "repo":
+        # One spelling for the walk, the triggers, the exclusions and every
+        # builder: the root the report strips. shellcheck, yara-x and hadolint
+        # name a file as it was handed over, so `--repo app` gave `app/run.sh`,
+        # and a `..` or a link the machine's path. The report cannot repair that:
+        # `app/run.sh` can be a file of the target `app` too.
+        target = repo_root = Path(scan_root(target))
     ordered = list(dict.fromkeys(tools))
     walk: Callable[[], Iterator[Path]] | None = None
     if repo_root is not None:
@@ -917,6 +928,7 @@ def run_tools(
             tool=tool,
             target_type=key,
             target=target,
+            given=given,
             out_dir=out_dir,
             binary=binary,
             # What will start: a `.cmd` launcher's argv is re-parsed, unless
