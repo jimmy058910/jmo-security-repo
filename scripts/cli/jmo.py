@@ -498,8 +498,9 @@ def _add_report_args(subparsers: argparse._SubParsersAction) -> Any:
         type=_severity_threshold,
         default=None,
         help="Severity threshold to exit non-zero: CRITICAL, HIGH, MEDIUM, LOW or "
-        "INFO. If the scan counts as unfinished, a threshold also turns exit code 0 "
-        "into 1",
+        "INFO. If the scan counts as unfinished, or the report lacks a tool output "
+        "that JMo has no adapter for or could not read, a threshold also turns exit "
+        "code 0 into 1",
     )
     rp.add_argument(
         "--profile",
@@ -523,7 +524,8 @@ def _add_report_args(subparsers: argparse._SubParsersAction) -> Any:
         action="store_true",
         help="Exit 2 if there is no policy to evaluate or any requested policy could "
         "not be evaluated; otherwise exit 1 if an evaluated policy fails (its allow "
-        "is false), or if the scan counts as unfinished",
+        "is false), if the scan counts as unfinished, or if the report lacks a tool "
+        "output that JMo has no adapter for or could not read",
     )
     # argparse takes the start of an option's name, and each start of --fail-on
     # (--f to --fail-o) is also the start of --fail-on-policy-violation. Named
@@ -557,7 +559,8 @@ def _add_ci_args(subparsers: argparse._SubParsersAction) -> Any:
         type=_severity_threshold,
         default=None,
         help="Severity threshold to exit non-zero (for report): CRITICAL, HIGH, "
-        "MEDIUM, LOW or INFO",
+        "MEDIUM, LOW or INFO. If the report lacks a tool output that JMo could not "
+        "read, a threshold also turns exit code 0 into 1",
     )
     cp.add_argument(
         "--profile",
@@ -573,7 +576,9 @@ def _add_ci_args(subparsers: argparse._SubParsersAction) -> Any:
     cp.add_argument(
         "--fail-on-policy-violation",
         action="store_true",
-        help="Fail CI (exit code 1) if any policy violations found",
+        help="Fail CI (exit code 1) if any policy violations found. If the report "
+        "lacks a tool output that JMo could not read, this also turns exit code 0 "
+        "into 1",
     )
     cp.add_argument(
         "--strict-versions",

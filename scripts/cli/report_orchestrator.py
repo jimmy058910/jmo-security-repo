@@ -8,6 +8,7 @@ import logging
 import os
 import time
 import traceback
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +54,21 @@ SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
 
 # The most target folders that one warning names.
 MAX_FOLDERS_NAMED = 10
+
+# What the warning says for each `reason` in the `unread` list of `gather_results`.
+UNREAD_WARNINGS = {
+    "no adapter": (
+        "what {count} tool output(s) hold, because JMo has no adapter that reads them: "
+        "{named}. v2.0.0 removed some tools (docs/TOOLS.md); scan again into a new "
+        "results directory for a report of the scanners JMo has now"
+    ),
+    "could not be read": (
+        "some or all of what {count} tool output(s) hold, because JMo could not read "
+        "them: {named}. Each file has a line of its own in the log at the default log "
+        "level. Scan again; if it happens again, check that scanner's version and its "
+        "flags in jmo.yml"
+    ),
+}
 
 # Every value `outputs:` accepts. Each one gates exactly one writer below.
 #
@@ -208,8 +224,9 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
         threshold, if an enforced policy fails, or if a history write fails
         under `--fail-on-store-error`. 2 if a check that was asked for could
         not be made, or a setting is refused. When the scan counts as
-        unfinished, a threshold, or policies that are named and enforced, turn
-        a 0 into a 1; every other code is as for a finished scan.
+        unfinished, or a tool output is there that no adapter reads or that
+        could not be read, a threshold, or policies that are named and enforced,
+        turn a 0 into a 1; every other code stays as it is.
     """
     if config_file_refused(args, _log_fn):
         return 2
@@ -289,12 +306,31 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
 
     # Gather and process findings
     start = time.perf_counter()
+    unread: list[dict[str, str]] = []
     findings = gather_results(
         results_dir,
         similarity_threshold=cfg.deduplication.similarity_threshold,
         leave_out=leave_out,
+        unread=unread,
     )
     elapsed = time.perf_counter() - start
+
+    # `always`, as for an unfinished scan: with `outputs: [html]` this line can be
+    # the only thing that says that findings are missing.
+    for reason, warning in UNREAD_WARNINGS.items():
+        files_of = Counter(out["tool"] for out in unread if out["reason"] == reason)
+        if not files_of:
+            continue
+        named = ", ".join(
+            f"{as_one_line(tool)} ({n})" for tool, n in sorted(files_of.items())
+        )
+        lacks = warning.format(count=files_of.total(), named=named)
+        _log_fn(
+            args,
+            "WARN",
+            f"{as_one_line(str(results_dir))}: this report lacks {lacks}",
+            always=True,
+        )
 
     # Files the tools said they could not analyse (#837). WARNING, not INFO:
     # `configure_scan_logging` sets the `scripts` logger to WARNING for a normal
@@ -446,6 +482,7 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
         own_config=own_config,
         scan_unfinished=unfinished,
         left_out_folders=left_out_folders,
+        unread_outputs=unread,
     )
 
     # For the wizard that started this run (#1760): the report reaches its
@@ -462,6 +499,7 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
             unanalysed=[(d.tool, d.path, d.reason) for d in diagnostics],
             scan_unfinished=unfinished,
             left_out_folders=left_out_folders,
+            unread_outputs=unread,
         )
     if "yaml" in cfg.outputs:
         try:
@@ -843,22 +881,31 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
     final_code = max(code, policy_exit_code, store_exit_code)
 
     # A gate that nothing failed says that the scan is clean, and nobody can say
-    # that of a scan that counts as unfinished (#1998). 1, not 2: the check was
-    # made, and its answer is not yes; 2 is for a check that was asked for and
-    # could not be made.
+    # that of a scan that counts as unfinished (#1998), or of a report that lacks
+    # what a tool output holds. 1, not 2: the check was made, and its answer is
+    # not yes; 2 is for a check that was asked for and could not be made.
     gates = []
     if threshold:
         gates.append(f"the severity threshold {threshold}")
     if enforce:
         gates.append(f"the enforced policies ({', '.join(policy_names)})")
-    if unfinished and gates and final_code == 0:
-        final_code = 1
-        _log_fn(
-            args,
-            "ERROR",
-            f"The scan counts as unfinished, so {' and '.join(gates)} cannot be "
-            "said to hold for it. Exiting 1 instead of 0",
-        )
+    if gates and final_code == 0:
+        gate = " and ".join(gates)
+        in_doubt = []
+        if unfinished:
+            in_doubt.append(f"The scan counts as unfinished, so {gate}")
+        if unread:
+            in_doubt.append(
+                f"The report lacks what {len(unread)} tool output(s) hold, so "
+                f"{as_one_line(gate)}"
+            )
+        for reason in in_doubt:
+            final_code = 1
+            _log_fn(
+                args,
+                "ERROR",
+                f"{reason} cannot be said to hold for it. Exiting 1 instead of 0",
+            )
 
     # One line carrying every verdict the run produced. `history=` is here
     # because an ERROR scrolls past mid-scan while this line is what a user

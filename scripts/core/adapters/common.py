@@ -17,6 +17,8 @@ import json
 import logging
 import re
 from collections.abc import Collection, Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, cast
 
@@ -33,6 +35,30 @@ logger = logging.getLogger(__name__)
 # would corrupt data that was already correct, so the normalizer refuses
 # anything carrying a URL scheme.
 _URL_SCHEME_SEPARATOR = "://"
+
+# Where the loaders below note what they could not read. An adapter hands back only
+# findings, so the report opens a list around each one that it runs. A `ContextVar`,
+# because the report runs them in several threads.
+_not_read: ContextVar[list[str] | None] = ContextVar("_not_read", default=None)
+
+
+@contextmanager
+def collect_not_read() -> Iterator[list[str]]:
+    """Open a new list for :func:`note_not_read`, and yield it."""
+    notes: list[str] = []
+    token = _not_read.set(notes)
+    try:
+        yield notes
+    finally:
+        _not_read.reset(token)
+
+
+def note_not_read(reason: str) -> None:
+    """Note that a tool output, or a part of it, could not be read. The text is for
+    a debugger. Without an open list this does nothing."""
+    notes = _not_read.get()
+    if notes is not None:
+        notes.append(reason)
 
 
 def pinned_version(tool: str) -> str | None:
@@ -67,13 +93,17 @@ def safe_load_json_file(
     - Invalid JSON
     - Encoding issues (uses utf-8 with errors='ignore')
 
+    Each of these but the last is noted for the report (:func:`note_not_read`), on
+    which no gate then passes, and so is a value that is no object or array.
+
     Args:
         path: Path to the JSON file to load.
         default: Value to return if loading fails. Defaults to None.
         log_errors: If True, report load failures. Defaults to True. Pass
             False from **speculative** callers -- ones probing a format they
             expect might not match -- so a successful probe of the other
-            format does not emit a warning on every healthy run.
+            format does not emit a warning on every healthy run. Nothing is
+            noted for the report then either.
 
     Returns:
         Parsed JSON data (dict or list), or the default value if loading fails.
@@ -93,18 +123,27 @@ def safe_load_json_file(
     if not p.exists():
         if log_errors:
             logger.warning("JSON file does not exist: %s", p)
+            note_not_read("the file does not exist")
         return cast(result_type, default)
 
     try:
         raw = p.read_text(encoding="utf-8-sig", errors="ignore").strip()
     except OSError as e:
         if log_errors:
-            logger.debug("Failed to read JSON file %s: %s", p, e)
+            logger.warning("Failed to read JSON file %s: %s", p, e)
+            note_not_read(f"the file could not be opened: {e}")
         return cast(result_type, default)
 
     if not raw:
         if log_errors:
-            logger.warning("JSON file is empty: %s", p)
+            # Each tool read through here is asked for one JSON document, which it
+            # writes also when it finds nothing.
+            logger.warning(
+                "JSON file is empty: %s - any findings it should have carried are "
+                "MISSING from this report",
+                p,
+            )
+            note_not_read("the file is empty")
         return cast(result_type, default)
 
     try:
@@ -138,6 +177,7 @@ def safe_load_json_file(
                 e.msg,
                 e.pos,
             )
+            note_not_read(f"not JSON: {e}")
         return cast(result_type, default)
 
     # Parsed, but not into a structure any tool legitimately emits. `null`, a
@@ -152,8 +192,7 @@ def safe_load_json_file(
     # "no findings", which is the single most common healthy outcome.
     #
     # The value is still returned rather than replaced with `default`: every
-    # adapter already rejects it, so this stays a pure diagnostic with no
-    # behaviour change.
+    # adapter already rejects it. The note is what keeps a gate from passing.
     if not isinstance(parsed, (dict, list)):
         if log_errors:
             logger.warning(
@@ -163,6 +202,7 @@ def safe_load_json_file(
                 p,
                 type(parsed).__name__,
             )
+            note_not_read(f"the file holds only a {type(parsed).__name__}")
 
     return cast(result_type, parsed)
 
@@ -196,11 +236,16 @@ def safe_load_ndjson_file(
     WARNING or above. A total failure at least yields an empty report; this one
     yields a populated report that is quietly short.
 
+    Each of these but the empty file is noted for the report (:func:`note_not_read`),
+    on which no gate then passes. An empty file is how trufflehog and nuclei say that
+    they found nothing: they write one object for each finding. A line that holds a
+    value which is no object or array counts as lost too, and so does a whole file.
+
     Args:
         path: Path to the NDJSON file to load.
         log_errors: If True, report load failures. Defaults to True. Pass
             False from **speculative** callers probing one of several possible
-            formats.
+            formats. Only lost lines are then reported and noted.
 
     Yields:
         Dictionary objects from each line/item in the file.
@@ -216,6 +261,7 @@ def safe_load_ndjson_file(
     if not p.exists():
         if log_errors:
             logger.warning("NDJSON file does not exist: %s", p)
+            note_not_read("the file does not exist")
         return
 
     try:
@@ -223,12 +269,16 @@ def safe_load_ndjson_file(
     except OSError as e:
         if log_errors:
             logger.warning("Failed to read NDJSON file %s: %s", p, e)
+            note_not_read(f"the file could not be opened: {e}")
         return
 
     if not raw.strip():
         if log_errors:
             logger.warning("NDJSON file is empty: %s", p)
         return
+
+    skipped = 0
+    yielded = 0
 
     # Try full JSON parse first (handles regular JSON arrays).
     #
@@ -252,7 +302,11 @@ def safe_load_ndjson_file(
         pass
     else:
         # Outside the try, so a fallback never yields an item twice.
-        yield from _flatten_to_dicts(data)
+        for item in _flatten_to_dicts(data):
+            yielded += 1
+            yield item
+        if _holds_a_bare_value(data):
+            _report_lost_lines(p, 1, yielded)
         return
 
     # Fall back to line-by-line NDJSON parsing.
@@ -261,8 +315,6 @@ def safe_load_ndjson_file(
     # than one warning per line: a corrupt 10k-line stream would otherwise emit
     # 10k records, which hides the signal exactly as thoroughly as silence did.
     # The per-line detail stays at DEBUG for anyone who needs the line numbers.
-    skipped = 0
-    yielded = 0
     for line_num, line in enumerate(raw.splitlines(), start=1):
         line = line.strip()
         if not line:
@@ -291,6 +343,14 @@ def safe_load_ndjson_file(
         for item in _flatten_to_dicts(obj):
             yielded += 1
             yield item
+        if _holds_a_bare_value(obj):
+            skipped += 1
+            if log_errors:
+                logger.debug(
+                    "Line %d in %s holds a value that is no object or array",
+                    line_num,
+                    p,
+                )
 
     # Reached only when the caller exhausts the generator. All four NDJSON
     # adapters iterate it to completion, so the summary always fires for them;
@@ -298,20 +358,39 @@ def safe_load_ndjson_file(
     #
     # Deliberately NOT gated on `log_errors`. That flag exists for callers
     # probing whether a file is NDJSON at all, and this branch cannot fire on a
-    # healthy file of either accepted shape: a valid JSON array returns from
-    # the full-parse above without ever entering the loop, and a valid NDJSON
+    # healthy file of either accepted shape: a valid JSON array of objects returns
+    # from the full-parse above without ever entering the loop, and a valid NDJSON
     # stream reaches the loop but loses no lines. Losing lines means real data
     # was destroyed, which is never something a probe should swallow --
     # measured on prowler, whose `log_errors=False` otherwise re-hid exactly
     # the partial loss this function was changed to expose.
     if skipped:
-        logger.warning(
-            "Could not parse %d line(s) of %s - any findings they contained "
-            "are MISSING from this report (%d parsed successfully)",
-            skipped,
-            p,
-            yielded,
-        )
+        _report_lost_lines(p, skipped, yielded)
+
+
+def _report_lost_lines(path: Path, lost: int, yielded: int) -> None:
+    """Say how many lines of an NDJSON file were lost, and note it for the report."""
+    logger.warning(
+        "Could not parse %d line(s) of %s - any findings they contained "
+        "are MISSING from this report (%d parsed successfully)",
+        lost,
+        path,
+        yielded,
+    )
+    note_not_read(f"{lost} line(s) could not be parsed")
+
+
+def _holds_a_bare_value(obj: Any) -> bool:
+    """Whether a parsed value is neither an object nor an array, or is an array that
+    holds such a value at any depth. What `_flatten_to_dicts` passes over in silence."""
+    pending = [obj]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, list):
+            pending.extend(value)
+        elif not isinstance(value, dict):
+            return True
+    return False
 
 
 def _flatten_to_dicts(obj: Any) -> Iterator[dict[str, Any]]:

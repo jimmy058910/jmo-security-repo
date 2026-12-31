@@ -981,6 +981,8 @@ JMo Security outputs `findings.sarif` (SARIF 2.1.0) for seamless integration.
 - Auto-dismiss findings when fixed
 - Track trends over time
 
+**The address of a finding:** In `findings.sarif` and in the SARIF file of `jmo diff`, an address (`artifactLocation.uri`) is a relative URI. Characters that it cannot hold are percent-encoded, so decoding it once gives the finding's `location.path`. The packages of an image, for example, have the address `alpine%3A3.20%20(alpine%203.20.10)` for the path `alpine:3.20 (alpine 3.20.10)`. A finding without a place has the address `unknown`. An image's packages, a URL and a cluster resource are not files of your repository.
+
 **Required permissions:**
 
 ```yaml
@@ -1517,6 +1519,15 @@ that `jmo scan` or `jmo ci` makes leaves them out, and `meta.left_out_folders` i
 and `findings.yaml` lists them, for example `["individual-repos/unknown"]`. `SUMMARY.md` lists
 them under "Results folders left out". The key is absent when no folder was left out. `jmo report`
 by itself reads every folder, so it never writes the key.
+
+When JMo has no adapter for a tool output, such as the `semgrep.json` of a v1.x scan, the report
+lacks what the file holds, and `meta.unread_outputs` in `findings.json` and `findings.yaml` lists
+it with its `target`, `target_type`, `tool`, `file` and `reason`, which is `no adapter`. An output
+that has an adapter is listed there too, with the reason `could not be read`, when JMo could not
+open it, or when it is empty or damaged. A part of its findings can then be in the report
+([Known limitations](KNOWN_LIMITATIONS.md#no-gate-passes-on-a-tool-output-that-jmo-could-not-read)).
+Here `target` is the name of the results folder, while in `meta.own_config` it is the target's
+label, and the key is absent when there is no output of either kind.
 
 ### Format Summary
 

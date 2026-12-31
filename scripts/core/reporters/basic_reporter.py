@@ -44,6 +44,7 @@ def _generate_metadata(
     own_config: list[dict[str, Any]] | None = None,
     scan_unfinished: bool | None = None,
     left_out_folders: list[str] | None = None,
+    unread_outputs: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Generate metadata block for findings output.
 
@@ -59,6 +60,9 @@ def _generate_metadata(
             (#1998); the key is left out when nobody asked (None)
         left_out_folders: The target folders of an earlier scan, which the
             report does not cover; the key is left out when there are none
+        unread_outputs: The tool outputs that no adapter reads, and those that
+            could not be read, as `gather_results` lists them; the key is left out
+            when there are none
 
     Returns:
         Metadata dictionary with output version, jmo version, timestamp, etc.,
@@ -83,6 +87,8 @@ def _generate_metadata(
         metadata["own_config"] = own_config
     if left_out_folders:
         metadata["left_out_folders"] = left_out_folders
+    if unread_outputs:
+        metadata["unread_outputs"] = unread_outputs
     return metadata
 
 
@@ -306,10 +312,34 @@ UNFINISHED_NOTICE = (
 )
 
 
+def _unread_notice(
+    unread_outputs: list[dict[str, str]], could_not_be_read: bool = False
+) -> str:
+    """Under the title of SUMMARY.md when no adapter reads some tool output, or
+    when one could not be read."""
+    tools = []
+    for tool, count in sorted(Counter(out["tool"] for out in unread_outputs).items()):
+        tools.append(f"{code_span(tool)} ({count} file{'s' if count > 1 else ''})")
+    if could_not_be_read:
+        return (
+            "> **Not every tool output could be read**, so this summary lacks some or "
+            f"all of what these hold: {', '.join(tools)}. Each could not be opened, or "
+            "is empty, damaged or not what JMo expects from that scanner. Scan again; "
+            "if it happens again, check that scanner's version and its flags in "
+            "jmo.yml."
+        )
+    return (
+        "> **Not every tool output could be read**, so this summary lacks what these "
+        f"hold: {', '.join(tools)}. JMo has no adapter that reads them; scan again "
+        "into a new results directory for a report of the scanners it has now."
+    )
+
+
 def to_markdown_summary(
     findings: list[dict[str, Any]],
     scan_unfinished: bool = False,
     left_out_folders: list[str] | None = None,
+    unread_outputs: list[dict[str, str]] | None = None,
 ) -> str:
     """Generate enhanced markdown summary with actionable insights."""
     total = len(findings)
@@ -318,6 +348,13 @@ def to_markdown_summary(
     lines = ["# Security Summary", ""]
     if scan_unfinished:
         lines += [UNFINISHED_NOTICE, ""]
+    both = unread_outputs or []
+    damaged = [out for out in both if out.get("reason") == "could not be read"]
+    unread_outputs = [out for out in both if out.get("reason") != "could not be read"]
+    if unread_outputs:
+        lines += [_unread_notice(unread_outputs), ""]
+    if damaged:
+        lines += [_unread_notice(damaged, could_not_be_read=True), ""]
 
     # Enhanced header with emoji badges
     severity_badges = []
@@ -641,6 +678,7 @@ def write_markdown(
     unanalysed: list[tuple[str, str, str]] | None = None,
     scan_unfinished: bool = False,
     left_out_folders: list[str] | None = None,
+    unread_outputs: list[dict[str, str]] | None = None,
 ) -> None:
     """Write findings to Markdown SUMMARY.md file.
 
@@ -658,6 +696,9 @@ def write_markdown(
             notice under the title then says so.
         left_out_folders: The target folders of an earlier scan, which the
             report does not cover. The section is omitted when there are none.
+        unread_outputs: The tool outputs that no adapter reads, as
+            `gather_results` lists them; a notice under the title then counts them
+            by tool.
 
     Returns:
         None (writes file to disk)
@@ -680,7 +721,9 @@ def write_markdown(
     """
     p = Path(out_path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    body = to_markdown_summary(findings, scan_unfinished, left_out_folders)
+    body = to_markdown_summary(
+        findings, scan_unfinished, left_out_folders, unread_outputs
+    )
     if unanalysed:
         body += _unanalysed_section(unanalysed)
     atomic_write_text(p, body)

@@ -204,7 +204,7 @@ def test_scan_and_ci_hand_the_threshold_to_their_report(
 
     assert getattr(jmo, f"cmd_{command}")(jmo.parse_args()) == 0
 
-    assert handed == [{"similarity_threshold": 0.8, "leave_out": []}]
+    assert handed == [{"similarity_threshold": 0.8, "leave_out": [], "unread": []}]
     assert len(_named(caplog)) == 1, _named(caplog)
 
 

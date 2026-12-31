@@ -32,7 +32,13 @@ from typing import Any
 
 import pytest
 
+from scripts.cli.scan_jobs import tool_loop
+from scripts.core import osv_database
+from scripts.core.scan_timings import State
+from scripts.core.tool_runner import ToolRunner
 from scripts.core.tool_utils import find_tool
+from tests.scan_records import Scans, write_target
+from tests.unit.test_own_config_announcement import CHECKOV_SKIPS, FROZEN_DB, TF
 
 logger = logging.getLogger(__name__)
 
@@ -743,6 +749,114 @@ class TestContractInfrastructure:
                 f"Missing contracts for critical tools: {missing}\n"
                 f"Add contracts to TOOL_CONTRACTS in test_tool_contracts.py"
             )
+
+
+_README = {"README.md": b"# app\n\nNothing to find here.\n"}
+_WORKFLOW = b"""\
+name: ci
+on: push
+permissions: {}
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+"""
+_NO_PACKAGES = {
+    "name": "app",
+    "version": "1.0.0",
+    "lockfileVersion": 3,
+    "requires": True,
+    "packages": {"": {"name": "app", "version": "1.0.0"}},
+}
+# Repositories in which a tool has something to read, or its row would be `skipped`,
+# and nothing to find.
+CLEAN_SAMPLES: dict[str, tuple[str, dict[str, bytes]]] = {
+    "trivy-no-manifest": ("trivy", _README),
+    "trivy-empty-manifest": ("trivy", {"requirements.txt": b""}),
+    "opengrep": ("opengrep", {"app.py": b"answer = 42\n"}),
+    "hadolint": ("hadolint", {"Dockerfile": b"FROM scratch\n"}),
+    "checkov-no-resource": ("checkov", {"main.tf": b'locals {\n  name = "app"\n}\n'}),
+    "checkov-no-failed-check": (
+        "checkov",
+        {"main.tf": TF, ".checkov.yaml": CHECKOV_SKIPS},
+    ),
+    "trufflehog": ("trufflehog", _README),
+    "gitleaks": ("gitleaks", _README),
+    "syft": ("syft", _README),
+    "shellcheck": ("shellcheck", {"run.sh": b"#!/bin/sh\necho ok\n"}),
+    "zizmor": ("zizmor", {".github/workflows/ci.yml": _WORKFLOW}),
+    "osv-scanner": (
+        "osv-scanner",
+        {"package-lock.json": json.dumps(_NO_PACKAGES).encode()},
+    ),
+}
+
+
+def check_clean_run(
+    tool: str, files: dict[str, bytes], tmp_path: Path, monkeypatch
+) -> None:
+    """Run `tool` as a scan does on a repository with nothing to find: no gate of the
+    report may fail. The report takes an empty file and a bare value for a damaged
+    output, for every tool but trufflehog and nuclei."""
+    repo = tmp_path / "app"
+    for name, held in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_bytes(held)
+    results = tmp_path / "results"
+    out = results / "individual-repos" / "app"
+    out.mkdir(parents=True)
+    monkeypatch.setattr(osv_database, "cache_dir", lambda: FROZEN_DB)
+    row = tool_loop.run_tools(
+        tools=[tool],
+        target_type="repo",
+        target=repo,
+        target_label="app",
+        out_dir=out,
+        timeout=300,
+        retries=0,
+        per_tool_config={},
+        allow_missing_tools=False,
+        runner_cls=ToolRunner,
+        repo_root=repo,
+    )[tool]
+    write_target(results, [row])
+    # Only now: `find_tool` looks for the scanner in the real home.
+    monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.chdir(tmp_path)
+    code = Scans.jmo("report", str(results), "--fail-on", "INFO")
+
+    assert row.state is State.RAN, row
+    report = json.loads((results / "summaries" / "findings.json").read_bytes())
+    found = [(f["ruleId"], f["message"]) for f in report["findings"]]
+    assert found == [], f"the sample is not clean, so change it: {tool} found this"
+    wrote = {path.name: path.read_bytes()[:200] for path in out.glob(f"{tool}*.json")}
+    assert "unread_outputs" not in report["meta"], (
+        f"the rule is wrong for {tool}, and the sample is not: this is how it says "
+        f"that it found nothing, and the report takes it for damaged: {wrote}"
+    )
+    assert code == 0
+
+
+class TestACleanRunPassesTheGate:
+    @pytest.mark.requires_tools
+    @pytest.mark.parametrize(
+        ("tool", "files"), CLEAN_SAMPLES.values(), ids=CLEAN_SAMPLES
+    )
+    def test_of_a_contract_tool(self, tool, files, tmp_path, monkeypatch):
+        if not tool_available(tool):
+            pytest.skip(f"{tool} not installed")
+        check_clean_run(tool, files, tmp_path, monkeypatch)
+
+    def test_of_jmo_native(self, tmp_path, monkeypatch):
+        """It ships with JMo, so this runs on every machine."""
+        files = {"app.js": b"const answer = 42;\n"}
+        check_clean_run("jmo-native", files, tmp_path, monkeypatch)
+
+    def test_every_contract_has_a_clean_sample(self):
+        """Without one, what the tool writes when it finds nothing is not known."""
+        assert {tool for tool, _ in CLEAN_SAMPLES.values()} == {*TOOL_CONTRACTS}
 
 
 # A real process standing in for hadolint: a well-formed report, then an exit

@@ -27,11 +27,14 @@ import unicodedata
 from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
 from scripts.core.adapters.common import (
+    collect_not_read,
     normalize_finding_path,
+    note_not_read,
     scan_root_pattern,
     strip_scan_roots,
 )
@@ -684,6 +687,10 @@ def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]
         rows = {row.tool: row for row in timings.rows}
     outputs: list[Path] = []
     for path in target.glob("*.json"):
+        # A tool's output begins with the tool's name. A hidden file, such as the
+        # `._hadolint.json` that macOS can leave beside a copied one, is no output.
+        if path.name.startswith("."):
+            continue
         # JMo's own scan-phase instrumentation, written by write_scan_timings
         # into the same directory as the tool outputs. It is not a tool result,
         # so no adapter exists for it and the registry lookup in the reader
@@ -724,11 +731,24 @@ def _outputs_of_this_scan(target: Path, warn: Callable[..., None]) -> list[Path]
     return outputs
 
 
+def _unread_entry(path: Path, reason: str) -> dict[str, str]:
+    """One output in the `unread` list of `gather_results`."""
+    target = path.parent
+    return {
+        "target": as_utf8(target.name),
+        "target_type": _TARGET_TYPES[target.parent.name],
+        "tool": as_utf8(tool_of_output(path)),
+        "file": as_utf8(path.name),
+        "reason": reason,
+    }
+
+
 def gather_results(
     results_dir: Path,
     *,
     similarity_threshold: float | None = None,
     leave_out: Collection[str] = (),
+    unread: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Every finding in the outputs this scan's tools wrote.
 
@@ -741,6 +761,13 @@ def gather_results(
     :func:`folders_of_earlier_scans` does, with one warning for each. Their
     outputs are not read, and the secrets are taken out of them all the same.
 
+    ``unread``, if given, is filled with the outputs that the report lacks, one
+    entry for each file, sorted by type, target and file. ``reason`` is ``no
+    adapter`` for one that no adapter reads, and ``could not be read`` for one that
+    its adapter could not load, or not whole: what was read of it is in the findings.
+    A file that is left out is not among them. ``target`` is the results folder's
+    name, as in a finding.
+
     Raises OSError when a results folder, or a target's folder in it, cannot be
     checked. Python 3.14's `is_dir()` and `exists()` return False there, which
     left every target out: `jmo report --fail-on HIGH` wrote 0 findings and
@@ -752,9 +779,11 @@ def gather_results(
     registry = get_plugin_registry()
     loader = get_plugin_loader()
 
-    # Each load job, and the results folder it reads: the pairing keeps two
-    # targets' records apart (#1323), and every finding names its target (#1309).
-    jobs: dict[Future[list[dict[str, Any]]], tuple[str, str]] = {}
+    # Each load job, and the results folder and the file it reads: the pairing keeps
+    # two targets' records apart (#1323), and every finding names its target (#1309).
+    jobs: dict[
+        Future[tuple[list[dict[str, Any]], list[str]]], tuple[str, str, Path]
+    ] = {}
     target_of: dict[int, str] = {}
     max_workers = 8
     try:
@@ -827,20 +856,31 @@ def gather_results(
                     # Get plugin for this tool
                     plugin_class = registry.get(adapter_name)
                     if plugin_class is None:
+                        # A directory has such a name too, and nothing is missing
+                        # then. `os.path.isdir` never raises: what the system does
+                        # not tell of counts as a file, and no gate passes on it.
+                        is_file = not os.path.isdir(tool_output)
                         logger.warning(
-                            f"No adapter plugin found for: {tool_name} ({tool_output})"
+                            "No adapter plugin found for: %s (%s)%s",
+                            as_one_line(tool_name),
+                            as_one_line(str(tool_output)),
+                            ", so what it holds is MISSING from this report"
+                            if is_file
+                            else "",
                         )
+                        if unread is not None and is_file:
+                            unread.append(_unread_entry(tool_output, "no adapter"))
                         continue
 
                     # Submit job to load findings using plugin
                     future = ex.submit(
-                        _safe_load_plugin, plugin_class, tool_output, profiling
+                        _load_output, plugin_class, tool_output, profiling
                     )
-                    jobs[future] = (target_dir.name, target.name)
+                    jobs[future] = (target_dir.name, target.name, tool_output)
         for fut in as_completed(jobs):
+            folder, name, path = jobs[fut]
             try:
-                loaded = fut.result()
-                folder, name = jobs[fut]
+                loaded, not_read = fut.result()
                 for finding in loaded:
                     target_of[id(finding)] = f"{folder}/{name}"
                     # From where `jmo scan` put the output, never from the
@@ -864,7 +904,18 @@ def gather_results(
                 # clause that cannot fire is a claim about behaviour that is not
                 # true. This generic one stays as a genuine backstop, because a
                 # future can fail for reasons unrelated to its callable.
-                logger.error(f"Unexpected error loading findings: {e}", exc_info=True)
+                logger.error(
+                    "Unexpected error loading findings from %s: %s",
+                    as_one_line(str(path)),
+                    e,
+                    exc_info=True,
+                )
+                not_read = [f"the load job failed: {e}"]
+            # Once for each file, however many notes it has. A directory is no output.
+            if not_read and unread is not None and not os.path.isdir(path):
+                unread.append(_unread_entry(path, "could not be read"))
+        if unread is not None:
+            unread.sort(key=itemgetter("target_type", "target", "file"))
 
     # Every output has been read: take the secrets out of the secret scanners'
     # raw outputs, an earlier scan's withheld ones included (#1329). Each secret
@@ -1053,10 +1104,22 @@ def _rate_malicious_packages(findings: list[dict[str, Any]]) -> None:
             finding["remediation"] += f"\n\nWhat the scanner says:\n\n{remediation}"
 
 
+def _load_output(
+    plugin_class, path: Path, profiling: bool
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The findings in one tool output, and a note for each thing that could not be
+    read in it, none when all of it was."""
+    with collect_not_read() as not_read:
+        return _safe_load_plugin(plugin_class, path, profiling), not_read
+
+
 def _safe_load_plugin(
     plugin_class, path: Path, profiling: bool = False
 ) -> list[dict[str, Any]]:
     """Load findings using plugin architecture (v0.9.0+).
+
+    A file that cannot be loaded gives none. That is logged, and noted for
+    `_load_output`.
 
     Args:
         plugin_class: AdapterPlugin class (not instance)
@@ -1092,8 +1155,9 @@ def _safe_load_plugin(
             # Convert Finding objects to dicts
             return [f.to_dict() for f in findings]
 
-    except FileNotFoundError:
-        logger.debug(f"Tool output not found: {path}")
+    except FileNotFoundError as e:
+        logger.warning("Tool output not found: %s", as_one_line(str(path)))
+        note_not_read(f"the file does not exist: {e}")
         return []
     except AdapterParseException as e:
         # WARNING, not DEBUG. `configure_scan_logging` sets the `scripts` logger
@@ -1119,14 +1183,17 @@ def _safe_load_plugin(
             e.path,
             e.reason,
         )
+        note_not_read(f"the adapter could not parse it: {e.reason}")
         return []
     except (OSError, PermissionError) as e:
-        logger.debug(f"Failed to read tool output {path}: {e}")
+        logger.warning("Failed to read tool output %s: %s", as_one_line(str(path)), e)
+        note_not_read(f"the file could not be opened: {e}")
         return []
     except (
         Exception
     ) as e:  # Acceptable: file scanning safety — skip unreadable tool outputs
         logger.error(f"Unexpected error loading {path}: {e}", exc_info=True)
+        note_not_read(f"the adapter raised {type(e).__name__}: {e}")
         return []
 
 

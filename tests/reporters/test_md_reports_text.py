@@ -130,6 +130,8 @@ OWN_VALUES = {
     "write_markdown": {"atomic_write_text(p, body)": READ},
     "to_markdown_summary": {
         "UNFINISHED_NOTICE": "a sentence of JMo's own",
+        "_unread_notice(unread_outputs)": READ,
+        "_unread_notice(damaged, could_not_be_read=True)": READ,
         "'\\n'.join(lines)": READ,
         "' | '.join(severity_badges)": READ,
         "', '.join(sev_parts)": READ,
@@ -162,6 +164,11 @@ OWN_VALUES = {
         "epss * 100:.1f": NUMBER,
         "percentile * 100:.0f": NUMBER,
         "percentage:.0f": NUMBER,
+    },
+    "_unread_notice": {
+        "', '.join(tools)": READ,
+        "count": COUNT,
+        "'s' if count > 1 else ''": WORD,
     },
     "_get_severity_emoji": {"SEV_EMOJI.get(severity, '⚪')": WORD},
     "_truncate_path": {"path": CUT, "path[:keep]": CUT, "path[-keep:]": CUT},
@@ -517,6 +524,11 @@ def _unanalysed(value: Value) -> list[tuple[str, str, str]]:
     return [(value("tool", n), paths[n - 1], value("reason", n)) for n in (1, 2, 3)]
 
 
+def _unread(value: Value) -> list[dict[str, str]]:
+    """Three files of two tools that no adapter reads."""
+    return [{"tool": value("unread", n)} for n in (2, 1, 1)]
+
+
 def _summary(folder: Path, value: Value, left_out: bool = False) -> str:
     """With `left_out`, the summary of a scan that left out two folders of an
     earlier one."""
@@ -527,10 +539,16 @@ def _summary(folder: Path, value: Value, left_out: bool = False) -> str:
             path,
             unanalysed=_unanalysed(value),
             left_out_folders=[value("folder", 1), value("folder", 2)],
+            unread_outputs=_unread(value),
         )
     else:
-        # Without the keyword, so that the writer's own default is tested too.
-        write_markdown(_findings(value), path, unanalysed=_unanalysed(value))
+        # Without the folders, so that the writer's own default is tested too.
+        write_markdown(
+            _findings(value),
+            path,
+            unanalysed=_unanalysed(value),
+            unread_outputs=_unread(value),
+        )
     return path.read_text(encoding="utf-8")
 
 
@@ -561,6 +579,7 @@ def _expected_summary(value: Value, left_out: bool = False) -> list[Shown]:
     tools = {n: value("tool", n) for n in (1, 2, 3)}
     reasons = {n: value("reason", n) for n in (1, 2, 3)}
     return [
+        *(_span(value("unread", 1)), _span(value("unread", 2))),
         *(_cell(path(1)), _cell(last_part(1))),
         *(_cell(path(3)), _cell(last_part(3))),
         *(_cell(path(2)), _cell(last_part(2))),
@@ -753,6 +772,10 @@ def test_a_value_is_cut_before_it_is_written_as_code(
 PLAIN_SUMMARY = """\
 # Security Summary
 
+> **Not every tool output could be read**, so this summary lacks what these hold: \
+`unread1` (2 files), `unread2` (1 file). JMo has no adapter that reads them; scan again \
+into a new results directory for a report of the scanners it has now.
+
 Total findings: 5 | 🔴 1 CRITICAL | 🔴 3 HIGH | 🟡 1 MEDIUM
 
 ## Top Risks by File
@@ -898,7 +921,8 @@ def test_the_reports_of_plain_values(tmp_path: Path):
     summary = _summary(tmp_path, _plain)
     assert summary == PLAIN_SUMMARY.replace("{long}", LONG)
     unanalysed = basic_reporter._unanalysed_section(_unanalysed(_plain))
-    assert summary == to_markdown_summary(_findings(_plain)) + unanalysed
+    body = to_markdown_summary(_findings(_plain), unread_outputs=_unread(_plain))
+    assert summary == body + unanalysed
     assert _policy_report(tmp_path, _plain) == PLAIN_POLICY_REPORT
 
 
@@ -925,7 +949,9 @@ def test_the_reports_of_plain_values_with_folders_left_out(tmp_path: Path):
     assert summary == PLAIN_SUMMARY_WITH_FOLDERS_LEFT_OUT.replace("{long}", LONG)
     unanalysed = basic_reporter._unanalysed_section(_unanalysed(_plain))
     body = to_markdown_summary(
-        _findings(_plain), left_out_folders=["folder1", "folder2"]
+        _findings(_plain),
+        left_out_folders=["folder1", "folder2"],
+        unread_outputs=_unread(_plain),
     )
     assert summary == body + unanalysed
     assert _policy_report(tmp_path, _plain) == PLAIN_POLICY_REPORT

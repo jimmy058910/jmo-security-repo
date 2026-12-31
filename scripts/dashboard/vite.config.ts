@@ -1,11 +1,54 @@
-import { defineConfig } from 'vite'
+import { readFileSync, readdirSync } from 'node:fs'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react-swc'
 import { viteSingleFile } from 'vite-plugin-singlefile'
 import { visualizer } from 'rollup-plugin-visualizer'
 
+// build.license copies one licence file of each bundled package and leaves a NOTICE file
+// out, although its text has to travel with the code. This adds each NOTICE text to its
+// package's section, and stops the build when it cannot tell where one belongs.
+function noticeFiles(): Plugin {
+  return {
+    name: 'jmo:notice-files',
+    generateBundle: {
+      order: 'post', // after vite wrote the notices, before viteSingleFile() takes the script out
+      handler(_options, bundle) {
+        const notices = bundle['THIRD_PARTY_NOTICES.md']
+        if (notices?.type !== 'asset') return this.error('THIRD_PARTY_NOTICES.md is not in the bundle')
+        const roots = new Set<string>()
+        for (const item of Object.values(bundle)) {
+          for (const id of item.type === 'chunk' ? item.moduleIds : []) {
+            const root = /^[^\0].*\/node_modules\/(?:@[^/]+\/)?[^/]+(?=\/)/.exec(id)?.[0]
+            if (root) roots.add(root)
+          }
+        }
+        if (roots.size === 0) this.error('no bundled package found, so no NOTICE file can be looked for')
+        const sections = Buffer.from(notices.source).toString('utf-8').split(/(?=\n## \S+ - )/)
+        const done = new Set<string>()
+        for (const root of [...roots].sort()) {
+          const files = readdirSync(root, { withFileTypes: true })
+            .filter(entry => /^notice/i.test(entry.name) && !entry.isDirectory())
+            .map(entry => entry.name)
+            .sort()
+          if (files.length === 0) continue
+          const { name, version } = JSON.parse(readFileSync(`${root}/package.json`, 'utf-8'))
+          const heading = `\n## ${name} - ${version}`
+          if (done.has(heading)) continue // one version installed twice has one section
+          done.add(heading)
+          const at = sections.findIndex(s => s.startsWith(`${heading} (`) || s.startsWith(`${heading}\n`))
+          if (at < 0) this.error(`${name} ${version} has ${files.join(', ')} and no heading in THIRD_PARTY_NOTICES.md`)
+          for (const file of files) sections[at] += `\n${readFileSync(`${root}/${file}`, 'utf-8').trim()}\n`
+        }
+        notices.source = sections.join('')
+      }
+    }
+  }
+}
+
 export default defineConfig({
   plugins: [
     react(),
+    noticeFiles(),
     viteSingleFile({
       // Inline all CSS/JS/fonts
       removeViteModuleLoader: true
