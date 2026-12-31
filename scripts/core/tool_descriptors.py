@@ -1245,15 +1245,15 @@ def _trivy_k8s(ctx: ScanContext) -> list[Invocation]:
     info = ctx.target
     context = str(info.get("context", ""))
     namespace = str(info.get("namespace", ""))
-    # Two producers build this dict and they disagree: live discovery writes
-    # namespace="*" for every namespace and sets no all_namespaces key.
+    # Discovery writes "*" for --k8s-all-namespaces, and "" when the user named
+    # no namespace. It sets no all_namespaces key.
     all_namespaces = (
         str(info.get("all_namespaces", "False")) == "True" or namespace == "*"
     )
     command = [ctx.binary, "k8s", "-q", "-f", "json", *ctx.flags]
-    # trivy scans every namespace unless told otherwise; "default" is the
-    # sentinel discovery writes when the user named none.
-    if not all_namespaces and namespace not in ("", "*", "default"):
+    # trivy scans every namespace unless told otherwise. One the user named is
+    # passed on as it is, `default` like any other.
+    if not all_namespaces and namespace:
         command += ["--include-namespaces", namespace]
     command += ["-o", str(Path(ctx.output).absolute())]
     # The context is POSITIONAL (`trivy kubernetes [flags] [CONTEXT]`).

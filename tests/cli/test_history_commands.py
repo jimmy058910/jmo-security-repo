@@ -5,7 +5,9 @@ import json
 import os
 import sqlite3
 import stat
+import sys
 import time
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
@@ -28,6 +30,7 @@ from scripts.cli.history_commands import (
     cmd_history_verify,
     parse_time_delta,
 )
+from scripts.core import history_db
 
 
 @pytest.fixture
@@ -1729,6 +1732,110 @@ class TestOptimizeCommandEdgeCases:
         result = cmd_history_optimize(Args())
 
         assert result == 1
+
+
+class TestOptimizeFailure:
+    """`jmo history optimize` says so when VACUUM or ANALYZE fails, and exits 1.
+
+    Neither raises: each is logged and flagged in the result. The command read
+    no flag, so it printed "Optimization complete" over a failure and exited 0.
+    """
+
+    @pytest.fixture
+    def db_path(self, tmp_path):
+        path = tmp_path / "history.db"
+        history_db.init_database(path)
+        return path
+
+    @pytest.fixture
+    def optimize(self, db_path, capsys, monkeypatch):
+        """Run the command as the program does, on a connection prepared first."""
+        from scripts.cli import jmo
+
+        connect = history_db.get_connection
+
+        def run(prepare, *flags):
+            def prepared(*args, **kwargs):
+                conn = connect(*args, **kwargs)
+                prepare(conn)
+                return conn
+
+            monkeypatch.setattr(history_db, "get_connection", prepared)
+            argv = ["jmo", "history", "optimize", "--history-db", str(db_path), *flags]
+            monkeypatch.setattr("sys.argv", argv)
+            code = jmo.main()
+            return code, *capsys.readouterr()
+
+        return run
+
+    @staticmethod
+    def do_not_wait(conn):
+        """The command waits 30 seconds for each step."""
+        conn.execute("PRAGMA busy_timeout=50")
+
+    @pytest.mark.parametrize("flags", [(), ("--json",)], ids=["text", "json"])
+    def test_a_locked_database_fails_both_steps(self, flags, db_path, optimize):
+        with closing(sqlite3.connect(db_path, isolation_level=None)) as other:
+            other.execute("BEGIN IMMEDIATE")
+            code, out, err = optimize(self.do_not_wait, *flags)
+
+        assert code == 1
+        assert "\n\n❌ Optimization failed: VACUUM, ANALYZE\n" in err
+        assert "VACUUM failed: database is locked" in err
+        assert "ANALYZE failed: database is locked" in err
+        assert "Optimization complete" not in out + err
+        assert "Size before" not in out + err
+
+        released, later_out, later_err = optimize(self.do_not_wait, *flags)
+        assert released == 0
+        assert "failed" not in later_err
+        if flags:
+            result = json.loads(out)
+            assert result["vacuum_success"] is False
+            assert result["analyze_success"] is False
+            assert result.keys() == json.loads(later_out).keys()
+        else:
+            assert "Optimization complete" in later_out
+
+    def test_the_json_needs_no_stderr(self, db_path, optimize, monkeypatch):
+        """`2>&-` closes stderr, and then sys.stderr is None."""
+        with (
+            closing(sqlite3.connect(db_path, isolation_level=None)) as other,
+            monkeypatch.context() as patched,
+        ):
+            other.execute("BEGIN IMMEDIATE")
+            patched.setattr(sys, "stderr", None)
+            code, out, _ = optimize(self.do_not_wait, "--json")
+
+        assert code == 1
+        result = json.loads(out)
+        assert result["vacuum_success"] is False
+        assert result["analyze_success"] is False
+
+    @pytest.mark.parametrize(
+        ("denied", "failed", "passed"),
+        [
+            (sqlite3.SQLITE_ATTACH, "VACUUM", "ANALYZE"),
+            (sqlite3.SQLITE_ANALYZE, "ANALYZE", "VACUUM"),
+        ],
+        ids=["VACUUM", "ANALYZE"],
+    )
+    def test_one_failed_step_is_named_alone(self, denied, failed, passed, optimize):
+        def refuse(conn):
+            # VACUUM attaches a temporary database to do its work.
+            conn.set_authorizer(
+                lambda action, *_: (
+                    sqlite3.SQLITE_DENY if action == denied else sqlite3.SQLITE_OK
+                )
+            )
+
+        code, out, err = optimize(refuse)
+
+        assert code == 1
+        assert f"\n\n❌ Optimization failed: {failed}\n" in err
+        assert passed not in err
+        assert "Optimization complete" not in out
+        assert "Size before" not in out
 
 
 class TestVerifyCommandEdgeCases:

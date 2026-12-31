@@ -447,15 +447,13 @@ jobs:
           }
 
       - name: Generate release notes preview
+        # A failure here stops the release before anything is published. The next
+        # step that makes these notes, in github-release, runs after the publish.
         run: |
           echo ""
           echo "📝 Release notes preview:"
           echo ""
-          python3 scripts/dev/generate_release_notes.py "${GITHUB_REF##*/}" || {
-            echo ""
-            echo "⚠️  WARNING: Failed to generate release notes"
-            echo "   Verify CHANGELOG.md has entry for ${GITHUB_REF##*/}"
-          }
+          python3 scripts/dev/generate_release_notes.py "${GITHUB_REF##*/}"
 
   # Build and publish Python package to PyPI
   pypi-publish:
@@ -896,7 +894,7 @@ jobs:
           severity: 'CRITICAL,HIGH'
 
       - name: Upload Trivy results to GitHub Security
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           sarif_file: 'trivy-results.sarif'
           category: 'docker'
@@ -932,7 +930,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Configure AWS credentials for ECR Public
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e  # v6.3.2
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739  # v6.3.3
         with:
           role-to-assume: arn:aws:iam::786980363770:role/GitHubActionsECRPublicRole
           aws-region: ${{ env.AWS_REGION }}
@@ -1065,10 +1063,18 @@ jobs:
           echo "tag=$TAG version=$VERSION"
 
       - name: Generate release notes
+        # A dry run makes the notes of the next release. Until the version is
+        # bumped, pyproject.toml names one that is already out.
         env:
+          DRY_RUN: ${{ inputs.dry_run == true }}
           VERSION: ${{ steps.rel.outputs.version }}
         run: |
-          python3 scripts/dev/generate_release_notes.py "v$VERSION" > /tmp/raw-notes.txt
+          if [ "$DRY_RUN" = "true" ]; then
+            NOTES_OF="--next"
+          else
+            NOTES_OF="v$VERSION"
+          fi
+          python3 scripts/dev/generate_release_notes.py "$NOTES_OF" > /tmp/raw-notes.txt
           # Extract from the "# Release" heading onwards (strips diagnostic print lines)
           sed -n '/^# Release/,$p' /tmp/raw-notes.txt > /tmp/release-notes.md
           echo "Preview (first 20 lines):"

@@ -24,12 +24,12 @@ To narrow the list:
 | ShellCheck | Shell script bugs (unquoted expansions, unguarded `cd`) | Repository, GitLab | Shell scripts are present | Release binary |
 | zizmor | GitHub Actions flaws: template injection, unpinned actions, dangerous triggers, credential persistence; archived or typosquatted pre-commit hooks | Repository, GitLab | Workflows, composite actions, a Dependabot config or a pre-commit config are present | Release binary |
 | jmo-native | Next.js, Supabase and Firebase mistakes: a server secret behind a public env prefix, the Supabase `service_role` key or an LLM key in browser code, tables without Row Level Security, open Firebase rules ([details](#jmo-native)) | Repository, GitLab | JS/TS source, `.env` files, Firebase rules or Supabase migrations are present | Nothing: it is part of JMo |
-| YARA-X | Malware patterns: web shells, hack tools, cryptominers, compromised npm packages ([details](#yara-x)) | Repository, GitLab | Always | `yara-x`, a dependency of JMo, plus a rule bundle |
+| YARA-X | Malware patterns: web shells, hack tools, cryptominers, compromised npm packages ([details](#yara-x)) | Repository, GitLab | Always | The extra `jmo-security[yara]`, plus a rule bundle |
 | OSV-Scanner | Vulnerable dependencies, read from lockfiles against an offline OSV database | Repository, GitLab | A lockfile is present | Release binary |
 | ZAP | Web application vulnerabilities (DAST) | URL | Never: URL targets only | Extracted application, needs Java 17+ |
 | Nuclei | Template-based vulnerability probes (DAST) | URL | Never: URL targets only | Release binary |
 
-Versions are pinned in [`versions.yaml`](../versions.yaml), except jmo-native's, which is JMo's own. OPA is installed alongside these tools but is not one of them: see [Policy engine (OPA)](#policy-engine-opa).
+Versions are pinned in [`versions.yaml`](../versions.yaml), except YARA-X's, which is pinned in `pyproject.toml`, and jmo-native's, which is JMo's own. OPA is installed alongside these tools but is not one of them: see [Policy engine (OPA)](#policy-engine-opa).
 
 ## When each tool runs
 
@@ -37,10 +37,10 @@ Being in the matrix makes a tool eligible. Two things then decide whether it run
 
 | Tool | Content it needs | Files it looks for |
 |------|------------------|--------------------|
-| Opengrep | Source in a language the rule bundle reads | `*.py`, `*.js`, `*.jsx`, `*.mjs`, `*.ts`, `*.tsx`, `*.java`, `*.go`, `*.rb`, `*.php`, `*.cs`, `*.c`, `*.cpp`, `Dockerfile` and the other names that `LANGUAGE_PATTERNS` in `scripts/core/rule_bundle.py` lists, one set per language, and the files only `generic.yaml`'s rules read (`*.conf`, `*.bicep`, `*.hbs`, `*.mustache`, `*.page`, `*.component`, `*build.gradle`, and anything under a `sites-enabled/` or a directory named for nginx or a vhost). A tree with none of them is `skipped:no files in a language the rule bundle reads` |
+| Opengrep | Source in a language the rule bundle reads | `*.py`, `*.js`, `*.jsx`, `*.mjs`, `*.ts`, `*.tsx`, `*.java`, `*.go`, `*.rb`, `*.php`, `*.cs`, `*.c`, `*.cpp`, `Dockerfile` and the other names that `LANGUAGE_PATTERNS` in `scripts/core/rule_bundle.py` lists, one set per language, and the files that `generic.yaml`'s rules name by pattern (`*.bicep`, `*.component`, `*.hbs`, `*.html`, `*.mustache`, `*.page`, `*.page-meta.xml`, `*build.gradle`, any file or directory with `conf`, `nginx` or `vhost` in its name, and anything under a `sites-available/` or `sites-enabled/`). A tree with none of them is `skipped:no files in a language the rule bundle reads` |
 | Hadolint | Dockerfiles | `Dockerfile` or Podman's `Containerfile`, alone or with a variant joined by `.`, `-` or `_` (`Dockerfile.dev`, `Dockerfile-dev`, `Dockerfile_prod`, `api.Dockerfile`, `prod-Dockerfile`), spelled with that case, but not a name whose last suffix says it is no Dockerfile: a document about one (`.md`, `.txt`, `.rst`, `.adoc`, `.html`), Docker's own `Dockerfile.dockerignore`, a template that renders one (`.j2`, `.jinja`, `.jinja2`, `.tmpl`, `.tpl`, `.template`, `.in`) or code (`.py`, `.sh`, `.bash`, `.ps1`). A `-` or `_` variant has no suffix of its own: `Dockerfile_test.go` and `Dockerfile-lint.yml` are not Dockerfiles. GitLab targets find the images they name in the same files |
 | ShellCheck | Shell scripts | `*.sh`, `*.bash`, `*.ksh` |
-| zizmor | GitHub Actions | `.github/workflows/*.yml` and `*.yaml` (the repository's own, not a subdirectory's), `action.yml` or `action.yaml` anywhere, `.github/dependabot.yml` or `.yaml`, `.pre-commit-config.yaml` or `.yml` anywhere |
+| zizmor | GitHub Actions | `.github/workflows/*.yml` and `*.yaml` (the repository's own, not a subdirectory's), `action.yml` or `action.yaml` anywhere, `.github/dependabot.yml` or `.yaml`, `.pre-commit-config.yaml` anywhere (not `.yml`) |
 | OSV-Scanner | Lockfiles | anywhere: `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `bun.lock`, `requirements*.txt`, `poetry.lock`, `Pipfile.lock`, `pdm.lock`, `uv.lock`, `pylock.toml`, `go.mod`, `Cargo.lock`, `composer.lock`, `Gemfile.lock`, `gradle.lockfile`, `pom.xml`, `packages.lock.json`, `packages.config`, `*.deps.json`, `pubspec.lock`, `mix.lock`, `renv.lock` |
 | jmo-native | Web application code and config | anywhere: `*.ts`, `*.tsx`, `*.js`, `*.jsx`, `*.mjs`, a `.env*`, `*.env` or `*.env.example` file, `firestore.rules`, `storage.rules`, `database.rules.json`; at the repository root only: `supabase/migrations/*.sql` |
 | Checkov | Infrastructure as code | `*.tf`, `*.tf.json`, `*.hcl`, or a YAML, JSON or `.template` file that holds the text `AWSTemplateFormatVersion` or `AWS::` anywhere in it (CloudFormation) |
@@ -136,7 +136,7 @@ Opengrep is JMo's code scanner. It replaced Semgrep in v2.0.0 ([upgrading](../UP
 
 ## YARA-X
 
-YARA-X matches files against YARA rules. It replaced yara (yara-python and ReversingLabs' rule bundle) in v2.0.0 ([upgrading](../UPGRADE.md#yara-is-replaced-by-yara-x)). Its engine is the `yara-x` Python package, a dependency of JMo; `jmo tools install yara-x` fetches the rules.
+YARA-X matches files against YARA rules. It replaced yara (yara-python and ReversingLabs' rule bundle) in v2.0.0 ([upgrading](../UPGRADE.md#yara-is-replaced-by-yara-x)). Its engine is the `yara-x` Python package, which the extra `jmo-security[yara]` installs; `jmo tools install yara-x` fetches the rules.
 
 - **The rules.** [signature-base](https://github.com/Neo23x0/signature-base), pinned by commit and checked by sha256 before anything is unpacked: web shells, hack tools, cryptominers and compromised npm packages among them. Only rules under its Detection Rule License 1.1 are installed. At the current pin that is 5,696 rules in 719 files; 209 rules are left out, and `manifest.json` beside the rules names each one and why ([Known limitations](KNOWN_LIMITATIONS.md#yara-x-runs-only-the-rules-jmo-may-redistribute)). The license file travels with them.
 - **Each finding names its rule's author**, and the rule's reference when it has one, in the finding's context and its message. The license requires it of every match.
@@ -171,7 +171,7 @@ jmo tools check     # what is installed, at which version, and what is missing
 |------|-------------------------------------|---------------|
 | TruffleHog, Gitleaks, Opengrep, Syft, Trivy, Hadolint, ShellCheck, zizmor, OSV-Scanner, Nuclei | Pinned release binary from GitHub | `~/.jmo/bin/` |
 | Checkov | Pinned PyPI package in a virtual environment of its own, so its dependencies cannot conflict with JMo's | `~/.jmo/tools/venvs/<tool>/` |
-| YARA-X | `yara-x`, a dependency of JMo pinned in `pyproject.toml`, plus a pinned rule bundle (signature-base, only its rules under the Detection Rule License 1.1; `manifest.json` beside them lists every rule left out and why) | rules in `~/.jmo/yara-rules/` (the Docker image carries its own, [below](#yara-x)) |
+| YARA-X | A pinned rule bundle (signature-base, only its rules under the Detection Rule License 1.1; `manifest.json` beside them lists every rule left out and why). The engine, `yara-x`, does not come with this command: it is the extra `jmo-security[yara]`, pinned in `pyproject.toml` | rules in `~/.jmo/yara-rules/` (the Docker image carries its own, [below](#yara-x)) |
 | ZAP | Pinned cross-platform release archive, extracted | `~/.jmo/bin/zap/` |
 | jmo-native | Nothing to install: it is part of JMo and runs on JMo's own Python. `jmo tools check` lists it at JMo's version; `jmo tools install jmo-native` and `jmo tools update jmo-native` say it is built in | inside JMo |
 | OPA | Pinned release binary | `~/.jmo/bin/` |

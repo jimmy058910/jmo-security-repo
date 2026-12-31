@@ -1,9 +1,11 @@
 ---
 # JMo Security Suite - Docker Compose Examples
 # Usage:
-#   docker-compose run --rm jmo-scan          # Run scan on current directory
-#   docker-compose run --rm jmo-ci            # Run CI mode with failure threshold
-#   docker-compose run --rm jmo-shell         # Interactive shell for debugging
+#   # Make results first, writable by the image's user (uid 1000): one that Docker creates is root's
+#   mkdir -p results
+#   docker compose run --rm jmo-scan          # Run scan on current directory
+#   docker compose run --rm jmo-ci            # Run CI mode with failure threshold
+#   docker compose run --rm jmo-shell         # Interactive shell for debugging
 
 services:
   # Scan the current directory
@@ -16,7 +18,7 @@ services:
       - scan
       - --repo
       - /scan
-      - --results
+      - --results-dir
       - /scan/results
       - --human-logs
     environment:
@@ -33,7 +35,7 @@ services:
       - ci
       - --repo
       - /scan
-      - --results
+      - --results-dir
       - /scan/results
       - --fail-on
       - HIGH
@@ -62,12 +64,12 @@ services:
       - scan
       - --repos-dir
       - /repos
-      - --results
+      - --results-dir
       - /results
       - --allow-missing-tools
     environment:
       - PYTHONUNBUFFERED=1
-    # Uncomment to run as cron job (requires docker-compose with cron support)
+    # Uncomment to run as cron job (requires Docker Compose with cron support)
     # deploy:
     #   restart_policy:
     #     condition: on-failure
@@ -75,19 +77,19 @@ services:
 # Example usage patterns:
 #
 # 1. Quick scan of current directory:
-#    docker-compose run --rm jmo-scan
+#    docker compose run --rm jmo-scan
 #
 # 2. CI mode with failure on HIGH severity:
-#    docker-compose run --rm jmo-ci
+#    docker compose run --rm jmo-ci
 #
 # 3. Scan multiple repos directory:
-#    docker-compose run --rm jmo-scan scan --repos-dir /scan/repos --results /scan/results
+#    docker compose run --rm jmo-scan scan --repos-dir /scan/repos --results-dir /scan/results
 #
 # 4. Interactive debugging:
-#    docker-compose run --rm jmo-shell
+#    docker compose run --rm jmo-shell
 #
 # 5. Generate report only (after scan):
-#    docker-compose run --rm jmo-scan report /scan/results --profile --human-logs
+#    docker compose run --rm jmo-scan report /scan/results --profile --human-logs
 #
 # 6. Narrow the tool list:
-#    docker-compose run --rm jmo-scan scan --repo /scan --tools trivy opengrep --timeout 900
+#    docker compose run --rm jmo-scan scan --repo /scan --tools trivy opengrep --timeout 900

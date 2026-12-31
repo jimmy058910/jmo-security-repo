@@ -433,6 +433,8 @@ docker run --rm jmo-security:local --help
 docker run --rm jmo-security:local ci --help
 
 # Test scan with volume mount (CRITICAL: mount .jmo for history persistence)
+# Make .jmo and results first, writable by the image's user (uid 1000): ones that Docker creates are root's
+mkdir -p .jmo results
 docker run --rm \
   -v $(pwd):/scan \
   -v $(pwd)/.jmo:/scan/.jmo \

@@ -361,10 +361,10 @@ class PolicyEngine:
                     logger.debug(f"Could not parse OPA version: {e}")
 
             logger.debug(f"OPA version: {result.stdout.strip()}")
-        except FileNotFoundError:
-            raise OPANotFoundException()
-        except subprocess.TimeoutExpired:
-            raise RuntimeError("OPA binary timed out during verification")
+        except FileNotFoundError as e:
+            raise OPANotFoundException() from e
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError("OPA binary timed out during verification") from e
 
     def evaluate(
         self,
@@ -456,7 +456,7 @@ class PolicyEngine:
             result_value = output["result"][0]["expressions"][0]["value"]
         except (KeyError, IndexError) as e:
             logger.error(f"Unexpected OPA output format: {output}")
-            raise ValueError(f"Invalid OPA output structure: {e}")
+            raise ValueError(f"Invalid OPA output structure: {e}") from e
 
         # Validate required fields
         if "allow" not in result_value:

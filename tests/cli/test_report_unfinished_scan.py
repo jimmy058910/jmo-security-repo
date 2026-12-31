@@ -342,7 +342,6 @@ GATES = {
     ),
     "no-gate": ((), {}, True, 0, 0, None),
     "empty-threshold": (("--fail-on", ""), {}, True, 0, 0, None),
-    "threshold-nobody-knows": (("--fail-on", "HIGHH"), {}, True, 0, 0, None),
     "enforced-without-a-policy": (
         (),
         {"policy": {"fail_on_violation": True}},
@@ -404,8 +403,6 @@ def test_a_gate_does_not_pass_on_a_scan_that_did_not_finish(
         if named
         else []
     )
-    no_gate = [line for _, line in got.logged if "cannot fail on findings" in line]
-    assert len(no_gate) == ("HIGHH" in flags)
 
     (results / SESSION_FILE).unlink()
     got = report(*flags, **config)

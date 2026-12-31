@@ -17,7 +17,7 @@ the first patch after it: seven fixes and one removal across eleven issues.
 **Next: v2.0.0.** Two measured reviews (2026-09-09, 2026-09-11) found that 19 of the
 29 advertised tools execute on Windows, that the SAST rules cannot legally ship, and
 that a class of findings (Actions workflows) was invisible. v2.0.0 prunes the matrix to
-14 tools plus a JMo-native check pack, removes v1's four scan profiles, collapses its
+14 scanners, JMo's own check pack among them, removes v1's four scan profiles, collapses its
 four Docker images to one, ships an offline rule bundle, and imports SARIF. Scope:
 [the design](docs/superpowers/specs/2026-09-12-v2.0.0-program-design.md); sequence and
 gates: [the program plan](docs/superpowers/plans/2026-09-12-v2.0.0-program.md).
@@ -45,7 +45,7 @@ what shipped in which release. This file covers only what has *not* shipped yet.
 | Feature | Priority | GitHub Issue |
 |---------|----------|--------------|
 | Homebrew + Winget packaging | High | TBD |
-| Confirmed fixes in `jmo diff`: a finding counts as fixed only if its scanner ran again | High | TBD, after v2.0.0; builds on [#1979](https://github.com/jimmy058910/jmo-security-repo/issues/1979) |
+| Confirmed fixes in `jmo diff`: a positive "fix confirmed" result, beside today's resolved and not checked | High | TBD, after v2.0.0; builds on [#1979](https://github.com/jimmy058910/jmo-security-repo/issues/1979) |
 | SSVC decision (Track, Track\*, Attend or Act) for findings with a CVE | Medium | [#1980](https://github.com/jimmy058910/jmo-security-repo/issues/1980), after v2.0.0 |
 | AI code review results (SARIF) as an input, deduplicated against scanner findings | Medium | [#1248](https://github.com/jimmy058910/jmo-security-repo/issues/1248), after v2.0.0 |
 | Remediation adapter framework | Low | [#53](https://github.com/jimmy058910/jmo-security-repo/issues/53) |

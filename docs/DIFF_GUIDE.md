@@ -137,6 +137,8 @@ Two skips look like the second row of the table and are not. `no files in a lang
 
 **A results directory that is used again** can keep fixed findings on the not-checked list. A folder of an earlier scan stays in it, and when its `scan-timings.json` names the same target with other scanners, the finding's scanner reads as `not requested` there. Scan into an empty directory when you want to compare.
 
+**Keep both results directories outside the repository you scan.** A scan leaves out only its own results directory, so the second scan also reads the first one's files and can report findings in them.
+
 ### When a scan did not finish
 
 A scan that was stopped with Ctrl-C, was killed, or raised an error before its end has checked only a part of its targets, and in a directory that was used before, the record there is still the earlier scan's. So nothing is resolved against such a scan, whether it is the first or the second of the two: every finding without a match is not checked. A scan that ran to its end did finish, also when it exits with 1, for example because one target produced nothing.
@@ -183,7 +185,7 @@ jmo diff [OPTIONS] [BASELINE] [CURRENT]
 | `--severity SEV[,SEV...]` | CRITICAL, HIGH, MEDIUM, LOW, INFO |
 | `--tool TOOL[,TOOL...]` | Filter by tool names. A finding several tools reported is matched by its lead, the one in `tool.name` |
 | `--only CATEGORY` | `new`, `resolved`, `modified`. Each leaves the not-checked findings out |
-| `--no-modifications` | Skip modification detection (faster) |
+| `--no-modifications` | Skip modification detection, which compares the findings that are in both scans |
 
 ### Other Options
 
@@ -248,38 +250,45 @@ Each entry of `unchecked_findings` is the finding as the first scan reported it,
 Human-readable format with collapsible details:
 
 ```markdown
-# Security Diff Report
+# 🔍 Security Diff Report
 
-## Summary
+**Baseline:** `/work/baseline-results` (`2025-11-05`)
+**Current:** `/work/current-results` (`2025-11-05`)
+
+---
+
+## 📊 Summary
 
 | Metric | Count | Change |
 |--------|-------|--------|
-| **New Findings** | 12 | +12 |
-| **Resolved Findings** | 20 | -20 |
-| **Not Checked Findings** | 3 | 3 |
-| **Net Change** | -8 | Improving |
+| **New Findings** | 12 | 🔴 +12 |
+| **Resolved Findings** | 20 | ✅ -20 |
+| **Not Checked Findings** | 3 | ❔ 3 |
+| **Modified Findings** | 2 | ⚠️ 2 |
+| **Net Change** | -8 | ✅ Improving |
 
-## New Findings (12)
+## ⚠️ New Findings (12)
 
-### CRITICAL (1)
+### 🟡 MEDIUM (12)
 
 <details>
-<summary><code>Unsanitized user input flows into SQL query...</code></summary>
+<summary><code>Detected possible formatted SQL query. Use parameterized queries instead.</code></summary>
 
-**Rule:** `semgrep.sql-injection`
+**Rule:** `python.lang.security.audit.formatted-sql-query.formatted-sql-query`
 **File:** `src/database.py:127`
+**Tool:** `opengrep v2.1.0`
 
 **Message:**
 
-    Unsanitized user input flows into SQL query...
+    Detected possible formatted SQL query. Use parameterized queries instead.
 
 </details>
 
-## Not Checked Findings (3)
+## ❔ Not Checked Findings (3)
 
 ### `hadolint: unaccepted exit code` (3)
 
-- HIGH `Last USER should not be root` in `Dockerfile:2` (`hadolint`, `DL3002`)
+- 🟡 MEDIUM `Last USER should not be root` in `Dockerfile:2` (`hadolint`, `DL3002`)
 ```
 
 **Use Case:** GitHub/GitLab PR comments, team reviews
@@ -308,11 +317,13 @@ GitHub/GitLab Code Scanning integration with `baselineState` annotations:
 {
   "runs": [{
     "results": [{
+      "level": "error",
       "baselineState": "new",
       "properties": {
         "diff_category": "new",
-        "baseline_severity": null,
-        "current_severity": "error"
+        "baseline_scan": "/work/baseline-results",
+        "current_scan": "/work/current-results",
+        "tool": {"name": "opengrep", "version": "2.1.0"}
       }
     }]
   }]
@@ -330,7 +341,7 @@ A finding without a line, such as one in a package, an image or a URL, has no `r
 
 Findings that are in both scans and did not change are not written.
 
-**Use Case:** GitHub Security tab, GitLab SAST dashboard
+**Use Case:** GitHub Security tab, or GitLab's `artifacts:reports:sarif` (GitLab 19.2 or newer on the Ultimate tier)
 
 ---
 
@@ -341,7 +352,7 @@ Findings that are in both scans and did not change are not written.
 | Change Type | Description |
 |-------------|-------------|
 | **Severity Changes** | MEDIUM -> HIGH (upgrade/downgrade) |
-| **Priority Changes** | EPSS/KEV updates (risk delta) |
+| **Priority Changes** | CVSS score × 10, or a fixed value for each severity when there is no CVSS score; a change of more than 5 is listed |
 | **Compliance Changes** | New framework mappings added |
 | **CWE Changes** | CWE classification updates |
 | **Message Changes** | Finding description updates |
@@ -353,10 +364,10 @@ Findings that are in both scans and did not change are not written.
   "fingerprint": "abc123...",
   "changes": {
     "severity": ["MEDIUM", "HIGH"],
-    "priority": [45.2, 78.9],
-    "compliance_frameworks": [
-      ["owasp"],
-      ["owasp", "pci_dss"]
+    "priority": [50, 70],
+    "compliance_added": [
+      "owaspTop10_2021:A01:2021",
+      "cweTop25_2024:CWE-276"
     ]
   }
 }
@@ -365,7 +376,7 @@ Findings that are in both scans and did not change are not written.
 **Disable for performance:**
 
 ```bash
-jmo diff baseline/ current/ --no-modifications  # 30% faster
+jmo diff baseline/ current/ --no-modifications  # can save time when many findings are in both scans
 ```
 
 ---
@@ -381,6 +392,10 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+  pull-requests: write  # Post PR comments
+
 jobs:
   security-diff:
     runs-on: ubuntu-latest
@@ -389,24 +404,29 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Install JMo Security
+        run: pip install jmo-security
+
+      # Both results directories are outside the checkout, so neither is scanned
+
       # Scan baseline (main branch)
       - name: Checkout main
         run: git checkout main
 
       - name: Scan main branch
-        run: jmo scan --repo . --results-dir baseline-results
+        run: jmo scan --results-dir "$RUNNER_TEMP/baseline-results" --repo .
 
       # Scan current PR
       - name: Checkout PR
         run: git checkout ${{ github.event.pull_request.head.sha }}
 
       - name: Scan PR branch
-        run: jmo scan --repo . --results-dir current-results
+        run: jmo scan --results-dir "$RUNNER_TEMP/current-results" --repo .
 
       # Generate diff
       - name: Generate diff
         run: |
-          jmo diff baseline-results/ current-results/ \
+          jmo diff "$RUNNER_TEMP/baseline-results" "$RUNNER_TEMP/current-results" \
             --format md \
             --output pr-diff.md
 
@@ -438,17 +458,21 @@ Both scans and the comparison are in one job, on the two full results directorie
 ```yaml
 security-diff:
   stage: test
+  image: python:3.12-slim
+  before_script:
+    - apt-get update && apt-get install -y git curl
+    - pip install jmo-security
   script:
-    # Scan baseline
+    # Scan baseline (both results directories are outside the checkout)
     - git checkout $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
-    - jmo scan --repo . --results-dir baseline/
+    - jmo scan --repo . --results-dir /tmp/baseline/
 
     # Scan current
     - git checkout $CI_COMMIT_SHA
-    - jmo scan --repo . --results-dir current/
+    - jmo scan --repo . --results-dir /tmp/current/
 
     # Generate diff
-    - jmo diff baseline/ current/ --format md --output diff.md
+    - jmo diff /tmp/baseline/ /tmp/current/ --format md --output diff.md
 
     # Post MR comment via GitLab API
     - |
@@ -542,7 +566,7 @@ COUNT=$(jq '[.new_findings[] | select(.compliance.owaspTop10_2021 != null)] | le
 
 **Optimization Tips:**
 
-- Use `--no-modifications` for faster diffs (30% speedup)
+- Use `--no-modifications` when many findings are in both scans: it can save the time of comparing them
 - Filter early: `--severity HIGH,CRITICAL` reduces processing
 - SQLite mode is slightly faster (indexed queries)
 
@@ -555,7 +579,7 @@ COUNT=$(jq '[.new_findings[] | select(.compliance.owaspTop10_2021 != null)] | le
 - Ensure `baseline-results/` exists and contains `summaries/findings.json`
 - Run `jmo scan` to generate baseline first
 
-### "Scan ID not found in database"
+### "Baseline scan not found" or "Current scan not found"
 
 - List available scans: `jmo history list`
 - Check database path: `--history-db .jmo/history.db`
@@ -579,7 +603,7 @@ COUNT=$(jq '[.new_findings[] | select(.compliance.owaspTop10_2021 != null)] | le
 
 ### "Diff taking too long"
 
-- Use `--no-modifications` for 30% speedup
+- Use `--no-modifications`, which can save time when many findings are in both scans
 - Filter by severity: `--severity CRITICAL,HIGH`
 - Check scan sizes: `wc -l baseline/summaries/findings.json`
 

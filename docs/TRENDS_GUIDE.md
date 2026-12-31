@@ -37,22 +37,22 @@
 
 ## Overview
 
-The Trend Analysis feature provides powerful tools to understand how your security posture evolves over time. Built on the [Historical Storage](HISTORY_GUIDE.md) foundation, it uses the Mann-Kendall statistical test and other advanced analytics to identify meaningful trends, detect regressions, and measure security improvements.
+The Trend Analysis feature provides powerful tools to understand how your security posture evolves over time. Built on the [Historical Storage](HISTORY_GUIDE.md) foundation, it compares the stored scans to show trends, detect regressions, and measure security improvements, and it can test a trend with the Mann-Kendall statistical test.
 
 ### Key Features
 
 | Feature | Description |
 |---------|-------------|
-| **Statistical Trend Detection** | Mann-Kendall test (p < 0.05) for statistically significant trends |
-| **Regression Detection** | Identify new CRITICAL/HIGH findings between scans |
+| **Statistical Trend Detection** | Mann-Kendall test (p < 0.05) for statistically significant trends, with `--validate-statistics` |
+| **Regression Detection** | Identify a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count, between scans |
 | **Security Score** | Quantify security posture (0-100 scale) with letter grades (A-F) |
-| **Automated Insights** | AI-powered recommendations based on trend patterns |
+| **Automated Insights** | Short statements about the trend, regressions and scan frequency, made by fixed rules |
 | **Multiple Export Formats** | CSV, Prometheus, Grafana, Dashboard JSON |
 | **Rich Output Formats** | Terminal tables, JSON, interactive HTML reports |
 
 ### What Makes It Unique
 
-Unlike simple diff tools, Trend Analysis uses rigorous statistical methods to distinguish real trends from noise. The Mann-Kendall test ensures trends are statistically significant (p < 0.05), not just random fluctuations.
+Unlike simple diff tools, Trend Analysis can test a trend: with `--validate-statistics`, `jmo trends analyze` runs the Mann-Kendall test and says whether the CRITICAL and the HIGH counts changed significantly (p < 0.05) over the scans. The trend it reports (improving, stable or degrading) does not use that test: it is a weighted comparison of the first and the last scan.
 
 ---
 
@@ -480,28 +480,31 @@ jmo trends analyze --export-dashboard dashboard.json
 
 ## Wizard Integration
 
-The interactive wizard includes trend analysis prompts after scans:
+After a scan, when the history holds at least 2 scans, the interactive wizard offers trend analysis. Answering `y` opens a menu:
 
 ```text
-+====================================================================+
-|                   Scan Complete!                                   |
-+====================================================================+
+============================================================
+📊 Trend Analysis Available
+============================================================
 
-Results: ./results/summaries/dashboard.html
-Findings: 67 total (2 CRITICAL, 10 HIGH, 20 MEDIUM)
+You have 12 scans in history.
+Would you like to explore security trends?
+  • View overall security trend
+  • Identify regressions
 
-Trend Analysis Available
+Explore trends now? [y/N]: y
 
-You have 12 scans in history. Would you like to view trend analysis?
+============================================================
+📊 Trend Analysis Menu
+============================================================
 
-  1) View full trend analysis
-  2) Check for regressions
-  3) View security score
-  4) Skip
-
-Your choice [1-4]: 1
-
-[Launches jmo trends analyze with formatted terminal output]
+  [1] Overall security trend (last 30 days)
+  [2] Show regressions (new CRITICAL/HIGH findings)
+  [3] Security score history (0-100 scale)
+  [4] Compare two specific scans
+  [5] Export trend report (HTML/JSON)
+  [6] Explain metrics (help)
+  [7] Back to main menu
 ```
 
 ---
@@ -525,11 +528,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Install JMo Security
+        run: pip install jmo-security
+
+      # A saved cache never changes, so each run saves under a key of its own and
+      # starts from the newest earlier cache of the branch
       - name: Restore history database
         uses: actions/cache@v6
         with:
           path: .jmo/history.db
-          key: jmo-history-${{ github.ref_name }}
+          key: jmo-history-${{ github.repository }}-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            jmo-history-${{ github.repository }}-${{ github.ref_name }}-
 
       - name: Run security scan
         run: |
@@ -563,9 +573,14 @@ jobs:
 ### GitLab CI Example
 
 ```yaml
+stages:
+  - security
+
 security_trends:
   stage: security
+  image: python:3.12
   script:
+    - pip install jmo-security
     - jmo scan --repo . --history-db scans.db
     - jmo trends analyze --history-db scans.db --export-html trends.html
     - jmo trends regressions --history-db scans.db
@@ -597,13 +612,13 @@ mkdir -p $PWD/.jmo
 docker run --rm \
   -v $PWD:/scan \
   -v $PWD/.jmo:/scan/.jmo \
-  jmo-security:latest \
+  ghcr.io/jimmy058910/jmo-security:latest \
   scan --repo /scan
 
 # Analyze trends
 docker run --rm \
   -v $PWD/.jmo:/scan/.jmo \
-  jmo-security:latest \
+  ghcr.io/jimmy058910/jmo-security:latest \
   trends analyze --history-db /scan/.jmo/history.db
 ```
 
@@ -623,7 +638,7 @@ See [docker-compose.trends.yml](examples/docker-compose.trends.yml) for complete
 | **Branch Strategy** | Track trends separately per branch (main, staging, dev) |
 | **CI/CD Cache** | Use GitHub Actions cache or GitLab artifacts to persist history database |
 | **Export Metrics** | Push Prometheus metrics to monitoring systems for alerting |
-| **Regression Gating** | Fail CI if new CRITICAL/HIGH findings detected |
+| **Regression Gating** | Fail CI on a rise in the CRITICAL count, or a rise of 3 or more in the HIGH count |
 
 ---
 
@@ -642,7 +657,7 @@ jmo scan --repo ./myapp
 jmo trends analyze
 ```
 
-### Issue: "No significant trends detected"
+### Issue: "[X] Not significant" with `--validate-statistics`
 
 - **Cause:** Not enough scans, or findings are genuinely stable
 - **Explanation:** Mann-Kendall test requires sufficient data points (5-7+ scans) and consistent patterns to detect trends
@@ -650,9 +665,9 @@ jmo trends analyze
 
 ### Issue: Trends show "stable" when findings clearly changed
 
-- **Cause:** Statistical significance threshold (p < 0.05) not met
-- **Explanation:** Changes may be real but not statistically significant due to high variance or small sample size
-- **Fix:** Accumulate more scans (10-15+) or reduce variance by scanning with a consistent tool set
+- **Cause:** The weighted change between the first and the last scan is between -5 and +5
+- **Explanation:** The weighted change is (CRITICAL change × 10) + (HIGH change × 3) + the change of the total; `jmo trends explain trend` shows the formula
+- **Fix:** None is needed. Read the change of each severity, or choose another window with `--last` or `--days`
 
 ---
 
@@ -712,9 +727,10 @@ Z = {
 #### Trend Classification
 
 ```text
-if p < 0.05 and tau < -0.3: "improving" (significant decrease)
-elif p < 0.05 and tau > 0.3: "degrading" (significant increase)
-else: "stable" (no significant trend)
+fewer than 3 scans:      "insufficient_data"
+p < 0.05 and tau > 0:    "increasing"
+p < 0.05 and tau < 0:    "decreasing"
+otherwise:               "no_trend"
 ```
 
 #### Advantages
@@ -726,7 +742,7 @@ else: "stable" (no significant trend)
 
 #### Limitations
 
-- Requires minimum 4-5 data points (we recommend 5-7)
+- Runs from 3 data points, but fewer than 5 can never be significant (we recommend 5-7)
 - Assumes independence of observations
 - Detects monotonic trends only (not cyclical patterns)
 

@@ -79,6 +79,8 @@ docker run --rm -v "$(pwd):/scan" ghcr.io/jimmy058910/jmo-security:latest \
   scan --repo /scan --results-dir /scan/results --tools trufflehog opengrep trivy
 
 # With history persistence
+# Make .jmo first, writable by the image's user (uid 1000): one that Docker creates is root's
+mkdir -p .jmo
 docker run --rm \
   -v "$(pwd):/scan" \
   -v "$(pwd)/.jmo:/scan/.jmo" \
@@ -134,7 +136,8 @@ jmo tools outdated
 # List available tools
 jmo tools list
 
-# Remove JMo's data from ~/.jmo and keep the security tools
+# Uninstall JMo: removes its data from ~/.jmo, and the jmo-security package where
+# pip shows it, and keeps the security tools
 jmo tools uninstall
 ```
 

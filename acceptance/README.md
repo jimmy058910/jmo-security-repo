@@ -234,7 +234,11 @@ order. Where the contract leaves a value open:
   refuses an option it does not have. If `jmo` gets past its arguments any other
   way, it stops there, and the row is `blocked`. `jmo_gate/guides.py` says which
   files are guides, and what counts as a command in them, and
-  `jmo_gate/documented.py` which issue each command belongs to.
+  `jmo_gate/documented.py` which issue each command belongs to. An argument that is
+  only a variable, such as `${JMO_FAIL_ON}`, is asked as the value that its code
+  block sets the variable to in a line of its own. If the block names the variable
+  anywhere else, even in a comment, the argument is asked as it is written. Only
+  references, and lines that set the same value, do not count.
   Accepted is not enough, because an option added only so that a command parses is
   no fix. Each option of an accepted command must be in that command's `--help`, and
   in full: the commands are asked once more with argparse's shortening of options
@@ -245,7 +249,7 @@ order. Where the contract leaves a value open:
   `jmo history export FILE --include-findings` must write the findings (#1795).
   `jmo scan --attest` must write an attestation (#1050).
 - **[guides.toml](guides.toml) keeps the guides in reach.** It pins, for each guide
-  as dev had it at `68a839d0`, its commands, its syntax summaries, how many of its
+  as dev had it at `5253e082`, its commands, its syntax summaries, how many of its
   commands were wrong, and the issues that had commands in it. A row has a problem
   when one of its issue's guides leaves the set, loses more commands than were
   wrong in it, gains a syntax summary, or is not valid UTF-8. When dev's guides

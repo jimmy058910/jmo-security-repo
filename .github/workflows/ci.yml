@@ -72,11 +72,12 @@ jobs:
   #   policy-gate, rule-bundle-reproducible
   #     -- advisory because the maintainer has not added them to the ruleset.
   #   phase-audit -- ADVISORY, because the maintainer has not added it to the
-  #     ruleset. It reports red when an open issue is in no
-  #     phase of the v1.1.0 fix-program plan, or when the phase:N labels have
-  #     drifted from it. Promote it in Phase 9 alongside policy-gate and
-  #     docker-smoke; until then it is a visible X, not a gate, and this
-  #     comment says so rather than letting the job's name imply otherwise.
+  #     ruleset. It is red on a manual run, and on a pull request that changes
+  #     the v2.0.0 plan or scripts/dev/phase_audit.py, when the plan does not
+  #     parse, when an open issue is nowhere in it, or when the phase:N labels
+  #     have drifted from it. On every other pull request from this repository
+  #     the same finding is a warning on a green job. So making it a required
+  #     check would not hold back a pull request that only gets the warning.
   #
   # `dev` carries ruleset 21702985 ("Protect dev branch"), and its rules are
   # `deletion` and `non_fast_forward` -- nothing else. It has NO REQUIRED
@@ -114,7 +115,7 @@ jobs:
           python-version: '3.12'
 
       - name: Validate GitHub workflows (actionlint)
-        uses: reviewdog/action-actionlint@63472f129a96809089d4399247e62e489ab2d3ec  # v1.85.1
+        uses: reviewdog/action-actionlint@d45c560fb3782db3d1dfa463ee1922f9ece3efa5  # v1.85.3
         with:
           actionlint_flags: -color
           level: error
@@ -2556,8 +2557,16 @@ jobs:
   # derived from them. `verify` fails on an open issue the plan names nowhere,
   # and on any roster/label disagreement in EITHER direction.
   #
-  # pull_request only, not push: every branch push runs this workflow twice and
-  # the two see different worlds, so gating on both just doubles the noise.
+  # Strict, so a failure of either command is red: a manual run, and a pull
+  # request that changes the plan or scripts/dev/phase_audit.py. On every other
+  # pull request a failure is a warning on a green job. An issue that anyone
+  # files would otherwise turn this check red on every open pull request,
+  # although none of them caused it, until a plan that places the issue is on
+  # `dev` and each of them has been brought up to date. A green check here can
+  # hold a warning, so docs/RELEASE.md has a maintainer run `verify` before a
+  # release.
+  #
+  # The job does not run on a push.
   phase-audit:
     name: phase-audit
     runs-on: ubuntu-latest
@@ -2576,6 +2585,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
+      # The plan is the file that DEFAULT_PLAN in phase_audit.py names.
+      - name: Detect changes to the plan or the audit script
+        id: changes
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
+        with:
+          filters: |
+            phase_audit:
+              - 'docs/superpowers/plans/2026-09-12-v2.0.0-program.md'
+              - 'scripts/dev/phase_audit.py'
+
       - name: Set up Python 3.12
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
@@ -2583,13 +2603,38 @@ jobs:
 
       # No `uv sync`: phase_audit.py is stdlib-only by design, so this job
       # cannot be broken by a dependency change it has nothing to do with.
+      #
+      # The two strict steps also run when the filter gives no answer, so a
+      # mistake there makes the job stricter, never quieter.
       - name: Verify the plan parses and its own checksums agree
+        if: ${{ !(github.event_name == 'pull_request' && steps.changes.outputs.phase_audit == 'false') }}
         run: python scripts/dev/phase_audit.py derive
 
       - name: Verify every open issue is scheduled and the labels match
+        if: ${{ !(github.event_name == 'pull_request' && steps.changes.outputs.phase_audit == 'false') }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/dev/phase_audit.py verify
+
+      - name: Run both checks and only warn, since this pull request changes neither file
+        if: github.event_name == 'pull_request' && steps.changes.outputs.phase_audit == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # stop-commands keeps the script's own `::error::` lines in the log as
+          # text: on a green job they would still be shown as errors. The marker is
+          # new each time, so no text in the output can switch commands on again.
+          for command in derive verify; do
+            rc=0
+            marker="phase-audit-$RANDOM$RANDOM$RANDOM"
+            echo "::stop-commands::$marker"
+            python scripts/dev/phase_audit.py "$command" 2>&1 || rc=$?
+            echo "::$marker::"
+            if [ "$rc" -ne 0 ]; then
+              echo "::warning title=phase-audit::phase_audit.py $command exited $rc. This pull request does not change" \
+                "the plan or the script, so the job stays green. The log of this step says what is wrong."
+            fi
+          done
 
   eol-flips:
     name: eol-flips
