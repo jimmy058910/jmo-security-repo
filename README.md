@@ -204,7 +204,7 @@ jmo report ./results
       ghcr.io/jimmy058910/jmo-security:latest \
       ci --repo /scan --fail-on HIGH
 
-# Needs security-events: write in the job's permissions, beside contents: read
+# The job's permissions need contents: read, actions: read and security-events: write
 - name: Upload SARIF
   if: always()
   uses: github/codeql-action/upload-sarif@v4

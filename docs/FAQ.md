@@ -158,6 +158,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read  # The SARIF upload needs it in a private repository
       security-events: write  # Required for the SARIF upload
     steps:
       - uses: actions/checkout@v7
