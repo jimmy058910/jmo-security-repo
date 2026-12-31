@@ -1,0 +1,45 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "address-trial",
+          "rules": [
+            {
+              "id": "address-05-url-encoded",
+              "shortDescription": {
+                "text": "Address trial 05-url-encoded"
+              },
+              "fullDescription": {
+                "text": "Address trial 05-url-encoded"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "address-05-url-encoded",
+          "level": "warning",
+          "message": {
+            "text": "Address trial 05-url-encoded"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "https%3A//example.com/login"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "address-trial",
+          "rules": [
+            {
+              "id": "address-19-parent-folder",
+              "shortDescription": {
+                "text": "Address trial 19-parent-folder"
+              },
+              "fullDescription": {
+                "text": "Address trial 19-parent-folder"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "address-19-parent-folder",
+          "level": "warning",
+          "message": {
+            "text": "Address trial 19-parent-folder"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "../up.txt"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

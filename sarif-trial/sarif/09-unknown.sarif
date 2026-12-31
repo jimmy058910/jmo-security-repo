@@ -1,0 +1,45 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "address-trial",
+          "rules": [
+            {
+              "id": "address-09-unknown",
+              "shortDescription": {
+                "text": "Address trial 09-unknown"
+              },
+              "fullDescription": {
+                "text": "Address trial 09-unknown"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "address-09-unknown",
+          "level": "warning",
+          "message": {
+            "text": "Address trial 09-unknown"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "unknown"
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
