@@ -1,87 +1,293 @@
-"""The version JMo writes in a wheel installation, which has no pyproject.toml (#1147).
+"""JMo names its own version, whatever is installed or lies beside it (#1147).
 
-A wheel installs `scripts/` into site-packages and does not ship
-`pyproject.toml`. Three writers looked for that file beside their own source, so
-in a wheel installation findings.json and findings.yaml said `jmo_version`
-1.0.0, the SARIF driver said 1.0.2, and `jmo attest` stopped with
-FileNotFoundError before it wrote a statement.
+Two sources of the version can be wrong while the program runs. An editable
+install writes the package's metadata when it is made, so after a version change
+the metadata names the previous version until someone installs again. A wheel
+installation has no `pyproject.toml` above the package, and three writers looked
+for that file beside their own source. There findings.json and findings.yaml
+said 1.0.0, the SARIF driver said 1.0.2, and `jmo attest` stopped with
+FileNotFoundError.
 
-Each test here points the `__file__` of the writers and of the shared resolver
-into an empty folder laid out like site-packages, and gives the lookup of the
-installed package's version an answer that no checkout declares. Only that
-lookup can give the version the tests expect. If the lookup fails, the resolver
-finds no pyproject.toml above its own file and gives "unknown", as it would in a
-wheel.
+The first test reads back what every writer names beside metadata with a wrong
+number, once in a checkout whose `pyproject.toml` is wrong too and once in a
+wheel's layout, which has none. The second test takes the metadata away as well.
+
+Each runs a copy of the program three times, because each comparison sees what
+the other two can miss:
+
+- As it is, everything must name the number in the repository's
+  `pyproject.toml`. A writer that holds any other number fails.
+- With 9.8.0 in its constant, everything must name that. A writer that holds the
+  repository's number as a literal fails, and so does one that normalises the
+  version.
+- With 9.8.5 in its constant, everything must name that. A writer that sets the
+  last part to zero fails, also while the repository's number ends in zero.
 """
 
 from __future__ import annotations
 
+import ast
 import json
-from collections.abc import Iterator
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
 from pathlib import Path
 
 import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# Versions no release has. The answer shows where a wrong version came from.
+METADATA_VERSION = "9.8.7"
+PYPROJECT_VERSION = "9.8.6"
+# For the constant of the copied program. Each is there for a writer that can pass
+# the comparison with the repository's number and with the other one of the two.
+MADE_UP_VERSION = "9.8.0"  # a writer that normalises, which gives 9.8
+MADE_UP_NONZERO_PATCH = "9.8.5"  # a writer that changes the last part, to zero
+
+# Writes each output, reads it back, and reports the version it names. The
+# metadata is asked first, before anything of JMo is imported.
+_EVERY_WRITER = """
+import importlib.metadata
+import json
+import re
+import sqlite3
+import sys
+from pathlib import Path
+
+report = {"metadata": importlib.metadata.version("jmo-security")}
+
 import yaml
 
-from scripts.core import jmo_version
-from scripts.core.attestation import provenance
-from scripts.core.reporters import basic_reporter, sarif_reporter, yaml_reporter
+import scripts
+import scripts.cli.jmo
+import scripts.jmo_mcp
+from scripts.cli import wizard_generators
+from scripts.core import native_checks
+from scripts.core.attestation.provenance import ProvenanceGenerator
+from scripts.core.diff_engine import DiffEngine
+from scripts.core.history_db import store_scan
+from scripts.core.reporters.basic_reporter import write_json
+from scripts.core.reporters.diff_json_reporter import write_json_diff
+from scripts.core.reporters.diff_md_reporter import write_markdown_diff
+from scripts.core.reporters.diff_sarif_reporter import write_sarif_diff
+from scripts.core.reporters.sarif_reporter import write_sarif
+from scripts.core.reporters.yaml_reporter import write_yaml
+from scripts.core.validators import release_validator
 
-# Not the checkout's version, and not 1.0.0 or 1.0.2, which the writers used to
-# write when they found no pyproject.toml.
-INSTALLED_VERSION = "9.8.7"
+report["package"] = scripts.__file__
 
-
-@pytest.fixture
-def wheel_installation(tmp_path: Path) -> Iterator[None]:
-    """Lay the modules out as a wheel does and give the installed version."""
-    site_packages = tmp_path / "site-packages"
-    site_packages.mkdir()
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(jmo_version, "version", lambda name: INSTALLED_VERSION)
-        for module in (jmo_version, basic_reporter, sarif_reporter, provenance):
-            relative = Path(*module.__name__.split(".")).with_suffix(".py")
-            patch.setattr(module, "__file__", str(site_packages / relative))
-        jmo_version.get_jmo_version.cache_clear()
-        yield
-    # Cleared once the patches are undone, so no other test sees INSTALLED_VERSION.
-    jmo_version.get_jmo_version.cache_clear()
+results = Path(sys.argv[1])
+summaries = results / "summaries"
+summaries.mkdir(parents=True)
 
 
-@pytest.mark.usefixtures("wheel_installation")
-def test_findings_json_and_yaml_name_the_installed_version(tmp_path: Path) -> None:
-    """Both reports take their `meta` block from basic_reporter's metadata."""
-    basic_reporter.write_json([], tmp_path / "findings.json")
-    yaml_reporter.write_yaml([], tmp_path / "findings.yaml")
-
-    as_json = json.loads((tmp_path / "findings.json").read_text(encoding="utf-8"))
-    as_yaml = yaml.safe_load((tmp_path / "findings.yaml").read_text(encoding="utf-8"))
-    assert as_json["meta"]["jmo_version"] == INSTALLED_VERSION
-    assert as_yaml["meta"]["jmo_version"] == INSTALLED_VERSION
+def read_json(name):
+    return json.loads((summaries / name).read_text(encoding="utf-8"))
 
 
-@pytest.mark.usefixtures("wheel_installation")
-def test_sarif_driver_names_the_installed_version(tmp_path: Path) -> None:
-    """A SARIF upload credits its findings to the version its driver names."""
-    sarif_reporter.write_sarif([], tmp_path / "findings.sarif")
-
-    sarif = json.loads((tmp_path / "findings.sarif").read_text(encoding="utf-8"))
-    assert sarif["runs"][0]["tool"]["driver"]["version"] == INSTALLED_VERSION
+def driver(name):
+    return read_json(name)["runs"][0]["tool"]["driver"]
 
 
-@pytest.mark.usefixtures("wheel_installation")
-def test_attestation_builder_names_the_installed_version(tmp_path: Path) -> None:
-    """`jmo attest` writes this statement; its builder names the version.
+write_json([], summaries / "findings.json")
+write_yaml([], summaries / "findings.yaml")
+write_sarif([], summaries / "findings.sarif")
 
-    The generator is built inside the test, after the fixture's patches, because
-    its `__init__` looks the version up and keeps it.
+diff = DiffEngine().compare_directories(results, results)
+write_json_diff(diff, summaries / "diff.json")
+write_markdown_diff(diff, summaries / "diff.md")
+write_sarif_diff(diff, summaries / "diff.sarif")
+footer = re.search(
+    r"Generated by JMo Security v([^*]+)",
+    (summaries / "diff.md").read_text(encoding="utf-8"),
+)
+
+store_scan(results_dir=results, tools=["trivy"], db_path=results / "history.db")
+history = sqlite3.connect(results / "history.db")
+(stored,) = history.execute("SELECT jmo_version FROM scans").fetchone()
+history.close()
+
+statement = ProvenanceGenerator().generate(
+    findings_path=summaries / "findings.json", tools=[], targets=[]
+)
+(summaries / "attestation.json").write_text(json.dumps(statement), encoding="utf-8")
+builder = read_json("attestation.json")["predicate"]["runDetails"]["builder"]
+
+report["versions"] = {
+    "findings.json": read_json("findings.json")["meta"]["jmo_version"],
+    "findings.yaml": yaml.safe_load(
+        (summaries / "findings.yaml").read_text(encoding="utf-8")
+    )["meta"]["jmo_version"],
+    "findings.sarif": driver("findings.sarif")["version"],
+    "jmo diff, JSON": read_json("diff.json")["meta"]["jmo_version"],
+    "jmo diff, Markdown": footer and footer.group(1),
+    "jmo diff, SARIF": driver("diff.sarif")["version"],
+    "jmo diff, SARIF semanticVersion": driver("diff.sarif")["semanticVersion"],
+    "history.db": stored,
+    "attestation builder": builder["version"]["jmo"],
+    "native checks": native_checks.JMO_VERSION,
+    "release validator": release_validator._get_jmo_version(),
+    "scripts.cli.jmo": scripts.cli.jmo.__version__,
+    "scripts.jmo_mcp": scripts.jmo_mcp.__version__,
+    "wizard's Docker tag": wizard_generators.JMO_DOCKER_TAG,
+}
+(results / "report.json").write_text(json.dumps(report), encoding="utf-8")
+"""
+
+_THE_VERSION_ALONE = """
+import sys
+
+sys.path.insert(0, sys.argv[1])
+
+from scripts.core.jmo_version import get_jmo_version
+
+print(get_jmo_version())
+"""
+
+
+def _declared_version() -> str:
+    data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    return str(data["project"]["version"])
+
+
+def _write_the_constant(scripts: Path, number: str) -> None:
+    """Write `number` over the string literal that a copied program calls its version.
+
+    The literal is found as Python reads the module, so a comment, other quotes
+    or other spacing do not matter. The count is asserted, so that a constant
+    assigned in another way stops the test and does not leave it comparing with
+    the repository's number.
     """
-    findings = tmp_path / "findings.json"
-    findings.write_text(json.dumps({"findings": []}), encoding="utf-8")
-
-    statement = provenance.ProvenanceGenerator().generate(
-        findings_path=findings, tools=[], targets=[]
+    module = scripts / "core" / "jmo_version.py"
+    source = module.read_bytes()
+    literals = []
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Assign):
+            targets = node.targets
+        elif isinstance(node, ast.AnnAssign):
+            targets = [node.target]
+        else:
+            continue
+        if (
+            any(isinstance(t, ast.Name) and t.id == "__version__" for t in targets)
+            and isinstance(node.value, ast.Constant)
+            and isinstance(node.value.value, str)
+        ):
+            literals.append(node.value)
+    assert len(literals) == 1, (
+        f"{module} assigns a string literal to __version__ {len(literals)} times, not once"
     )
 
-    builder = statement["predicate"]["runDetails"]["builder"]
-    assert builder["version"]["jmo"] == INSTALLED_VERSION
+    # `ast` counts lines from 1, and columns in bytes.
+    (literal,) = literals
+    lines = source.splitlines(keepends=True)
+    start = sum(map(len, lines[: literal.lineno - 1])) + literal.col_offset
+    end = sum(map(len, lines[: literal.end_lineno - 1])) + literal.end_col_offset
+    module.write_bytes(source[:start] + f'"{number}"'.encode() + source[end:])
+
+
+each_number = pytest.mark.parametrize(
+    "made_up",
+    [None, MADE_UP_VERSION, MADE_UP_NONZERO_PATCH],
+    ids=["repository-number", "made-up-number", "made-up-nonzero-patch"],
+)
+
+
+@each_number
+@pytest.mark.parametrize(
+    "with_pyproject", [True, False], ids=["old-pyproject", "no-pyproject"]
+)
+def test_every_writer_names_the_programs_version_beside_stale_metadata(
+    tmp_path: Path, with_pyproject: bool, made_up: str | None
+) -> None:
+    """Every output, and every module that keeps the version, in one new process.
+
+    A new process, because `native_checks` takes the version when it is imported
+    and a lookup that caches may have been filled before the test began. A copy
+    of `scripts/`, because the repository's own `pyproject.toml` holds the right
+    number: beside it, a writer that reads that file would pass. The layout
+    without the file is a wheel's: there a writer that needs it stops, or falls
+    back to a number.
+    """
+    installed = tmp_path / "installed"
+    dist_info = installed / f"jmo_security-{METADATA_VERSION}.dist-info"
+    dist_info.mkdir(parents=True)
+    (dist_info / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: jmo-security\nVersion: {METADATA_VERSION}\n",
+        encoding="utf-8",
+    )
+    layout = tmp_path / "layout"
+    shutil.copytree(
+        REPO_ROOT / "scripts",
+        layout / "scripts",
+        ignore=shutil.ignore_patterns("dashboard", "__pycache__"),
+    )
+    expected = _declared_version()
+    if made_up:
+        expected = made_up
+        _write_the_constant(layout / "scripts", expected)
+    if with_pyproject:
+        (layout / "pyproject.toml").write_text(
+            f'[project]\nname = "jmo-security"\nversion = "{PYPROJECT_VERSION}"\n',
+            encoding="utf-8",
+        )
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    results = tmp_path / "results"
+
+    done = subprocess.run(
+        [sys.executable, "-c", _EVERY_WRITER, str(results)],
+        cwd=elsewhere,
+        env={
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join([str(installed), str(layout)]),
+            "HOME": str(elsewhere),
+            "USERPROFILE": str(elsewhere),
+        },
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    report = json.loads((results / "report.json").read_text(encoding="utf-8"))
+
+    # Without these two the versions below would show nothing.
+    assert report["metadata"] == METADATA_VERSION
+    assert Path(report["package"]).resolve().is_relative_to(layout.resolve())
+
+    wrong = {name: got for name, got in report["versions"].items() if got != expected}
+    assert not wrong, f"not the program's version, {expected}: {wrong}"
+
+
+@each_number
+def test_the_version_is_known_without_metadata_and_without_pyproject(
+    tmp_path: Path, made_up: str | None
+) -> None:
+    """The module alone answers. It used to say "unknown" here.
+
+    `-I -S` leaves out site-packages, the environment and the working directory,
+    so the process has the standard library and the three copied files.
+    """
+    for name in ("__init__.py", "core/__init__.py", "core/jmo_version.py"):
+        copy = tmp_path / "scripts" / name
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO_ROOT / "scripts" / name, copy)
+    expected = _declared_version()
+    if made_up:
+        expected = made_up
+        _write_the_constant(tmp_path / "scripts", expected)
+
+    done = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", _THE_VERSION_ALONE, str(tmp_path)],
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == expected

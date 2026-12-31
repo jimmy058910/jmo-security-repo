@@ -18,6 +18,16 @@ from scripts.core.schedule_manager import (
     reject_workflow_expressions,
 )
 
+# What the steps of the exported workflow, and of the wizard's in both modes,
+# need of the job's token. A repository whose default token is read-only gave
+# the SARIF upload no write permission. The block takes away every permission it
+# does not name, so a step that needs another one has to add it here.
+WORKFLOW_PERMISSIONS = """permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
+"""
+
 
 class GitHubActionsGenerator:
     """Generate GitHub Actions workflows from ScanSchedule."""
@@ -42,17 +52,18 @@ class GitHubActionsGenerator:
         """
         # Also checked when a schedule is stored; this is for one edited by hand.
         reject_workflow_expressions(schedule)
-        workflow = {
+        head = {
             "name": self._workflow_name(schedule),
             "on": self._generate_triggers(schedule),
-            "permissions": {
-                "contents": "read",
-                "security-events": "write",  # Required for SARIF upload
-            },
-            "jobs": {"security-scan": self._generate_job(schedule)},
         }
+        jobs = {"jobs": {"security-scan": self._generate_job(schedule)}}
 
-        return yaml.dump(workflow, sort_keys=False, default_flow_style=False)
+        # The permissions go in as text: `yaml.dump` writes no comment.
+        return (
+            yaml.dump(head, sort_keys=False, default_flow_style=False)
+            + WORKFLOW_PERMISSIONS
+            + yaml.dump(jobs, sort_keys=False, default_flow_style=False)
+        )
 
     def _workflow_name(self, schedule: ScanSchedule) -> str:
         """Generate workflow name from schedule metadata.
@@ -90,6 +101,7 @@ class GitHubActionsGenerator:
         """
         steps: list[dict[str, Any]] = [
             self._checkout_step(),
+            self._open_results_step(),
             self._scan_step(schedule),
             self._upload_results_step(schedule),
             self._upload_sarif_step(),
@@ -110,6 +122,24 @@ class GitHubActionsGenerator:
             dict: Checkout step configuration
         """
         return {"name": "Checkout code", "uses": "actions/checkout@v7"}
+
+    def _open_results_step(self) -> dict[str, Any]:
+        """Generate the step that makes the results folder and opens it.
+
+        The image runs as uid 1000 and a GitHub-hosted runner as uid 1001, so
+        the container cannot create `results/` in the mounted checkout. Both
+        commands follow a link, and the repository can hold one of that name:
+        the step stops there, or it would open a folder outside the checkout.
+
+        Returns:
+            dict: Results folder step configuration
+        """
+        return {
+            "name": "Open the results folder",
+            "run": "if [ -L results ]; then "
+            'echo "results is a symbolic link, not opened" >&2; exit 1; fi; '
+            "mkdir -p results && chmod 777 results",
+        }
 
     def _scan_step(self, schedule: ScanSchedule) -> dict[str, Any]:
         """Generate JMo scan step using Docker image.

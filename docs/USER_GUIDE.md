@@ -648,6 +648,10 @@ Use multi-target scanning in CI pipelines:
 # GitHub Actions example
 name: Comprehensive Security Scan
 on: [push, pull_request]
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
 jobs:
   security:
     runs-on: ubuntu-latest
@@ -2195,6 +2199,10 @@ per_tool:
 ```yaml
 name: Security PR Check
 on: [pull_request]
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
 jobs:
   security-pr:
     runs-on: ubuntu-latest
@@ -2233,6 +2241,10 @@ on:
   schedule:
     - cron: '0 2 * * *'  # Nightly 2 AM UTC
   workflow_dispatch:      # Manual trigger
+permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
 jobs:
   security-nightly:
     runs-on: ubuntu-latest

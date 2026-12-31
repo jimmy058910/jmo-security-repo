@@ -824,6 +824,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # The SARIF upload needs it in a private repository
   security-events: write  # Required for SARIF upload
 
 jobs:
@@ -986,6 +987,7 @@ JMo Security outputs `findings.sarif` (SARIF 2.1.0) for seamless integration.
 permissions:
   security-events: write  # Required for SARIF upload
   contents: read
+  actions: read  # The SARIF upload needs it in a private repository
 ```
 
 ### GitLab SAST Integration
@@ -1582,7 +1584,7 @@ The simple HTML reporter (`simple-report.html`) generates static HTML compatible
 SARIF 2.1.0 format for CI/CD integration:
 
 ```yaml
-# GitHub Actions
+# GitHub Actions. The job's permissions need contents: read, actions: read and security-events: write
 - uses: github/codeql-action/upload-sarif@v4
   with:
     sarif_file: results/summaries/findings.sarif

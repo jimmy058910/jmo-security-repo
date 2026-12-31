@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  actions: read  # The SARIF upload needs it in a private repository
   pull-requests: write  # Post PR comments
   security-events: write  # Upload SARIF to Code Scanning
 

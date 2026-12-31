@@ -229,6 +229,7 @@ Is it a false positive?
     HIGH_COUNT=$(jq '[.findings[] | select(.severity == "HIGH" or .severity == "CRITICAL")] | length' results/summaries/findings.json)
     [ "$HIGH_COUNT" -eq 0 ] || exit 1
 
+# The job's permissions need contents: read, actions: read and security-events: write
 - name: Upload SARIF
   if: always()
   uses: github/codeql-action/upload-sarif@v4

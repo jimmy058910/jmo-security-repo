@@ -20,6 +20,7 @@ from typing import Any
 
 import yaml
 
+from scripts.core.jmo_version import get_jmo_version
 from scripts.core.program_start import run_program
 from scripts.core.tool_registry import (
     BUILTIN_TOOLS,
@@ -64,12 +65,8 @@ def _get_pyproject_version() -> str:
 
 
 def _get_jmo_version() -> str:
-    """Extract __version__ from scripts/cli/jmo.py."""
-    text = _read_text("scripts/cli/jmo.py")
-    m = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE)
-    if not m:
-        raise ValueError("Cannot find __version__ in scripts/cli/jmo.py")
-    return m.group(1)
+    """The version JMo reports: __version__ in scripts/core/jmo_version.py."""
+    return get_jmo_version()
 
 
 def _run_cmd(cmd: list[str], timeout: int = 60) -> subprocess.CompletedProcess[str]:
@@ -97,7 +94,10 @@ def _check_version_match() -> CheckResult:
         return CheckResult(
             name="version-match",
             status=CheckStatus.FAIL,
-            message=(f"pyproject.toml ({pyproject_ver}) != jmo.py ({jmo_ver})"),
+            message=(
+                f"pyproject.toml ({pyproject_ver}) != "
+                f"scripts/core/jmo_version.py ({jmo_ver})"
+            ),
         )
     return None  # type: ignore[return-value]
 
