@@ -13,6 +13,7 @@ Functions:
 from __future__ import annotations
 
 import shlex
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -20,6 +21,7 @@ from scripts.cli.jmo import __version__
 from scripts.core.schedule_manager import reject_github_expression
 from scripts.core.tool_registry import TOOL_MATRIX
 from scripts.core.validation import GITLAB_DEFAULT_URL, gitlab_clone_base
+from scripts.core.workflow_generators.github_actions import WORKFLOW_PERMISSIONS
 
 if TYPE_CHECKING:
     pass
@@ -37,16 +39,6 @@ JMO_DOCKER_IMAGE = "ghcr.io/jimmy058910/jmo-security"
 # `v`: GHCR has `1.1.1`, never `v1.1.1`, and the `v` form failed every pull.
 JMO_DOCKER_TAG = __version__  # pinned to this release, not :latest
 JMO_DOCKER_IMAGE_FULL = f"{JMO_DOCKER_IMAGE}:{JMO_DOCKER_TAG}"
-
-# What the generated workflow's steps need of the job's token, in both modes. A
-# repository whose default token is read-only gave the SARIF upload no write
-# permission. The block takes away every permission it does not name, so a step
-# that needs another one has to add it here.
-_WORKFLOW_PERMISSIONS = """permissions:
-  contents: read
-  actions: read  # The SARIF upload needs it in a private repository
-  security-events: write  # For the SARIF upload
-"""
 
 
 def generate_makefile_target(config: Any, command: str) -> str:
@@ -142,28 +134,39 @@ def _gitlab_url_to_pass(raw: str | None) -> str | None:
     return None if url == GITLAB_DEFAULT_URL else url
 
 
-def _checkout_path(path: str) -> str:
+def _checkout_path(path: str, what: str) -> str:
     """`path` as the workflow's checkout names it: relative to the repository.
 
-    The wizard stores the IaC file resolved, an absolute path on this machine,
+    The wizard can store a file resolved, an absolute path on this machine,
     and the workflow runs on a fresh checkout elsewhere. A path under the
     working directory (where the wizard runs, normally the repository root)
-    becomes relative to it.
+    becomes relative to it. `what` says which file it is, for the message.
+    One that begins with `-` gets `./` before it, or `jmo scan` would take it
+    for an option.
 
     Raises:
         ValueError: The file is outside the working directory, so the runner's
-            checkout cannot hold it. The message never repeats the path: it is
-            this machine's, and would otherwise reach a committed workflow.
+            checkout cannot hold it. Or its path there begins with `~`, which
+            the scan reads as a home folder, with `./` before it too. The
+            message never repeats the path: it is this machine's, and would
+            otherwise reach a committed workflow.
     """
     cwd = Path.cwd().resolve()
     try:
-        return (cwd / path).resolve().relative_to(cwd).as_posix()
+        named = (cwd / path).resolve().relative_to(cwd).as_posix()
     except ValueError:
         raise ValueError(
-            "the IaC file is outside the working directory, and the workflow "
+            f"{what} is outside the working directory, and the workflow "
             "runs on a checkout of this repository: run the wizard from the "
             "repository that holds the file"
         ) from None
+    if named.startswith("~"):
+        raise ValueError(
+            f'{what} has a path that begins with "~", which cannot be named in the '
+            "workflow: the scan reads it as a home folder. Rename the file or its "
+            "folder"
+        )
+    return f"./{named}" if named.startswith("-") else named
 
 
 def _workflow_target_flags(target: Any) -> list[str]:
@@ -176,11 +179,21 @@ def _workflow_target_flags(target: Any) -> list[str]:
     value is `shlex.quote`d: it lands in a `run:` block, where an unquoted `&`
     in a URL put the scan in the background and `$(...)` ran a command. And no
     value may hold `${{`, which GitHub evaluates before the shell sees the line,
-    quoted or not (#1552).
+    quoted or not (#1552). Nor may it hold a line break, which quoting keeps:
+    the rest of a file name then stood in the YAML as a line of its own, and
+    could add a key to the step. A list file, an API definition and an IaC file
+    are named by their path in the checkout.
     """
 
     def q(value: str, name: str) -> str:
         reject_github_expression(value, f"target.{name}")
+        # Control characters, and the line and paragraph separators.
+        if any(unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in value):
+            raise ValueError(
+                f"target.{name} holds a control character or a line break. A line "
+                "break would end its line in the workflow, and what follows could "
+                "change the step: remove it, or rename the file"
+            )
         return shlex.quote(value)
 
     if target.type == "repo":
@@ -190,20 +203,36 @@ def _workflow_target_flags(target: Any) -> list[str]:
         # and never the root's files; targets and tsv emitted no target.
         return ["--repo ."]
     if target.type == "image":
-        return (
-            [f"--image {q(target.image_name, 'image_name')}"]
-            if target.image_name
-            else []
-        )
+        if target.image_name:
+            return [f"--image {q(target.image_name, 'image_name')}"]
+        if target.images_file:
+            images = _checkout_path(target.images_file, "the images file")
+            return [f"--images-file {q(images, 'images_file')}"]
+        return []
     if target.type == "url":
-        return [f"--url {q(target.url, 'url')}"] if target.url else []
+        if target.api_spec and not target.url:
+            # As command_builder.build_url_args refuses it.
+            raise ValueError("--api-spec needs --url: the API zap attacks with it")
+        if target.url:
+            url_flags = [f"--url {q(target.url, 'url')}"]
+            if target.api_spec:
+                spec = target.api_spec
+                if not spec.startswith(("http://", "https://")):
+                    spec = _checkout_path(spec, "the API definition")
+                url_flags.append(f"--api-spec {q(spec, 'api_spec')}")
+            return url_flags
+        if target.urls_file:
+            urls = _checkout_path(target.urls_file, "the URLs file")
+            return [f"--urls-file {q(urls, 'urls_file')}"]
+        return []
     if target.type == "iac":
         flag = {
             "terraform": "--terraform-state",
             "cloudformation": "--cloudformation",
             "k8s-manifest": "--k8s-manifest",
         }[target.iac_type]
-        return [f"{flag} {q(_checkout_path(target.iac_path), 'iac_path')}"]
+        iac = _checkout_path(target.iac_path, "the IaC file")
+        return [f"{flag} {q(iac, 'iac_path')}"]
     flags: list[str] = []
     if target.type == "gitlab":
         gitlab_url = _gitlab_url_to_pass(target.gitlab_url)
@@ -283,13 +312,17 @@ def generate_github_actions(config: Any) -> str:
         env_vars.append("GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}")
 
     elif config.target.type == "k8s":
-        setup_steps.append("""
+        kubectl_step = """
       - name: Configure kubectl
         run: |
           mkdir -p ~/.kube
           echo "${{ secrets.KUBECONFIG }}" > ~/.kube/config
-          kubectl config view
-""")
+"""
+        # On the runner only. The Docker job runs inside the JMo image, which
+        # has no kubectl; the scan does not need it.
+        if not config.use_docker:
+            kubectl_step += "          kubectl config view\n"
+        setup_steps.append(kubectl_step)
 
     setup_steps_str = "".join(setup_steps)
     env_section = (
@@ -320,7 +353,7 @@ on:
   schedule:
     - cron: '0 0 * * 0'  # Weekly
 
-{_WORKFLOW_PERMISSIONS}
+{WORKFLOW_PERMISSIONS}
 jobs:
   security-scan:
     runs-on: ubuntu-latest
@@ -383,7 +416,7 @@ on:
   schedule:
     - cron: '0 0 * * 0'  # Weekly
 
-{_WORKFLOW_PERMISSIONS}
+{WORKFLOW_PERMISSIONS}
 jobs:
   security-scan:
     runs-on: ubuntu-latest
