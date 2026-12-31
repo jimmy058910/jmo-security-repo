@@ -38,6 +38,16 @@ JMO_DOCKER_IMAGE = "ghcr.io/jimmy058910/jmo-security"
 JMO_DOCKER_TAG = __version__  # pinned to this release, not :latest
 JMO_DOCKER_IMAGE_FULL = f"{JMO_DOCKER_IMAGE}:{JMO_DOCKER_TAG}"
 
+# What the generated workflow's steps need of the job's token, in both modes. A
+# repository whose default token is read-only gave the SARIF upload no write
+# permission. The block takes away every permission it does not name, so a step
+# that needs another one has to add it here.
+_WORKFLOW_PERMISSIONS = """permissions:
+  contents: read
+  actions: read  # The SARIF upload needs it in a private repository
+  security-events: write  # For the SARIF upload
+"""
+
 
 def generate_makefile_target(config: Any, command: str) -> str:
     """
@@ -310,11 +320,15 @@ on:
   schedule:
     - cron: '0 0 * * 0'  # Weekly
 
+{_WORKFLOW_PERMISSIONS}
 jobs:
   security-scan:
     runs-on: ubuntu-latest
     container:
       image: {JMO_DOCKER_IMAGE_FULL}
+      # GitHub's own steps, such as the checkout, write their files as the job's
+      # user. The image's own user cannot write them, so the container runs as root.
+      options: --user root
     steps:
       - uses: actions/checkout@v7
 {setup_steps_str}
@@ -369,6 +383,7 @@ on:
   schedule:
     - cron: '0 0 * * 0'  # Weekly
 
+{_WORKFLOW_PERMISSIONS}
 jobs:
   security-scan:
     runs-on: ubuntu-latest

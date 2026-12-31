@@ -747,6 +747,32 @@ All notable changes to JMo Security will be documented in this file.
     `scripts/jmo_mcp/__init__.py` hold no number of their own any more. The lines in the
     documents that state the current release still move with a release;
     [the release guide](docs/RELEASE.md) lists what to change.
+- **The GitHub workflow that `jmo wizard --emit-gha` writes starts its Docker-mode container
+  as root, and names the permissions it needs in both modes.**
+  - **In Docker mode the job stopped at the checkout step** on a GitHub-hosted runner, with
+    `EACCES: permission denied` and before any scan. The job runs inside the JMo image, and the
+    image's own user cannot write the files of GitHub's own steps. The workflow now has
+    `options: --user root` under `container:`. Such a job was run once, on a repository and with
+    the published v1.1.1 image: without the option it stopped, and with it the checkout and the
+    scan ran and `findings.sarif` was there. That run had no upload steps.
+  - **In both modes the workflow named no permission.** Its last step, the SARIF upload, needs
+    `security-events: write`, and a repository whose default token is read-only does not give
+    it. That is known from GitHub's rules and was not run. The workflow now names
+    `contents: read`, `actions: read` (the upload needs it in a private repository) and
+    `security-events: write`. GitHub can still refuse an upload: a private repository also needs
+    code scanning enabled, and a pull request from a fork typically gets no write permission.
+  - **A workflow that the wizard wrote before does not change by itself.** Write it again with
+    `jmo wizard --emit-gha`, or change it by hand. For Docker mode, add `options: --user root`
+    under `container:`, below the `image:` line. For both modes, add this block between `on:`
+    and `jobs:`. It takes away every permission that it does not name, so also name what steps
+    of your own need:
+
+    ```yaml
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    ```
 - **`jmo trends analyze --format json` writes the JSON and nothing else to standard
   output.** With `--validate-statistics`, a line about the statistical test came before the
   JSON, and with each `--export-*` option a line such as `✅ Exported CSV to: trends.csv` came
