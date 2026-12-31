@@ -1,0 +1,300 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "jmo-security",
+          "informationUri": "https://github.com/jimmy058910/jmo-security-repo",
+          "version": "1.1.1",
+          "rules": [
+            {
+              "id": "exposed-panel",
+              "name": "Exposed panel",
+              "shortDescription": {
+                "text": "Exposed panel"
+              },
+              "fullDescription": {
+                "text": "Exposed panel"
+              },
+              "help": {
+                "text": "Review finding and apply vendor-recommended fixes.",
+                "markdown": "Review finding and apply vendor-recommended fixes."
+              },
+              "properties": {
+                "tags": [
+                  "dast",
+                  "web-security",
+                  "api-security"
+                ],
+                "precision": "high"
+              }
+            },
+            {
+              "id": "SC2086",
+              "name": "SC2086",
+              "shortDescription": {
+                "text": "Double quote to prevent globbing and word splitting."
+              },
+              "fullDescription": {
+                "text": "Double quote to prevent globbing and word splitting."
+              },
+              "help": {
+                "text": "See https://www.shellcheck.net/wiki/SC2086 for explanation and fix",
+                "markdown": "See https://www.shellcheck.net/wiki/SC2086 for explanation and fix"
+              },
+              "properties": {
+                "tags": [
+                  "shell",
+                  "lint",
+                  "shellcheck",
+                  "warning"
+                ],
+                "precision": "high"
+              }
+            },
+            {
+              "id": "SC2154",
+              "name": "SC2154",
+              "shortDescription": {
+                "text": "A third made-up finding."
+              },
+              "fullDescription": {
+                "text": "A third made-up finding."
+              },
+              "help": {
+                "text": "See https://www.shellcheck.net/wiki/SC2154 for explanation and fix",
+                "markdown": "See https://www.shellcheck.net/wiki/SC2154 for explanation and fix"
+              },
+              "properties": {
+                "tags": [
+                  "shell",
+                  "lint",
+                  "shellcheck",
+                  "warning"
+                ],
+                "precision": "high"
+              }
+            },
+            {
+              "id": "SC2034",
+              "name": "SC2034",
+              "shortDescription": {
+                "text": "A second made-up finding."
+              },
+              "fullDescription": {
+                "text": "A second made-up finding."
+              },
+              "help": {
+                "text": "See https://www.shellcheck.net/wiki/SC2034 for explanation and fix",
+                "markdown": "See https://www.shellcheck.net/wiki/SC2034 for explanation and fix"
+              },
+              "properties": {
+                "tags": [
+                  "shell",
+                  "lint",
+                  "shellcheck",
+                  "warning"
+                ],
+                "precision": "high"
+              }
+            },
+            {
+              "id": "CVE-2021-23337",
+              "name": "lodash: command injection",
+              "shortDescription": {
+                "text": "lodash: command injection"
+              },
+              "fullDescription": {
+                "text": "lodash: command injection"
+              },
+              "help": {
+                "text": "See advisory",
+                "markdown": "See advisory"
+              },
+              "properties": {
+                "tags": [
+                  "vulnerability"
+                ],
+                "precision": "high"
+              }
+            },
+            {
+              "id": "CVE-2026-0001",
+              "name": "openssl: flaw",
+              "shortDescription": {
+                "text": "openssl: flaw"
+              },
+              "fullDescription": {
+                "text": "openssl: flaw"
+              },
+              "help": {
+                "text": "See advisory",
+                "markdown": "See advisory"
+              },
+              "properties": {
+                "tags": [
+                  "vulnerability"
+                ],
+                "precision": "high"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "exposed-panel",
+          "message": {
+            "text": "Exposed panel"
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "https%3A//example.com/login"
+                }
+              }
+            }
+          ],
+          "properties": {
+            "target": {
+              "type": "url",
+              "name": "example.com"
+            },
+            "remediation": "Review finding and apply vendor-recommended fixes."
+          }
+        },
+        {
+          "ruleId": "SC2086",
+          "message": {
+            "text": "Double quote to prevent globbing and word splitting."
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "sarif-trial/files/my%20file.txt"
+                },
+                "region": {
+                  "startLine": 1,
+                  "endLine": 1
+                }
+              }
+            }
+          ],
+          "properties": {
+            "target": {
+              "type": "repo",
+              "name": "app"
+            },
+            "remediation": "See https://www.shellcheck.net/wiki/SC2086 for explanation and fix"
+          }
+        },
+        {
+          "ruleId": "SC2154",
+          "message": {
+            "text": "A third made-up finding."
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "sarif-trial/files/%5Bid%5D/x.txt"
+                },
+                "region": {
+                  "startLine": 1,
+                  "endLine": 1
+                }
+              }
+            }
+          ],
+          "properties": {
+            "target": {
+              "type": "repo",
+              "name": "app"
+            },
+            "remediation": "See https://www.shellcheck.net/wiki/SC2154 for explanation and fix"
+          }
+        },
+        {
+          "ruleId": "SC2034",
+          "message": {
+            "text": "A second made-up finding."
+          },
+          "level": "warning",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "sarif-trial/files/100%25.txt"
+                },
+                "region": {
+                  "startLine": 1,
+                  "endLine": 1
+                }
+              }
+            }
+          ],
+          "properties": {
+            "target": {
+              "type": "repo",
+              "name": "app"
+            },
+            "remediation": "See https://www.shellcheck.net/wiki/SC2034 for explanation and fix"
+          }
+        },
+        {
+          "ruleId": "CVE-2021-23337",
+          "message": {
+            "text": "lodash: command injection"
+          },
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "app/package-lock.json"
+                }
+              }
+            }
+          ],
+          "properties": {
+            "target": {
+              "type": "image",
+              "name": "alpine_3.20"
+            },
+            "remediation": "See advisory"
+          }
+        },
+        {
+          "ruleId": "CVE-2026-0001",
+          "message": {
+            "text": "openssl: flaw"
+          },
+          "level": "error",
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "alpine%3A3.20%20(alpine%203.20.10)"
+                }
+              }
+            }
+          ],
+          "properties": {
+            "target": {
+              "type": "image",
+              "name": "alpine_3.20"
+            },
+            "remediation": "See advisory"
+          }
+        }
+      ]
+    }
+  ]
+}

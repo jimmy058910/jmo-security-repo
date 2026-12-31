@@ -1,0 +1,127 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "JMo Security Diff",
+          "version": "1.1.1",
+          "informationUri": "https://jmotools.com",
+          "semanticVersion": "1.1.1"
+        }
+      },
+      "properties": {
+        "baseline": {
+          "source_type": "directory",
+          "path": "/mnt/work/before",
+          "timestamp": "2026-12-31T18:47:02.478887Z",
+          "total_findings": 4
+        },
+        "current": {
+          "source_type": "directory",
+          "path": "/mnt/work/after",
+          "timestamp": "2026-12-31T18:47:02.493197Z",
+          "total_findings": 6
+        },
+        "statistics": {
+          "total_new": 2,
+          "total_resolved": 0,
+          "total_unchanged": 4,
+          "total_modified": 0,
+          "net_change": 2,
+          "trend": "worsening",
+          "new_by_severity": {
+            "MEDIUM": 2,
+            "CRITICAL": 0,
+            "HIGH": 0,
+            "LOW": 0,
+            "INFO": 0
+          },
+          "resolved_by_severity": {
+            "CRITICAL": 0,
+            "HIGH": 0,
+            "MEDIUM": 0,
+            "LOW": 0,
+            "INFO": 0
+          },
+          "modifications_by_type": {},
+          "total_unchecked": 0,
+          "unchecked_by_severity": {
+            "CRITICAL": 0,
+            "HIGH": 0,
+            "MEDIUM": 0,
+            "LOW": 0,
+            "INFO": 0
+          }
+        }
+      },
+      "results": [
+        {
+          "ruleId": "SC2154",
+          "level": "warning",
+          "message": {
+            "text": "A third made-up finding. (NEW in current scan)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "sarif-trial/files/%5Bid%5D/x.txt"
+                },
+                "region": {
+                  "startLine": 1,
+                  "endLine": 1,
+                  "startColumn": 12,
+                  "endColumn": 16
+                }
+              }
+            }
+          ],
+          "baselineState": "new",
+          "properties": {
+            "diff_category": "new",
+            "baseline_scan": "/mnt/work/before",
+            "current_scan": "/mnt/work/after",
+            "tool": {
+              "name": "shellcheck",
+              "version": "unknown"
+            }
+          }
+        },
+        {
+          "ruleId": "SC2034",
+          "level": "warning",
+          "message": {
+            "text": "A second made-up finding. (NEW in current scan)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "sarif-trial/files/100%25.txt"
+                },
+                "region": {
+                  "startLine": 1,
+                  "endLine": 1,
+                  "startColumn": 12,
+                  "endColumn": 16
+                }
+              }
+            }
+          ],
+          "baselineState": "new",
+          "properties": {
+            "diff_category": "new",
+            "baseline_scan": "/mnt/work/before",
+            "current_scan": "/mnt/work/after",
+            "tool": {
+              "name": "shellcheck",
+              "version": "unknown"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
