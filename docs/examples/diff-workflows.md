@@ -451,6 +451,7 @@ jmo diff baseline/ current/ \
 ```yaml
 permissions:
   contents: read
+  actions: read  # The SARIF upload needs it in a private repository
   security-events: write  # Required for SARIF upload
 ```
 

@@ -289,7 +289,7 @@ Get server configuration and status.
 
 **Returns:**
 
-- `version`: the installed jmo-security version
+- `version`: the version of the JMo that is running, the one `jmo --version` prints
 - `results_dir`, `repo_root`: the folders in use
 - `total_findings`, `severity_distribution`
 - `available_tools`: the scanners that have findings in these results

@@ -1,48 +1,28 @@
-"""Single source for the JMo Security version string used in artifacts.
+"""The version of JMo Security, written once in the package (#1147).
 
-Three of the four `jmo diff` artifacts used to hardcode `1.0.0` -- the JSON
-written to stdout, the Markdown footer, and the SARIF `driver.version` that a
-GitHub Security upload records as the producing tool. The fourth read
-`pyproject.toml`, which is correct in a source checkout and absent from an
-installed wheel, so a pip user got `1.0.0` from that path too.
+`__version__` is the version of the source it stands in, and everything that
+names JMo's own version takes it from here: `jmo --version`, the reports, the
+history database, attestations, the native checks and the MCP server.
 
-Resolution order:
+`pyproject.toml` holds the same number, because the build, the release workflow
+and the acceptance gate read it there as text. A release changes both by hand,
+and `tests/unit/test_version_consistency.py` holds them equal.
 
-1. Installed distribution metadata. Correct for anyone who installed the
-   package, and the only source that survives packaging.
-2. `pyproject.toml` at the repository root. Covers a source checkout that has
-   not been installed.
-3. `"unknown"`. Better than a number that is wrong -- a stale version in an
-   uploaded SARIF misattributes findings to a release that did not produce
-   them.
+The version is not looked up. It used to be: the installed package's metadata
+came first, and an editable install writes that when it is made. After a version
+change the reports named the previous version until someone installed again,
+while `jmo --version` already named the new one.
 """
 
 from __future__ import annotations
 
-import tomllib
-from functools import lru_cache
-from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path
+__version__ = "1.1.1"
 
-DISTRIBUTION_NAME = "jmo-security"
+# What `history.db` holds for a scan whose version is not known: the migration
+# in `scripts/migrations/v1_3_0.py` writes it over a version nobody recorded.
 UNKNOWN_VERSION = "unknown"
 
 
-@lru_cache(maxsize=1)
 def get_jmo_version() -> str:
-    """Return the JMo Security version, or "unknown" if it cannot be resolved."""
-    try:
-        return version(DISTRIBUTION_NAME)
-    except PackageNotFoundError:
-        pass
-
-    # scripts/core/jmo_version.py -> scripts/core -> scripts -> repo root
-    pyproject = Path(__file__).resolve().parent.parent.parent / "pyproject.toml"
-    try:
-        with open(pyproject, "rb") as handle:
-            data = tomllib.load(handle)
-    except (OSError, tomllib.TOMLDecodeError):
-        return UNKNOWN_VERSION
-
-    resolved = data.get("project", {}).get("version")
-    return resolved if isinstance(resolved, str) and resolved else UNKNOWN_VERSION
+    """Return the version of the JMo Security that is running."""
+    return __version__

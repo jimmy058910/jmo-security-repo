@@ -62,7 +62,7 @@ headings anyway.
 
 ### The version guard updates one ROADMAP line and leaves the prose stale
 
-`tests/unit/test_version_consistency.py:67` matches ROADMAP.md with
+`tests/unit/test_version_consistency.py` matches ROADMAP.md with
 `^\*\*Latest Stable Release:\*\*\s+v(\d+\.\d+\.\d+)` — **exactly that line, and nothing else in
 the file**. So a release bumps the header and leaves every surrounding sentence describing the
 *previous* version, and the guard is green either way.
