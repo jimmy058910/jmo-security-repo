@@ -60,8 +60,9 @@ def _generate_metadata(
             (#1998); the key is left out when nobody asked (None)
         left_out_folders: The target folders of an earlier scan, which the
             report does not cover; the key is left out when there are none
-        unread_outputs: The tool outputs that no adapter reads, as
-            `gather_results` lists them; the key is left out when there are none
+        unread_outputs: The tool outputs that no adapter reads, and those that
+            could not be read, as `gather_results` lists them; the key is left out
+            when there are none
 
     Returns:
         Metadata dictionary with output version, jmo version, timestamp, etc.,
@@ -311,11 +312,22 @@ UNFINISHED_NOTICE = (
 )
 
 
-def _unread_notice(unread_outputs: list[dict[str, str]]) -> str:
-    """Under the title of SUMMARY.md when no adapter reads some tool output."""
+def _unread_notice(
+    unread_outputs: list[dict[str, str]], could_not_be_read: bool = False
+) -> str:
+    """Under the title of SUMMARY.md when no adapter reads some tool output, or
+    when one could not be read."""
     tools = []
     for tool, count in sorted(Counter(out["tool"] for out in unread_outputs).items()):
         tools.append(f"{code_span(tool)} ({count} file{'s' if count > 1 else ''})")
+    if could_not_be_read:
+        return (
+            "> **Not every tool output could be read**, so this summary lacks some or "
+            f"all of what these hold: {', '.join(tools)}. Each could not be opened, or "
+            "is empty, damaged or not what JMo expects from that scanner. Scan again; "
+            "if it happens again, check that scanner's version and its flags in "
+            "jmo.yml."
+        )
     return (
         "> **Not every tool output could be read**, so this summary lacks what these "
         f"hold: {', '.join(tools)}. JMo has no adapter that reads them; scan again "
@@ -336,8 +348,13 @@ def to_markdown_summary(
     lines = ["# Security Summary", ""]
     if scan_unfinished:
         lines += [UNFINISHED_NOTICE, ""]
+    both = unread_outputs or []
+    damaged = [out for out in both if out.get("reason") == "could not be read"]
+    unread_outputs = [out for out in both if out.get("reason") != "could not be read"]
     if unread_outputs:
         lines += [_unread_notice(unread_outputs), ""]
+    if damaged:
+        lines += [_unread_notice(damaged, could_not_be_read=True), ""]
 
     # Enhanced header with emoji badges
     severity_badges = []

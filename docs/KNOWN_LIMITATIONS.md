@@ -852,7 +852,9 @@ read, or JMo did not report, everything:
   ([above](#a-dependency-installed-from-git-is-not-checked-for-known-vulnerabilities)). A
   package that moved from the registry to git can lose its finding, which then reads as
   resolved.
-- The tool's output could not be parsed, so the report holds none of its findings.
+- JMo could not read the tool's output, or not all of it, so some or all of the tool's
+  findings are missing from the report. `meta.unread_outputs` in `findings.json` names the
+  file, and `jmo diff` does not look there.
 - The target's own configuration for the scanner (`.hadolint.yaml`, `.gitleaks.toml`,
   `osv-scanner.toml`) now hides the finding.
 - The finding is now suppressed in `jmo.suppress.yml`. Suppressed findings are taken out
@@ -1016,6 +1018,36 @@ folders, in a directory that holds an old output. The gate does not pass there e
 its folder. For `jmo report`, a scan into the same directory is not enough when the old output
 lies in the folder of another target, such as `individual-repos/unknown`: that folder stays,
 and `jmo report` reads it.
+
+### No gate passes on a tool output that JMo could not read
+
+A scanner can leave an output that JMo cannot load, for example because the disk was full, or
+because one of its flags in `jmo.yml` made it write a table. Its row says `ran` all the same,
+because the scan does not look at what the file holds. Some or all of the findings in it are
+then missing from the report. These outputs count:
+
+- A file that JMo could not open, or that was gone when the report came to it.
+- A file that is not JSON, that is cut off, that is nested too deeply, or that holds only
+  `null`, a text, a number, `true` or `false`.
+- An empty file. TruffleHog and Nuclei are the exception: they write one line for each
+  finding, so an empty file from them is a clean result.
+- A file of TruffleHog or Nuclei in which a line could not be parsed, or holds such a bare
+  value. The findings in its other lines are in the report.
+- A file on which JMo's adapter for the tool failed.
+
+The report says so in a warning that `--log-level ERROR` does not hide, in `SUMMARY.md` under
+its title, and in `meta.unread_outputs` of `findings.json` and `findings.yaml`, where the reason
+is `could not be read`. The dashboard, `simple-report.html`, `findings.sarif` and `findings.csv`
+do not say that anything is missing. A severity threshold, or policies that are named and
+enforced, turn an exit code of 0 into 1. That is so for `jmo report`, `jmo ci` and `jmo scan`.
+
+**What JMo does not notice.** JSON of another form than the scanner's. When `trivy.json` holds
+`{"foo": []}`, the report has no finding of Trivy and the gate passes. Only the outputs of
+Gitleaks, jmo-native, OSV-Scanner and zizmor count when they have no `runs` list.
+
+**What to do about it.** Find the line in the log that names the file, and scan again. If it
+happens again, check that scanner's version, its `per_tool` flags in `jmo.yml` and the free disk
+space.
 
 ### Two scans from the history database are compared less exactly
 

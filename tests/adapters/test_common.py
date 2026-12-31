@@ -8,6 +8,8 @@ import logging
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from scripts.core.adapters.common import (
     _flatten_to_dicts,
     safe_load_json_file,
@@ -540,3 +542,88 @@ class TestStructurallyValidButImpossibleJson:
         f.write_bytes(b"123")
 
         assert safe_load_json_file(f) == 123
+
+
+# What a file holds (None: it is not there), and the notes that the JSON loader and
+# the one for a file of lines make of it.
+NOTES = {
+    "missing": (None, 1, 1),
+    "empty": (b"", 1, 0),
+    "blank": (b" \n\t\n", 1, 0),
+    "text": (b"Report Summary\n+----+\n", 1, 1),
+    "null": (b"null", 1, 1),
+    "number": (b"5", 1, 1),
+    "object": (b"{}", 0, 0),
+    "empty-array": (b"[]", 0, 0),
+    "array-of-objects": (b'[{"a": 1}, {}]', 0, 0),
+    "arrays-in-an-array": (b"[[{}], []]", 0, 0),
+    "array-with-a-number": (b"[{}, 5]", 0, 1),
+    "array-with-null-deep-in-it": (b"[{}, [[null]]]", 0, 1),
+    "lines": (b"{}\n\n[{}]\n", 1, 0),
+    "a-cut-line": (b'{}\n{"a', 1, 1),
+    "lines-with-bare-values": (b'{}\nnull\n"x"\n', 1, 1),
+}
+
+
+class TestWhatTheReportIsTold:
+    """An adapter hands back only findings, so a loader notes what it could not read
+    where the report looks. Without a note, a gate passes on what is missing."""
+
+    @staticmethod
+    def _notes(load, path: Path, **flags) -> list[str]:
+        from scripts.core.adapters.common import collect_not_read
+
+        with collect_not_read() as notes:
+            loaded = load(path, **flags)
+            if load is safe_load_ndjson_file:
+                list(loaded)
+        return notes
+
+    @pytest.mark.parametrize(("held", "of_json", "of_lines"), NOTES.values(), ids=NOTES)
+    def test_each_loader(self, tmp_path: Path, held, of_json, of_lines) -> None:
+        path = tmp_path / "tool.json"
+        if held is not None:
+            path.write_bytes(held)
+
+        assert len(self._notes(safe_load_json_file, path)) == of_json
+        assert len(self._notes(safe_load_ndjson_file, path)) == of_lines
+        # A caller that is only probing is told of lost lines and nothing else.
+        assert self._notes(safe_load_json_file, path, log_errors=False) == []
+        probed = self._notes(safe_load_ndjson_file, path, log_errors=False)
+        assert len(probed) == (0 if held is None else of_lines)
+
+    @pytest.mark.parametrize("load", [safe_load_json_file, safe_load_ndjson_file])
+    def test_a_file_that_cannot_be_opened(self, tmp_path: Path, caplog, load) -> None:
+        path = tmp_path / "tool.json"
+        path.write_bytes(b"{}")
+
+        with patch.object(Path, "read_text", side_effect=PermissionError("denied")):
+            assert len(self._notes(load, path)) == 1
+            (said,) = caplog.records
+            assert self._notes(load, path, log_errors=False) == []
+
+        assert said.levelno == logging.WARNING
+        assert str(path) in said.getMessage()
+
+    def test_the_lost_lines_are_counted_together(self, tmp_path: Path, caplog) -> None:
+        path = tmp_path / "tool.json"
+        path.write_bytes(b'{}\nnull\n[{}, 5, "x"]\n{"a')
+
+        assert len(list(safe_load_ndjson_file(path))) == 2
+
+        (said,) = (r.getMessage() for r in caplog.records if r.levelname == "WARNING")
+        assert "Could not parse 3 line(s)" in said
+        assert "(2 parsed successfully)" in said
+
+    def test_one_file_leaves_nothing_in_the_list_of_the_next(self, tmp_path) -> None:
+        from scripts.core.adapters.common import collect_not_read, note_not_read
+
+        good = tmp_path / "good.json"
+        good.write_bytes(b"{}")
+
+        note_not_read("no list is open")
+        assert len(self._notes(safe_load_json_file, tmp_path / "missing.json")) == 1
+        assert self._notes(safe_load_json_file, good) == []
+        with collect_not_read() as outer:
+            self._notes(safe_load_json_file, tmp_path / "missing.json")
+        assert outer == []

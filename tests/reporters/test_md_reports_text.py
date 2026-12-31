@@ -131,6 +131,7 @@ OWN_VALUES = {
     "to_markdown_summary": {
         "UNFINISHED_NOTICE": "a sentence of JMo's own",
         "_unread_notice(unread_outputs)": READ,
+        "_unread_notice(damaged, could_not_be_read=True)": READ,
         "'\\n'.join(lines)": READ,
         "' | '.join(severity_badges)": READ,
         "', '.join(sev_parts)": READ,

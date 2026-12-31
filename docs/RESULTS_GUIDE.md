@@ -1520,9 +1520,12 @@ by itself reads every folder, so it never writes the key.
 
 When JMo has no adapter for a tool output, such as the `semgrep.json` of a v1.x scan, the report
 lacks what the file holds, and `meta.unread_outputs` in `findings.json` and `findings.yaml` lists
-it with its `target`, `target_type`, `tool`, `file` and `reason`, which is `no adapter`. Here
-`target` is the name of the results folder, while in `meta.own_config` it is the target's label,
-and the key is absent when there is no such output.
+it with its `target`, `target_type`, `tool`, `file` and `reason`, which is `no adapter`. An output
+that has an adapter is listed there too, with the reason `could not be read`, when JMo could not
+open it, or when it is empty or damaged. A part of its findings can then be in the report
+([Known limitations](KNOWN_LIMITATIONS.md#no-gate-passes-on-a-tool-output-that-jmo-could-not-read)).
+Here `target` is the name of the results folder, while in `meta.own_config` it is the target's
+label, and the key is absent when there is no output of either kind.
 
 ### Format Summary
 
