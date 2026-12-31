@@ -734,6 +734,20 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **No gate passes on a tool output that JMo could not load.** A scanner can leave an output
+  that is empty, cut off or no JSON, for example when the disk is full. The report then lacked
+  some or all of that scanner's findings, and went on as if there were none. So `jmo report` and
+  `jmo ci` could exit 0 with `--fail-on HIGH` or an enforced policy. `SUMMARY.md` said nothing,
+  and for some of these files the log said nothing at its default level.
+  - **Behaviour change: a pipeline that passed on such an output now exits 1.** Read the warning
+    that names the file, and scan again. If it happens again, check that scanner's version, its
+    `per_tool` flags and the free disk space. Without a gate the exit code stays as it was.
+  - **The report says what it lacks,** in a warning that no log level hides, in `SUMMARY.md` and
+    in `meta.unread_outputs`, where the reason is `could not be read`. The findings that JMo
+    could read in such a file stay in the report.
+  - An empty file from TruffleHog or Nuclei still counts as clean. JSON of another form than the
+    scanner's is not noticed
+    ([Known limitations](docs/KNOWN_LIMITATIONS.md#no-gate-passes-on-a-tool-output-that-jmo-could-not-read)).
 - **Every address in `findings.sarif` and in the SARIF file of `jmo diff` is a relative URI.**
   Both gave a finding's `location.path` as its address, and not every such path is a URI.
   GitHub refused the whole file, with all its findings, for one address of these kinds: an

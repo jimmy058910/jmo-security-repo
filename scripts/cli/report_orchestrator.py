@@ -55,6 +55,21 @@ SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
 # The most target folders that one warning names.
 MAX_FOLDERS_NAMED = 10
 
+# What the warning says for each `reason` in the `unread` list of `gather_results`.
+UNREAD_WARNINGS = {
+    "no adapter": (
+        "what {count} tool output(s) hold, because JMo has no adapter that reads them: "
+        "{named}. v2.0.0 removed some tools (docs/TOOLS.md); scan again into a new "
+        "results directory for a report of the scanners JMo has now"
+    ),
+    "could not be read": (
+        "some or all of what {count} tool output(s) hold, because JMo could not read "
+        "them: {named}. Each file has a line of its own in the log at the default log "
+        "level. Scan again; if it happens again, check that scanner's version and its "
+        "flags in jmo.yml"
+    ),
+}
+
 # Every value `outputs:` accepts. Each one gates exactly one writer below.
 #
 # A name outside this set used to be discarded in silence: `outputs: [sarrif]`
@@ -209,9 +224,9 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
         threshold, if an enforced policy fails, or if a history write fails
         under `--fail-on-store-error`. 2 if a check that was asked for could
         not be made, or a setting is refused. When the scan counts as
-        unfinished, or a tool output is there that no adapter reads, a
-        threshold, or policies that are named and enforced, turn a 0 into a 1;
-        every other code stays as it is.
+        unfinished, or a tool output is there that no adapter reads or that
+        could not be read, a threshold, or policies that are named and enforced,
+        turn a 0 into a 1; every other code stays as it is.
     """
     if config_file_refused(args, _log_fn):
         return 2
@@ -302,16 +317,18 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
 
     # `always`, as for an unfinished scan: with `outputs: [html]` this line can be
     # the only thing that says that findings are missing.
-    if unread:
-        files_of = sorted(Counter(output["tool"] for output in unread).items())
-        named = ", ".join(f"{as_one_line(tool)} ({n})" for tool, n in files_of)
+    for reason, warning in UNREAD_WARNINGS.items():
+        files_of = Counter(out["tool"] for out in unread if out["reason"] == reason)
+        if not files_of:
+            continue
+        named = ", ".join(
+            f"{as_one_line(tool)} ({n})" for tool, n in sorted(files_of.items())
+        )
+        lacks = warning.format(count=files_of.total(), named=named)
         _log_fn(
             args,
             "WARN",
-            f"{as_one_line(str(results_dir))}: this report lacks what {len(unread)} "
-            f"tool output(s) hold, because JMo has no adapter that reads them: {named}. "
-            "v2.0.0 removed some tools (docs/TOOLS.md); scan again into a new results "
-            "directory for a report of the scanners JMo has now",
+            f"{as_one_line(str(results_dir))}: this report lacks {lacks}",
             always=True,
         )
 

@@ -65,13 +65,15 @@ Every requested tool leaves one row per target, in `scan-timings.json`, in `.sca
 
 | Row | Meaning |
 |-----|---------|
-| `ran` | It ran and its output is beside the row. |
+| `ran` | It ran, its exit code was accepted and its output is beside the row. This does not say that JMo could read the output. When it could not, the report says so in a warning, in `SUMMARY.md` and in `meta.unread_outputs` ([Known limitations](KNOWN_LIMITATIONS.md#no-gate-passes-on-a-tool-output-that-jmo-could-not-read)). |
 | `skipped:<reason>` | It did not apply: `needs --url`, `not for this target type`, `no Dockerfiles`, `no shell scripts`, `no GitHub Actions workflows`, `no workflow zizmor could read`, `no files in a language the rule bundle reads`, `no changed file opengrep reads since the baseline commit`, `no lockfile`, `no IaC files`, `no JS/TS, .env, Firebase rules or Supabase migrations`, or `not installed` under `--allow-missing-tools`. |
 | `failed:<reason>` | It applied and failed: `not installed`, `timed out`, `no files to scan`, `examined 0 files`, `offline database missing`, `unaccepted exit code`, `no output`, and a few rarer ones. |
 
 `failed:no files to scan` means the repository had no file outside the excluded directories, so no tool ran against it. `failed:examined 0 files` means the tool's own output reports that it read nothing. Opengrep reports that count (`paths.scanned`), and it is how a run that scanned nothing stops passing for a clean one. The exception is a run limited by `--baseline-commit`, which has nothing to read when the commit changed no file opengrep scans: that is `skipped:no changed file opengrep reads since the baseline commit`.
 
 A failed row can still have contributed findings: OSV-Scanner beside a lockfile it could not read, or whose ecosystem has no database, and TruffleHog or Gitleaks whose git-history run failed while the working tree's worked. The row's `kept_findings` counts what its runs that worked reported, and those findings are in the report; the count is taken before de-duplication, so the report can hold fewer. It is null when no run of the row worked, and 0 when one worked and found nothing. A run worked when it succeeded and did not report 0 files examined. The target is then partial, whatever that run found, like one where another tool ran: its line names what failed and what was kept, the scan is stored in history with the row failed, and the target alone does not make the scan exit 1. Only a target where no run of any tool worked does.
+
+The report reads the files of a failed row of which a run worked. One of them that it could not read fails a gate, like the file of a row that says `ran`.
 
 A row's `left_out`, in the two files and not in the history, lists what a tool said it did not check in the files it read, each with its file and why (OSV-Scanner's dependencies installed from git), and is null when the tool said nothing of the kind.
 

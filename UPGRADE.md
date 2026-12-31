@@ -164,6 +164,8 @@ After a scan that was stopped, `jmo report --fail-on HIGH` (or another severity)
 
 The same gates exit 1 when the results directory holds a tool output that JMo has no adapter for, such as the `semgrep.json` or `bandit.json` of a v1.x scan, which v1.1.1 read. Whether a file counts does not depend on what it holds, so the report exits 1 even if the file holds no findings. Scan again into a new results directory ([Known limitations](docs/KNOWN_LIMITATIONS.md#outputs-of-scanners-that-jmo-no-longer-has-are-not-reported-and-no-gate-passes-on-them)).
 
+In a third case the same gates exit 1 for `jmo report` and also for `jmo ci`: when JMo has an adapter for a tool output and could not read the file, or not all of it, for example because it is empty, cut off or no JSON. v1.1.1 could exit 0 here, because no finding that it read reached the threshold. The log names the file. Scan again; if it happens again, check that scanner's version, its `per_tool` flags in `jmo.yml` and the free disk space ([Known limitations](docs/KNOWN_LIMITATIONS.md#no-gate-passes-on-a-tool-output-that-jmo-could-not-read)).
+
 ### A threshold that is not a severity stops the run
 
 A threshold that is not a severity now stops the run with exit code 2, before anything is scanned and before a report is written. With `jmo ci --fail-on HIHG`, or with `fail_on: HIHG` in `jmo.yml` and no `--fail-on`, v1.1.1 logged a warning and no finding could fail the run. A `fail_on` in `jmo.yml` that is not a severity is now refused even when `--fail-on` gives a severity; v1.1.1 went by `--fail-on` alone then. Write `CRITICAL`, `HIGH`, `MEDIUM`, `LOW` or `INFO`, in upper or lower case; for no threshold, leave `--fail-on` and `fail_on` out or give an empty value, because `none` and `false` are refused.
