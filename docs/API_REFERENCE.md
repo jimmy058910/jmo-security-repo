@@ -654,9 +654,10 @@ so a search for the text `DROP` runs.
 
 #### `get_server_info()`
 
-Returns `version` (the installed package version), `results_dir`, `repo_root`,
-`total_findings`, `severity_distribution`, `available_tools`, and
-`authentication_enforced` (always `false`).
+Returns `version` (the version of the JMo that is running, the one
+`jmo --version` prints), `results_dir`, `repo_root`, `total_findings`,
+`severity_distribution`, `available_tools`, and `authentication_enforced`
+(always `false`).
 
 > This said "loaded scan ID, supported transports, feature flags". None of
 > those keys exist.

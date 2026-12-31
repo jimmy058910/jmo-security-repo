@@ -18,5 +18,6 @@ Architecture:
 - Transport: stdio, HTTP, SSE
 """
 
-__version__ = "1.1.1"
+from scripts.core.jmo_version import __version__ as __version__
+
 __all__ = ["jmo_server"]

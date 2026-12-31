@@ -14,8 +14,13 @@ There are no scan profiles (v2.0.0): nothing here selects one, and threads /
 timeout defaults come from jmo.yml's top level (or 4 / 600), not a profile.
 """
 
+import os
 import shlex
+import shutil
+import subprocess
+import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -28,6 +33,7 @@ from scripts.cli.wizard_generators import (
     generate_shell_script,
 )
 from scripts.core.tool_registry import TOOL_MATRIX
+from tests.conftest import run_jmo_command, skip_on_windows
 
 
 # Mock config classes
@@ -38,7 +44,10 @@ class MockTarget:
     type: str = "repo"
     repo_mode: str = "repo"
     image_name: str | None = None
+    images_file: str = ""
     url: str | None = None
+    urls_file: str = ""
+    api_spec: str = ""
     iac_type: str | None = None
     iac_path: str = ""
     gitlab_repo: str | None = None
@@ -451,6 +460,106 @@ def test_generate_github_actions_native_mode_gitlab_refuses_a_url_the_scan_refus
     assert "hunter2" not in str(refused.value)
 
 
+# The fields that hold a file, each with what a refusal calls the file.
+_URL_FIELDS = {"type": "url", "url": "https://api.example.test"}
+_FILE_FIELDS = {
+    "images_file": ({"type": "image"}, "the images file"),
+    "urls_file": ({"type": "url"}, "the URLs file"),
+    "api_spec": (_URL_FIELDS, "the API definition"),
+    "iac_path": ({"type": "iac", "iac_type": "terraform"}, "the IaC file"),
+}
+_FILE_OPTIONS = {
+    "images_file": "--images-file",
+    "urls_file": "--urls-file",
+    "api_spec": "--api-spec",
+}
+
+
+def _file_config(field_name, value, use_docker=False):
+    target = MockTarget(**{**_FILE_FIELDS[field_name][0], field_name: str(value)})
+    return MockConfig(use_docker=use_docker, target=target)
+
+
+@pytest.mark.parametrize("use_docker", [False, True], ids=["native", "docker"])
+@pytest.mark.parametrize("field_name", _FILE_FIELDS)
+def test_a_file_outside_the_checkout_is_refused_by_its_kind(
+    field_name, use_docker, tmp_path, monkeypatch
+):
+    """The runner's checkout cannot hold it, and the path is this machine's."""
+    (tmp_path / "repo").mkdir()
+    monkeypatch.chdir(tmp_path / "repo")
+    config = _file_config(field_name, tmp_path / "elsewhere" / "a.txt", use_docker)
+
+    with pytest.raises(ValueError) as refused:
+        generate_github_actions(config)
+
+    assert str(refused.value) == (
+        f"{_FILE_FIELDS[field_name][1]} is outside the working directory, and the "
+        "workflow runs on a checkout of this repository: run the wizard from the "
+        "repository that holds the file"
+    )
+
+
+@pytest.mark.parametrize("field_name", _FILE_OPTIONS)
+def test_a_file_is_named_by_its_path_in_the_checkout(field_name, tmp_path, monkeypatch):
+    """Given absolute, as the wizard's prompts store it, and with a space."""
+    monkeypatch.chdir(tmp_path)
+    argv = _native_scan_argv(_file_config(field_name, tmp_path / "my lists" / "a.txt"))
+
+    assert argv[argv.index(_FILE_OPTIONS[field_name]) + 1] == "my lists/a.txt"
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_an_api_definition_given_by_address_stays_as_it_is(scheme):
+    address = f"{scheme}://api.example.test/v1/../openapi.json?a=1&b=2"
+    argv = _native_scan_argv(_file_config("api_spec", address))
+
+    assert argv[argv.index("--api-spec") + 1] == address
+    # `shlex.split` gives the whole address from an unquoted line too.
+    command = _native_scan_command(_file_config("api_spec", address))
+    assert f"--api-spec {shlex.quote(address)}" in command
+
+
+@pytest.mark.parametrize("use_docker", [False, True], ids=["native", "docker"])
+@pytest.mark.parametrize("field_name", _FILE_OPTIONS)
+def test_a_file_value_that_github_would_evaluate_is_refused(field_name, use_docker):
+    config = _file_config(field_name, "a${{ secrets.TOKEN }}.txt", use_docker)
+
+    with pytest.raises(ValueError, match=rf"^target\.{field_name} holds "):
+        generate_github_actions(config)
+
+
+def test_an_api_definition_without_a_url_is_refused_as_the_command_builder_does():
+    from scripts.cli.wizard_flows.command_builder import build_url_args
+
+    target = MockTarget(type="url", api_spec="openapi.yaml")
+    with pytest.raises(ValueError, match="--api-spec needs --url") as workflow:
+        generate_github_actions(MockConfig(target=target))
+    with pytest.raises(ValueError) as command:
+        build_url_args(target)
+
+    assert str(workflow.value) == str(command.value)
+
+
+@pytest.mark.parametrize(
+    ("use_docker", "last"),
+    [(False, ["kubectl config view"]), (True, [])],
+    ids=["native", "docker"],
+)
+def test_the_kubectl_step_calls_kubectl_only_on_the_runner(use_docker, last):
+    """The Docker job runs inside the JMo image, which has no kubectl."""
+    target = MockTarget(type="k8s", k8s_context="prod")
+    workflow = generate_github_actions(MockConfig(use_docker=use_docker, target=target))
+    steps = yaml.safe_load(workflow)["jobs"]["security-scan"]["steps"]
+    (run,) = [s["run"] for s in steps if s.get("name") == "Configure kubectl"]
+
+    assert run.splitlines() == [
+        "mkdir -p ~/.kube",
+        'echo "${{ secrets.KUBECONFIG }}" > ~/.kube/config',
+        *last,
+    ]
+
+
 def test_generate_github_actions_native_mode_k8s(mock_config):
     """Test GitHub Actions native mode with Kubernetes target."""
     mock_config.use_docker = False
@@ -657,3 +766,204 @@ def test_the_docker_workflow_says_why_its_container_starts_as_root():
     assert "checkout" in " ".join(comment)
     native = _workflow_text("repo", False)
     assert not [line for line in comment if line in native]
+
+
+# A value with a line break, or with another character that a workflow cannot
+# hold. `|` marks where it stands.
+_BROKEN_VALUES = {
+    "images_file": ({"type": "image"}, "images_file", "a|.txt"),
+    "urls_file": ({"type": "url"}, "urls_file", "a|.txt"),
+    "api_spec-file": (_URL_FIELDS, "api_spec", "a|.yaml"),
+    "api_spec-address": (_URL_FIELDS, "api_spec", "https://api.example.test/a|"),
+    "iac_path": ({"type": "iac", "iac_type": "terraform"}, "iac_path", "a|.tf"),
+    "image_name": ({"type": "image"}, "image_name", "nginx|"),
+    "url": ({"type": "url"}, "url", "https://example.test/a|"),
+}
+
+
+def _emit_by_the_wizard(fields: dict, use_docker: bool) -> int:
+    """The wizard's exit code for this target, on a machine it asks no scanner of."""
+    from scripts.cli import wizard
+
+    def preset(target, *_given):
+        for field_name, value in fields.items():
+            setattr(target, field_name, value)
+
+    with (
+        patch("scripts.cli.tool_manager.ToolManager"),
+        patch("scripts.cli.wizard.check_tools_for_matrix", return_value=(True, [])),
+        patch("scripts.cli.wizard._apply_target_preset", side_effect=preset),
+    ):
+        return wizard.run_wizard(
+            yes=True,
+            target_type=fields["type"],
+            target="given by preset()",
+            use_docker=use_docker,
+            emit_gha="scan.yml",
+        )
+
+
+@both_modes
+@pytest.mark.parametrize(
+    "line_break", ["\n", "\r", "\u2028"], ids=["line-feed", "return", "separator"]
+)
+@pytest.mark.parametrize("case", _BROKEN_VALUES)
+def test_a_value_with_a_line_break_writes_no_workflow(
+    case, line_break, use_docker, tmp_path, monkeypatch, capsys
+):
+    """Quoting keeps a line break, so the rest of the value stood in the YAML as
+    a line of its own, and an indented `id: marker` became a key of the step."""
+    monkeypatch.chdir(tmp_path)
+    fields, name, value = _BROKEN_VALUES[case]
+    broken = value.replace("|", f"{line_break}        id: marker")
+
+    code = _emit_by_the_wizard({**fields, name: broken}, use_docker)
+
+    said = capsys.readouterr()
+    assert code == 1
+    assert not Path("scan.yml").exists()
+    refusal = f"Wizard error: target.{name} holds a control character or a line break"
+    assert refusal in said.out
+    assert "marker" not in said.out + said.err
+
+
+@both_modes
+@pytest.mark.parametrize("path", ["~/marker.txt", "~marker.txt"])
+@pytest.mark.parametrize("field_name", _FILE_FIELDS)
+def test_a_path_that_begins_with_a_tilde_writes_no_workflow(
+    field_name, path, use_docker, tmp_path, monkeypatch, capsys
+):
+    """The scan reads it as a home folder, with `./` before it too."""
+    monkeypatch.chdir(tmp_path)
+    fields, what = _FILE_FIELDS[field_name]
+
+    code = _emit_by_the_wizard({**fields, field_name: path}, use_docker)
+
+    said = capsys.readouterr()
+    assert code == 1
+    assert not Path("scan.yml").exists()
+    assert f'Wizard error: {what} has a path that begins with "~"' in said.out
+    assert "marker" not in said.out + said.err
+
+
+@pytest.mark.parametrize("character", ["\0", "\t", "\x1b", "\x7f", "\x85", "\u2029"])
+@pytest.mark.parametrize(
+    ("target_type", "field_name"),
+    [("image", "image_name"), ("gitlab", "gitlab_repo"), ("k8s", "k8s_context")],
+)
+def test_any_control_character_is_refused(target_type, field_name, character):
+    target = MockTarget(type=target_type, **{field_name: f"a{character}b"})
+
+    with pytest.raises(ValueError, match=rf"^target\.{field_name} holds a control"):
+        generate_github_actions(MockConfig(target=target))
+
+
+@both_modes
+def test_a_link_to_a_name_with_a_line_break_writes_no_workflow(use_docker, tmp_path):
+    """The real command, on a name that the repository chooses. Its PATH is an
+    empty folder and its home is new, so the wizard finds no scanner to ask."""
+    folder, nothing = tmp_path / "repo", tmp_path / "nothing"
+    folder.mkdir()
+    nothing.mkdir()
+    try:
+        (folder / "a\n        id: marker").write_text("nginx:1.27\n", encoding="utf-8")
+        (folder / "images.txt").symlink_to("a\n        id: marker")
+    except (OSError, NotImplementedError):
+        pytest.skip("this system cannot hold such a name, or make a link to it")
+    done = run_jmo_command(
+        [
+            *("wizard", "--yes", "--target-type", "image", "--target", "images.txt"),
+            *("--emit-gha", "scan.yml"),
+            *(["--docker"] if use_docker else []),
+        ],
+        cwd=folder,
+        env={
+            **os.environ,
+            "PATH": str(nothing),
+            "HOME": str(nothing),
+            "USERPROFILE": str(nothing),
+        },
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=100,
+    )
+
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "Wizard error: target.images_file holds" in done.stdout
+    assert not (folder / "scan.yml").exists()
+
+
+def _scan_run(steps: list[dict]) -> str:
+    (run,) = [step["run"] for step in steps if step.get("name") == "Run Security Scan"]
+    return run
+
+
+@both_modes
+@pytest.mark.parametrize(
+    "name",
+    [
+        "my list.txt",
+        "it's.txt",
+        "a #b.txt",
+        pytest.param("a: b.txt", marks=skip_on_windows),  # a drive there
+        pytest.param(" a.txt ", marks=skip_on_windows),  # it drops the last space
+    ],
+)
+@pytest.mark.parametrize("field_name", _FILE_FIELDS)
+def test_an_awkward_file_name_keeps_the_structure_of_the_workflow(
+    field_name, name, use_docker, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    plain, awkward = (
+        _only_job(
+            yaml.safe_load(
+                generate_github_actions(_file_config(field_name, given, use_docker))
+            )
+        )["steps"]
+        for given in ("plain.txt", name)
+    )
+    words = shlex.split(_scan_run(awkward).replace("\\\n", " "))
+    option = _FILE_OPTIONS.get(field_name, "--terraform-state")
+
+    assert [list(step) for step in awkward] == [list(step) for step in plain]
+    assert words[words.index(option) + 1] == name
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("sh") is None,
+    reason="runs the scan line under a real sh",
+)
+@both_modes
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("api_spec", "https://api.example.test/v1/../openapi.json?a=1&b=2"),
+        ("images_file", "it's my list.txt"),
+    ],
+)
+def test_a_real_shell_gives_the_scan_the_whole_value(
+    field_name, value, use_docker, tmp_path, monkeypatch
+):
+    """Unquoted, the `&` of an address ends the command: `jmo` gets half of the
+    address, and natively the shell starts `--results-dir` as a program."""
+    monkeypatch.chdir(tmp_path)
+    workflow = yaml.safe_load(
+        generate_github_actions(_file_config(field_name, value, use_docker))
+    )
+    record = "jmo() { { echo CALL; printf '%s\\n' \"$@\"; } >> calls; }\n"
+
+    done = subprocess.run(
+        ["sh", "-e", "-c", record + _scan_run(_only_job(workflow)["steps"])],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert done.returncode == 0, done.stderr
+    first, *args = (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
+    assert first == "CALL"
+    assert "CALL" not in args
+    assert args[args.index(_FILE_OPTIONS[field_name]) + 1] == value
+    assert args[args.index("--results-dir") + 1] == "results"

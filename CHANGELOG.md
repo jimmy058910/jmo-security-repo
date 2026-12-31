@@ -734,6 +734,49 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **The GitHub workflows that JMo writes name their target and open the results folder.**
+  These are the files that `jmo wizard --emit-gha` and
+  `jmo schedule export <name> --backend github-actions` write. None of these faults, and
+  none of the repairs, was run on GitHub.
+  - **The wizard's workflow dropped a file of images, a file of URLs and an API definition,**
+    in both modes. With a list file its scan command named no target, and such a command stops
+    with `No scan targets provided` and exit code 2. With an API definition it scanned the
+    address without the definition. The workflow now has `--images-file`, `--urls-file` or
+    `--api-spec`, with the file's path in the repository. The file must be committed in the
+    repository, because the job reads it from its checkout. The wizard does not check that. It
+    refuses a file outside the folder it runs in, and then writes no workflow. A definition
+    given as an `http(s)` address is written as it is. A path that begins with `-` gets
+    `./` before it, or `jmo scan` would take it for an option. A list file, a definition file or
+    an IaC file whose path in the repository begins with `~` is refused, because the scan reads
+    it as a home folder.
+  - **With `--emit-gha` the wizard refuses a target that holds a line break or another control
+    character,** and writes no workflow. The rest of such a file name stood in the workflow as a
+    line of its own and could change the step. This holds for each value of an image, URL, IaC,
+    GitLab or Kubernetes target.
+  - **The wizard's Docker-mode workflow for a Kubernetes cluster called `kubectl`,** which the
+    JMo image does not have, so the step "Configure kubectl" would stop before the scan. The
+    step now only writes the configuration file. In native mode it is as before.
+  - **The workflow that `jmo schedule export` writes made no results folder that the container
+    can write.** The image runs as uid 1000 and a GitHub-hosted runner as uid 1001. A new step,
+    "Open the results folder", makes the folder before the scan and opens it to every user. It
+    stops, and no scan runs, when `results` is a symbolic link, which can lead out of the
+    checkout. The workflow now also names `actions: read`, which the SARIF upload needs in a
+    private repository, beside the two permissions it had.
+  - **A workflow that JMo wrote before does not change by itself.** Write it again with
+    `jmo wizard --emit-gha` or `jmo schedule export <name> --backend github-actions`.
+- **In an editable install, every output names the version that `jmo --version` prints, also
+  after a version change (#1147).** An editable install records the version when it is made.
+  After the source moved to another version, `jmo --version` named the new one, but these
+  named the old one until JMo was installed again: findings.json, findings.yaml and
+  findings.sarif, the JSON, Markdown and SARIF reports of `jmo diff`, the builder in a
+  `jmo attest` statement, the version that `history.db` stores with a scan, and the
+  `version` that the MCP server's `get_server_info` gives. They now all name the version of
+  the JMo that is running. Reports and history rows written before keep what they recorded.
+  - **For a maintainer:** the version is written by hand in two places, `pyproject.toml` and
+    `__version__` in `scripts/core/jmo_version.py`. `scripts/cli/jmo.py` and
+    `scripts/jmo_mcp/__init__.py` hold no number of their own any more. The lines in the
+    documents that state the current release still move with a release;
+    [the release guide](docs/RELEASE.md) lists what to change.
 - **The GitHub workflow that `jmo wizard --emit-gha` writes starts its Docker-mode container
   as root, and names the permissions it needs in both modes.**
   - **In Docker mode the job stopped at the checkout step** on a GitHub-hosted runner, with
@@ -2122,10 +2165,8 @@ All notable changes to JMo Security will be documented in this file.
   and a wheel installation has no `pyproject.toml` above the package. There the `meta`
   of findings.json and findings.yaml said `jmo_version` `1.0.0`, the SARIF driver said
   `1.0.2`, and `jmo attest` stopped with `FileNotFoundError` before it wrote a
-  statement. All three now take the version from the resolver the history database and
-  the `jmo diff` reports already use: the installed package's metadata, then
-  `pyproject.toml` in a source checkout, then `unknown`. The statement names that
-  version as its builder's.
+  statement. All three now name the version that `jmo --version` prints, as the history
+  database and the `jmo diff` reports do. The statement names it as its builder's.
 - **In native mode, `jmo wizard --policy NAME` evaluates NAME (#1775).** The names
   `--policy` gave never reached the command the wizard ran. That was `jmo scan`, which
   has no `--policy`, or `jmo ci` without them when a fail-on threshold was chosen. They

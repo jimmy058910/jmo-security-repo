@@ -91,9 +91,9 @@ PARSER = jmo.build_parser()
 # The SHA-256 of each file, with CRLF read as LF. Renew one only after the checklist.
 PINS = {
     "examples/Jenkinsfile": "39686848120a456af0cef6e61093d9e10f826eec8ed640f4f32b1f90097c07fd",
-    "examples/github-actions-diff.yml": "2a46683246562cb491afcf1b7e0274d4555e5142af68fbc2dc200e901068ebc3",
+    "examples/github-actions-diff.yml": "d6a1c10ce2768716be5e0f0b2752f29bf0c89205082507bfcbdc6821aebf9f91",
     "examples/gitlab-ci-diff.yml": "7954e46fe0d7eb2d996aa493a968a264bec58d13a8f4f836bcf917958346e8a5",
-    "examples/diff-workflows.md": "fa1d1e5c82d20ad31957fd3a63f199cfebd8921a4676966b098eecdf82653a53",
+    "examples/diff-workflows.md": "0bede0cfe446ad9e0c85025035201282c1a9723f161af29b6b65ec11e9febd44",
     "DIFF_GUIDE.md": "91621b14ffc284e0acbb33020b7cfe56d385e55320acd43fa3ea54e6029724dd",
 }
 CHECKLIST = "Checklist" + (__doc__ or "").partition("\nChecklist")[2]

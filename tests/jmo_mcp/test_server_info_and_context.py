@@ -345,11 +345,28 @@ def test_finding_context_answers_whatever_remediation_holds(
 # ==============================================================================
 
 
-def _installed_version() -> str:
-    """The version the package metadata reports, resolved independently."""
+@pytest.fixture
+def stale_metadata(tmp_path, monkeypatch):
+    """Installed metadata that names a version no release has.
+
+    An editable install writes its metadata when it is made, so after a version
+    change the metadata is old. Here it is found first, and it is wrong.
+
+    Name it before `mock_env`, which loads the server again: a lookup that the
+    server makes when it is loaded must find this metadata too.
+    """
     from importlib.metadata import version
 
-    return version("jmo-security")
+    installed = tmp_path / "installed"
+    dist_info = installed / "jmo_security-9.8.7.dist-info"
+    dist_info.mkdir(parents=True)
+    (dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: jmo-security\nVersion: 9.8.7\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(installed))
+    # Without this the tests below would show nothing.
+    assert version("jmo-security") == "9.8.7"
 
 
 def test_server_info_reports_available_tools(mock_env):
@@ -368,19 +385,18 @@ def test_server_info_reports_available_tools(mock_env):
     assert info["available_tools"] == sorted(set(info["available_tools"]))
 
 
-def test_server_info_version_matches_the_installed_package(mock_env):
-    """It returned a hardcoded "1.0.0" through release 1.0.8.
+def test_server_info_names_the_version_that_jmo_prints(stale_metadata, mock_env):
+    """`jmo --version` and the server name one version, whatever is installed.
 
-    Same shape as the frozen `jmo_version` chunk 14 found in the history
-    writer: a constant that looks like a version and tracks nothing.
+    It returned a hardcoded "1.0.0" through release 1.0.8, and then the
+    installed metadata's version, which an editable install keeps from the day
+    it was made (#1147).
     """
-    from importlib.metadata import version
+    import scripts.jmo_mcp
+    from scripts.cli.jmo import __version__
 
-    info = get_server_info()
-
-    assert info["version"] == version("jmo-security")
-    # Not a literal: mutate _server_version to return a constant and this fails.
-    assert info["version"] == _installed_version()
+    assert get_server_info()["version"] == __version__
+    assert scripts.jmo_mcp.__version__ == __version__
 
 
 def test_server_info_states_that_authentication_is_not_enforced(mock_env):
@@ -395,7 +411,7 @@ def test_server_info_states_that_authentication_is_not_enforced(mock_env):
 
 
 def test_server_info_without_results_still_answers_the_metadata_questions(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, stale_metadata
 ):
     """The no-results branch must carry the same keys as the happy path.
 
@@ -405,6 +421,7 @@ def test_server_info_without_results_still_answers_the_metadata_questions(
     """
     import importlib
 
+    from scripts.cli.jmo import __version__
     from scripts.jmo_mcp import jmo_server
 
     empty = tmp_path / "results"
@@ -418,7 +435,7 @@ def test_server_info_without_results_still_answers_the_metadata_questions(
 
         assert info["available_tools"] == []
         assert info["authentication_enforced"] is False
-        assert info["version"] == _installed_version()
+        assert info["version"] == __version__
         assert "error" in info
         # Same key set as the happy path, minus the note/distribution content.
         assert {"version", "available_tools", "authentication_enforced"} <= set(info)

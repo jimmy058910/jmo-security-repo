@@ -11,14 +11,14 @@ This project publishes to PyPI via GitHub Actions on git tags of the form `v*` u
 
 ## ⭐ Release Playbook — read this first
 
-**For a normal release, use Method 1 (Automated Release) below.** From GitHub Actions → **Release** → *Run workflow* with a bump type + changelog entry. It updates all tools, bumps the version (all 3 version files), updates the CHANGELOG, syncs the Dockerfile, and opens a `release: vX.Y.Z` PR. **Merging that PR releases nothing: you push the tag yourself, and the tag starts the release** (step 4 below). Because its commit subject starts with `release: v`, it automatically sidesteps the badge-check trap (gotcha #1). Prefer this for ~95% of releases.
+**For a normal release, use Method 1 (Automated Release) below.** From GitHub Actions → **Release** → *Run workflow* with a bump type + changelog entry. It updates all tools, bumps the version in `pyproject.toml` only, updates the CHANGELOG, syncs the Dockerfile, and opens a `release: vX.Y.Z` PR. **You add the rest of the bump to that PR before you merge it:** step 2 below lists the files. **Merging that PR releases nothing: you push the tag yourself, and the tag starts the release** (step 4 below). Because its commit subject starts with `release: v`, it automatically sidesteps the badge-check trap (gotcha #1). Prefer this for ~95% of releases.
 
 **Use Method 2 (Manual) only when you're already mid-manual work** — e.g. a CVE-hotfix cycle where you've hand-merged fixes and the version is already bumped on `main`. This is how **v1.0.6** shipped; it works but has sharp edges — follow the gotchas below.
 
 ### The release, end-to-end (both methods)
 
 1. **Get `main` green & current** — merge all intended PRs; confirm `dev` == `main`; tools reasonably current (Method 1 handles tools for you).
-2. **Bump + CHANGELOG.** **Pick the level before you bump, from the CHANGELOG's section headings rather than the commit subjects** — a `### Removed`, or an entry marked "a behaviour change a script may notice", is a *minor* under semver even when every commit beneath it says `fix:`. See [release.rules.md → Choosing the bump level](../.claude/rules/release.rules.md#choosing-the-bump-level) for why v1.1.1 shipped a `### Removed` as a patch deliberately, and the condition that ends that exemption. Method 1 does this. Manual: bump the version in **all three** files — `pyproject.toml`, `scripts/cli/jmo.py` (`__version__`), `scripts/jmo_mcp/__init__.py` (`__version__`) — and move CHANGELOG `[Unreleased]` → `[X.Y.Z] - YYYY-MM-DD`. `tests/unit/test_version_consistency.py` fails if the three drift apart, so a partial bump is caught in CI rather than shipped.
+2. **Bump + CHANGELOG.** **Pick the level before you bump, from the CHANGELOG's section headings rather than the commit subjects** — a `### Removed`, or an entry marked "a behaviour change a script may notice", is a *minor* under semver even when every commit beneath it says `fix:`. See [release.rules.md → Choosing the bump level](../.claude/rules/release.rules.md#choosing-the-bump-level) for why v1.1.1 shipped a `### Removed` as a patch deliberately, and the condition that ends that exemption. Method 1 bumps `pyproject.toml` and writes the CHANGELOG entry; the rest of this step is yours in both methods. Manual: bump the version in **both** files — `pyproject.toml` and `scripts/core/jmo_version.py` (`__version__`) — and move CHANGELOG `[Unreleased]` → `[X.Y.Z] - YYYY-MM-DD`. `tests/unit/test_version_consistency.py` fails if the two drift apart, so a partial bump is caught in CI rather than shipped. The lines in the documents that state the current release must move too. The same test names each of those it checks that is still old, with its file and line. It does not check sample output or the prose under those lines, so read these yourself.
    **Then run `make deps-lock` and commit `uv.lock` in the same PR — always, not only when a dependency changed.** `uv.lock` pins the project's *own* version (`name = "jmo-security"` / `version = "X.Y.Z"`), so the bump alone makes the lock stale: verified on the 1.0.8 bump, where `uv lock --check` failed on nothing but the three version edits. CI runs that check as a hard gate on every event, so a missed relock fails the release PR with an error that looks unrelated to the bump. A local `uv sync` refreshes the lock silently, which is why the drift stays invisible until CI.
 3. **Merge the release-prep PR to `main`.** No workflow creates the tag, in either method.
 4. **Tag & push:** `git fetch origin && git tag -a vX.Y.Z origin/main -m "vX.Y.Z" && git push origin vX.Y.Z`, once all four checks of the Acceptance run for the push to `main` have finished green (`acceptance-release` and its `-j03`, `-j13` and `-j14`); before that the release may stop and publish nothing. Do not move `dev` from that green run until everything is published (see "The publish." [below](#v200-what-blocks-the-tag)). The tag-push fires `release.yml`: **Pre-Release Validation → PyPI publish → Docker builds (one image × 2 arches) → multi-arch merge.** Four things follow the PyPI publish, and none of them waits for another: **the GitHub release** (only after the merge succeeded), **the copies to Docker Hub and ECR Public** (only after the merge and the image scan succeeded; the Docker Hub page is updated only after them), **[the smoke tests of the published package](#v200-release-day-steps)** and **the badge check**. If a build, the merge, the scan or a copy fails, see [below](#when-an-image-build-or-a-copy-fails). (Tagging `origin/main` directly works even if your local tree is dirty.)
@@ -993,13 +993,21 @@ docker run --rm --platform linux/amd64 jmogaming/jmo-security:latest --help
 
 ## Step-by-Step Release Process
 
-1. **Bump version in `pyproject.toml`** (for example, `0.4.0`):
+1. **Bump the version in `pyproject.toml` and in `scripts/core/jmo_version.py`** (for example, `0.4.0`):
 
    ```toml
    [project]
    name = "jmo-security"
    version = "0.4.0"  # Update this line
    ```
+
+   ```python
+   __version__ = "0.4.0"  # And this one, in scripts/core/jmo_version.py
+   ```
+
+   Then move the lines in the documents that state the current release, and run
+   `make deps-lock`. [Step 2 of the playbook](#the-release-end-to-end-both-methods)
+   says how to find those lines and why the lock changes.
 
 2. **Update CHANGELOG.md:**
    - Move "Unreleased" section content to a new version section:
@@ -1019,7 +1027,8 @@ docker run --rm --platform linux/amd64 jmogaming/jmo-security:latest --help
 3. **Commit the version bump and changelog:**
 
    ```bash
-   git add pyproject.toml CHANGELOG.md
+   git add pyproject.toml scripts/core/jmo_version.py uv.lock
+   git add -u -- '*.md'  # CHANGELOG.md and the documents that state the release
    git commit -m "release: v1.0.1"
    ```
 
