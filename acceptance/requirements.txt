@@ -7,10 +7,10 @@ jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 packaging==26.4
 pluggy==1.7.0
-pygments==2.21.0
+pygments==2.21.1
 pytest==9.2.0
 pytest-console-scripts==1.4.1
-pyyaml==6.0.4
+pyyaml==6.0.5
 referencing==0.37.0
-rpds-py==2026.6.3
+rpds-py==2026.9.1
 typing-extensions==4.16.0
