@@ -377,15 +377,24 @@ def _build_suppression(entry: dict) -> Suppression:
 
 
 def _load_yaml(text: str) -> Any:
-    """``yaml.safe_load``, except that an impossible date is the text written.
+    """``yaml.safe_load``, with two differences.
 
-    PyYAML raises ValueError for one, such as ``2026-02-30`` without quotes,
-    and that is no YAMLError. As text it costs its own entry, not the file.
+    ``<<`` follows the rule in ``_ConfigLoader``, as it does in ``jmo.yml``.
+    PyYAML 6.0.5 applies only the last of several ``<<`` in one mapping, so an
+    entry could lose its ``expires`` and never end.
+
+    An impossible date is the text written. PyYAML raises ValueError for one,
+    such as ``2026-02-30`` without quotes, and that is no YAMLError. As text it
+    costs its own entry, not the file.
     """
+    # Not at the top: config has it only with PyYAML, and this module loads without.
+    from scripts.core.config import _ConfigLoader
 
     # Built here, since `yaml` is None where PyYAML is not installed.
-    class _DateTextLoader(yaml.SafeLoader):
-        pass
+    class _DateTextLoader(_ConfigLoader):
+        # `_ConfigLoader`'s own only adds a count of `fail_on` keys. For a file
+        # that is `!!map [a]` it raises a TypeError, where this is a YAMLError.
+        construct_mapping = yaml.SafeLoader.construct_mapping
 
     def _construct_timestamp(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> Any:
         try:

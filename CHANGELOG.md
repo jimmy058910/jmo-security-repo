@@ -925,6 +925,19 @@ All notable changes to JMo Security will be documented in this file.
   `2026-02-30` without quotes, stopped `jmo report` with a traceback. So did one with a time,
   such as `2026-01-01 10:00:00`, when the entry matched a finding. Both now give the same
   warning.
+- **A `<<` in `jmo.suppress.yml` now means the same with PyYAML 6.0.3, 6.0.4 and 6.0.5.** JMo
+  applies it by the rule that `jmo.yml` has. Each `<<` of a mapping counts, a later one over an
+  earlier one. In a `<<` list the earlier mapping wins, and a key that a mapping sets itself
+  beats a merged one.
+  - **With PyYAML 6.0.5, only the last of several `<<` in one entry counted.** An entry could
+    lose its `expires` and never end, or lose a selector and cover more findings than were
+    written. A broken `<<`, such as `<<: 7`, before another one in the same entry was skipped.
+    The file is now reported as not valid YAML, and none of its suppressions applies.
+  - **Behaviour change with PyYAML 6.0.4:** where a `<<` list sets one key in more than one
+    mapping, the earlier mapping's value now counts, where the later one's did.
+  - **Check the entries that use `<<`.** With 6.0.4 or 6.0.5, a finding can be reported again,
+    or be suppressed, because of this, and so change whether `--fail-on` stops a run. A file
+    without `<<` is read as before.
 - **A severity threshold that is not a severity stops the run with exit code 2.** With
   `jmo ci --fail-on HIHG`, or `fail_on: HIHG` in `jmo.yml`, no finding could fail the run, and
   only a warning after the whole scan said so. A `fail_on` that is not text, such as `false`,
