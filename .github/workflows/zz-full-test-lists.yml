@@ -1,10 +1,11 @@
 ---
 name: ZZ full test lists (temporary)
 
-# TEMPORARY, never merged. Second run: it prints the whole output of the list
-# lines that failed on Windows or inside the image in the first run and passed
-# on Linux, so that each can be read. Every step stays green; the log is the
-# result.
+# TEMPORARY, never merged. Third run: the second run showed Hadolint and ZAP as
+# "installed but not able to run" on Windows, under a made-up home folder and
+# with the runner's default Java 8. This run asks the same with the runner's
+# real profile, and then with Java 17 first on the PATH, and scans one
+# Dockerfile with Hadolint. Every step stays green; the log is the result.
 
 on:
   pull_request:
@@ -20,9 +21,9 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows, the lines that differ
+    name: Windows, Hadolint and ZAP with a real profile
     runs-on: windows-2022
-    timeout-minutes: 90
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -47,73 +48,45 @@ jobs:
           wheel=$(ls "$T"/dist/*.whl)
           UV_TOOL_DIR="$T/uv-tools" UV_TOOL_BIN_DIR="$T/bin" \
             uv tool install --python 3.12 "${wheel}[yara]"
-          mkdir -p "$T/h"
           "$T/bin/jmo" --version
 
-      - name: Install every tool into an empty home
-        timeout-minutes: 30
+      - name: Install Hadolint and ZAP into the runner's own profile
+        timeout-minutes: 20
         run: |
           T=$(cygpath -m "$RUNNER_TEMP")
-          export HOME="$T/h" USERPROFILE="$T/h" APPDATA="$T/h/AppData/Roaming" LOCALAPPDATA="$T/h/AppData/Local"
-          mkdir -p "$APPDATA" "$LOCALAPPDATA"
           set +e
-          "$T/bin/jmo" tools install --yes; echo "EXIT tools install: $?"
+          echo "USERPROFILE=$USERPROFILE"
+          "$T/bin/jmo" tools install hadolint zap --yes; echo "EXIT tools install: $?"
 
-      - name: The tool checks
+      - name: The checks with the runner's default Java
         if: always()
         run: |
           T=$(cygpath -m "$RUNNER_TEMP")
-          export HOME="$T/h" USERPROFILE="$T/h" APPDATA="$T/h/AppData/Roaming" LOCALAPPDATA="$T/h/AppData/Local"
           set +e
-          for args in "tools check" "tools check --json" "tools" "setup" "setup --strict" "setup --auto-install" "tools debug --all"; do
-            echo "=================== jmo $args"
-            # shellcheck disable=SC2086
-            "$T/bin/jmo" $args; echo "EXIT jmo $args: $?"
-          done
           java -version 2>&1 | head -2
+          "$T/bin/jmo" tools check hadolint zap; echo "EXIT tools check: $?"
+          "$T/bin/jmo" tools check hadolint zap --json; echo "EXIT tools check --json: $?"
 
-      - name: The CSV export of the history
+      - name: The checks with Java 17 first on the PATH
         if: always()
         run: |
           T=$(cygpath -m "$RUNNER_TEMP")
-          export HOME="$T/h" USERPROFILE="$T/h" APPDATA="$T/h/AppData/Roaming" LOCALAPPDATA="$T/h/AppData/Local"
           set +e
-          mkdir -p "$T/w/app/src" && cd "$T/w" && echo 'export const a = 1;' > app/src/a.ts
-          for n in 1 2; do
-            "$T/bin/jmo" scan --repo app --tools jmo-native --no-install \
-              --results-dir "r$n" --history-db h.db > /dev/null 2>&1
-            echo "EXIT scan $n: $?"
-          done
-          "$T/bin/jmo" history export --format csv --history-db h.db > out.csv; echo "EXIT export: $?"
-          wc -l out.csv
-          od -c out.csv | head -20
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          PATH="$(cygpath -u "$JAVA_HOME")/bin:$PATH"
+          java -version 2>&1 | head -2
+          "$T/bin/jmo" tools check hadolint zap; echo "EXIT tools check: $?"
+          "$T/bin/jmo" tools check hadolint zap --json; echo "EXIT tools check --json: $?"
+          "$T/bin/jmo" tools debug zap; echo "EXIT tools debug zap: $?"
 
-  image:
-    name: The image, the lines that differ
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-
-      - name: Build the image
-        timeout-minutes: 45
-        run: |
-          VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          docker build --build-arg JMO_VERSION="${VERSION:?no version in pyproject.toml}" \
-            -t jmo-security:local . > /tmp/build.log 2>&1 || { tail -50 /tmp/build.log; exit 1; }
-
-      - name: The tool checks, with the image's own home and with an empty one
+      - name: One scan of a Dockerfile with Hadolint
         if: always()
         run: |
+          T=$(cygpath -m "$RUNNER_TEMP")
           set +e
-          for home in "" "-e HOME=/tmp/empty-home"; do
-            for args in "tools check" "tools" "setup" "setup --strict"; do
-              echo "=================== docker run $home jmo $args"
-              # shellcheck disable=SC2086
-              docker run --rm $home jmo-security:local $args; echo "EXIT $home jmo $args: $?"
-            done
-          done
+          mkdir -p "$T/w/app" && cd "$T/w"
+          printf 'FROM ubuntu:latest\nRUN apt-get update && apt-get install -y curl\n' > app/Dockerfile
+          "$T/bin/jmo" scan --repo app --tools hadolint --no-install \
+            --results-dir r --no-store-history; echo "EXIT scan: $?"
+          cat r/individual-repos/app/scan-timings.json
+          grep -o '"ruleId": *"[^"]*"' r/summaries/findings.json | sort | uniq -c
