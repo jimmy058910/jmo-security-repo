@@ -251,7 +251,7 @@ Yes. Both MIT and Apache-2.0 allow commercial and proprietary use. If you modify
 
 ### Who maintains this?
 
-Originally a capstone project at Institute of Data × Michigan Tech University's Cybersecurity Bootcamp (graduated October 2025). Now an independent open-source project. Maintainer: [@jimmy058910](https://github.com/jimmy058910).
+JMo Security is an independent open-source project, maintained by [@jimmy058910](https://github.com/jimmy058910).
 
 ---
 
