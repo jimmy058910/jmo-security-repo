@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts.core.config import Config, load_config
+from scripts.core.config import Config, _ConfigLoader, load_config
 
 ANCHORS = (
     "strict: &strict {fail_on_violation: true}\n"
@@ -142,6 +142,117 @@ def test_a_mapping_merged_twice_at_each_level_stays_small(tmp_path):
 
     assert (config.threads, config.timeout) == (2, 60)
     assert peak < 5_000_000  # 0.1 MB, or 33 MB with every copy
+
+
+def load_measured(tmp_path: Path, text: str) -> tuple[Config, int]:
+    """The config, and the most memory that reading it took. `-X tracemalloc` may
+    be tracing already, with what was allocated before."""
+    already = tracemalloc.is_tracing()
+    if not already:
+        tracemalloc.start()
+    try:
+        before, _ = tracemalloc.get_traced_memory()
+        tracemalloc.reset_peak()
+        config = load(tmp_path, text)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        if not already:
+            tracemalloc.stop()
+    return config, peak - before
+
+
+def test_mappings_that_share_a_merged_one_stay_small(tmp_path):
+    """`m<n-1>` and `s<n>` hold the same pairs in two lists, so each level would
+    double the copies if a repeated pair were not taken out."""
+    lines = ["m0: &m0 {threads: 2, timeout: 60}"]
+    for n in range(1, 19):
+        lines.append(f"s{n}: &s{n} {{<<: *m{n - 1}}}")
+        lines.append(f"m{n}: &m{n} {{<<: [*m{n - 1}, *s{n}]}}")
+
+    config, peak = load_measured(tmp_path, "\n".join([*lines, "<<: *m18\n"]))
+
+    assert (config.threads, config.timeout) == (2, 60)
+    assert peak < 5_000_000  # 0.1 MB, or 27 MB with every copy
+
+
+@pytest.mark.parametrize(
+    "merges",
+    [f"    <<: [{', '.join(['*a'] * 1000)}]\n", "    <<: *a\n" * 1000],
+    ids=["one-list", "a-key-each"],
+)
+def test_a_mapping_merged_many_times_is_held_once(merges, tmp_path):
+    """A copy of its 1,001 pairs for each mention filled the memory while the
+    `<<` keys were read, before the repeats were taken out."""
+    keys = "".join(f"  k{n}: 0\n" for n in range(1000))
+    text = f"a: &a\n{keys}  timeout: 60\nper_tool:\n  trivy:\n{merges}"
+
+    config, peak = load_measured(tmp_path, text)
+
+    assert config.per_tool["trivy"]["timeout"] == 60
+    assert peak < 5_000_000  # Under 2 MB, or nearly 18 MB with a copy each
+
+
+@pytest.mark.parametrize(
+    "merges",
+    ["<<: *a\n<<: *b\n<<: *a\n", "<<: [*a, *b, *a]\n"],
+    ids=["a-key-each", "one-list"],
+)
+def test_a_mapping_named_again_counts_at_its_last_place(merges, tmp_path):
+    text = f"a: &a {{threads: 2}}\nb: &b {{threads: 4}}\n{merges}"
+
+    assert load(tmp_path, text).threads == 2
+
+
+@pytest.mark.parametrize("named", ["*many", "*a"], ids=["the-list", "the-mapping"])
+def test_a_merged_mapping_is_gone_into_once(named, tmp_path, monkeypatch):
+    """500 `<<` keys name one mapping, or a list that names it 500 times. Going into
+    it for each mention of the list took seconds: every call walks its 500 pairs."""
+    calls = 0
+    original = _ConfigLoader.flatten_mapping
+
+    def counted(self, node):
+        nonlocal calls
+        calls += 1
+        original(self, node)
+
+    monkeypatch.setattr(_ConfigLoader, "flatten_mapping", counted)
+    keys = "".join(f"  k{n}: 0\n" for n in range(499))
+    text = (
+        f"a: &a\n{keys}  timeout: 60\nmany: &many [{', '.join(['*a'] * 500)}]\n"
+        f"per_tool:\n  trivy:\n{f'    <<: {named}\n' * 500}"
+    )
+
+    config = load(tmp_path, text)
+
+    assert config.per_tool["trivy"]["timeout"] == 60
+    assert calls < 100  # Or 250,000 for the list, and 500 for the mapping
+
+
+# case: (jmo.yml, (threads, timeout, retries))
+SELF_MERGES = {
+    "itself": ("a: &a {<<: *a, threads: 2}\n<<: *a\n", (2, None, 0)),
+    "a-cycle-of-two": (
+        "a: &a {<<: &b {<<: *a, timeout: 60}, threads: 2}\n<<: *a\n",
+        (2, 60, 0),
+    ),
+    # `b` merges `a`, whose second `<<` is then still to be read. `b` must get what
+    # that one brings in, or `w` keeps its `retries` at the top.
+    "a-cycle-with-another-merge": (
+        "z: &z {retries: 3}\nw: &w {retries: 1}\n"
+        "a: &a {<<: &b {<<: *a, timeout: 60}, <<: *z, threads: 2}\n"
+        "<<: *a\n<<: *w\n<<: *b\n",
+        (2, 60, 3),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", SELF_MERGES)
+def test_a_mapping_that_merges_itself_is_read(case, tmp_path):
+    text, expected = SELF_MERGES[case]
+
+    config = load(tmp_path, text)
+
+    assert (config.threads, config.timeout, config.retries) == expected
 
 
 @pytest.mark.parametrize(

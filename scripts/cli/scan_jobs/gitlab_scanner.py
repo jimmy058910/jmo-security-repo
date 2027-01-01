@@ -36,7 +36,7 @@ from pathlib import Path
 
 import yaml
 
-from scripts.core.config import RetryConfig
+from scripts.core.config import RetryConfig, _ConfigLoader
 from scripts.core.scan_timings import (
     OUTCOME_FAILED_BEFORE_TOOLS,
     Reason,
@@ -207,8 +207,19 @@ class _Located(str):
     line: int | None = None
 
 
-class _LineLoader(yaml.SafeLoader):
-    pass
+class _LineLoader(_ConfigLoader):
+    """``yaml.SafeLoader``, with two differences.
+
+    A string knows its line.
+
+    ``<<`` follows the rule in ``_ConfigLoader``, as it does in ``jmo.yml``.
+    PyYAML 6.0.5 applies only the last of several ``<<`` in one mapping, so a
+    service could lose its image, which was then not scanned.
+    """
+
+    # `_ConfigLoader`'s own only adds a count of `fail_on` keys. For a file
+    # that is `!!map [a]` it raises a TypeError, where this is a ConstructorError.
+    construct_mapping = yaml.SafeLoader.construct_mapping
 
 
 def _construct_located(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> _Located:
