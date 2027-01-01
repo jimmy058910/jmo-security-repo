@@ -638,7 +638,7 @@ results/
 - Target names are sanitized (special characters replaced with `_`)
 - `summaries/` contains unified reports across all target types
 - Findings are deduplicated by fingerprint ID across all targets
-- The results directory holds matched source text (opengrep's debug log is in each target's `.opengrep/`), so treat it like the code it scanned, for example before uploading it as a CI artifact ([RESULTS_GUIDE.md](RESULTS_GUIDE.md#the-results-directory-structure))
+- The results directory holds matched source text (`opengrep.json` in a target's folder can quote it), so treat it like the code it scanned, for example before uploading it as a CI artifact ([RESULTS_GUIDE.md](RESULTS_GUIDE.md#the-results-directory-structure))
 
 ### Multi-Target CI/CD Integration
 

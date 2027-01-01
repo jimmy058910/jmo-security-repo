@@ -102,7 +102,7 @@ results/
 │   └── <repo-name>/
 │       ├── trivy.json
 │       ├── opengrep.json         # code scanner (SAST)
-│       ├── .opengrep/            # opengrep's debug log; holds matched source text
+│       ├── .opengrep/            # opengrep's debug log
 │       ├── trufflehog.json
 │       ├── trufflehog.git.json   # git history, when the repository has a .git
 │       ├── gitleaks.json
@@ -146,12 +146,12 @@ results/
 ```
 
 **Treat the results directory like the code it scanned.** It holds source text.
-opengrep's debug log is `.opengrep/semgrep.log` in each target's folder, and it
-records the source text of every match; `opengrep.json` carries the matched lines
-too. A scan keeps the log there, in the scan's own scratch, and nothing of it lands
-in your home. A version check (`opengrep --version`, JMo's version probe) still
-creates an empty `~/.opengrep/semgrep.log`. Before you upload a results
-directory as a CI artifact, treat it as you would the code itself.
+`opengrep.json` in a target's folder can quote the lines that a rule matched.
+opengrep's debug log is `.opengrep/semgrep.log` beside it. A scan keeps the log
+there, in the scan's own scratch, and nothing of it lands in your home. A version
+check (`opengrep --version`, JMo's version probe) still creates an empty
+`~/.opengrep/semgrep.log`. Before you upload a results directory as a CI artifact,
+treat it as you would the code itself.
 
 **The secret scanners' raw outputs hold every secret they found until a report
 reads them.** That is `trufflehog.json`, `gitleaks.json` and, from git history,
