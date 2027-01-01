@@ -439,6 +439,72 @@ class TestRunDiffWizardHistoryMode:
         assert mock_cmd_diff.called
 
 
+class TestHistoryScanWithoutBranch:
+    """A scan can be stored without a branch, for example when the scanned folder
+    is not a git repository. The list of recent scans stopped at such a scan, and
+    the wizard ended with exit code 1."""
+
+    @pytest.mark.parametrize("branch", [None, ""], ids=["null", "empty"])
+    def test_it_is_listed_as_unknown_and_compared(self, tmp_path, capsys, branch):
+        import sqlite3
+        from contextlib import closing
+
+        from scripts.cli.wizard import run_diff_wizard
+        from scripts.core.history_db import store_scan
+
+        db = tmp_path / ".jmo" / "history.db"
+        folder = tmp_path / "plain-folder"
+        older_results = tmp_path / "older"
+        newer_results = tmp_path / "newer"
+        for made in (folder, older_results, newer_results):
+            made.mkdir()
+        (older_results / ".scan_metadata.json").write_text(
+            json.dumps({"repo_paths": [str(folder)]}), encoding="utf-8"
+        )
+        finding = {
+            "id": "finding-1",
+            "ruleId": "CWE-79",
+            "severity": "HIGH",
+            "message": "XSS vulnerability",
+            "tool": {"name": "opengrep", "version": "1.0.0"},
+            "location": {"path": "app.py", "startLine": 3},
+        }
+        older = store_scan(older_results, ["opengrep"], db, findings=[])
+        newer = store_scan(
+            newer_results, ["opengrep"], db, branch="main", findings=[finding]
+        )
+
+        with closing(sqlite3.connect(db)) as conn:
+            rows = {
+                scan_id: (stored_branch, time)
+                for scan_id, stored_branch, time in conn.execute(
+                    "SELECT id, branch, timestamp_iso FROM scans"
+                )
+            }
+            assert rows[older][0] is None
+            if branch is not None:
+                # `store_scan` turns an empty branch into NULL.
+                update = "UPDATE scans SET branch = ? WHERE id = ?"
+                assert conn.execute(update, (branch, older)).rowcount == 1
+                conn.commit()
+
+        # The default mode, the scans 1 and 2, no filter, JSON, its default file.
+        answers = ["", "1", "2", "", "", "json", "", "y"]
+        with patch("builtins.input", side_effect=answers):
+            exit_code = run_diff_wizard()
+
+        lines = _plain_lines(capsys.readouterr().out)
+        first = lines.index("Recent scans:") + 1
+        assert lines[first : first + 2] == [
+            f"  [ 1] {newer[:8]}  {rows[newer][1]}  main             (1 findings)",
+            f"  [ 2] {older[:8]}  {rows[older][1]}  unknown          (0 findings)",
+        ]
+        assert exit_code == 0
+        report = json.loads(Path("diff-report.json").read_text(encoding="utf-8"))
+        assert report["meta"]["baseline"]["path"] == newer
+        assert report["meta"]["current"]["path"] == older
+
+
 class TestRunDiffWizardErrorHandling:
     """Test cases for run_diff_wizard error handling."""
 

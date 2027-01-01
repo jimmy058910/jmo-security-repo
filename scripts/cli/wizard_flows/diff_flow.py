@@ -229,7 +229,8 @@ def run_diff_wizard_impl(
                 print("\nRecent scans:")
                 for i, scan in enumerate(scans, 1):
                     timestamp = scan.get("timestamp_iso", "unknown")
-                    branch = scan.get("branch", "unknown")
+                    # A scan whose branch was not recorded has the key, set to None
+                    branch = scan.get("branch") or "unknown"
                     total = scan.get("total_findings", 0)
                     scan_id = scan.get("id", "")[:8]
 
