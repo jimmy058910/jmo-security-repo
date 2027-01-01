@@ -15,6 +15,7 @@ from scripts.core.jmo_version import get_jmo_version
 from scripts.core.reporters.atomic_write import atomic_write_text
 from scripts.core.reporters.compliance_reporter import FRAMEWORK_TAGS_NOTICE
 from scripts.core.reporters.markdown_text import cell_span, code_span
+from scripts.core.scan_timings import TARGET_FOLDERS
 
 SEV_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
 SEV_EMOJI = {
@@ -45,6 +46,7 @@ def _generate_metadata(
     scan_unfinished: bool | None = None,
     left_out_folders: list[str] | None = None,
     unread_outputs: list[dict[str, str]] | None = None,
+    failed_targets: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Generate metadata block for findings output.
 
@@ -63,6 +65,9 @@ def _generate_metadata(
         unread_outputs: The tool outputs that no adapter reads, and those that
             could not be read, as `gather_results` lists them; the key is left out
             when there are none
+        failed_targets: The targets that count as failed, each with the name of
+            its results folder (`target`) and its `target_type`; the key is left
+            out when there are none
 
     Returns:
         Metadata dictionary with output version, jmo version, timestamp, etc.,
@@ -89,6 +94,8 @@ def _generate_metadata(
         metadata["left_out_folders"] = left_out_folders
     if unread_outputs:
         metadata["unread_outputs"] = unread_outputs
+    if failed_targets:
+        metadata["failed_targets"] = failed_targets
     return metadata
 
 
@@ -335,11 +342,25 @@ def _unread_notice(
     )
 
 
+def _failed_targets_notice(failed_targets: list[dict[str, str]]) -> str:
+    """Under the title of SUMMARY.md when a target of the report counts as failed."""
+    names = []
+    for failed in failed_targets:
+        folder = TARGET_FOLDERS[failed["target_type"]]
+        names.append(code_span(f"{folder}/{failed['target']}"))
+    return (
+        "> **Some targets count as failed**, so this summary has no results for them: "
+        f"{', '.join(names)}. Look in the `scan-timings.json` of each folder for the "
+        "reason, and scan again."
+    )
+
+
 def to_markdown_summary(
     findings: list[dict[str, Any]],
     scan_unfinished: bool = False,
     left_out_folders: list[str] | None = None,
     unread_outputs: list[dict[str, str]] | None = None,
+    failed_targets: list[dict[str, str]] | None = None,
 ) -> str:
     """Generate enhanced markdown summary with actionable insights."""
     total = len(findings)
@@ -355,6 +376,8 @@ def to_markdown_summary(
         lines += [_unread_notice(unread_outputs), ""]
     if damaged:
         lines += [_unread_notice(damaged, could_not_be_read=True), ""]
+    if failed_targets:
+        lines += [_failed_targets_notice(failed_targets), ""]
 
     # Enhanced header with emoji badges
     severity_badges = []
@@ -679,6 +702,7 @@ def write_markdown(
     scan_unfinished: bool = False,
     left_out_folders: list[str] | None = None,
     unread_outputs: list[dict[str, str]] | None = None,
+    failed_targets: list[dict[str, str]] | None = None,
 ) -> None:
     """Write findings to Markdown SUMMARY.md file.
 
@@ -699,6 +723,9 @@ def write_markdown(
         unread_outputs: The tool outputs that no adapter reads, as
             `gather_results` lists them; a notice under the title then counts them
             by tool.
+        failed_targets: The targets that count as failed, each with the name of
+            its results folder (`target`) and its `target_type`; a notice under the
+            title then names them.
 
     Returns:
         None (writes file to disk)
@@ -722,7 +749,7 @@ def write_markdown(
     p = Path(out_path)
     p.parent.mkdir(parents=True, exist_ok=True)
     body = to_markdown_summary(
-        findings, scan_unfinished, left_out_folders, unread_outputs
+        findings, scan_unfinished, left_out_folders, unread_outputs, failed_targets
     )
     if unanalysed:
         body += _unanalysed_section(unanalysed)

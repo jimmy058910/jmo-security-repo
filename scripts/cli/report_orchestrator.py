@@ -9,9 +9,12 @@ import os
 import time
 import traceback
 from collections import Counter
+from collections.abc import Collection
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
+from scripts.cli.scan_orchestrator import TARGET_FAILED, classify_target_outcome
 from scripts.core import wizard_outcome
 from scripts.core.config import (
     Config,
@@ -40,7 +43,8 @@ from scripts.core.reporters.sarif_reporter import write_sarif
 from scripts.core.reporters.simple_html_reporter import write_simple_html
 from scripts.core.reporters.suppression_reporter import write_suppression_report
 from scripts.core.reporters.yaml_reporter import write_yaml
-from scripts.core.scan_timings import scan_unfinished
+from scripts.core.scan_timings import read_scan_timings, scan_unfinished
+from scripts.core.stat_probe import probe_is_dir
 from scripts.core.suppress import (
     SuppressionSummary,
     filter_suppressed_with_summary,
@@ -206,6 +210,38 @@ def config_file_refused(args, _log_fn) -> bool:
     return problem is not None
 
 
+def _failed_targets(
+    results_dir: Path, leave_out: Collection[str]
+) -> list[dict[str, str]]:
+    """The targets that count as failed, sorted by type and folder name: the rule is
+    that of the scan (`classify_target_outcome`), asked of each folder's own record.
+
+    `leave_out` names folders to pass over, as for `gather_results`. A folder
+    without rows to go by is not among them, because the report reads its outputs.
+    One whose record has no row, or none that can be read, is: the report takes
+    nothing from it.
+    """
+    failed = []
+    for target_type, folder in TARGET_FOLDERS.items():
+        target_dir = results_dir / folder
+        if not probe_is_dir(target_dir):
+            continue
+        for target in target_dir.iterdir():
+            if f"{folder}/{target.name}" in leave_out:
+                continue
+            # Silently: `gather_results` reads the same folders and says what is
+            # wrong with a record, and an entry that is no folder has none.
+            timings = read_scan_timings(target, lambda *_: None)
+            if timings is None or timings.rows is None:
+                continue
+            rows = {row.tool: row for row in timings.rows}
+            if classify_target_outcome(rows) == TARGET_FAILED:
+                failed.append(
+                    {"target": as_utf8(target.name), "target_type": target_type}
+                )
+    return sorted(failed, key=itemgetter("target_type", "target"))
+
+
 def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
     """Run report command: aggregate findings and generate outputs.
 
@@ -224,9 +260,10 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
         threshold, if an enforced policy fails, or if a history write fails
         under `--fail-on-store-error`. 2 if a check that was asked for could
         not be made, or a setting is refused. When the scan counts as
-        unfinished, or a tool output is there that no adapter reads or that
-        could not be read, a threshold, or policies that are named and enforced,
-        turn a 0 into a 1; every other code stays as it is.
+        unfinished, a tool output is there that no adapter reads or that
+        could not be read, or a target counts as failed (`_failed_targets`), a
+        threshold, or policies that are named and enforced, turn a 0 into a 1;
+        every other code stays as it is.
     """
     if config_file_refused(args, _log_fn):
         return 2
@@ -329,6 +366,25 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
             args,
             "WARN",
             f"{as_one_line(str(results_dir))}: this report lacks {lacks}",
+            always=True,
+        )
+
+    # Asked in every report, also in the one that a scan makes, which has named its
+    # failed targets in its log: SUMMARY.md and findings.json have to say it too.
+    failed_targets = _failed_targets(results_dir, leave_out)
+    if failed_targets:
+        named = ", ".join(
+            as_one_line(f"{TARGET_FOLDERS[failed['target_type']]}/{failed['target']}")
+            for failed in failed_targets[:MAX_FOLDERS_NAMED]
+        )
+        if len(failed_targets) > MAX_FOLDERS_NAMED:
+            named += f" and {len(failed_targets) - MAX_FOLDERS_NAMED} more"
+        _log_fn(
+            args,
+            "WARN",
+            f"{as_one_line(str(results_dir))}: this report has no results for "
+            f"{len(failed_targets)} target(s) that count as failed: {named}. Look in "
+            "the scan-timings.json of each folder for the reason, and scan again",
             always=True,
         )
 
@@ -483,6 +539,7 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
         scan_unfinished=unfinished,
         left_out_folders=left_out_folders,
         unread_outputs=unread,
+        failed_targets=failed_targets,
     )
 
     # For the wizard that started this run (#1760): the report reaches its
@@ -500,6 +557,7 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
             scan_unfinished=unfinished,
             left_out_folders=left_out_folders,
             unread_outputs=unread,
+            failed_targets=failed_targets,
         )
     if "yaml" in cfg.outputs:
         try:
@@ -881,9 +939,10 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
     final_code = max(code, policy_exit_code, store_exit_code)
 
     # A gate that nothing failed says that the scan is clean, and nobody can say
-    # that of a scan that counts as unfinished (#1998), or of a report that lacks
-    # what a tool output holds. 1, not 2: the check was made, and its answer is
-    # not yes; 2 is for a check that was asked for and could not be made.
+    # that of a scan that counts as unfinished (#1998), of a report that lacks what
+    # a tool output holds, or of one with a target that counts as failed. 1, not 2:
+    # the check was made, and its answer is not yes; 2 is for a check that was asked
+    # for and could not be made.
     gates = []
     if threshold:
         gates.append(f"the severity threshold {threshold}")
@@ -897,6 +956,11 @@ def cmd_report(args, _log_fn, *, scan_ended: bool = False) -> int:
         if unread:
             in_doubt.append(
                 f"The report lacks what {len(unread)} tool output(s) hold, so "
+                f"{as_one_line(gate)}"
+            )
+        if failed_targets:
+            in_doubt.append(
+                f"The report has no results for {len(failed_targets)} target(s), so "
                 f"{as_one_line(gate)}"
             )
         for reason in in_doubt:

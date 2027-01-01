@@ -1109,6 +1109,42 @@ returns no findings and says nothing cannot be told from one whose scanner found
 happens again, check that scanner's version, its `per_tool` flags in `jmo.yml` and the free disk
 space.
 
+### No gate passes on a target that counts as failed
+
+`jmo scan` and `jmo ci` turn an exit code of 0 into 1 when one of their targets failed. The
+report goes by the same rule, and asks it of the `scan-timings.json` in each target folder that
+it reads. A target counts as failed when that file shows one of these cases:
+
+- One or more tools failed on it, none ran, and no failed tool has a run that worked. Such a
+  run is there when `kept_findings` in the tool's row is a number, 0 included.
+- Each row is of a tool that does not read this kind of target, such as Nuclei on a repository.
+- The list of rows is empty, or JMo can read none of them.
+
+In the first two cases, JMo passes over a row that it cannot read.
+
+A target does not count as failed when one tool ran on it and another failed. Nor does it when
+the tools that read this kind of target were all skipped, for example because they were not
+installed under `--allow-missing-tools`.
+
+When a target counts as failed, a severity threshold, or policies that are named and enforced,
+turn an exit code of 0 into 1, also when other targets have results. Without such a gate, the
+exit code of `jmo report` stays as it is. The report names the target in a warning that
+`--log-level ERROR` does not hide, in `SUMMARY.md` under its title, and in
+`meta.failed_targets` of `findings.json` and `findings.yaml`. With more than ten such targets,
+the warning names ten and counts the rest. The dashboard, `simple-report.html`,
+`findings.sarif` and `findings.csv` do not say it.
+
+**What JMo does not notice.** `jmo report` does not name a target that failed and has no
+results folder, and its gate can pass. An image that a GitLab project names is such a target
+when the name of its folder is too long for the file system. The gate can also pass when the
+target's folder has no `scan-timings.json`, or has one that JMo cannot open, that is not JSON,
+that has no list of rows, or that has rows and no `schema_version` of 3 or more.
+
+**What to do about it.** Look in the target's `scan-timings.json`, where the row of a failed
+tool has a `reason`, and scan the target again. `jmo report` by itself also reads the folders
+that an earlier scan left in the results directory. A target that failed there counts too, so
+delete its folder if you no longer need it.
+
 ### Two scans from the history database are compared less exactly
 
 `jmo diff --scan A --scan B`, `jmo history diff` and `jmo trends compare` read the
