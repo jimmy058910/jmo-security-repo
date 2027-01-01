@@ -949,8 +949,12 @@ have one id, and the report keeps one of them.
   `/x/App/lib/run.sh` becomes `lib/run.sh`, which is also the path of `/x/app/lib/run.sh`, and
   `/x/app copy/lib/run.sh` becomes `. copy/lib/run.sh`.
   **What to do:** if a flag of yours names the file, take it out of the flag and scan the
-  file's folder by itself, into another results directory. For a file that a scanner reaches
-  in another way, no remedy was tried.
+  target again. Then scan the file's folder by itself, into another results directory, if that
+  scanner reads the file in a scan of the folder
+  ([what each looks for](TOOLS.md#when-each-tool-runs)). If it does not, this remedy does not
+  cover the file. When JMo collects files for ShellCheck, for example, it selects `*.sh`,
+  `*.bash` and `*.ksh`, ignoring case on Windows. A script named `deploy` is left out of that
+  collection. For a file that a scanner reaches in another way, no remedy was tried.
 - **A path holds the whole folder of a target again**, after a character that is no letter,
   digit or underscore. With the target `/app`, the file `routes/(auth)/app/page.sh` is
   reported as `routes/(auth)page.sh`.

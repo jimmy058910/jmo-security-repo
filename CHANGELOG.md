@@ -149,7 +149,7 @@ All notable changes to JMo Security will be documented in this file.
   rules off or ignore vulnerabilities, and the scan said so only in a console WARNING, so a
   report or a history comparison with fewer findings gave no hint why. The tool's row now
   carries `own_config`, each file it read (relative to the target, never a host path) with
-  what it says, in `scan-timings.json` (schema 5), `.scan_metadata.json`, `findings.json`'s
+  what it says, in `scan-timings.json` (schema 6), `.scan_metadata.json`, `findings.json`'s
   `meta.own_config` (absent when none was read) and history's `scan_tool_runs`, which
   `jmo history show` prints under the row. Gitleaks' `.gitleaks.toml` joins them, and its
   line moves from INFO, which a default scan hides, to WARNING. A history database built
@@ -418,12 +418,14 @@ All notable changes to JMo Security will be documented in this file.
   its own, and neither the similarity clusterer nor the dependency clusterer merges
   findings of two targets. **Every finding id changes, once**: a suppression in
   `jmo.suppress.yml` that names a finding by its id stops matching, and `jmo diff` against a
-  scan stored before the upgrade reports every old finding as fixed and every one as new, so
-  suppress by rule or path where you can. **An id also changes when a checkout directory is
-  renamed**, because the directory's name is part of it. For an image the name is its
-  reference with the tag (`nginx:1.27` is `nginx_1.27`), so two tags of one image are two
-  targets and share no id: `jmo diff` between tags shows the image's findings as fixed and
-  new. The target is not added to `location.path`. The target is
+  scan stored before the upgrade reports every finding that v1.x wrote as not checked and
+  every one of the new scan as new, so suppress by rule or path where you can. **An id also
+  changes when a checkout directory is renamed**, because the directory's name is part of
+  it. For an image the name is its reference with the tag (`nginx:1.27` is `nginx_1.27`), so
+  two tags of one image are two targets and share no id when the two names differ. When the
+  two tags give different results-folder names, `jmo diff` between them shows the second
+  tag's findings as new and the first's as not checked. The target is not added to
+  `location.path`. The target is
   `properties.target` on each SARIF result (the whole object), a `target` column in
   `findings.csv` (the name, before `path`), a sortable Target column in the dashboard, whose
   search matches it, and an optional top-level `target` in
@@ -432,7 +434,7 @@ All notable changes to JMo Security will be documented in this file.
   it. [UPGRADE.md](UPGRADE.md#findings-name-their-target-and-every-id-changes) has the
   migration.
 - **Breaking. opengrep replaces semgrep.** The code scanner is opengrep, a single static
-  binary pinned in `versions.yaml` (v1.32.0), and it runs a rule bundle that ships with JMo
+  binary pinned in `versions.yaml`, and it runs a rule bundle that ships with JMo
   instead of fetching rules from the Semgrep registry at scan time, so a scan makes no
   network call for rules (#1228: `--config auto` asked semgrep.dev which rules applied,
   on every run, and two runs of one JMo version could differ). `--tools semgrep`,
@@ -449,15 +451,16 @@ All notable changes to JMo Security will be documented in this file.
   deletes files, or touches only `tests/` or `*.min.js`) is
   `skipped:no changed file opengrep reads since the baseline commit`, not failed.
   opengrep runs from inside the target, so a repository cloned under a directory named
-  `build/` or `tests/` is scanned, and its debug log, which holds matched source text,
-  stays in the scan's own `.opengrep/` scratch rather than `~/.opengrep` (#1229: Semgrep
-  left a copy of its settings file, with a token, per invocation; opengrep writes no
-  settings file). `jmo tools install opengrep` replaces the semgrep virtual environment.
+  `build/` or `tests/` is scanned, and its debug log stays in the scan's own `.opengrep/`
+  scratch rather than `~/.opengrep` (#1229: Semgrep left a copy of its settings file, with
+  a token, per invocation; opengrep writes no settings file). `jmo tools install opengrep`
+  leaves the semgrep virtual environment in place; `jmo tools clean --force` removes it,
+  and Checkov's too.
   [UPGRADE.md](UPGRADE.md#semgrep-is-replaced-by-opengrep) has the migration.
 - **Breaking. yara-x and signature-base's rules replace yara and ReversingLabs' bundle.**
-  The engine is the `yara-x` Python package, a dependency of JMo pinned in
-  `pyproject.toml`, so it ships with JMo and has no `versions.yaml` row; yara-python and
-  the image's apt `yara` are gone. The rules are signature-base's, pinned by commit and
+  The engine is the `yara-x` Python package, the optional extra `jmo-security[yara]`
+  (#1577, above), pinned in `pyproject.toml`, so it has no `versions.yaml` row; yara-python
+  and the image's apt `yara` are gone. The rules are signature-base's, pinned by commit and
   checked by sha256 before anything is unpacked: ReversingLabs' bundle matched nothing on
   nine targets and a 24,942-file `node_modules`. Only rules under signature-base's
   Detection Rule License 1.1 are installed (5,696 at the pin; the 209 left out are each
@@ -489,7 +492,7 @@ All notable changes to JMo Security will be documented in this file.
   1.1.0-shaped database: 2,492 scans and 215,761 findings in, all 215,761 findings out.
 - **Breaking. Every requested tool gets one row per target.** Each row is `ran`,
   `skipped:<reason>` or `failed:<reason>`, with its seconds, exit code and attempts. The
-  rows are in each target's `scan-timings.json` (schema 4, whose `kept_findings` counts what a failed row's runs that worked still reported, and is null when none worked), in `.scan_metadata.json`'s
+  rows are in each target's `scan-timings.json` (schema 6, whose `kept_findings` counts what a failed row's runs that worked still reported, and is null when none worked), in `.scan_metadata.json`'s
   `tool_runs` (replacing `stubbed_tools`), and in a new history table, `scan_tool_runs`,
   which `jmo history show` prints. A tool used to vanish from every artifact when it had
   nothing to read: on a repository without Dockerfiles or shell scripts, hadolint and
@@ -513,11 +516,12 @@ All notable changes to JMo Security will be documented in this file.
   is its rule (`github-pat`); both used to be the check's title, which is now their
   `title`. A vulnerability keeps its CVE as `ruleId` and takes its advisory's title as
   `title`. Every trivy misconfiguration and secret therefore gets a new id, so history and
-  `jmo diff` read each once as resolved and new. A suppression keyed on such a finding's
-  `id`, or on its title as a `ruleId`, no longer matches; one keyed on an `AVD-DS-0002` or
-  `DS002` spelling never did, since the old `ruleId` was the title. Key it on the id a
-  report shows, as `jmo.suppress.yml`'s example now does. `tool.version` is trivy's own
-  (`Trivy.Version`); under the pinned 0.74.0 every finding said `unknown` (#1221).
+  `jmo diff` read each once as new, and the one that v1.x wrote as not checked. A
+  suppression keyed on such a finding's `id`, or on its title as a `ruleId`, no longer
+  matches; one keyed on an `AVD-DS-0002` or `DS002` spelling never did, since the old
+  `ruleId` was the title. Key it on the id a report shows, as `jmo.suppress.yml`'s example
+  now does. `tool.version` is trivy's own (`Trivy.Version`); under the pinned 0.74.0 every
+  finding said `unknown` (#1221).
 - **One exclusion list, rendered for every tool.** `.git`, `node_modules`, `vendor`,
   `.venv` and `venv`, and the results directory when it sits inside the scanned tree,
   reach each tool in its own syntax. syft and grype now skip the results directory, where
@@ -3147,7 +3151,7 @@ All notable changes to JMo Security will be documented in this file.
   under the working directory, `/scan`), and set `JMO_HISTORY_DB_PATH`, `JMO_LOG_LEVEL`
   and `JMO_SCAN_LABEL`, which JMo does not read. The examples now mount
   `/scan/.jmo` and `/home/jmo/.cache/trivy`, and the compose examples name the database
-  with `--history-db` / `--db` on a volume at `/home/jmo/.jmo`. The image creates
+  with `--history-db` on a volume at `/home/jmo/.jmo`. The image creates
   `/home/jmo/.cache/trivy` owned by `jmo`, so a named volume there is writable, and no
   longer declares `VOLUME /root/.cache/trivy`, which nothing used and which made an
   anonymous volume on every run. The
@@ -3636,8 +3640,8 @@ All notable changes to JMo Security will be documented in this file.
   truncated one would fail the scan where a vulnerable one passed it. **Behaviour
   change:** such a scan exits 0, where it exited 1. A partial target exits 0 and says what
   is missing, as it already did when another tool on the target ran; a target where no run
-  of any tool worked still exits 1. `scan-timings.json` is schema 4, with a
-  `kept_findings` count on each row, null when no run of the row worked (#1369).
+  of any tool worked still exits 1. `scan-timings.json` has a
+  `kept_findings` count on each failed row, null when no run of the row worked (#1369).
 - **`jmo scan --url` is repeatable.** It kept only the last `--url`, so a schedule whose
   GitHub Actions, GitLab CI or cron export writes one `--url` per web URL scanned one of
   them, exit 0. `--api-spec` with more than one `--url` exits 2, as it does with none: a
