@@ -2,7 +2,10 @@
 # docs_dir: . is required because this file lives inside docs/ (MkDocs defaults to docs/ relative to config)
 docs_dir: .
 site_name: JMo Security Documentation
-site_url: https://docs.jmotools.com
+# Read the Docs serves every page under /en/<version>/, and passes that address in
+# READTHEDOCS_CANONICAL_URL. A bare domain here puts addresses that answer 404 in
+# sitemap.xml and in every page's canonical tag, so search engines drop the docs.
+site_url: !ENV [READTHEDOCS_CANONICAL_URL, 'https://docs.jmotools.com/en/latest/']
 site_description: Unified security scanning platform - SAST, DAST, SCA, secrets detection, compliance automation
 site_author: JMo Gaming LLC
 
