@@ -1,19 +1,10 @@
 ---
 name: ZZ full test lists (temporary)
 
-# TEMPORARY, never merged. It runs three lists of `jmo` commands once on
-# GitHub-hosted runners, for a draft pull request that is closed after the run.
-# Each line of a list was tried by hand on Linux and carries the exit code and
-# the output it must give (zz-full-test/README.md). The question is whether the
-# same lines give the same results on Windows and inside the Docker image.
-#
-# Job 1 builds the wheel from this checkout as the acceptance gate does, installs
-# it with uv, and runs the lists on Windows. Job 2 builds the image from this
-# checkout and runs the lists inside it.
-#
-# A list's step fails when one of its lines fails. Some lines are known to fail:
-# they hold the right result for a fault that is not repaired yet. So a red step
-# is read line by line in the log, and a later step runs all the same.
+# TEMPORARY, never merged. Second run: it prints the whole output of the list
+# lines that failed on Windows or inside the image in the first run and passed
+# on Linux, so that each can be read. Every step stays green; the log is the
+# result.
 
 on:
   pull_request:
@@ -29,9 +20,9 @@ concurrency:
 
 jobs:
   windows:
-    name: The lists on Windows
+    name: Windows, the lines that differ
     runs-on: windows-2022
-    timeout-minutes: 150
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash
@@ -53,44 +44,54 @@ jobs:
         run: |
           T=$(cygpath -m "$RUNNER_TEMP")
           uv build --python 3.12 --out-dir "$T/dist" .
-          ls -l "$T/dist"
           wheel=$(ls "$T"/dist/*.whl)
-          test "$(ls "$T"/dist/*.whl | wc -l)" = 1
           UV_TOOL_DIR="$T/uv-tools" UV_TOOL_BIN_DIR="$T/bin" \
             uv tool install --python 3.12 "${wheel}[yara]"
+          mkdir -p "$T/h"
           "$T/bin/jmo" --version
 
-      - name: List A (reports, history, trends, tools, schedules, attestation)
-        if: always()
-        timeout-minutes: 60
+      - name: Install every tool into an empty home
+        timeout-minutes: 30
         run: |
           T=$(cygpath -m "$RUNNER_TEMP")
-          uv run --isolated --no-project --no-config --python 3.12 \
-            python zz-full-test/runlist.py zz-full-test/list-a.json \
-            --work "$T/ft-a" --on windows --jmo "$T/bin/jmo" --tools --network
+          export HOME="$T/h" USERPROFILE="$T/h" APPDATA="$T/h/AppData/Roaming" LOCALAPPDATA="$T/h/AppData/Local"
+          mkdir -p "$APPDATA" "$LOCALAPPDATA"
+          set +e
+          "$T/bin/jmo" tools install --yes; echo "EXIT tools install: $?"
 
-      - name: List B (scan, ci, wizard, scanners, targets, settings)
+      - name: The tool checks
         if: always()
-        timeout-minutes: 60
         run: |
           T=$(cygpath -m "$RUNNER_TEMP")
-          uv run --isolated --no-project --no-config --python 3.12 \
-            python zz-full-test/runlist.py zz-full-test/list-b.json \
-            --work "$T/ft-b" --on windows --jmo "$T/bin/jmo" --tools --network
+          export HOME="$T/h" USERPROFILE="$T/h" APPDATA="$T/h/AppData/Roaming" LOCALAPPDATA="$T/h/AppData/Local"
+          set +e
+          for args in "tools check" "tools check --json" "tools" "setup" "setup --strict" "setup --auto-install" "tools debug --all"; do
+            echo "=================== jmo $args"
+            # shellcheck disable=SC2086
+            "$T/bin/jmo" $args; echo "EXIT jmo $args: $?"
+          done
+          java -version 2>&1 | head -2
 
-      - name: List U (results and a history database that v1.1.1 wrote)
+      - name: The CSV export of the history
         if: always()
-        timeout-minutes: 20
         run: |
           T=$(cygpath -m "$RUNNER_TEMP")
-          uv run --isolated --no-project --no-config --python 3.12 \
-            python zz-full-test/runlist-u.py zz-full-test/list-u.json \
-            --work "$T/ft-u" --on windows --jmo "$T/bin/jmo"
+          export HOME="$T/h" USERPROFILE="$T/h" APPDATA="$T/h/AppData/Roaming" LOCALAPPDATA="$T/h/AppData/Local"
+          set +e
+          mkdir -p "$T/w/app/src" && cd "$T/w" && echo 'export const a = 1;' > app/src/a.ts
+          for n in 1 2; do
+            "$T/bin/jmo" scan --repo app --tools jmo-native --no-install \
+              --results-dir "r$n" --history-db h.db > /dev/null 2>&1
+            echo "EXIT scan $n: $?"
+          done
+          "$T/bin/jmo" history export --format csv --history-db h.db > out.csv; echo "EXIT export: $?"
+          wc -l out.csv
+          od -c out.csv | head -20
 
   image:
-    name: The lists inside the Docker image
+    name: The image, the lines that differ
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -102,26 +103,17 @@ jobs:
         timeout-minutes: 45
         run: |
           VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
-          docker build --build-arg JMO_VERSION="${VERSION:?could not read the version from pyproject.toml}" -t jmo-security:local .
-          docker run --rm jmo-security:local --version
+          docker build --build-arg JMO_VERSION="${VERSION:?no version in pyproject.toml}" \
+            -t jmo-security:local . > /tmp/build.log 2>&1 || { tail -50 /tmp/build.log; exit 1; }
 
-      - name: List A (reports, history, trends, tools, schedules, attestation)
+      - name: The tool checks, with the image's own home and with an empty one
         if: always()
-        timeout-minutes: 60
         run: |
-          docker run --rm -v "$PWD/zz-full-test:/lists:ro" --entrypoint python3 jmo-security:local \
-            /lists/runlist.py /lists/list-a.json --work /tmp/ft-a --on image --jmo jmo --tools --network
-
-      - name: List B (scan, ci, wizard, scanners, targets, settings)
-        if: always()
-        timeout-minutes: 60
-        run: |
-          docker run --rm -v "$PWD/zz-full-test:/lists:ro" --entrypoint python3 jmo-security:local \
-            /lists/runlist.py /lists/list-b.json --work /tmp/ft-b --on image --jmo jmo --tools --network
-
-      - name: List U (results and a history database that v1.1.1 wrote)
-        if: always()
-        timeout-minutes: 20
-        run: |
-          docker run --rm -v "$PWD/zz-full-test:/lists:ro" --entrypoint python3 jmo-security:local \
-            /lists/runlist-u.py /lists/list-u.json --work /tmp/ft-u --on image --jmo jmo
+          set +e
+          for home in "" "-e HOME=/tmp/empty-home"; do
+            for args in "tools check" "tools" "setup" "setup --strict"; do
+              echo "=================== docker run $home jmo $args"
+              # shellcheck disable=SC2086
+              docker run --rm $home jmo-security:local $args; echo "EXIT $home jmo $args: $?"
+            done
+          done
