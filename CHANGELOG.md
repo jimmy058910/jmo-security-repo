@@ -753,6 +753,12 @@ All notable changes to JMo Security will be documented in this file.
   - A target does not count as failed when one tool ran on it and another failed, or when the
     tools that read this kind of target were all skipped
     ([Known limitations](docs/KNOWN_LIMITATIONS.md#no-gate-passes-on-a-target-that-counts-as-failed)).
+- **`jmo wizard --mode diff` lists a scan that has no branch.** A scan can be stored without
+  a branch, for example when the scanned folder is not a git repository. With such a scan
+  among the 20 newest, comparing scans from the history stopped with
+  `Error loading scan history: unsupported format string passed to NoneType.__format__` and
+  exit code 1. The list now shows `unknown` as the branch, as the wizard's trend menu does,
+  and such a scan can be chosen and compared.
 - **A finding's path is relative to the scanned repository, however you name the repository.**
   The path that ShellCheck, YARA-X and Hadolint gave a file depended on it. With `--repo app`,
   ShellCheck and YARA-X said `app/run.sh` where the other scanners said `run.sh`. With a
