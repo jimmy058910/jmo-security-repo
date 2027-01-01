@@ -1,0 +1,7126 @@
+{
+ "fixtures": {
+  "small/one/app": {
+   "files": {
+    ".env": "NEXT_PUBLIC_STRIPE_SECRET_KEY=made-up\n",
+    "src/ai.ts": "const c = new OpenAI({ dangerouslyAllowBrowser: true });\nexport default c;\n",
+    "supabase/migrations/1.sql": "create table a (id int);\n"
+   }
+  },
+  "small/two/app": {
+   "files": {
+    ".env": "NEXT_PUBLIC_STRIPE_SECRET_KEY=made-up\n",
+    "src/ai.ts": "export const c = 1;\n",
+    "supabase/migrations/1.sql": "create table a (id int);\ncreate table b (id int);\n"
+   }
+  },
+  "clean/app": {
+   "files": {
+    "src/a.ts": "export const a = 1;\n"
+   }
+  },
+  "shell/app": {
+   "files": {
+    "run.sh": "#!/bin/bash\nrm $1\n"
+   }
+  },
+  "iac/main.tf.d": {
+   "files": {
+    "main.tf": "resource \"aws_security_group\" \"open\" {\n  name        = \"open\"\n  description = \"ssh from anywhere\"\n  ingress {\n    description = \"ssh\"\n    from_port   = 22\n    to_port     = 22\n    protocol    = \"tcp\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\n",
+    "template.yaml": "AWSTemplateFormatVersion: \"2010-09-09\"\nResources:\n  OpenGroup:\n    Type: AWS::EC2::SecurityGroup\n    Properties:\n      GroupDescription: ssh from anywhere\n      SecurityGroupIngress:\n        - IpProtocol: tcp\n          FromPort: 22\n          ToPort: 22\n          CidrIp: 0.0.0.0/0\n",
+    "pod.yaml": "apiVersion: v1\nkind: Pod\nmetadata:\n  name: priv\nspec:\n  containers:\n    - name: c\n      image: alpine:3.20\n      securityContext:\n        privileged: true\n",
+    "terraform.tfstate": "{\"version\": 4, \"terraform_version\": \"1.5.0\", \"serial\": 1, \"resources\": []}\n"
+   }
+  },
+  "full/app": {
+   "commits": [
+    {
+     ".env": "NEXT_PUBLIC_STRIPE_SECRET_KEY=made-up\n",
+     "src/ai.ts": "const c = new OpenAI({ dangerouslyAllowBrowser: true });\nexport default c;\n",
+     "supabase/migrations/1.sql": "create table a (id int);\n",
+     "src/app.py": "def main():\n    value = eval(input())\n    print(value)\n\n\nmain()\n",
+     "src/server.js": "const { exec } = require(\"child_process\");\nconst express = require(\"express\");\nconst app = express();\napp.get(\"/run\", (req, res) => {\n  exec(\"ls \" + req.query.dir, (e, out) => res.send(out));\n  eval(req.query.code);\n});\n",
+     "scripts/run.sh": "#!/bin/bash\nrm $1\n",
+     ".github/workflows/triage.yml": "name: triage\non:\n  issues:\n    types: [opened]\npermissions: {}\njobs:\n  say:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ github.event.issue.title }}\"\n",
+     "Dockerfile": "FROM ubuntu:latest\nRUN apt-get update\nCMD [\"bash\"]\n",
+     "infra/main.tf": "resource \"aws_security_group\" \"open\" {\n  name        = \"open\"\n  description = \"ssh from anywhere\"\n  ingress {\n    description = \"ssh\"\n    from_port   = 22\n    to_port     = 22\n    protocol    = \"tcp\"\n    cidr_blocks = [\"0.0.0.0/0\"]\n  }\n}\n",
+     "requirements.txt": "requests==2.19.0\n",
+     "config/settings.py": "GITHUB_TOKEN = \"{{token}}\"\n",
+     "README.md": "a project made for a test\n"
+    },
+    {
+     "scripts/run.sh": "#!/bin/bash\nrm -- \"$1\"\n"
+    },
+    {
+     "scripts/clean.sh": "#!/bin/bash\nrm $2\n"
+    },
+    {
+     "README.md": "a project made for a test, changed once\n"
+    }
+   ]
+  },
+  "repos": {
+   "files": {
+    "alpha/.env": "NEXT_PUBLIC_STRIPE_SECRET_KEY=made-up\n",
+    "alpha/src/ai.ts": "const c = new OpenAI({ dangerouslyAllowBrowser: true });\nexport default c;\n",
+    "alpha/supabase/migrations/1.sql": "create table a (id int);\n",
+    "beta/.env": "NEXT_PUBLIC_STRIPE_SECRET_KEY=made-up\n",
+    "beta/src/ai.ts": "export const c = 1;\n",
+    "beta/supabase/migrations/1.sql": "create table a (id int);\ncreate table b (id int);\n",
+    "gamma/src/a.ts": "export const a = 1;\n"
+   }
+  },
+  "lists": {
+   "files": {
+    "targets.txt": "{{work}}/small/one/app\n{{work}}/small/two/app\n",
+    "repos.tsv": "url\nhttps://github.com/octocat/Hello-World\n",
+    "images.txt": "alpine:3.20\n",
+    "empty.txt": "",
+    "tools.yml": "tools:\n  - jmo-native\n",
+    "failon.yml": "tools:\n  - jmo-native\nfail_on: HIGH\n"
+   }
+  },
+  "yara": {
+   "files": {
+    "rules/marker.yar": "rule FullTestMarker { strings: $a = \"jmo-full-test-marker-7f3a\" condition: $a }\n",
+    "app/src/a.txt": "here is jmo-full-test-marker-7f3a\n",
+    "app/node_modules/x/b.txt": "and jmo-full-test-marker-7f3a here\n",
+    "jmo.yml": "per_tool:\n  yara-x:\n    rules_path: \"{{work}}/yara/rules\"\n"
+   }
+  },
+  "cfg": {
+   "files": {
+    "include.yml": "tools:\n  - jmo-native\ninclude: [\"al*\"]\n",
+    "exclude.yml": "tools:\n  - jmo-native\nexclude: [\"al*\"]\n",
+    "threads.yml": "tools:\n  - jmo-native\nthreads: 2\n",
+    "timeout.yml": "tools:\n  - checkov\ntimeout: 1\n",
+    "pertool-timeout.yml": "tools:\n  - checkov\nper_tool:\n  checkov:\n    timeout: 1\n",
+    "retries.yml": "tools:\n  - checkov\ntimeout: 1\nretries: 1\n",
+    "memory.yml": "tools:\n  - jmo-native\nmemory_budget_mb: 1500\n",
+    "loglevel.yml": "tools:\n  - jmo-native\nlog_level: ERROR\n",
+    "unknown.yml": "tools:\n  - jmo-native\nbogus_setting: 1\n",
+    "dedup-bad.yml": "tools:\n  - jmo-native\ndeduplication:\n  similarity_threshold: 0.2\n",
+    "dedup-one.yml": "tools:\n  - hadolint\n  - trivy\ndeduplication:\n  similarity_threshold: 1.0\n",
+    "flags.yml": "tools:\n  - hadolint\nper_tool:\n  hadolint:\n    flags: [\"--ignore\", \"DL3007\"]\n",
+    "configs.yml": "tools:\n  - opengrep\nper_tool:\n  opengrep:\n    configs: [\"{{work}}/cfg/my-rule.yml\"]\n",
+    "my-rule.yml": "rules:\n  - id: full-test-own-rule\n    languages: [python]\n    severity: ERROR\n    message: an eval found by my own rule\n    pattern: eval(...)\n",
+    "profiling.yml": "tools:\n  - jmo-native\nprofiling:\n  min_threads: 3\n  max_threads: 3\n"
+   }
+  },
+  "supp-expired": {
+   "files": {
+    "jmo.suppress.yml": "suppressions:\n  - ruleId: jmo.supabase.table-without-rls\n    reason: made for a test\n    expires: 2020-01-01\n"
+   }
+  },
+  "supp-valid": {
+   "files": {
+    "jmo.suppress.yml": "suppressions:\n  - ruleId: jmo.supabase.table-without-rls\n    reason: made for a test\n    expires: 2099-12-31\n"
+   }
+  },
+  "wiz": {
+   "files": {
+    "jmo.yml": "tools:\n  - jmo-native\n"
+   }
+  },
+  "wizt": {
+   "files": {
+    "jmo.yml": "tools:\n  - jmo-native\n"
+   }
+  },
+  "wizd": {
+   "files": {
+    "jmo.yml": "tools:\n  - jmo-native\n"
+   }
+  },
+  "wizp": {
+   "files": {
+    "jmo.yml": "tools:\n  - jmo-native\npolicy:\n  enabled: false\n"
+   }
+  },
+  "wizrepo": {
+   "files": {
+    ".env": "NEXT_PUBLIC_STRIPE_SECRET_KEY=made-up\n",
+    "src/ai.ts": "const c = new OpenAI({ dangerouslyAllowBrowser: true });\nexport default c;\n",
+    "supabase/migrations/1.sql": "create table a (id int);\n"
+   }
+  },
+  "wize": {
+   "files": {
+    "jmo.yml": "tools:\n  - jmo-native\n"
+   }
+  }
+ },
+ "lines": [
+  {
+   "id": "b-set-include",
+   "argv": [
+    "scan",
+    "--repos-dir",
+    "{{work}}/repos",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-include",
+    "--history-db",
+    "{{work}}/h-b-set-include.db",
+    "--config",
+    "{{work}}/cfg/include.yml"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-set-include/.scan_metadata.json",
+     "json": "target_count",
+     "equals": 1
+    },
+    {
+     "file": "r-b-set-include/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-set-exclude",
+   "argv": [
+    "scan",
+    "--repos-dir",
+    "{{work}}/repos",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-exclude",
+    "--history-db",
+    "{{work}}/h-b-set-exclude.db",
+    "--config",
+    "{{work}}/cfg/exclude.yml"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-set-exclude/.scan_metadata.json",
+     "json": "target_count",
+     "equals": 2
+    },
+    {
+     "file": "r-b-set-exclude/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-set-tools",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-tools",
+    "--history-db",
+    "{{work}}/h-b-set-tools.db",
+    "--config",
+    "{{work}}/lists/tools.yml"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-set-tools/.scan_metadata.json",
+     "json": "tool_runs/#",
+     "equals": 1
+    },
+    {
+     "file": "r-b-set-tools/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-set-threads",
+   "argv": [
+    "scan",
+    "--targets",
+    "{{work}}/lists/targets.txt",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-threads",
+    "--history-db",
+    "{{work}}/h-b-set-threads.db",
+    "--config",
+    "{{work}}/cfg/threads.yml"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "2 at a time"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-set-env-threads",
+   "argv": [
+    "scan",
+    "--targets",
+    "{{work}}/lists/targets.txt",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-env-threads",
+    "--history-db",
+    "{{work}}/h-b-set-env-threads.db",
+    "--tools",
+    "jmo-native"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "5 at a time"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "env": {
+    "JMO_THREADS": "5"
+   }
+  },
+  {
+   "id": "b-set-memory",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-memory",
+    "--history-db",
+    "{{work}}/h-b-set-memory.db",
+    "--config",
+    "{{work}}/cfg/memory.yml"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "held to 1500 MB"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-set-loglevel",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-loglevel",
+    "--history-db",
+    "{{work}}/h-b-set-loglevel.db",
+    "--config",
+    "{{work}}/cfg/loglevel.yml"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "absent": "INFO"
+    },
+    {
+     "file": "r-b-set-loglevel/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-set-unknown",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-unknown",
+    "--history-db",
+    "{{work}}/h-b-set-unknown.db",
+    "--config",
+    "{{work}}/cfg/unknown.yml"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "bogus_setting"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-set-dedup-bad",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-dedup-bad",
+    "--history-db",
+    "{{work}}/h-b-set-dedup-bad.db",
+    "--config",
+    "{{work}}/cfg/dedup-bad.yml"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "similarity_threshold"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-set-env-dedup-bad",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-env-dedup-bad",
+    "--history-db",
+    "{{work}}/h-b-set-env-dedup-bad.db",
+    "--tools",
+    "jmo-native"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "JMO_DEDUP_THRESHOLD"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "env": {
+    "JMO_DEDUP_THRESHOLD": "0.2"
+   }
+  },
+  {
+   "id": "b-set-env-dedup-good",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-env-dedup-good",
+    "--history-db",
+    "{{work}}/h-b-set-env-dedup-good.db",
+    "--tools",
+    "jmo-native"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "absent": "JMO_DEDUP_THRESHOLD"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "env": {
+    "JMO_DEDUP_THRESHOLD": "0.8"
+   }
+  },
+  {
+   "id": "b-set-suppress-expired",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-suppress-expired",
+    "--history-db",
+    "{{work}}/h-b-set-suppress-expired.db",
+    "--tools",
+    "jmo-native"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-set-suppress-expired/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "supp-expired"
+  },
+  {
+   "id": "b-set-suppress-valid",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-suppress-valid",
+    "--history-db",
+    "{{work}}/h-b-set-suppress-valid.db",
+    "--tools",
+    "jmo-native"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-set-suppress-valid/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 2
+    },
+    {
+     "file": "r-b-set-suppress-valid/summaries/findings.json",
+     "absent": "table-without-rls"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "supp-valid"
+  },
+  {
+   "id": "b-set-profiling",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-profiling",
+    "--history-db",
+    "{{work}}/h-b-set-profiling.db",
+    "--config",
+    "{{work}}/cfg/profiling.yml",
+    "--profile"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-set-profiling/summaries/timings.json",
+     "json": "recommended_threads",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-log-debug",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-log-debug",
+    "--history-db",
+    "{{work}}/h-b-scan-log-debug.db",
+    "--tools",
+    "jmo-native",
+    "--log-level",
+    "DEBUG"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "\"level\": \"DEBUG\""
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-log-info",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-log-info",
+    "--history-db",
+    "{{work}}/h-b-scan-log-info.db",
+    "--tools",
+    "jmo-native",
+    "--log-level",
+    "INFO"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "\"level\": \"INFO\""
+    },
+    {
+     "stream": "stderr",
+     "absent": "\"level\": \"DEBUG\""
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-log-warn",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-log-warn",
+    "--history-db",
+    "{{work}}/h-b-scan-log-warn.db",
+    "--tools",
+    "jmo-native",
+    "--log-level",
+    "WARN"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "absent": "\"level\": \"INFO\""
+    },
+    {
+     "stream": "stderr",
+     "absent": "\"level\": \"DEBUG\""
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-log-error",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-log-error",
+    "--history-db",
+    "{{work}}/h-b-scan-log-error.db",
+    "--tools",
+    "jmo-native",
+    "--log-level",
+    "ERROR"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "absent": "\"level\": \"INFO\""
+    },
+    {
+     "stream": "stderr",
+     "absent": "\"level\": \"WARN\""
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-log-bogus",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-log-bogus",
+    "--history-db",
+    "{{work}}/h-b-scan-log-bogus.db",
+    "--tools",
+    "jmo-native",
+    "--log-level",
+    "BOGUS"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "BOGUS"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-human",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-human",
+    "--history-db",
+    "{{work}}/h-b-scan-human.db",
+    "--tools",
+    "jmo-native",
+    "--human-logs"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "absent": "\u001b["
+    },
+    {
+     "stream": "stderr",
+     "absent": "\"level\""
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-missing-failed",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-missing-failed",
+    "--history-db",
+    "{{work}}/h-b-scan-missing-failed.db",
+    "--tools",
+    "hadolint",
+    "jmo-native"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-missing-failed/.scan_metadata.json",
+     "json": "tool_runs/0/reason",
+     "equals": "not installed"
+    },
+    {
+     "file": "r-b-scan-missing-failed/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "the image carries its tools, so none is missing there"
+  },
+  {
+   "id": "b-scan-allow-missing",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--results-dir",
+    "{{work}}/r-b-scan-allow-missing",
+    "--history-db",
+    "{{work}}/h-b-scan-allow-missing.db",
+    "--tools",
+    "hadolint",
+    "jmo-native",
+    "--allow-missing-tools"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-allow-missing/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "file": "r-b-scan-allow-missing/individual-repos/app/hadolint.json",
+     "text": "[]"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "the image carries its tools, so none is missing there"
+  },
+  {
+   "id": "b-scan-allow-missing-none",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--results-dir",
+    "{{work}}/r-b-scan-allow-missing-none",
+    "--history-db",
+    "{{work}}/h-b-scan-allow-missing-none.db",
+    "--tools",
+    "hadolint",
+    "--allow-missing-tools"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-allow-missing-none/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "the image carries its tools, so none is missing there"
+  },
+  {
+   "id": "b-ci-log-debug",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-log-debug",
+    "--history-db",
+    "{{work}}/h-b-ci-log-debug.db",
+    "--tools",
+    "jmo-native",
+    "--log-level",
+    "DEBUG"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "\"level\": \"DEBUG\""
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-log-info",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-log-info",
+    "--history-db",
+    "{{work}}/h-b-ci-log-info.db",
+    "--tools",
+    "jmo-native",
+    "--log-level",
+    "INFO"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "\"level\": \"INFO\""
+    },
+    {
+     "stream": "stderr",
+     "absent": "\"level\": \"DEBUG\""
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-log-warn",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-log-warn",
+    "--history-db",
+    "{{work}}/h-b-ci-log-warn.db",
+    "--tools",
+    "jmo-native",
+    "--log-level",
+    "WARN"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "absent": "\"level\": \"INFO\""
+    },
+    {
+     "stream": "stderr",
+     "absent": "\"level\": \"DEBUG\""
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-log-error",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-log-error",
+    "--history-db",
+    "{{work}}/h-b-ci-log-error.db",
+    "--tools",
+    "jmo-native",
+    "--log-level",
+    "ERROR"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "absent": "\"level\": \"INFO\""
+    },
+    {
+     "stream": "stderr",
+     "absent": "\"level\": \"WARN\""
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-log-bogus",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-log-bogus",
+    "--history-db",
+    "{{work}}/h-b-ci-log-bogus.db",
+    "--tools",
+    "jmo-native",
+    "--log-level",
+    "BOGUS"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "BOGUS"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-human",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-human",
+    "--history-db",
+    "{{work}}/h-b-ci-human.db",
+    "--tools",
+    "jmo-native",
+    "--human-logs"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "absent": "\u001b["
+    },
+    {
+     "stream": "stderr",
+     "absent": "\"level\""
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-missing-failed",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/full/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-missing-failed",
+    "--history-db",
+    "{{work}}/h-b-ci-missing-failed.db",
+    "--tools",
+    "hadolint",
+    "jmo-native"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-missing-failed/.scan_metadata.json",
+     "json": "tool_runs/0/reason",
+     "equals": "not installed"
+    },
+    {
+     "file": "r-b-ci-missing-failed/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "the image carries its tools, so none is missing there"
+  },
+  {
+   "id": "b-ci-allow-missing",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/full/app",
+    "--results-dir",
+    "{{work}}/r-b-ci-allow-missing",
+    "--history-db",
+    "{{work}}/h-b-ci-allow-missing.db",
+    "--tools",
+    "hadolint",
+    "jmo-native",
+    "--allow-missing-tools"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-allow-missing/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "file": "r-b-ci-allow-missing/individual-repos/app/hadolint.json",
+     "text": "[]"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "the image carries its tools, so none is missing there"
+  },
+  {
+   "id": "b-ci-allow-missing-none",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/full/app",
+    "--results-dir",
+    "{{work}}/r-b-ci-allow-missing-none",
+    "--history-db",
+    "{{work}}/h-b-ci-allow-missing-none.db",
+    "--tools",
+    "hadolint",
+    "--allow-missing-tools"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-allow-missing-none/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "the image carries its tools, so none is missing there"
+  },
+  {
+   "id": "b-wiz-main",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-main",
+    "--history-db",
+    "{{work}}/h-b-wiz-main.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-main/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-mode-scan",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-mode-scan",
+    "--history-db",
+    "{{work}}/h-b-wiz-mode-scan.db",
+    "--mode",
+    "scan"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-mode-scan/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-mode-bogus",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-mode-bogus",
+    "--history-db",
+    "{{work}}/h-b-wiz-mode-bogus.db",
+    "--mode",
+    "bogus"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "bogus"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-threads",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-threads",
+    "--history-db",
+    "{{work}}/h-b-wiz-threads.db",
+    "--threads",
+    "3"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "3 at a time"
+    },
+    {
+     "file": "r-b-wiz-threads/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-timeout",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-timeout",
+    "--history-db",
+    "{{work}}/h-b-wiz-timeout.db",
+    "--timeout",
+    "77"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-timeout/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-native",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-native",
+    "--history-db",
+    "{{work}}/h-b-wiz-native.db",
+    "--native"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-native/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-native-docker",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-native-docker",
+    "--history-db",
+    "{{work}}/h-b-wiz-native-docker.db",
+    "--native",
+    "--docker"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "not allowed with argument"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-fail-on-critical",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-fail-on-critical",
+    "--history-db",
+    "{{work}}/h-b-wiz-fail-on-critical.db",
+    "--fail-on",
+    "CRITICAL"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-fail-on-critical/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-fail-on-high",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-fail-on-high",
+    "--history-db",
+    "{{work}}/h-b-wiz-fail-on-high.db",
+    "--fail-on",
+    "HIGH"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-wiz-fail-on-high/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-fail-on-medium",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-fail-on-medium",
+    "--history-db",
+    "{{work}}/h-b-wiz-fail-on-medium.db",
+    "--fail-on",
+    "MEDIUM"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-wiz-fail-on-medium/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-fail-on-low",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-fail-on-low",
+    "--history-db",
+    "{{work}}/h-b-wiz-fail-on-low.db",
+    "--fail-on",
+    "LOW"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-wiz-fail-on-low/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-fail-on-bogus",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-fail-on-bogus",
+    "--history-db",
+    "{{work}}/h-b-wiz-fail-on-bogus.db",
+    "--fail-on",
+    "BOGUS"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "BOGUS"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-target-missing",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/nowhere",
+    "--results-dir",
+    "{{work}}/r-b-wiz-target-missing",
+    "--history-db",
+    "{{work}}/h-b-wiz-target-missing.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-wiz-target-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-type-bogus",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "bogus",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-type-bogus",
+    "--history-db",
+    "{{work}}/h-b-wiz-type-bogus.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "bogus"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-diff-one",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-diff-one",
+    "--history-db",
+    "{{work}}/h-b-diff.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-diff-one/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-diff-two",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/two/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-diff-two",
+    "--history-db",
+    "{{work}}/h-b-diff.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-diff-two/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-wiz-diff",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--mode",
+    "diff",
+    "--baseline",
+    "{{work}}/r-b-diff-one",
+    "--current",
+    "{{work}}/r-b-diff-two"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "wizd/diff-report.json",
+     "json": "statistics/total_new",
+     "equals": 1
+    },
+    {
+     "file": "wizd/diff-report.json",
+     "json": "statistics/total_resolved",
+     "equals": 1
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-diff-one",
+    "b-diff-two"
+   ],
+   "cwd": "wizd"
+  },
+  {
+   "id": "b-wiz-diff-no-current",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--mode",
+    "diff",
+    "--baseline",
+    "{{work}}/r-b-diff-one"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "text": "--yes requires --baseline DIR and --current DIR"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wizp"
+  },
+  {
+   "id": "b-wiz-diff-missing",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--mode",
+    "diff",
+    "--baseline",
+    "{{work}}/nowhere",
+    "--current",
+    "{{work}}/nowhere2"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "text": "Baseline directory not found"
+    },
+    {
+     "gone": true,
+     "file": "wizp/diff-report.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wizp"
+  },
+  {
+   "id": "b-wiz-emit-gha",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-emit-gha",
+    "--history-db",
+    "{{work}}/h-b-wiz-emit-gha.db",
+    "--emit-gha",
+    "{{work}}/wiz/wf.yml",
+    "--policy",
+    "zero-secrets"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "wiz/wf.yml",
+     "text": "zero-secrets"
+    },
+    {
+     "file": "wiz/wf.yml",
+     "text": "runs-on:"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-emit-gha-default",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-emit-gha-default",
+    "--history-db",
+    "{{work}}/h-b-wiz-emit-gha-default.db",
+    "--emit-gha"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "wiz/.github/workflows/jmo-security.yml",
+     "text": "runs-on:"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-emit-timeout",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-emit-timeout",
+    "--history-db",
+    "{{work}}/h-b-wiz-emit-timeout.db",
+    "--emit-script",
+    "{{work}}/wiz/opts.sh",
+    "--timeout",
+    "77",
+    "--threads",
+    "3",
+    "--fail-on",
+    "HIGH"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "wiz/opts.sh",
+     "text": "--timeout 77"
+    },
+    {
+     "file": "wiz/opts.sh",
+     "text": "--threads 3"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-docker-script",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-docker-script",
+    "--history-db",
+    "{{work}}/h-b-wiz-docker-script.db",
+    "--docker",
+    "--emit-script",
+    "{{work}}/wiz/d.sh"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "wiz/d.sh",
+     "text": "ghcr.io/jimmy058910/jmo-security:"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "inside the image there is no Docker to offer",
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-docker-make-target",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-docker-make-target",
+    "--history-db",
+    "{{work}}/h-b-wiz-docker-make-target.db",
+    "--docker",
+    "--emit-make-target",
+    "{{work}}/wiz/d.mk"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "wiz/d.mk",
+     "text": "ghcr.io/jimmy058910/jmo-security:"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "inside the image there is no Docker to offer",
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-docker-gha",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-docker-gha",
+    "--history-db",
+    "{{work}}/h-b-wiz-docker-gha.db",
+    "--docker",
+    "--emit-gha",
+    "{{work}}/wiz/d.yml"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "wiz/d.yml",
+     "text": "ghcr.io/jimmy058910/jmo-security:"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "inside the image there is no Docker to offer",
+   "cwd": "wiz"
+  },
+  {
+   "id": "b-wiz-trends-seed-one",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-wiz-trends-sone",
+    "--history-db",
+    "{{work}}/h-b-wiz-trends.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-trends-sone/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-wiz-trends-seed-two",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/two/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-wiz-trends-stwo",
+    "--history-db",
+    "{{work}}/h-b-wiz-trends.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-trends-stwo/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-wiz-trends-html-seed-one",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-wiz-trends-html-sone",
+    "--history-db",
+    "{{work}}/h-b-wiz-trends-html.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-trends-html-sone/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-wiz-trends-html-seed-two",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/two/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-wiz-trends-html-stwo",
+    "--history-db",
+    "{{work}}/h-b-wiz-trends-html.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-trends-html-stwo/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-wiz-trends-json-seed-one",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-wiz-trends-json-sone",
+    "--history-db",
+    "{{work}}/h-b-wiz-trends-json.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-trends-json-sone/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-wiz-trends-json-seed-two",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/two/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-wiz-trends-json-stwo",
+    "--history-db",
+    "{{work}}/h-b-wiz-trends-json.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-trends-json-stwo/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-wiz-trends-none-seed-one",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-wiz-trends-none-sone",
+    "--history-db",
+    "{{work}}/h-b-wiz-trends-none.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-trends-none-sone/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-wiz-trends-none-seed-two",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/two/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-wiz-trends-none-stwo",
+    "--history-db",
+    "{{work}}/h-b-wiz-trends-none.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-trends-none-stwo/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-wiz-trends",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/two/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-trends",
+    "--history-db",
+    "{{work}}/h-b-wiz-trends.db",
+    "--analyze-trends"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "text": "SECURITY TREND ANALYSIS REPORT"
+    },
+    {
+     "text": "Scans analyzed: 3"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-wiz-trends-seed-one",
+    "b-wiz-trends-seed-two"
+   ],
+   "cwd": "wizt"
+  },
+  {
+   "id": "b-wiz-trends-html",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/two/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-trends-html",
+    "--history-db",
+    "{{work}}/h-b-wiz-trends-html.db",
+    "--export-trends-html"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-trends-html/summaries/trend_report.html",
+     "text": "<html"
+    },
+    {
+     "gone": true,
+     "file": "r-b-wiz-trends-html/summaries/trend_report.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-wiz-trends-html-seed-one",
+    "b-wiz-trends-html-seed-two"
+   ],
+   "cwd": "wizt"
+  },
+  {
+   "id": "b-wiz-trends-json",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/two/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-trends-json",
+    "--history-db",
+    "{{work}}/h-b-wiz-trends-json.db",
+    "--export-trends-json"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-trends-json/summaries/trend_report.json",
+     "json": "metadata"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-wiz-trends-json-seed-one",
+    "b-wiz-trends-json-seed-two"
+   ],
+   "cwd": "wizt"
+  },
+  {
+   "id": "b-wiz-trends-none",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/two/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-trends-none",
+    "--history-db",
+    "{{work}}/h-b-wiz-trends-none.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-wiz-trends-none/summaries/trend_report.html"
+    },
+    {
+     "gone": true,
+     "file": "r-b-wiz-trends-none/summaries/trend_report.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-wiz-trends-none-seed-one",
+    "b-wiz-trends-none-seed-two"
+   ],
+   "cwd": "wizt"
+  },
+  {
+   "id": "b-scan-main",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-main",
+    "--history-db",
+    "{{work}}/h-b-scan-main.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-main/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-clean",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/clean/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-clean",
+    "--history-db",
+    "{{work}}/h-b-scan-clean.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-clean/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 0
+    },
+    {
+     "file": "r-b-scan-clean/.scan_metadata.json",
+     "json": "tool_runs/0/state",
+     "equals": "ran"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-wrong-option",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-wrong-option",
+    "--history-db",
+    "{{work}}/h-b-scan-wrong-option.db",
+    "--no-such-option"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "--no-such-option"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-repo-missing",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/nowhere",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-repo-missing",
+    "--history-db",
+    "{{work}}/h-b-scan-repo-missing.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "nowhere"
+    },
+    {
+     "gone": true,
+     "file": "r-b-scan-repo-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-no-target",
+   "argv": [
+    "scan",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-no-target",
+    "--history-db",
+    "{{work}}/h-b-scan-no-target.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-no-target/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-repos-dir",
+   "argv": [
+    "scan",
+    "--repos-dir",
+    "{{work}}/repos",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-repos-dir",
+    "--history-db",
+    "{{work}}/h-b-scan-repos-dir.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-repos-dir/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 6
+    },
+    {
+     "file": "r-b-scan-repos-dir/.scan_metadata.json",
+     "json": "target_count",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-repos-dir-up",
+   "argv": [
+    "scan",
+    "--repos-dir",
+    "{{work}}/small",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-repos-dir-up",
+    "--history-db",
+    "{{work}}/h-b-scan-repos-dir-up.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-repos-dir-up/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-repos-dir-missing",
+   "argv": [
+    "scan",
+    "--repos-dir",
+    "{{work}}/nowhere",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-repos-dir-missing",
+    "--history-db",
+    "{{work}}/h-b-scan-repos-dir-missing.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-repos-dir-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-targets",
+   "argv": [
+    "scan",
+    "--targets",
+    "{{work}}/lists/targets.txt",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-targets",
+    "--history-db",
+    "{{work}}/h-b-scan-targets.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-targets/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 6
+    },
+    {
+     "file": "r-b-scan-targets/.scan_metadata.json",
+     "json": "target_count",
+     "equals": 2
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-targets-missing",
+   "argv": [
+    "scan",
+    "--targets",
+    "{{work}}/lists/none.txt",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-targets-missing",
+    "--history-db",
+    "{{work}}/h-b-scan-targets-missing.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-targets-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-two-target-options",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-two-target-options",
+    "--history-db",
+    "{{work}}/h-b-scan-two-target-options.db",
+    "--repos-dir",
+    "{{work}}/repos"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "not allowed with argument"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-tsv-no-dest",
+   "argv": [
+    "scan",
+    "--tsv",
+    "{{work}}/lists/repos.tsv",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-tsv-no-dest",
+    "--history-db",
+    "{{work}}/h-b-scan-tsv-no-dest.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "--dest"
+    },
+    {
+     "gone": true,
+     "file": "r-b-scan-tsv-no-dest/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-dest-no-tsv",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-dest-no-tsv",
+    "--history-db",
+    "{{work}}/h-b-scan-dest-no-tsv.db",
+    "--dest",
+    "{{work}}/clones-x"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "--tsv"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-tsv-missing",
+   "argv": [
+    "scan",
+    "--tsv",
+    "{{work}}/lists/none.tsv",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-tsv-missing",
+    "--history-db",
+    "{{work}}/h-b-scan-tsv-missing.db",
+    "--dest",
+    "{{work}}/clones-y"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-tsv-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-tools-unknown",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "bogus-tool",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-tools-unknown",
+    "--history-db",
+    "{{work}}/h-b-scan-tools-unknown.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "bogus-tool"
+    },
+    {
+     "gone": true,
+     "file": "r-b-scan-tools-unknown/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-skip-tools",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native,trivy,syft",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-skip-tools",
+    "--history-db",
+    "{{work}}/h-b-scan-skip-tools.db",
+    "--skip-tools",
+    "trivy,syft"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-skip-tools/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "file": "r-b-scan-skip-tools/.scan_metadata.json",
+     "json": "tool_runs/#",
+     "equals": 1
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-skip-tools-all",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-skip-tools-all",
+    "--history-db",
+    "{{work}}/h-b-scan-skip-tools-all.db",
+    "--skip-tools",
+    "jmo-native"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-skip-tools-all/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-config",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-config",
+    "--history-db",
+    "{{work}}/h-b-scan-config.db",
+    "--config",
+    "{{work}}/lists/failon.yml"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-scan-config/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-config-missing",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-config-missing",
+    "--history-db",
+    "{{work}}/h-b-scan-config-missing.db",
+    "--config",
+    "{{work}}/lists/none.yml"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-config-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-timeout",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-timeout",
+    "--history-db",
+    "{{work}}/h-b-scan-timeout.db",
+    "--timeout",
+    "120"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-timeout/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-timeout-bad",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-timeout-bad",
+    "--history-db",
+    "{{work}}/h-b-scan-timeout-bad.db",
+    "--timeout",
+    "abc"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "--timeout"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-threads",
+   "argv": [
+    "scan",
+    "--targets",
+    "{{work}}/lists/targets.txt",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-threads",
+    "--history-db",
+    "{{work}}/h-b-scan-threads.db",
+    "--threads",
+    "1",
+    "--log-level",
+    "INFO"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-threads/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 6
+    },
+    {
+     "stream": "stderr",
+     "text": "1 at a time"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-threads-3",
+   "argv": [
+    "scan",
+    "--targets",
+    "{{work}}/lists/targets.txt",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-threads-3",
+    "--history-db",
+    "{{work}}/h-b-scan-threads-3.db",
+    "--threads",
+    "3",
+    "--log-level",
+    "INFO"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-threads-3/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 6
+    },
+    {
+     "stream": "stderr",
+     "text": "3 at a time"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-memory-budget",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-memory-budget",
+    "--history-db",
+    "{{work}}/h-b-scan-memory-budget.db",
+    "--memory-budget",
+    "1234"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-memory-budget/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "stream": "stderr",
+     "text": "1234 MB"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-memory-budget-bad",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-memory-budget-bad",
+    "--history-db",
+    "{{work}}/h-b-scan-memory-budget-bad.db",
+    "--memory-budget",
+    "-5"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-memory-budget-bad/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-no-store",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-no-store",
+    "--history-db",
+    "{{work}}/h-b-scan-no-store.db",
+    "--no-store-history"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-no-store/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "gone": true,
+     "file": "h-b-scan-no-store.db"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-store-error-off",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-store-error-off",
+    "--history-db",
+    "{{work}}/lists/targets.txt/h.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-store-error-off/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "stream": "stderr",
+     "text": "Scan results were NOT recorded in the history database"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-store-error-on",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-store-error-on",
+    "--history-db",
+    "{{work}}/lists/targets.txt/h.db",
+    "--fail-on-store-error"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-scan-store-error-on/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "stream": "stderr",
+     "text": "Scan results were NOT recorded in the history database"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-raw-default",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-raw-default",
+    "--history-db",
+    "{{work}}/h-b-scan-raw-default.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-raw-default/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-raw-off",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-raw-off",
+    "--history-db",
+    "{{work}}/h-b-scan-raw-off.db",
+    "--no-store-raw-findings"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-raw-off/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-encrypt-no-key",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-encrypt-no-key",
+    "--history-db",
+    "{{work}}/h-b-scan-encrypt-no-key.db",
+    "--encrypt-findings"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "JMO_ENCRYPTION_KEY"
+    },
+    {
+     "gone": true,
+     "file": "r-b-scan-encrypt-no-key/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-metadata-off",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-metadata-off",
+    "--history-db",
+    "{{work}}/h-b-scan-metadata-off.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-metadata-off/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-resume-none",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-resume-none",
+    "--history-db",
+    "{{work}}/h-b-scan-resume-none.db",
+    "--resume"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-resume-none/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-no-resume",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-no-resume",
+    "--history-db",
+    "{{work}}/h-b-scan-no-resume.db",
+    "--no-resume"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-no-resume/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-resume-both",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-resume-both",
+    "--history-db",
+    "{{work}}/h-b-scan-resume-both.db",
+    "--resume",
+    "--no-resume"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "not allowed with argument"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-api-spec-no-url",
+   "argv": [
+    "scan",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-api-spec-no-url",
+    "--history-db",
+    "{{work}}/h-b-scan-api-spec-no-url.db",
+    "--api-spec",
+    "{{work}}/lists/targets.txt"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "--url"
+    },
+    {
+     "gone": true,
+     "file": "r-b-scan-api-spec-no-url/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-api-spec-two-urls",
+   "argv": [
+    "scan",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-api-spec-two-urls",
+    "--history-db",
+    "{{work}}/h-b-scan-api-spec-two-urls.db",
+    "--api-spec",
+    "{{work}}/lists/targets.txt",
+    "--url",
+    "http://127.0.0.1:18473/",
+    "--url",
+    "http://127.0.0.1:18473/b"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "--api-spec"
+    },
+    {
+     "gone": true,
+     "file": "r-b-scan-api-spec-two-urls/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-gitlab-token-missing",
+   "argv": [
+    "scan",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-gitlab-token-missing",
+    "--history-db",
+    "{{work}}/h-b-scan-gitlab-token-missing.db",
+    "--gitlab-url",
+    "http://127.0.0.1:9",
+    "--gitlab-repo",
+    "group/repo"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "GitLab token missing"
+    },
+    {
+     "file": "r-b-scan-gitlab-token-missing/.scan_metadata.json",
+     "json": "tool_runs/0/reason",
+     "equals": "target not scanned"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-tfstate",
+   "argv": [
+    "scan",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-tfstate",
+    "--history-db",
+    "{{work}}/h-b-scan-tfstate.db",
+    "--terraform-state",
+    "{{work}}/iac/main.tf.d/terraform.tfstate"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "state"
+    },
+    {
+     "gone": true,
+     "file": "r-b-scan-tfstate/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-images-file-missing",
+   "argv": [
+    "scan",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-images-file-missing",
+    "--history-db",
+    "{{work}}/h-b-scan-images-file-missing.db",
+    "--images-file",
+    "{{work}}/lists/none.txt"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-images-file-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-urls-file-missing",
+   "argv": [
+    "scan",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-urls-file-missing",
+    "--history-db",
+    "{{work}}/h-b-scan-urls-file-missing.db",
+    "--urls-file",
+    "{{work}}/lists/none.txt"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-urls-file-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-cloudformation-missing",
+   "argv": [
+    "scan",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-cloudformation-missing",
+    "--history-db",
+    "{{work}}/h-b-scan-cloudformation-missing.db",
+    "--cloudformation",
+    "{{work}}/lists/none.yaml"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-cloudformation-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-k8s-manifest-missing",
+   "argv": [
+    "scan",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-k8s-manifest-missing",
+    "--history-db",
+    "{{work}}/h-b-scan-k8s-manifest-missing.db",
+    "--k8s-manifest",
+    "{{work}}/lists/none.yaml"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-k8s-manifest-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-terraform-state-missing",
+   "argv": [
+    "scan",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-terraform-state-missing",
+    "--history-db",
+    "{{work}}/h-b-scan-terraform-state-missing.db",
+    "--terraform-state",
+    "{{work}}/lists/none.tf"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-scan-terraform-state-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-main",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-main",
+    "--history-db",
+    "{{work}}/h-b-ci-main.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-main/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-clean",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/clean/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-clean",
+    "--history-db",
+    "{{work}}/h-b-ci-clean.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-clean/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 0
+    },
+    {
+     "file": "r-b-ci-clean/.scan_metadata.json",
+     "json": "tool_runs/0/state",
+     "equals": "ran"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-wrong-option",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-wrong-option",
+    "--history-db",
+    "{{work}}/h-b-ci-wrong-option.db",
+    "--no-such-option"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "--no-such-option"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-repo-missing",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/nowhere",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-repo-missing",
+    "--history-db",
+    "{{work}}/h-b-ci-repo-missing.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "nowhere"
+    },
+    {
+     "gone": true,
+     "file": "r-b-ci-repo-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-no-target",
+   "argv": [
+    "ci",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-no-target",
+    "--history-db",
+    "{{work}}/h-b-ci-no-target.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-no-target/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-repos-dir",
+   "argv": [
+    "ci",
+    "--repos-dir",
+    "{{work}}/repos",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-repos-dir",
+    "--history-db",
+    "{{work}}/h-b-ci-repos-dir.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-repos-dir/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 6
+    },
+    {
+     "file": "r-b-ci-repos-dir/.scan_metadata.json",
+     "json": "target_count",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-repos-dir-up",
+   "argv": [
+    "ci",
+    "--repos-dir",
+    "{{work}}/small",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-repos-dir-up",
+    "--history-db",
+    "{{work}}/h-b-ci-repos-dir-up.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-repos-dir-up/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-repos-dir-missing",
+   "argv": [
+    "ci",
+    "--repos-dir",
+    "{{work}}/nowhere",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-repos-dir-missing",
+    "--history-db",
+    "{{work}}/h-b-ci-repos-dir-missing.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-repos-dir-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-targets",
+   "argv": [
+    "ci",
+    "--targets",
+    "{{work}}/lists/targets.txt",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-targets",
+    "--history-db",
+    "{{work}}/h-b-ci-targets.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-targets/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 6
+    },
+    {
+     "file": "r-b-ci-targets/.scan_metadata.json",
+     "json": "target_count",
+     "equals": 2
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-targets-missing",
+   "argv": [
+    "ci",
+    "--targets",
+    "{{work}}/lists/none.txt",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-targets-missing",
+    "--history-db",
+    "{{work}}/h-b-ci-targets-missing.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-targets-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-two-target-options",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-two-target-options",
+    "--history-db",
+    "{{work}}/h-b-ci-two-target-options.db",
+    "--repos-dir",
+    "{{work}}/repos"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "not allowed with argument"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-tsv-no-dest",
+   "argv": [
+    "ci",
+    "--tsv",
+    "{{work}}/lists/repos.tsv",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-tsv-no-dest",
+    "--history-db",
+    "{{work}}/h-b-ci-tsv-no-dest.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "--dest"
+    },
+    {
+     "gone": true,
+     "file": "r-b-ci-tsv-no-dest/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-dest-no-tsv",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-dest-no-tsv",
+    "--history-db",
+    "{{work}}/h-b-ci-dest-no-tsv.db",
+    "--dest",
+    "{{work}}/clones-x"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "--tsv"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-tsv-missing",
+   "argv": [
+    "ci",
+    "--tsv",
+    "{{work}}/lists/none.tsv",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-tsv-missing",
+    "--history-db",
+    "{{work}}/h-b-ci-tsv-missing.db",
+    "--dest",
+    "{{work}}/clones-y"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-tsv-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-tools-unknown",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "bogus-tool",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-tools-unknown",
+    "--history-db",
+    "{{work}}/h-b-ci-tools-unknown.db"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "bogus-tool"
+    },
+    {
+     "gone": true,
+     "file": "r-b-ci-tools-unknown/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-skip-tools",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native,trivy,syft",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-skip-tools",
+    "--history-db",
+    "{{work}}/h-b-ci-skip-tools.db",
+    "--skip-tools",
+    "trivy,syft"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-skip-tools/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "file": "r-b-ci-skip-tools/.scan_metadata.json",
+     "json": "tool_runs/#",
+     "equals": 1
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-skip-tools-all",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-skip-tools-all",
+    "--history-db",
+    "{{work}}/h-b-ci-skip-tools-all.db",
+    "--skip-tools",
+    "jmo-native"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-skip-tools-all/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-config",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-config",
+    "--history-db",
+    "{{work}}/h-b-ci-config.db",
+    "--config",
+    "{{work}}/lists/failon.yml"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-ci-config/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-config-missing",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-config-missing",
+    "--history-db",
+    "{{work}}/h-b-ci-config-missing.db",
+    "--config",
+    "{{work}}/lists/none.yml"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-config-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-timeout",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-timeout",
+    "--history-db",
+    "{{work}}/h-b-ci-timeout.db",
+    "--timeout",
+    "120"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-timeout/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-timeout-bad",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-timeout-bad",
+    "--history-db",
+    "{{work}}/h-b-ci-timeout-bad.db",
+    "--timeout",
+    "abc"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "--timeout"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-threads",
+   "argv": [
+    "ci",
+    "--targets",
+    "{{work}}/lists/targets.txt",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-threads",
+    "--history-db",
+    "{{work}}/h-b-ci-threads.db",
+    "--threads",
+    "1",
+    "--log-level",
+    "INFO"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-threads/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 6
+    },
+    {
+     "stream": "stderr",
+     "text": "1 at a time"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-threads-3",
+   "argv": [
+    "ci",
+    "--targets",
+    "{{work}}/lists/targets.txt",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-threads-3",
+    "--history-db",
+    "{{work}}/h-b-ci-threads-3.db",
+    "--threads",
+    "3",
+    "--log-level",
+    "INFO"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-threads-3/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 6
+    },
+    {
+     "stream": "stderr",
+     "text": "3 at a time"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-memory-budget",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-memory-budget",
+    "--history-db",
+    "{{work}}/h-b-ci-memory-budget.db",
+    "--memory-budget",
+    "1234"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-memory-budget/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "stream": "stderr",
+     "text": "1234 MB"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-memory-budget-bad",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-memory-budget-bad",
+    "--history-db",
+    "{{work}}/h-b-ci-memory-budget-bad.db",
+    "--memory-budget",
+    "-5"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-memory-budget-bad/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-no-store",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-no-store",
+    "--history-db",
+    "{{work}}/h-b-ci-no-store.db",
+    "--no-store-history"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-no-store/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "gone": true,
+     "file": "h-b-ci-no-store.db"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-store-error-off",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-store-error-off",
+    "--history-db",
+    "{{work}}/lists/targets.txt/h.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-store-error-off/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "stream": "stderr",
+     "text": "Scan results were NOT recorded in the history database"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-store-error-on",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-store-error-on",
+    "--history-db",
+    "{{work}}/lists/targets.txt/h.db",
+    "--fail-on-store-error"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-ci-store-error-on/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "stream": "stderr",
+     "text": "Scan results were NOT recorded in the history database"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-raw-default",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-raw-default",
+    "--history-db",
+    "{{work}}/h-b-ci-raw-default.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-raw-default/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-raw-off",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-raw-off",
+    "--history-db",
+    "{{work}}/h-b-ci-raw-off.db",
+    "--no-store-raw-findings"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-raw-off/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-encrypt-no-key",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-encrypt-no-key",
+    "--history-db",
+    "{{work}}/h-b-ci-encrypt-no-key.db",
+    "--encrypt-findings"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "JMO_ENCRYPTION_KEY"
+    },
+    {
+     "gone": true,
+     "file": "r-b-ci-encrypt-no-key/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-metadata-off",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-metadata-off",
+    "--history-db",
+    "{{work}}/h-b-ci-metadata-off.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-metadata-off/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-resume-none",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-resume-none",
+    "--history-db",
+    "{{work}}/h-b-ci-resume-none.db",
+    "--resume"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-resume-none/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-no-resume",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-no-resume",
+    "--history-db",
+    "{{work}}/h-b-ci-no-resume.db",
+    "--no-resume"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-no-resume/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-resume-both",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-resume-both",
+    "--history-db",
+    "{{work}}/h-b-ci-resume-both.db",
+    "--resume",
+    "--no-resume"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "not allowed with argument"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-api-spec-no-url",
+   "argv": [
+    "ci",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-api-spec-no-url",
+    "--history-db",
+    "{{work}}/h-b-ci-api-spec-no-url.db",
+    "--api-spec",
+    "{{work}}/lists/targets.txt"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "--url"
+    },
+    {
+     "gone": true,
+     "file": "r-b-ci-api-spec-no-url/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-api-spec-two-urls",
+   "argv": [
+    "ci",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-api-spec-two-urls",
+    "--history-db",
+    "{{work}}/h-b-ci-api-spec-two-urls.db",
+    "--api-spec",
+    "{{work}}/lists/targets.txt",
+    "--url",
+    "http://127.0.0.1:18473/",
+    "--url",
+    "http://127.0.0.1:18473/b"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "--api-spec"
+    },
+    {
+     "gone": true,
+     "file": "r-b-ci-api-spec-two-urls/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-gitlab-token-missing",
+   "argv": [
+    "ci",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-gitlab-token-missing",
+    "--history-db",
+    "{{work}}/h-b-ci-gitlab-token-missing.db",
+    "--gitlab-url",
+    "http://127.0.0.1:9",
+    "--gitlab-repo",
+    "group/repo"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "GitLab token missing"
+    },
+    {
+     "file": "r-b-ci-gitlab-token-missing/.scan_metadata.json",
+     "json": "tool_runs/0/reason",
+     "equals": "target not scanned"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-tfstate",
+   "argv": [
+    "ci",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-tfstate",
+    "--history-db",
+    "{{work}}/h-b-ci-tfstate.db",
+    "--terraform-state",
+    "{{work}}/iac/main.tf.d/terraform.tfstate"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "state"
+    },
+    {
+     "gone": true,
+     "file": "r-b-ci-tfstate/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-images-file-missing",
+   "argv": [
+    "ci",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-images-file-missing",
+    "--history-db",
+    "{{work}}/h-b-ci-images-file-missing.db",
+    "--images-file",
+    "{{work}}/lists/none.txt"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-images-file-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-urls-file-missing",
+   "argv": [
+    "ci",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-urls-file-missing",
+    "--history-db",
+    "{{work}}/h-b-ci-urls-file-missing.db",
+    "--urls-file",
+    "{{work}}/lists/none.txt"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-urls-file-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-cloudformation-missing",
+   "argv": [
+    "ci",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-cloudformation-missing",
+    "--history-db",
+    "{{work}}/h-b-ci-cloudformation-missing.db",
+    "--cloudformation",
+    "{{work}}/lists/none.yaml"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-cloudformation-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-k8s-manifest-missing",
+   "argv": [
+    "ci",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-k8s-manifest-missing",
+    "--history-db",
+    "{{work}}/h-b-ci-k8s-manifest-missing.db",
+    "--k8s-manifest",
+    "{{work}}/lists/none.yaml"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-k8s-manifest-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-terraform-state-missing",
+   "argv": [
+    "ci",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-terraform-state-missing",
+    "--history-db",
+    "{{work}}/h-b-ci-terraform-state-missing.db",
+    "--terraform-state",
+    "{{work}}/lists/none.tf"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-terraform-state-missing/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-fail-on-high",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-fail-on-high",
+    "--history-db",
+    "{{work}}/h-b-ci-fail-on-high.db",
+    "--fail-on",
+    "HIGH"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-ci-fail-on-high/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-fail-on-medium",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-fail-on-medium",
+    "--history-db",
+    "{{work}}/h-b-ci-fail-on-medium.db",
+    "--fail-on",
+    "MEDIUM"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-ci-fail-on-medium/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-fail-on-low",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-fail-on-low",
+    "--history-db",
+    "{{work}}/h-b-ci-fail-on-low.db",
+    "--fail-on",
+    "LOW"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-ci-fail-on-low/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-fail-on-info",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-fail-on-info",
+    "--history-db",
+    "{{work}}/h-b-ci-fail-on-info.db",
+    "--fail-on",
+    "info"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-ci-fail-on-info/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-fail-on-critical",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-fail-on-critical",
+    "--history-db",
+    "{{work}}/h-b-ci-fail-on-critical.db",
+    "--fail-on",
+    "CRITICAL"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-fail-on-critical/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-fail-on-bogus",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-fail-on-bogus",
+    "--history-db",
+    "{{work}}/h-b-ci-fail-on-bogus.db",
+    "--fail-on",
+    "BOGUS"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "BOGUS"
+    },
+    {
+     "gone": true,
+     "file": "r-b-ci-fail-on-bogus/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-profile",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-profile",
+    "--history-db",
+    "{{work}}/h-b-ci-profile.db",
+    "--profile"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-profile/summaries/timings.json",
+     "json": "jobs/#",
+     "equals": 1
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-ci-no-profile",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-no-profile",
+    "--history-db",
+    "{{work}}/h-b-ci-no-profile.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "gone": true,
+     "file": "r-b-ci-no-profile/summaries/timings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ]
+  },
+  {
+   "id": "b-scan-who",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--collect-metadata",
+    "--results-dir",
+    "{{work}}/r-b-scan-who",
+    "--history-db",
+    "{{work}}/h-b-scan-who.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-who/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "env": {
+    "USER": "tester",
+    "USERNAME": "tester",
+    "LOGNAME": "tester"
+   }
+  },
+  {
+   "id": "b-scan-none-installed",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "hadolint",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-none-installed",
+    "--history-db",
+    "{{work}}/h-b-scan-none-installed.db"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-scan-none-installed/.scan_metadata.json",
+     "json": "tool_runs/0/reason",
+     "equals": "not installed"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "the image carries its tools, so none is missing there"
+  },
+  {
+   "id": "b-ci-who",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--collect-metadata",
+    "--results-dir",
+    "{{work}}/r-b-ci-who",
+    "--history-db",
+    "{{work}}/h-b-ci-who.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-who/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "env": {
+    "USER": "tester",
+    "USERNAME": "tester",
+    "LOGNAME": "tester"
+   }
+  },
+  {
+   "id": "b-ci-none-installed",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "hadolint",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-none-installed",
+    "--history-db",
+    "{{work}}/h-b-ci-none-installed.db"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-ci-none-installed/.scan_metadata.json",
+     "json": "tool_runs/0/reason",
+     "equals": "not installed"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "the image carries its tools, so none is missing there"
+  },
+  {
+   "id": "b-wiz-write-script",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/wizrepo",
+    "--results-dir",
+    "{{work}}/r-b-wiz-write-script",
+    "--history-db",
+    "{{work}}/h-b-wiz-write-script.db",
+    "--emit-script",
+    "{{work}}/wize/mine.sh"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "wize/mine.sh",
+     "text": "wizrepo"
+    },
+    {
+     "gone": true,
+     "file": "r-b-wiz-write-script/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wize"
+  },
+  {
+   "id": "b-wiz-write-script-default",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/wizrepo",
+    "--results-dir",
+    "{{work}}/r-b-wiz-write-script-default",
+    "--history-db",
+    "{{work}}/h-b-wiz-write-script-default.db",
+    "--emit-script"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "wize/jmo-scan.sh",
+     "text": "wizrepo"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wize"
+  },
+  {
+   "id": "b-wiz-write-make",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/wizrepo",
+    "--results-dir",
+    "{{work}}/r-b-wiz-write-make",
+    "--history-db",
+    "{{work}}/h-b-wiz-write-make.db",
+    "--emit-make-target",
+    "{{work}}/wize/mine.mk"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "wize/mine.mk",
+     "text": "wizrepo"
+    },
+    {
+     "gone": true,
+     "file": "r-b-wiz-write-make/summaries/findings.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wize"
+  },
+  {
+   "id": "b-wiz-write-make-default",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/wizrepo",
+    "--results-dir",
+    "{{work}}/r-b-wiz-write-make-default",
+    "--history-db",
+    "{{work}}/h-b-wiz-write-make-default.db",
+    "--emit-make-target"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "wize/Makefile.jmo",
+     "text": "wizrepo"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "cwd": "wize"
+  },
+  {
+   "id": "b-scan-main-stored",
+   "argv": [
+    "history",
+    "list",
+    "--json",
+    "--history-db",
+    "{{work}}/h-b-scan-main.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "json": "#",
+     "equals": 1
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-scan-main"
+   ]
+  },
+  {
+   "id": "b-scan-raw-default-rows",
+   "argv": [
+    "history",
+    "query",
+    "SELECT COUNT(*) AS n FROM findings WHERE raw_finding IS NOT NULL",
+    "--format",
+    "json",
+    "--history-db",
+    "{{work}}/h-b-scan-raw-default.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "json": "0/n",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-scan-raw-default"
+   ]
+  },
+  {
+   "id": "b-scan-raw-off-rows",
+   "argv": [
+    "history",
+    "query",
+    "SELECT COUNT(*) AS n FROM findings WHERE raw_finding IS NULL",
+    "--format",
+    "json",
+    "--history-db",
+    "{{work}}/h-b-scan-raw-off.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "json": "0/n",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-scan-raw-off"
+   ]
+  },
+  {
+   "id": "b-scan-who-rows",
+   "argv": [
+    "history",
+    "query",
+    "SELECT username FROM scans",
+    "--format",
+    "json",
+    "--history-db",
+    "{{work}}/h-b-scan-who.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "json": "0/username",
+     "equals": "tester"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-scan-who"
+   ]
+  },
+  {
+   "id": "b-scan-metadata-off-rows",
+   "argv": [
+    "history",
+    "query",
+    "SELECT COUNT(*) AS n FROM scans WHERE username IS NULL AND hostname IS NULL",
+    "--format",
+    "json",
+    "--history-db",
+    "{{work}}/h-b-scan-metadata-off.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "json": "0/n",
+     "equals": 1
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-scan-metadata-off"
+   ]
+  },
+  {
+   "id": "b-ci-main-stored",
+   "argv": [
+    "history",
+    "list",
+    "--json",
+    "--history-db",
+    "{{work}}/h-b-ci-main.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "json": "#",
+     "equals": 1
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-ci-main"
+   ]
+  },
+  {
+   "id": "b-ci-raw-default-rows",
+   "argv": [
+    "history",
+    "query",
+    "SELECT COUNT(*) AS n FROM findings WHERE raw_finding IS NOT NULL",
+    "--format",
+    "json",
+    "--history-db",
+    "{{work}}/h-b-ci-raw-default.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "json": "0/n",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-ci-raw-default"
+   ]
+  },
+  {
+   "id": "b-ci-raw-off-rows",
+   "argv": [
+    "history",
+    "query",
+    "SELECT COUNT(*) AS n FROM findings WHERE raw_finding IS NULL",
+    "--format",
+    "json",
+    "--history-db",
+    "{{work}}/h-b-ci-raw-off.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "json": "0/n",
+     "equals": 3
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-ci-raw-off"
+   ]
+  },
+  {
+   "id": "b-ci-who-rows",
+   "argv": [
+    "history",
+    "query",
+    "SELECT username FROM scans",
+    "--format",
+    "json",
+    "--history-db",
+    "{{work}}/h-b-ci-who.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "json": "0/username",
+     "equals": "tester"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-ci-who"
+   ]
+  },
+  {
+   "id": "b-ci-metadata-off-rows",
+   "argv": [
+    "history",
+    "query",
+    "SELECT COUNT(*) AS n FROM scans WHERE username IS NULL AND hostname IS NULL",
+    "--format",
+    "json",
+    "--history-db",
+    "{{work}}/h-b-ci-metadata-off.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "json": "0/n",
+     "equals": 1
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "needs": [
+    "b-ci-metadata-off"
+   ]
+  },
+  {
+   "id": "b-scan-installs",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/shell/app",
+    "--tools",
+    "shellcheck",
+    "--results-dir",
+    "{{work}}/r-b-scan-installs",
+    "--history-db",
+    "{{work}}/h-b-scan-installs.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "Installed shellcheck"
+    },
+    {
+     "file": "r-b-scan-installs/summaries/findings.json",
+     "text": "SC2086"
+    }
+   ],
+   "network": true,
+   "timeout": 600,
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "the image carries its tools"
+  },
+  {
+   "id": "b-ci-installs-hadolint",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "hadolint",
+    "--results-dir",
+    "{{work}}/r-b-ci-installs-hadolint",
+    "--history-db",
+    "{{work}}/h-b-ci-installs-hadolint.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "Installed hadolint"
+    },
+    {
+     "file": "r-b-ci-installs-hadolint/summaries/findings.json",
+     "text": "DL3007"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "the image carries its tools, so none is missing there",
+   "network": true
+  },
+  {
+   "id": "b-tools-install",
+   "argv": [
+    "tools",
+    "install",
+    "--yes"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "text": "[OK] trivy"
+    },
+    {
+     "text": "[OK] opa"
+    }
+   ],
+   "network": true,
+   "timeout": 1800,
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "the image carries its tools"
+  },
+  {
+   "id": "b-set-timeout",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-timeout",
+    "--history-db",
+    "{{work}}/h-b-set-timeout.db",
+    "--config",
+    "{{work}}/cfg/timeout.yml"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-set-timeout/.scan_metadata.json",
+     "json": "tool_runs/0/reason",
+     "equals": "timed out"
+    },
+    {
+     "file": "r-b-set-timeout/.scan_metadata.json",
+     "json": "tool_runs/0/attempts",
+     "equals": 1
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-set-retries",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-retries",
+    "--history-db",
+    "{{work}}/h-b-set-retries.db",
+    "--config",
+    "{{work}}/cfg/retries.yml"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-set-retries/.scan_metadata.json",
+     "json": "tool_runs/0/attempts",
+     "equals": 2
+    },
+    {
+     "stream": "stderr",
+     "text": "Retry 1/1"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-set-pertool-timeout",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-pertool-timeout",
+    "--history-db",
+    "{{work}}/h-b-set-pertool-timeout.db",
+    "--config",
+    "{{work}}/cfg/pertool-timeout.yml",
+    "--timeout",
+    "300"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-set-pertool-timeout/.scan_metadata.json",
+     "json": "tool_runs/0/state",
+     "equals": "failed"
+    },
+    {
+     "file": "r-b-set-pertool-timeout/.scan_metadata.json",
+     "json": "tool_runs/0/reason",
+     "equals": "timed out"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-set-flags",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-flags",
+    "--history-db",
+    "{{work}}/h-b-set-flags.db",
+    "--config",
+    "{{work}}/cfg/flags.yml"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-set-flags/summaries/findings.json",
+     "absent": "DL3007"
+    },
+    {
+     "file": "r-b-set-flags/summaries/findings.json",
+     "text": "DL3009"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-set-configs",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-set-configs",
+    "--history-db",
+    "{{work}}/h-b-set-configs.db",
+    "--config",
+    "{{work}}/cfg/configs.yml"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-set-configs/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 1
+    },
+    {
+     "file": "r-b-set-configs/summaries/findings.json",
+     "text": "full-test-own-rule"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-scan-timeout-1",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-timeout-1",
+    "--history-db",
+    "{{work}}/h-b-scan-timeout-1.db",
+    "--tools",
+    "checkov",
+    "--timeout",
+    "1"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-scan-timeout-1/.scan_metadata.json",
+     "json": "tool_runs/0/reason",
+     "equals": "timed out"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-ci-timeout-1",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/full/app",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-timeout-1",
+    "--history-db",
+    "{{work}}/h-b-ci-timeout-1.db",
+    "--tools",
+    "checkov",
+    "--timeout",
+    "1"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-ci-timeout-1/.scan_metadata.json",
+     "json": "tool_runs/0/reason",
+     "equals": "timed out"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-wiz-policy",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-policy",
+    "--history-db",
+    "{{work}}/h-b-wiz-policy.db",
+    "--policy",
+    "owasp-top-10"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-policy/summaries/policy_results.json",
+     "json": "policies/0/passed",
+     "equals": false
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "cwd": "wiz",
+   "timeout": 600
+  },
+  {
+   "id": "b-wiz-skip-policies",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/small/one/app",
+    "--results-dir",
+    "{{work}}/r-b-wiz-skip-policies",
+    "--history-db",
+    "{{work}}/h-b-wiz-skip-policies.db",
+    "--policy",
+    "owasp-top-10",
+    "--skip-policies"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-skip-policies/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 3
+    },
+    {
+     "gone": true,
+     "file": "r-b-wiz-skip-policies/summaries/policy_results.json"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "cwd": "wiz",
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-gitleaks",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "gitleaks",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-gitleaks",
+    "--history-db",
+    "{{work}}/h-b-tool-gitleaks.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-gitleaks/summaries/findings.json",
+     "text": "github-pat"
+    },
+    {
+     "file": "r-b-tool-gitleaks/summaries/findings.json",
+     "absent": "{{token}}"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-trufflehog",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "trufflehog",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-trufflehog",
+    "--history-db",
+    "{{work}}/h-b-tool-trufflehog.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-trufflehog/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 1
+    },
+    {
+     "file": "r-b-tool-trufflehog/summaries/findings.json",
+     "absent": "{{token}}"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-opengrep",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "opengrep",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-opengrep",
+    "--history-db",
+    "{{work}}/h-b-tool-opengrep.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-opengrep/summaries/findings.json",
+     "text": "python.lang.security.audit.eval-detected"
+    },
+    {
+     "file": "r-b-tool-opengrep/summaries/findings.json",
+     "text": "javascript.lang.security.detect-child-process"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-shellcheck",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "shellcheck",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-shellcheck",
+    "--history-db",
+    "{{work}}/h-b-tool-shellcheck.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-shellcheck/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 1
+    },
+    {
+     "file": "r-b-tool-shellcheck/summaries/findings.json",
+     "json": "findings/0/ruleId",
+     "equals": "SC2086"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-zizmor",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "zizmor",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-zizmor",
+    "--history-db",
+    "{{work}}/h-b-tool-zizmor.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-zizmor/summaries/findings.json",
+     "text": "template-injection"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-hadolint",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "hadolint",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-hadolint",
+    "--history-db",
+    "{{work}}/h-b-tool-hadolint.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-hadolint/summaries/findings.json",
+     "text": "DL3007"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-checkov",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "checkov",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-checkov",
+    "--history-db",
+    "{{work}}/h-b-tool-checkov.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-checkov/summaries/findings.json",
+     "text": "CKV_AWS_24"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-trivy",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "trivy",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-trivy",
+    "--history-db",
+    "{{work}}/h-b-tool-trivy.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-trivy/summaries/findings.json",
+     "text": "AWS-0107"
+    },
+    {
+     "file": "r-b-tool-trivy/summaries/findings.json",
+     "text": "CVE-2018-18074"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-osv-scanner",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "osv-scanner",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-osv-scanner",
+    "--history-db",
+    "{{work}}/h-b-tool-osv-scanner.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-osv-scanner/summaries/findings.json",
+     "text": "CVE-2018-18074"
+    },
+    {
+     "file": "r-b-tool-osv-scanner/summaries/findings.json",
+     "text": "requirements.txt"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "OSV-Scanner's databases are not in the image",
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-syft",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "syft",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-syft",
+    "--history-db",
+    "{{work}}/h-b-tool-syft.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-syft/summaries/findings.json",
+     "text": "requests"
+    },
+    {
+     "file": "r-b-tool-syft/summaries/findings.json",
+     "text": "2.19.0"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-yara-x",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/yara/app",
+    "--tools",
+    "yara-x",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-yara-x",
+    "--history-db",
+    "{{work}}/h-b-tool-yara-x.db",
+    "--config",
+    "{{work}}/yara/jmo.yml"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-yara-x/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 2
+    },
+    {
+     "file": "r-b-tool-yara-x/summaries/findings.json",
+     "text": "node_modules"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-yara-x-shipped",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/yara/app",
+    "--tools",
+    "yara-x",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-yara-x-shipped",
+    "--history-db",
+    "{{work}}/h-b-tool-yara-x-shipped.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-yara-x-shipped/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 0
+    },
+    {
+     "file": "r-b-tool-yara-x-shipped/.scan_metadata.json",
+     "json": "tool_runs/0/state",
+     "equals": "ran"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-tool-all-clean",
+   "argv": [
+    "scan",
+    "--repo",
+    "{{work}}/clean/app",
+    "--tools",
+    "trufflehog",
+    "gitleaks",
+    "opengrep",
+    "shellcheck",
+    "zizmor",
+    "hadolint",
+    "checkov",
+    "trivy",
+    "osv-scanner",
+    "syft",
+    "yara-x",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-tool-all-clean",
+    "--history-db",
+    "{{work}}/h-b-tool-all-clean.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-tool-all-clean/summaries/findings.json",
+     "json": "findings/#",
+     "equals": 0
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows"
+   ],
+   "reason": "OSV-Scanner's databases are not in the image",
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-scan-image",
+   "argv": [
+    "scan",
+    "--image",
+    "alpine:3.20",
+    "--tools",
+    "syft",
+    "trivy",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-image",
+    "--history-db",
+    "{{work}}/h-b-scan-image.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-image/summaries/findings.json",
+     "text": "musl"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-scan-images-file",
+   "argv": [
+    "scan",
+    "--images-file",
+    "{{work}}/lists/images.txt",
+    "--tools",
+    "syft",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-images-file",
+    "--history-db",
+    "{{work}}/h-b-scan-images-file.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-images-file/summaries/findings.json",
+     "text": "musl"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-scan-terraform",
+   "argv": [
+    "scan",
+    "--terraform-state",
+    "{{work}}/iac/main.tf.d/main.tf",
+    "--tools",
+    "checkov",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-terraform",
+    "--history-db",
+    "{{work}}/h-b-scan-terraform.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-terraform/summaries/findings.json",
+     "text": "CKV_AWS_24"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-scan-cloudformation",
+   "argv": [
+    "scan",
+    "--cloudformation",
+    "{{work}}/iac/main.tf.d/template.yaml",
+    "--tools",
+    "checkov",
+    "trivy",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-cloudformation",
+    "--history-db",
+    "{{work}}/h-b-scan-cloudformation.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-cloudformation/.scan_metadata.json",
+     "json": "tool_runs/0/state",
+     "equals": "ran"
+    },
+    {
+     "file": "r-b-scan-cloudformation/summaries/findings.json",
+     "text": "CKV_AWS_24"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-scan-k8s-manifest",
+   "argv": [
+    "scan",
+    "--k8s-manifest",
+    "{{work}}/iac/main.tf.d/pod.yaml",
+    "--tools",
+    "checkov",
+    "trivy",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-k8s-manifest",
+    "--history-db",
+    "{{work}}/h-b-scan-k8s-manifest.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-scan-k8s-manifest/summaries/findings.json",
+     "text": "CKV_K8S_16"
+    },
+    {
+     "file": "r-b-scan-k8s-manifest/summaries/findings.json",
+     "text": "KSV-0017"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-ci-image",
+   "argv": [
+    "ci",
+    "--image",
+    "alpine:3.20",
+    "--tools",
+    "syft",
+    "trivy",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-image",
+    "--history-db",
+    "{{work}}/h-b-ci-image.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-image/summaries/findings.json",
+     "text": "musl"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-ci-images-file",
+   "argv": [
+    "ci",
+    "--images-file",
+    "{{work}}/lists/images.txt",
+    "--tools",
+    "syft",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-images-file",
+    "--history-db",
+    "{{work}}/h-b-ci-images-file.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-images-file/summaries/findings.json",
+     "text": "musl"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-ci-terraform",
+   "argv": [
+    "ci",
+    "--terraform-state",
+    "{{work}}/iac/main.tf.d/main.tf",
+    "--tools",
+    "checkov",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-terraform",
+    "--history-db",
+    "{{work}}/h-b-ci-terraform.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-terraform/summaries/findings.json",
+     "text": "CKV_AWS_24"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-ci-cloudformation",
+   "argv": [
+    "ci",
+    "--cloudformation",
+    "{{work}}/iac/main.tf.d/template.yaml",
+    "--tools",
+    "checkov",
+    "trivy",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-cloudformation",
+    "--history-db",
+    "{{work}}/h-b-ci-cloudformation.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-cloudformation/.scan_metadata.json",
+     "json": "tool_runs/0/state",
+     "equals": "ran"
+    },
+    {
+     "file": "r-b-ci-cloudformation/summaries/findings.json",
+     "text": "CKV_AWS_24"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-ci-k8s-manifest",
+   "argv": [
+    "ci",
+    "--k8s-manifest",
+    "{{work}}/iac/main.tf.d/pod.yaml",
+    "--tools",
+    "checkov",
+    "trivy",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-k8s-manifest",
+    "--history-db",
+    "{{work}}/h-b-ci-k8s-manifest.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-k8s-manifest/summaries/findings.json",
+     "text": "CKV_K8S_16"
+    },
+    {
+     "file": "r-b-ci-k8s-manifest/summaries/findings.json",
+     "text": "KSV-0017"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-scan-tsv-clone",
+   "argv": [
+    "scan",
+    "--tsv",
+    "{{work}}/lists/repos.tsv",
+    "--tools",
+    "gitleaks",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-scan-tsv-clone",
+    "--history-db",
+    "{{work}}/h-b-scan-tsv-clone.db",
+    "--dest",
+    "{{work}}/clones2-scan"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "clones2-scan/octocat/Hello-World/README",
+     "text": "Hello World"
+    },
+    {
+     "file": "r-b-scan-tsv-clone/.scan_metadata.json",
+     "json": "tool_runs/0/state",
+     "equals": "ran"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-ci-tsv-clone",
+   "argv": [
+    "ci",
+    "--tsv",
+    "{{work}}/lists/repos.tsv",
+    "--tools",
+    "gitleaks",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-tsv-clone",
+    "--history-db",
+    "{{work}}/h-b-ci-tsv-clone.db",
+    "--dest",
+    "{{work}}/clones2-ci"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "clones2-ci/octocat/Hello-World/README",
+     "text": "Hello World"
+    },
+    {
+     "file": "r-b-ci-tsv-clone/.scan_metadata.json",
+     "json": "tool_runs/0/state",
+     "equals": "ran"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-ci-policy-pass",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-policy-pass",
+    "--history-db",
+    "{{work}}/h-b-ci-policy-pass.db",
+    "--policy",
+    "zero-secrets",
+    "--fail-on-policy-violation"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-policy-pass/summaries/policy_results.json",
+     "json": "policies/0/passed",
+     "equals": true
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-ci-policy-fail",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-policy-fail",
+    "--history-db",
+    "{{work}}/h-b-ci-policy-fail.db",
+    "--policy",
+    "owasp-top-10",
+    "--fail-on-policy-violation"
+   ],
+   "exit": 1,
+   "checks": [
+    {
+     "file": "r-b-ci-policy-fail/summaries/policy_results.json",
+     "json": "policies/0/passed",
+     "equals": false
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-ci-policy-fail-noenforce",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-policy-fail-noenforce",
+    "--history-db",
+    "{{work}}/h-b-ci-policy-fail-noenforce.db",
+    "--policy",
+    "owasp-top-10"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-policy-fail-noenforce/summaries/policy_results.json",
+     "json": "policies/0/passed",
+     "equals": false
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-ci-policy-unknown",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/small/one/app",
+    "--tools",
+    "jmo-native",
+    "--no-install",
+    "--results-dir",
+    "{{work}}/r-b-ci-policy-unknown",
+    "--history-db",
+    "{{work}}/h-b-ci-policy-unknown.db",
+    "--policy",
+    "no-such-policy",
+    "--fail-on-policy-violation"
+   ],
+   "exit": 2,
+   "checks": [
+    {
+     "stream": "stderr",
+     "text": "no-such-policy"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-ci-strict",
+   "argv": [
+    "ci",
+    "--repo",
+    "{{work}}/full/app",
+    "--tools",
+    "hadolint",
+    "--no-install",
+    "--strict-versions",
+    "--results-dir",
+    "{{work}}/r-b-ci-strict",
+    "--history-db",
+    "{{work}}/h-b-ci-strict.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-ci-strict/summaries/findings.json",
+     "text": "DL3007"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-wiz-summary",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "repo",
+    "--target",
+    "{{work}}/wizrepo",
+    "--results-dir",
+    "{{work}}/r-b-wiz-summary",
+    "--history-db",
+    "{{work}}/h-b-wiz-summary.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "text": "Scan completed - 3 findings detected"
+    },
+    {
+     "text": "Tools executed: 1/"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "cwd": "wize",
+   "timeout": 600
+  },
+  {
+   "id": "b-wiz-image",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "image",
+    "--target",
+    "alpine:3.20",
+    "--results-dir",
+    "{{work}}/r-b-wiz-image",
+    "--history-db",
+    "{{work}}/h-b-wiz-image.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-image/summaries/findings.json",
+     "text": "musl"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  },
+  {
+   "id": "b-wiz-iac",
+   "argv": [
+    "wizard",
+    "--yes",
+    "--target-type",
+    "iac",
+    "--target",
+    "{{work}}/iac/main.tf.d/main.tf",
+    "--results-dir",
+    "{{work}}/r-b-wiz-iac",
+    "--history-db",
+    "{{work}}/h-b-wiz-iac.db"
+   ],
+   "exit": 0,
+   "checks": [
+    {
+     "file": "r-b-wiz-iac/summaries/findings.json",
+     "text": "CKV_AWS_24"
+    }
+   ],
+   "runs_on": [
+    "linux",
+    "windows",
+    "image"
+   ],
+   "tools": true,
+   "network": true,
+   "timeout": 600
+  }
+ ]
+}
