@@ -24,8 +24,6 @@
 
 JMo Security is an automated security audit framework for scanning code repositories, container images, infrastructure-as-code, web applications, GitLab repos, and Kubernetes clusters. It orchestrates multiple industry-standard security tools with unified reporting and cross-tool deduplication.
 
-> **Origin Story:** Built as my capstone project for **Institute of Data x Michigan Tech University's Cybersecurity Bootcamp** (graduated October 2025). Now a production-grade security platform.
-
 ---
 
 ## Key Features

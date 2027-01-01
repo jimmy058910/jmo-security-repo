@@ -50,7 +50,6 @@ Homepage = "https://jmotools.com"
 Documentation = "https://docs.jmotools.com"
 Repository = "https://github.com/jimmy058910/jmo-security-repo"
 "Bug Tracker" = "https://github.com/jimmy058910/jmo-security-repo/issues"
-LinkedIn = "https://linkedin.com/in/jimmy-moceri"
 
 [project.optional-dependencies]
 # The YARA engine (v2.0.0 Phase 6); `jmo tools install yara-x` fetches its rules.

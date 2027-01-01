@@ -1,6 +1,6 @@
 # Contributing to JMo Security
 
-Thanks for your interest in contributing! This project started as a Cybersecurity Capstone and has grown into a general-purpose security audit toolkit. Contributions of all kinds are welcome—code, docs, tests, examples, and issue triage.
+Thanks for your interest in contributing! JMo Security is a general-purpose security audit toolkit. Contributions of all kinds are welcome—code, docs, tests, examples, and issue triage.
 
 ## Code of Conduct
 
@@ -1539,26 +1539,9 @@ Note: Virtual environments (`.venv/`) are preserved by `clean-all`. To remove st
 
 ---
 
-## About the Maintainer
+## Maintainer
 
-This project was built by **James (Jimmy) Moceri** as a capstone for the **Institute of Data × Michigan Tech University Cybersecurity Bootcamp** (graduated October 2025). The project evolved from a 1-week learning exercise into a production-grade security platform with 8,000+ tests, 87% coverage, multi-target scanning, and 6-framework compliance automation.
-
-**v1.0.0 Highlights:**
-
-- Security scanners orchestrated through a plugin adapter architecture
-- SQLite historical storage for trend analysis
-- Machine-readable diffs for CI/CD integration
-- Cross-tool deduplication via similarity clustering
-
-**Professional Background:**
-
-- 12+ years operational management & leadership (process optimization, team development, strategic planning)
-- Cybersecurity Bootcamp graduate (OSINT, SIEM, vulnerability assessment, penetration testing, NIST RMF)
-- CCSP (Certified Cyber Security Professional) certification in progress
-
-**Currently seeking:** Security Engineering, DevSecOps, Application Security, or SOC Analyst roles where I can leverage this unique combination of operational leadership + security engineering expertise.
-
-**Let's connect:** [LinkedIn](https://linkedin.com/in/jimmy-moceri) | [GitHub](https://github.com/jimmy058910)
+JMo Security is maintained by [@jimmy058910](https://github.com/jimmy058910).
 
 Thanks again for contributing!
 
