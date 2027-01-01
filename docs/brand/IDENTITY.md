@@ -9,14 +9,14 @@ If you're consuming the brand in code, use the token files instead of hardcoding
 
 ## 1. Voice & tone
 
-JMo Security speaks **developer-to-developer**. The voice belongs to a SOC engineer who got tired of stitching together five different tools and built one that works. It's technical, honest, and useful. It is not corporate, not breathless, not afraid to acknowledge tradeoffs.
+JMo Security speaks **developer-to-developer**. The voice belongs to a developer who got tired of stitching together five different tools and built one that works. It's technical, honest, and useful. It is not corporate, not breathless, not afraid to acknowledge tradeoffs.
 
 ### Core principles
 
 - **Technically authoritative.** We know what we're talking about. Findings reference CWE/CVE/OWASP/MITRE by ID. We name the underlying scanners, we don't hide them.
 - **Community-minded.** Open-source ethos. We credit the upstream tools we orchestrate. We engage on GitHub Discussions, not gated channels.
 - **Security-serious but not stuffy.** Real risk gets real language. We don't dress up findings, but we also don't fearmonger to drive engagement.
-- **Practitioner-grounded.** "Built by a SOC engineer at BAE Systems" beats "enterprise-grade". Lived experience over taglines.
+- **Practitioner-grounded.** "Run 14 scanners, get one deduplicated report" beats "enterprise-grade". Describe the project, not its maintainer: no job titles, employers, schools or credentials.
 
 ### What we sound like
 
