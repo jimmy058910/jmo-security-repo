@@ -261,11 +261,11 @@ Generate reports from the results of a scan. When the scan counts as unfinished,
 | `--results-dir DIR` | Same as positional argument (optional form) |
 | `--out DIR` | Output directory (default: `<results_dir>/summaries`) |
 | `--config FILE` | Config file (default: `jmo.yml`) |
-| `--fail-on SEV` | Exit non-zero if findings at severity or above (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`, in upper or lower case). Any other word exits 2 and writes no report; an empty value is no threshold, also when `jmo.yml` sets `fail_on`. When the scan counts as unfinished, or the report lacks a tool output that JMo has no adapter for or could not read, each of these thresholds also turns an exit code of 0 into 1 |
+| `--fail-on SEV` | Exit non-zero if findings at severity or above (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`, in upper or lower case). Any other word exits 2 and writes no report; an empty value is no threshold, also when `jmo.yml` sets `fail_on`. When the scan counts as unfinished, the report lacks a tool output that JMo has no adapter for or could not read, or a target [counts as failed](KNOWN_LIMITATIONS.md#no-gate-passes-on-a-target-that-counts-as-failed), each of these thresholds also turns an exit code of 0 into 1 |
 | `--profile` | Write `timings.json`: per-adapter parse timing for the report phase (tool run times are in each target's `scan-timings.json`, written by scan) |
 | `--threads N` | Worker threads for aggregation (default: auto) |
 | `--policy NAME` | Policy to evaluate (repeatable: `--policy owasp-top-10 --policy zero-secrets`) |
-| `--fail-on-policy-violation` | Exit code 2 if there is no policy to evaluate, or if any requested policy could not be evaluated (OPA missing, unknown name, a user policy that cannot be read, evaluation error); otherwise 1 if an evaluated policy fails (its `allow` is false), if the scan counts as unfinished, or if the report lacks a tool output that JMo has no adapter for or could not read |
+| `--fail-on-policy-violation` | Exit code 2 if there is no policy to evaluate, or if any requested policy could not be evaluated (OPA missing, unknown name, a user policy that cannot be read, evaluation error); otherwise 1 if an evaluated policy fails (its `allow` is false), if the scan counts as unfinished, if the report lacks a tool output that JMo has no adapter for or could not read, or if a target [counts as failed](KNOWN_LIMITATIONS.md#no-gate-passes-on-a-target-that-counts-as-failed) |
 | `--allow-missing-tools` | Accepted for compatibility; reporting tolerates missing tool outputs by default |
 | `--log-level LEVEL` | Log level: `DEBUG`, `INFO`, `WARN`, `ERROR` |
 | `--human-logs` | Human-friendly colored logs instead of JSON |

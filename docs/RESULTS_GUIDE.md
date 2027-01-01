@@ -1530,6 +1530,13 @@ that of another version of the scanner. A part of its findings can then be in th
 Here `target` is the name of the results folder, while in `meta.own_config` it is the target's
 label, and the key is absent when there is no output of either kind.
 
+When a target of the report counts as failed, `meta.failed_targets` in `findings.json` and
+`findings.yaml` lists it with its `target` and `target_type`, for example
+`[{"target": "app", "target_type": "repo"}]`. Here too, `target` is the name of the results
+folder. The key is absent when no target of the report counts as failed.
+[Known limitations](KNOWN_LIMITATIONS.md#no-gate-passes-on-a-target-that-counts-as-failed) says
+when a target does.
+
 ### Format Summary
 
 | Format | File | Use Case | Size (1000 findings) |

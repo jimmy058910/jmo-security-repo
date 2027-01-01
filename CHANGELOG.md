@@ -738,6 +738,21 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **No gate passes on a report with a target that counts as failed.** When a scan runs Hadolint
+  alone and it times out, for example, `jmo scan` and `jmo ci` exit 1. Run on the same results
+  as a step of its own, `jmo report --fail-on HIGH` exited 0, and so did a report with an
+  enforced policy that passed. `SUMMARY.md` said `Total findings: 0`, and not that the target
+  had failed.
+  - **Behaviour change: where a gate of such a report would have exited 0, it exits 1.** That is
+    so for a severity threshold, and for policies that are named and enforced. One such target
+    is enough, also when other targets have results. Without a gate the exit code of
+    `jmo report` stays as it was.
+  - **The report names the target,** in a warning that `--log-level ERROR` does not hide, in
+    `SUMMARY.md`, and in `meta.failed_targets` of `findings.json` and `findings.yaml`. The
+    report that `jmo scan` or `jmo ci` makes does so too.
+  - A target does not count as failed when one tool ran on it and another failed, or when the
+    tools that read this kind of target were all skipped
+    ([Known limitations](docs/KNOWN_LIMITATIONS.md#no-gate-passes-on-a-target-that-counts-as-failed)).
 - **`jmo wizard --mode diff` lists a scan that has no branch.** A scan can be stored without
   a branch, for example when the scanned folder is not a git repository. With such a scan
   among the 20 newest, comparing scans from the history stopped with
