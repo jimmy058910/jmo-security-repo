@@ -1720,9 +1720,10 @@ Plus `reason` (always write one) and optional `expires: YYYY-MM-DD`.
 
 Two behaviours are worth knowing before you write a pattern:
 
-- **`path` matches at any depth.** Tools report the same file inconsistently —
-  relative, absolute, and with either separator — so a pattern is compared
-  against the path and against each of its directory-boundary suffixes.
+- **`path` matches at any depth.** `location.path` is relative to the target, with
+  [exceptions](KNOWN_LIMITATIONS.md#two-files-can-get-one-path). A pattern is
+  compared with that path and with each of its directory-boundary suffixes, so a
+  pattern does not need the target's folder.
   `iac/*` therefore matches `iac/main.tf`, `repo\iac\main.tf` and
   `/home/ci/repo/iac/main.tf` alike, but not `my-iac/main.tf`. Matching is
   **case-sensitive on every platform**, so a config behaves the same on your

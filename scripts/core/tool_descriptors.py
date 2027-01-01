@@ -295,6 +295,15 @@ class ScanContext:
     # The plan the scan loop wrote for a row that reads one
     # (`ToolDescriptor.automation_plan`): zap's target, jobs and report.
     plan: Path | None = None
+    # The target as the user named it, where the scan loop resolved `target`.
+    given: Any = None
+
+    @property
+    def named(self) -> Any:
+        """The target as the user named it, which only checkov starts in:
+        resolved, a mapped drive (`Z:\\app`) is its share, where a `.cmd` cannot
+        start (`_checkov_unc`)."""
+        return self.target if self.given is None else self.given
 
     @property
     def output(self) -> Path:
@@ -1303,7 +1312,7 @@ def _checkov(flag: str, excl: bool, framework: bool = False) -> Builder:
 
     def build(ctx: ScanContext) -> list[Invocation]:
         batch = is_batch_launcher(ctx.binary)
-        target = plain_drive(Path(ctx.target)) if batch else Path(ctx.target)
+        target = plain_drive(Path(ctx.named)) if batch else Path(ctx.named)
         cwd: Path | None
         if batch and is_unc(target):
             cwd, operand = None, str(target)
@@ -1347,11 +1356,11 @@ def _checkov_unc(ctx: ScanContext) -> Shortfall | None:
       across drives ("path is on mount '\\\\wsl.localhost\\...', start on
       mount 'C:'"), rc 2. That was the scan before #1403.
     """
-    if not (is_batch_launcher(ctx.binary) and is_unc(ctx.target)):
+    if not (is_batch_launcher(ctx.binary) and is_unc(ctx.named)):
         return None
     return Shortfall(
         Reason.COULD_NOT_RUN,
-        f"{ctx.target} is a UNC path, which {Path(ctx.binary).name} cannot scan: "
+        f"{ctx.named} is a UNC path, which {Path(ctx.binary).name} cannot scan: "
         "cmd.exe will not start in it, and checkov started on another drive "
         "fails on it. Map the share to a drive letter, or scan a local copy",
         (),
@@ -1406,11 +1415,11 @@ def _relative_to_target(ctx: ScanContext) -> tuple[Path, list[str]]:
     """The resolved root to run a walk-fed tool from, and its walked files
     relative to that root, `/`-separated.
 
-    Relative to the target as given, not resolve()d: the walk globs from it,
-    and a file reached through a link that leaves the repository resolves
-    outside the root. That raised ValueError, and every tool on the target
-    failed (measured on a junction). The path as found reaches the same file
-    from the resolved root.
+    The target is resolved, by the scan loop; the files below it are as the walk
+    found them, not resolve()d one by one: a file reached through a link that
+    leaves the repository resolves outside the root. That raised ValueError, and
+    every tool on the target failed (measured on a junction). The path as found
+    reaches the same file from the resolved root.
     """
     root = Path(scan_root(ctx.target)).resolve()
     target = Path(ctx.target).absolute()
@@ -1776,7 +1785,7 @@ def _checkov_own_config_dirs(ctx: ScanContext) -> list[Path]:
     directory (`-f <name>`), and reads `.checkov.yaml` / `.checkov.yml` from the
     directory it runs in (measured, 3.3.16: not a subdirectory, not a parent
     of the file)."""
-    target = Path(ctx.target)
+    target = Path(ctx.named)
     return [target] if ctx.target_type == "repo" else [target.parent]
 
 

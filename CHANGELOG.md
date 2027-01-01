@@ -423,7 +423,7 @@ All notable changes to JMo Security will be documented in this file.
   renamed**, because the directory's name is part of it. For an image the name is its
   reference with the tag (`nginx:1.27` is `nginx_1.27`), so two tags of one image are two
   targets and share no id: `jmo diff` between tags shows the image's findings as fixed and
-  new. `location.path` is unchanged: it is still relative to the target. The target is
+  new. The target is not added to `location.path`. The target is
   `properties.target` on each SARIF result (the whole object), a `target` column in
   `findings.csv` (the name, before `path`), a sortable Target column in the dashboard, whose
   search matches it, and an optional top-level `target` in
@@ -734,6 +734,41 @@ All notable changes to JMo Security will be documented in this file.
 
 ### Fixed
 
+- **A finding's path is relative to the scanned repository, however you name the repository.**
+  The path that ShellCheck, YARA-X and Hadolint gave a file depended on it. With `--repo app`,
+  ShellCheck and YARA-X said `app/run.sh` where the other scanners said `run.sh`. With a
+  relative path to another folder (`--repo ../par/app`), `--repos-dir` with a relative path, a
+  path with `..` in it or a symbolic link, the path held more folders, and in some of these
+  cases the scanning machine's whole path. So one finding had another id for each way to name
+  its repository, `jmo diff` showed it as new, and two scanners' findings on one file were not
+  merged.
+  - **What to do:** a suppression `path: app/run.sh`, which matched such a finding, becomes
+    `path: run.sh`.
+  - **A file that lies in two targets is named from the one that its finding is for.** One scan
+    can cover `app` and `app/lib`, and so can two scans into one results directory. The path
+    `lib/run.sh` of the outer target could then become `run.sh`, and of two findings that were
+    the same but for that path one was dropped. A whole path is now named from the finding's own
+    target, if the scan recorded that target's folder (v1.x did not) and the scanner wrote the
+    path in the form in which the folder is recorded.
+  - **Two files can still get one path,** and the report then keeps one of two findings that
+    differ in nothing else. A scanner can report a file outside the repository, and a path that
+    Checkov writes from the repository's folder, with a slash in front, can read as a whole path.
+    With a target inside the repository, a report can hold one finding less there than before:
+    it kept both because it named one of the two files wrongly
+    ([Known limitations](docs/KNOWN_LIMITATIONS.md#two-files-can-get-one-path)).
+  - **Some ids change against an earlier build of v2.** With `--repo .`, or an absolute path
+    without `..` and without a symbolic link, only those of a target with another inside it can
+    (case and the form of the path are ignored: `App/lib` counts as inside `app`, and
+    `/srv/git/app/lib` as inside `\\srv\git\app`). Otherwise those of ShellCheck and YARA-X
+    change, and those of Hadolint for a path with `..` or a symbolic link. The id of another
+    scanner's finding changes where it is now merged with one of these on the same file, and where
+    a wrong merge ends: with `--repo app`, ShellCheck's `boot.sh` was written `app/boot.sh`, and
+    was merged with another scanner's finding on the real file `app/boot.sh`.
+  - On Windows, ShellCheck or Syft found as a `.cmd` or `.bat` file is now refused for
+    `--repo .` too, if the repository's full path holds one of `& | ^ < > %`
+    ([Known limitations](docs/KNOWN_LIMITATIONS.md#on-windows-a-checkov-flag-cannot-hold-cmdexes-metacharacters)).
+  - The path of a file outside the scanned repository can still hold a folder of the scanning
+    machine ([Known limitations](docs/KNOWN_LIMITATIONS.md#raw-in-findingsjson-and-findingsyaml-can-hold-the-scanning-machines-paths)).
 - **For `<<`, JMo finds the same images in a GitLab repository with PyYAML 6.0.3, 6.0.4 and
   6.0.5.** A scan of a GitLab repository also scans the images that its compose files and
   Kubernetes manifests name. Where such a file uses `<<`, the installed PyYAML decided which
@@ -3294,7 +3329,7 @@ All notable changes to JMo Security will be documented in this file.
   one JMo v1.x wrote (its rows name no `state`), with one warning per target naming its
   version. The findings of an output there that JMo has no adapter for, such as
   `semgrep.json`, are not reported.
-- **No field of a finding carries the scanning machine's path except `raw`, and the
+- **No field of a finding carries the scanned directory's path except `raw`, and the
   dashboard redacts that too.** osv-scanner, for one, names the directory it scanned, which
   is under the home directory of whoever ran the scan, and the path reached each finding's
   `remediation` text. On the osv-scanner golden fixture the scanned directory appeared 1,896

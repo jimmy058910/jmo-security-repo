@@ -671,6 +671,12 @@ name holds one of the six must be named to Checkov, so Checkov's row fails as
 `could not be run`, naming it, and Checkov does not run. Linux and macOS are
 unaffected.
 
+ShellCheck, Syft, Hadolint and TruffleHog are handed the repository or its files
+by the full path, with `--repo .` too. If JMo finds one of them as a `.cmd` or
+`.bat` file and that path holds one of the six (a folder named `R&D`), the
+scanner does not run and its row fails as `could not be run`, naming the path.
+Install the scanner as an `.exe`, or scan from a folder path without them.
+
 **What to do:** where the tool takes a list, give it comma-separated:
 `--skip-check CKV_AWS_1,CKV_AWS_2` for Checkov. Rename an IaC file whose name
 holds one of the six.
@@ -919,6 +925,46 @@ is `.` or `..`, and on Windows one whose name holds a backslash.
 
 **What to do about it.** Give the targets in the same order each time, or scan each into a
 results directory of its own. Scan into an empty directory when you want to compare.
+
+### Two files can get one path
+
+`location.path` is relative to the finding's own target, also where another target lies
+inside that one (`/srv/app` and `/srv/app/lib`). In the cases below JMo can report another
+path, which can be that of another file. If the two findings then differ in nothing else, they
+have one id, and the report keeps one of them.
+
+- **JMo does not know the target's folder.** It reads the folder from the target's
+  `scan-timings.json`. JMo v1.x did not write it there, and the file can be unreadable. With
+  the two targets above, `lib/run.sh` of `/srv/app` is then reported as `run.sh`.
+  **What to do:** scan the targets again.
+- **A finding names a file outside its own target,** for example one that a flag of yours
+  hands to the scanner. A file in another target can be named from that target's folder. With
+  `/srv/shared` as a third target, `/srv/shared/lib/run.sh` reported for `/srv/app` becomes
+  `lib/run.sh`, which is also the path of `/srv/app/lib/run.sh`. In the same way
+  `/srv/app/run.sh` reported for `/srv/app/lib` becomes `run.sh`, the path of the inner
+  target's own `run.sh`. A file in no target can lose the first slash of its path:
+  `/opt/tools/run.sh` reported for `/work/image` becomes `opt/tools/run.sh`, which is also the
+  path of `/work/image/opt/tools/run.sh`. JMo also looks for a target's folder without regard
+  to case, and can find it at the start of a longer folder name. Reported for `/x/app`,
+  `/x/App/lib/run.sh` becomes `lib/run.sh`, which is also the path of `/x/app/lib/run.sh`, and
+  `/x/app copy/lib/run.sh` becomes `. copy/lib/run.sh`.
+  **What to do:** if a flag of yours names the file, take it out of the flag and scan the
+  file's folder by itself, into another results directory. For a file that a scanner reaches
+  in another way, no remedy was tried.
+- **A path holds the whole folder of a target again**, after a character that is no letter,
+  digit or underscore. With the target `/app`, the file `routes/(auth)/app/page.sh` is
+  reported as `routes/(auth)page.sh`.
+  **What to do:** scan the repository from a folder with a longer path, such as `/srv/app`,
+  that does not come again in the paths of its files.
+- **A path that Checkov wrote reads as a whole path.** Checkov puts a slash before a path
+  inside the repository: `/lib/main.tf` for `lib/main.tf`. If what it writes begins with the
+  folder of a target, JMo takes that folder off. In the repository `/app`, the file
+  `app/lib/main.tf` is written `/app/lib/main.tf` and reported as `lib/main.tf`, which is also
+  the path of the repository's own `lib/main.tf`. Syft writes its paths this way too. Two of
+  its packages can then get one path, but both are reported.
+  **What to do:** scan the repository from a folder whose path does not come again at the
+  start of a path inside it, such as `/srv/app`. If the folder is that of another target, scan
+  the two into results directories of their own.
 
 ### A scan that did not finish is known by a file it leaves
 
@@ -1380,6 +1426,13 @@ and the rest carry none, and from the whole of `dashboard.html` and
 The HTML and JSON outputs of `jmo diff` embed whole findings, `raw` included
 (read from `findings.json` or from the history database), so they can carry the
 scanned directory too.
+
+A scanner can report a file outside the scanned repository, for example through
+flags of your own. The path and the message of such a finding can hold a folder
+of the scanning machine, in the dashboard and the SARIF file too, and its id can
+depend on that folder. JMo can also take a target's folder off the start of
+another folder's name: reported for `/x/app`, `/x/app copy/lib/run.sh` becomes
+`. copy/lib/run.sh` ([more on such paths](#two-files-can-get-one-path)).
 
 **What to do:** read `findings.json`, `findings.yaml` and the output of
 `jmo diff` as the scan's own output, and do not publish them from a personal

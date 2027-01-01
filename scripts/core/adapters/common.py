@@ -570,12 +570,37 @@ def scan_root_pattern(roots: Sequence[str]) -> re.Pattern[str] | None:
     )
 
 
-def _drop_root(match: re.Match[str]) -> str:
-    return "" if match.group("separator") else "."
+def own_root_pattern(root: str) -> re.Pattern[str]:
+    r"""Finds ``root`` and a separator at the start of what :func:`scan_root_pattern`
+    matched, for :func:`strip_scan_roots`.
+
+    It is asked of the matched text and of no other root, so nothing has to foresee
+    in which case or form a root inside this one is written. A root that starts with
+    a separator is also found behind more of them: ``//srv/app/lib`` lies in
+    ``/srv/app``, and all that starts with one lies in ``/``. The reverse does not
+    hold: ``/srv/app`` is not known to be the share ``\\srv\app``.
+    """
+    unified = root.replace("\\", "/").rstrip("/")
+    names = _ROOT_SEPARATOR.join(re.escape(name) for name in unified.split("/"))
+    # A relative root names no place, as in `scan_root_pattern`: nothing before it.
+    more = r"[/\\]*" if root[:1] in ("/", "\\") else ""
+    return re.compile(f"{more}{names}{_ROOT_SEPARATOR}", re.IGNORECASE)
+
+
+def _drop_root(match: re.Match[str], own: re.Pattern[str] | None) -> str:
+    """What takes the place of a scan root: what the match holds below the own root,
+    where a longer root was found inside it, and nothing (or ``.``) elsewhere."""
+    found = own.match(match[0]) if own else None
+    below = match[0][found.end() :] if found else ""
+    return below or ("" if match["separator"] else ".")
 
 
 def strip_scan_roots(
-    value: Any, pattern: re.Pattern[str], *, verbatim: Collection[str] = ()
+    value: Any,
+    pattern: re.Pattern[str],
+    *,
+    verbatim: Collection[str] = (),
+    own: re.Pattern[str] | None = None,
 ) -> Any:
     """``value`` with the scan root removed from every string in it (#1007).
 
@@ -588,18 +613,23 @@ def strip_scan_roots(
         value: A string, or a dict or list holding strings.
         pattern: From :func:`scan_root_pattern`.
         verbatim: Keys whose values are not touched.
+        own: From :func:`own_root_pattern`, for the target that ``value`` is about.
+            A text inside its root is named from it, not from a root further in.
     """
     if isinstance(value, str):
-        return pattern.sub(_drop_root, value)
+        return pattern.sub(lambda match: _drop_root(match, own), value)
     if isinstance(value, dict):
         return {
             key: item
             if key in verbatim
-            else strip_scan_roots(item, pattern, verbatim=verbatim)
+            else strip_scan_roots(item, pattern, verbatim=verbatim, own=own)
             for key, item in value.items()
         }
     if isinstance(value, list):
-        return [strip_scan_roots(item, pattern, verbatim=verbatim) for item in value]
+        return [
+            strip_scan_roots(item, pattern, verbatim=verbatim, own=own)
+            for item in value
+        ]
     return value
 
 
